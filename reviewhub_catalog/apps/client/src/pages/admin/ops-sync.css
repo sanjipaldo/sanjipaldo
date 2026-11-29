@@ -56,7 +56,10 @@
 .osync-status-title { color: #26302a; font-size: 12.5px; font-weight: 800; }
 .osync-status-title small { color: #7a837c; font-weight: 600; }
 .osync-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.osync-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border-radius: 999px; color: #6a6c6a; background: #f1f4ef; font-size: 12px; font-weight: 700; }
+.osync-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border: 0; border-radius: 999px; color: #6a6c6a; background: #f1f4ef; font: inherit; font-size: 12px; font-weight: 700; }
+button.osync-chip { min-height: 30px; cursor: pointer; }
+button.osync-chip:hover { filter: brightness(.96); }
+button.osync-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2px; }
 .osync-chip b { color: #8a918a; font-size: 13px; font-weight: 850; font-variant-numeric: tabular-nums; }
 .osync-chip.has-value b { color: #163300; }
 .osync-chip.is-total { color: #163300; background: #e3f5d4; }

@@ -82,7 +82,7 @@ describe("운영 홈 주문 동기화 · 상품 동기화 버튼", () => {
           orders: {
             job: job("o-2", "done"),
             last: { jobId: "o-2", finishedAt: new Date().toISOString(), start: "2026-11-01", end: "2026-11-27", lines: 144, newLines: 12, newOrders: 9, buyers: 51, newBuyers: 2, newBuyerNames: ["하루마켓", "새벽상회"], suppliers: { read: 40, added: 1, names: ["새매입처1"], fromLines: 12, error: null }, complete: true, error: null },
-            recent: { from: "2026-11-21", to: "2026-11-27", total: 144, orders: 120, cancelled: 26, byStatus: [{ status: "pending", label: "주문대기", lines: 0 }, { status: "accepted", label: "주문접수", lines: 0 }, { status: "purchased", label: "발주완료", lines: 2 }, { status: "preparing", label: "배송준비중", lines: 0 }, { status: "shipping", label: "배송중", lines: 48 }, { status: "delivered", label: "배송완료", lines: 94 }] }
+            recent: { from: "2026-11-21", to: "2026-11-27", total: 144, orders: 120, cancelled: 26, csLines: 31, byStatus: [{ status: "pending", label: "주문대기", lines: 0 }, { status: "accepted", label: "주문접수", lines: 0 }, { status: "purchased", label: "발주완료", lines: 2 }, { status: "preparing", label: "배송준비중", lines: 0 }, { status: "shipping", label: "배송중", lines: 48 }, { status: "delivered", label: "배송완료", lines: 94 }] }
           }
         }));
       }
@@ -102,7 +102,10 @@ describe("운영 홈 주문 동기화 · 상품 동기화 버튼", () => {
     expect(within(panel).getByText(/새 매출처 2곳 · 하루마켓, 새벽상회/)).toBeTruthy();
     expect(within(panel).getByText(/공급사 관리에 새로 등록 1곳 · 새매입처1/)).toBeTruthy();
     expect(within(panel).getByText("배송중").nextSibling?.textContent).toBe("48");
-    expect(within(panel).getByText("취소").nextSibling?.textContent).toBe("26");
+    // 2026-11-29: 취소·반품 처리된 줄(상태 취소 + 남은 수량이 적은 줄)
+    expect(within(panel).getByText("취소·반품 처리").nextSibling?.textContent).toBe("31");
+    // 최근 7일 주문 현황 칸은 누르면 그 상태의 주문 목록 팝업
+    expect(within(panel).getByRole("button", { name: /배송중\s*48/ })).toBeTruthy();
     expect(within(panel).getByRole("link", { name: "판매 현황" }).getAttribute("href")).toBe("/admin/sales");
     expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("주문 동기화를 마쳤어요"));
   }, 10_000);

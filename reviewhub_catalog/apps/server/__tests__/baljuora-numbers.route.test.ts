@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { BaljuoraProductSnapshot } from "@repo/shared/baljuora-sync";
 import { DEFAULT_SALES_BASIS, calibrateSalesBasis, parseBaljuoraDashboard, parsePeriods, parseRecentOrders, parseTopRows } from "@repo/shared/baljuora-dashboard";
-import { nextMonthKey, seoulDateKey } from "@repo/shared/supplier-portal";
+import { addDays, nextMonthKey, seoulDateKey } from "@repo/shared/supplier-portal";
 
 process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "baljuora-numbers-")), "test.db")}`;
 const { default: app } = await import("../_core/create-app");
@@ -196,7 +196,46 @@ function dashboard(sellers: Array<{ sellerName: string; orderCount: number; tota
   };
 }
 
-async function salesSync(admin: string, dashboardPayload: unknown) {
+// 발주오라 통계 한 줄 — 운영 응답 칸 이름 그대로(2026-11-29 운영 기록: 월별 통계·기간별 매출·매출처/상품 TOP 공통)
+type StatsInput = { count: number; cs: number; gross: number; shipping: number; csAmount: number; purchaseGross: number; purchaseShipping: number; purchaseCs: number; targetText?: string };
+const ZERO_STATS: StatsInput = { count: 0, cs: 0, gross: 0, shipping: 0, csAmount: 0, purchaseGross: 0, purchaseShipping: 0, purchaseCs: 0 };
+function stats(values: StatsInput) {
+  const actualSales = values.gross + values.shipping - values.csAmount;
+  const actualPurchase = values.purchaseGross + values.purchaseShipping - values.purchaseCs;
+  return {
+    ...(values.targetText ? { targetText: values.targetText } : {}),
+    totalCount: values.count,
+    totalCs: values.cs,
+    salesAmount: values.gross,
+    salesShippingFeeAmount: values.shipping,
+    salesCsAmount: -values.csAmount,
+    salesVoucherAmount: 0,
+    actualSalesAmount: actualSales,
+    purchaseAmount: values.purchaseGross,
+    purchaseShippingFeeAmount: values.purchaseShipping,
+    purchaseCsAmount: -values.purchaseCs,
+    purchaseVoucherAmount: 0,
+    actualPurchaseAmount: actualPurchase,
+    totalmargin: actualSales - actualPurchase
+  };
+}
+
+// 운영과 같은 모양의 발주오라 대시보드 응답(LINES는 모두 이번 달 1일 주문 — 오늘·어제가 1일이면 그날 숫자도 같음)
+function realDashboard(input: { month: StatsInput; sellers: StatsInput[]; products: StatsInput[] }) {
+  const yesterday = addDays(today, -1);
+  return {
+    at: new Date().toISOString(),
+    page: "/doogofood/dashboard",
+    responses: [
+      { endpoint: "statistics/recent-orders", params: {}, fromPage: true, status: 200, data: { totalOrderItemCount: 4, pendingOrderItemCount: 1, acceptedOrderItemCount: 0, purchasedOrderItemCount: 0, preparingOrderItemCount: 0, shippingOrderItemCount: 0, deliveredOrderItemCount: 4, csCancelCount: 1, csExchangeCount: 0, csReturnCount: 1 } },
+      { endpoint: "statistics/summary-by-period", params: {}, fromPage: true, status: 200, data: { today: stats(firstDay === today ? input.month : ZERO_STATS), yesterday: stats(firstDay === yesterday ? input.month : ZERO_STATS), thisMonth: stats(input.month), lastMonth: stats(ZERO_STATS) } },
+      { endpoint: "statistics/top-sellers", params: { limit: "5" }, fromPage: true, status: 200, data: input.sellers.map(stats) },
+      { endpoint: "statistics/top-products", params: { limit: "5" }, fromPage: true, status: 200, data: input.products.map(stats) }
+    ]
+  };
+}
+
+async function salesSync(admin: string, dashboardPayload: unknown, lines: unknown[] = LINES) {
   const created = await api<{ code: string; job: { id: string } }>(admin, "/api/baljuora/admin/jobs", "POST", { type: "sales", months: 2 });
   expect(created.ok).toBe(true);
   const start = await runner(created.data.code);
@@ -204,7 +243,7 @@ async function salesSync(admin: string, dashboardPayload: unknown) {
   expect(start.body?.data?.plan).toMatchObject({ type: "sales", start: `${nextMonthKey(month, -1)}-01`, end: today, dashboard: true });
   await runner(created.data.code, "/results", { final: false, dashboard: dashboardPayload });
   await runner(created.data.code, "/results", { final: false, buyers: BUYERS });
-  await runner(created.data.code, "/results", { final: false, salesLines: LINES });
+  await runner(created.data.code, "/results", { final: false, salesLines: lines });
   await runner(created.data.code, "/results", { final: true, salesDone: { complete: true, error: null } });
   return created.data.job.id;
 }
@@ -212,40 +251,164 @@ async function salesSync(admin: string, dashboardPayload: unknown) {
 type Official = {
   available: boolean;
   view: { recentOrders: { items: Array<{ key: string; label: string; count: number }> } | null; periods: Array<{ key: string; sales: number | null; purchase: number | null; margin: number | null }> | null; topSellers: { period: { key: string }; rows: Array<{ name: string; orders: number | null; amount: number | null }> } | null; topProducts: unknown; errors: Array<{ endpoint: string; status: number }> };
-  ours: { periods: Array<{ key: string; sales: number | null; ours: { sales: number; purchase: number; margin: number } }>; sellers: Array<{ name: string; orders: number | null; amount: number | null; ours: { orders: number; amount: number } | null }> };
-  recentOurs: { total: number; cancelled: number } | null;
+  ours: {
+    periods: Array<{ key: string; sales: number | null; orders?: number | null; cs?: number | null; gross?: number | null; shipping?: number | null; csAmount?: number | null; purchase: number | null; purchaseGross?: number | null; purchaseShipping?: number | null; purchaseCs?: number | null; margin: number | null; ours: { sales: number; purchase: number; margin: number; orders: number; csLines: number; gross: number; shipping: number; csAmount: number; purchaseGross: number; purchaseShipping: number; purchaseCs: number } }>;
+    sellers: Array<{ name: string; orders: number | null; amount: number | null; ours: { orders: number; amount: number } | null }>;
+    products: Array<{ name: string; quantity: number | null; orders?: number | null; amount: number | null; ours: { orders: number; quantity: number; amount: number } | null }>;
+  };
+  recentOurs: { total: number; cancelled: number; csLines: number } | null;
   basis: Record<string, unknown>;
   basisText: string;
-  calibration: { score: number; total: number } | null;
+  calibration: { score: number; total: number; v?: number; lazy?: boolean } | null;
+};
+
+type SalesSummaryView = {
+  totals: { amount: number; orders: number; gross: number; shipping: number; returnAmount: number; csLines: number; purchase: number };
+  official: { sales: number | null; orders?: number | null; cs?: number | null; gross?: number | null; shipping?: number | null; csAmount?: number | null; purchase: number | null; margin: number | null } | null;
+  topBuyers: Array<{ name: string; amount: number; orders: number }>;
+  basisText: string;
 };
 
 describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기", () => {
   it("주문 동기화 때 읽은 대시보드 숫자를 그대로 보여 주고, 같은 기준(배송비 포함 · 주문 상품 줄 수)의 DB센터 계산과 칸마다 맞춰 봅니다", async () => {
     const admin = await adminToken();
     const before = await api<Official>(admin, "/api/baljuora/admin/sales/official");
-    expect(before.data).toMatchObject({ available: false, basisText: "배송비 포함 · 주문 상품 줄 수 · 전량 취소·반품 줄 뺌 · 주문대기 뺌" });
+    // 기본 기준 = 발주오라 월별 통계 방식(2026-11-29): 주문건수는 취소·반품 줄도 셈
+    expect(before.data).toMatchObject({ available: false, basisText: "배송비 포함 · 주문 상품 줄 수 · 취소·반품 줄도 셈 · 주문대기 뺌" });
 
-    // 나도건강: o-1 두 줄(20,000 + 배송비 3,000 + 5,000) = 2건 28,000 · 티젠아이 1건 24,000
-    await salesSync(admin, dashboard([{ sellerName: "나도건강", orderCount: 2, totalAmount: 28000 }, { sellerName: "티젠아이", orderCount: 1, totalAmount: 24000 }]));
+    // 이번 달(LINES, 취소 c-1·주문대기 d-1 뺌): 4줄(전량 반품 a-3 포함) · 매출 52,000 + 배송비 10,000 − 취소·반품 7,000 = 실매출 55,000 ·
+    // 매입 49,500 + 매입 배송비 7,000 − 매입 취소·반품 9,000 = 실매입 47,500 · 마진 7,500
+    // 나도건강 3줄(a-1 23,000 · a-2 5,000 · a-3 배송비 3,000) 31,000 · 티젠아이 1줄 24,000 · 토종 천마 3줄 50,000 · MSM 1줄 5,000
+    await salesSync(admin, realDashboard({
+      month: { count: 4, cs: 1, gross: 52000, shipping: 10000, csAmount: 7000, purchaseGross: 49500, purchaseShipping: 7000, purchaseCs: 9000 },
+      sellers: [
+        { targetText: "나도건강", count: 3, cs: 1, gross: 32000, shipping: 6000, csAmount: 7000, purchaseGross: 31500, purchaseShipping: 3000, purchaseCs: 9000 },
+        { targetText: "티젠아이", count: 1, cs: 0, gross: 20000, shipping: 4000, csAmount: 0, purchaseGross: 18000, purchaseShipping: 4000, purchaseCs: 0 }
+      ],
+      products: [
+        { targetText: "토종 천마 70ml 30포", count: 3, cs: 1, gross: 47000, shipping: 10000, csAmount: 7000, purchaseGross: 45000, purchaseShipping: 7000, purchaseCs: 9000 },
+        { targetText: "관절건강 MSM 30포", count: 1, cs: 0, gross: 5000, shipping: 0, csAmount: 0, purchaseGross: 4500, purchaseShipping: 0, purchaseCs: 0 }
+      ]
+    }));
     const official = await api<Official>(admin, "/api/baljuora/admin/sales/official");
     expect(official.status).toBe(200);
     expect(official.data.available).toBe(true);
     expect(official.data.basis).toEqual(DEFAULT_SALES_BASIS);
-    expect(official.data.calibration).toMatchObject({ score: 5, total: 5 });
-    expect(official.data.view.recentOrders?.items.map((item) => [item.label, item.count])).toEqual([["주문대기", 1], ["주문접수", 0], ["발주완료", 0], ["배송준비중", 0], ["배송중", 1], ["배송완료", 3], ["전체주문", 4], ["취소", 1], ["반품", 0], ["교환", 0]]);
+    // 매출처 4칸 + 기간(오늘·어제·이번달·저번달 × 실매출·주문건수·실매입) 12칸 + 상품 4칸 — 모두 같음
+    expect(official.data.calibration).toMatchObject({ score: 20, total: 20, v: 2 });
+    expect(official.data.view.recentOrders?.items.map((item) => [item.label, item.count])).toEqual([["주문대기", 1], ["주문접수", 0], ["발주완료", 0], ["배송준비중", 0], ["배송중", 0], ["배송완료", 4], ["전체주문", 4], ["취소", 1], ["반품", 1], ["교환", 0]]);
     expect(official.data.view.topSellers?.period.key).toBe("thisMonth");
-    expect(official.data.ours.sellers.map((row) => [row.name, row.orders, row.ours?.orders, row.amount, row.ours?.amount])).toEqual([["나도건강", 2, 2, 28000, 28000], ["티젠아이", 1, 1, 24000, 24000]]);
-    expect(official.data.ours.periods.map((row) => [row.key, row.sales, row.ours.sales, row.ours.purchase, row.ours.margin])).toEqual([["thisMonth", 52000, 52000, 18000 + 3000 + 4500 + 18000 + 4000, 52000 - 47500]]);
-    // 읽지 못한 칸(상품별 매출 404)·모르는 주소는 버림
-    expect(official.data.view.topProducts).toBeNull();
-    expect(official.data.view.errors).toEqual([{ endpoint: "statistics/top-products", status: 404, message: "Not Found" }]);
+    expect(official.data.ours.sellers.map((row) => [row.name, row.orders, row.ours?.orders, row.amount, row.ours?.amount])).toEqual([["나도건강", 3, 3, 31000, 31000], ["티젠아이", 1, 1, 24000, 24000]]);
+    // 상품별 매출은 수량 칸 없이 주문건수(totalCount)
+    expect(official.data.ours.products.map((row) => [row.name, row.quantity, row.orders, row.ours?.orders, row.amount, row.ours?.amount])).toEqual([["토종 천마 70ml 30포", null, 3, 3, 50000, 50000], ["관절건강 MSM 30포", null, 1, 1, 5000, 5000]]);
+    // 기간별 매출: 발주오라 월별 통계 칸마다 DB센터 계산과 같음
+    const thisMonth = official.data.ours.periods.find((row) => row.key === "thisMonth")!;
+    expect(thisMonth).toMatchObject({ sales: 55000, orders: 4, cs: 1, gross: 52000, shipping: 10000, csAmount: 7000, purchase: 47500, purchaseGross: 49500, purchaseShipping: 7000, purchaseCs: 9000, margin: 7500 });
+    expect(thisMonth.ours).toMatchObject({ sales: 55000, orders: 4, csLines: 1, gross: 52000, shipping: 10000, csAmount: 7000, purchase: 47500, purchaseGross: 49500, purchaseShipping: 7000, purchaseCs: 9000, margin: 7500 });
+    expect(official.data.view.errors).toEqual([]);
 
-    // 판매 현황·매출처 순위도 같은 기준
-    const summary = await api<{ topBuyers: Array<{ name: string; amount: number; orders: number }>; basisText: string }>(admin, `/api/baljuora/admin/sales/summary?from=${firstDay}&to=${today}`);
-    expect(summary.data.topBuyers.map((row) => [row.name, row.orders, row.amount])).toEqual([["나도건강", 2, 28000], ["티젠아이", 1, 24000]]);
+    // 판매 현황: 발주오라 기간(이번 달)과 같으면 발주오라 숫자 그대로 + DB센터 계산도 같음, 매출처 순위도 같은 기준
+    const summary = await api<SalesSummaryView>(admin, `/api/baljuora/admin/sales/summary?from=${firstDay}&to=${today}`);
+    expect(summary.data.official).toMatchObject({ sales: 55000, orders: 4, cs: 1, gross: 52000, shipping: 10000, csAmount: 7000, purchase: 47500, margin: 7500 });
+    expect(summary.data.totals).toMatchObject({ amount: 55000, orders: 4, gross: 52000, shipping: 10000, returnAmount: 7000, csLines: 1, purchase: 47500 });
+    expect(summary.data.topBuyers.map((row) => [row.name, row.orders, row.amount])).toEqual([["나도건강", 3, 31000], ["티젠아이", 1, 24000]]);
+    // 발주오라 기간이 아니면 발주오라 숫자 없음
+    expect((await api<SalesSummaryView>(admin, `/api/baljuora/admin/sales/summary?from=${addDays(firstDay, -40)}&to=${addDays(firstDay, -35)}`)).data.official).toBeNull();
     // 운영 홈 주문 동기화 요약: 발주오라 대시보드 '최근 7일간 주문 현황' 그대로
     const ops = await api<{ orders: { official: { items: Array<{ key: string; count: number }> } | null } }>(admin, "/api/baljuora/admin/ops-sync");
     expect(ops.data.orders.official?.items.find((item) => item.key === "total")?.count).toBe(4);
+
+    // 예전(v1) 규칙으로 고른 기준이 저장돼 있어도 저장된 발주오라 숫자로 다시 고릅니다(운영이 아니면 저장하지 않고 이 서버 메모리에만).
+    await executeSql("UPDATE baljuora_sync_store SET value = ? WHERE key = 'sales_basis'", [JSON.stringify({ basis: { pending: false, lines: "net", count: "lines", amount: "netShip" }, at: "2026-11-29T03:24:00.000Z", jobId: null, score: 2, total: 4, sellers: 2, periods: 0, products: 0 })]);
+    const relearned = await api<Official>(admin, "/api/baljuora/admin/sales/official");
+    expect(relearned.data.basis).toEqual(DEFAULT_SALES_BASIS);
+    expect(relearned.data.calibration).toMatchObject({ v: 2, lazy: true, score: 20, total: 20 });
+    const storedRow = (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = 'sales_basis'")).rows[0] as { value: string };
+    expect(JSON.parse(storedRow.value).v).toBeUndefined();
+  });
+
+  it("발주오라가 전량 취소·반품된 줄의 배송비를 취소/반품(환불)에 넣으면 그 기준을 골라, 공급사 정산·거래명세서 배송비도 같은 규칙으로 셉니다", async () => {
+    const admin = await adminToken();
+    // a-3(전량 반품)에 매입 배송비 2,500원 — 발주오라는 매출 배송비 3,000원·매입 배송비 2,500원을 취소/반품에 넣음
+    const lines = LINES.map((item) => item.id === "a-3" ? { ...item, purchaseShippingFee: 2500 } : item);
+    await salesSync(admin, realDashboard({
+      month: { count: 4, cs: 1, gross: 52000, shipping: 10000, csAmount: 10000, purchaseGross: 49500, purchaseShipping: 9500, purchaseCs: 11500 },
+      sellers: [
+        { targetText: "나도건강", count: 3, cs: 1, gross: 32000, shipping: 6000, csAmount: 10000, purchaseGross: 31500, purchaseShipping: 5500, purchaseCs: 11500 },
+        { targetText: "티젠아이", count: 1, cs: 0, gross: 20000, shipping: 4000, csAmount: 0, purchaseGross: 18000, purchaseShipping: 4000, purchaseCs: 0 }
+      ],
+      products: [
+        { targetText: "토종 천마 70ml 30포", count: 3, cs: 1, gross: 47000, shipping: 10000, csAmount: 10000, purchaseGross: 45000, purchaseShipping: 9500, purchaseCs: 11500 },
+        { targetText: "관절건강 MSM 30포", count: 1, cs: 0, gross: 5000, shipping: 0, csAmount: 0, purchaseGross: 4500, purchaseShipping: 0, purchaseCs: 0 }
+      ]
+    }), lines);
+    const official = await api<Official>(admin, "/api/baljuora/admin/sales/official");
+    expect(official.data.basis).toEqual({ ...DEFAULT_SALES_BASIS, amount: "netShipRefund" });
+    expect(official.data.basisText).toBe("배송비 포함(전량 취소·반품 줄 배송비는 뺌) · 주문 상품 줄 수 · 취소·반품 줄도 셈 · 주문대기 뺌");
+    expect(official.data.calibration).toMatchObject({ score: 20, total: 20 });
+    const thisMonth = official.data.ours.periods.find((row) => row.key === "thisMonth")!;
+    expect(thisMonth.ours).toMatchObject({ sales: 52000, csAmount: 10000, purchase: 47500, purchaseShipping: 9500, purchaseCs: 11500, margin: 4500 });
+    const summary = await api<SalesSummaryView>(admin, `/api/baljuora/admin/sales/summary?from=${firstDay}&to=${today}`);
+    expect(summary.data.totals).toMatchObject({ amount: 52000, returnAmount: 10000, purchase: 47500 });
+
+    // 공급사 정산·거래명세서: 전량 반품된 a-3의 매입 배송비 2,500원은 지급하지 않음(장부 = 거래명세서)
+    const invoice = await api<{ totals: { shippingFee: number; goodsAmount: number }; settlement: { shippingFee: number; matches: boolean }; lines: Array<{ id: string; shippingFee: number }> }>(admin, `/api/baljuora/admin/settlements/invoice?kind=daily&period=${firstDay}&supplier=${encodeURIComponent("지리산마천농협")}`);
+    expect(invoice.status).toBe(200);
+    expect(invoice.data.totals.shippingFee).toBe(3000 + 4000);
+    expect(invoice.data.settlement).toMatchObject({ shippingFee: 3000 + 4000, matches: true });
+    expect(invoice.data.lines.find((item) => item.id === "a-3")?.shippingFee).toBe(0);
+  });
+
+  it("최근 주문 목록: 상태 탭(취소·반품이 있어도 상태대로)·취소·반품 탭·검색·쪽 나누기 — 받는 사람 정보 없이 매출처·공급사", async () => {
+    const admin = await adminToken();
+    const recentLine = (id: string, hour: number, partial: Record<string, unknown>) => line(id, { orderId: `o-${id}`, orderedAt: at(today, hour), ...partial });
+    const recentLines = [
+      recentLine("r-1", 1, { status: "pending" }),
+      recentLine("r-2", 2, { status: "accepted", productId: "bj-msm", productName: "관절건강 MSM 30포", sellerId: "s-tzen", sellerName: "티젠아이" }),
+      recentLine("r-3", 3, { status: "delivered", quantity: 2, netQuantity: 0, salesShippingFee: 3000 }),
+      recentLine("r-4", 4, { status: "delivered", quantity: 3, netQuantity: 2 }),
+      recentLine("r-5", 5, { status: "cancelled" }),
+      recentLine("r-6", 6, { status: "shipping", supplierName: "김공장" }),
+      recentLine("r-7", 7, { status: "delivered" }),
+      recentLine("r-8", 8, { status: "delivered" }),
+      recentLine("r-9", 9, { status: "delivered" }),
+      line("r-old", { orderId: "o-old", orderedAt: at(addDays(today, -10)), status: "delivered" })
+    ];
+    await salesSync(admin, dashboard([]), recentLines);
+    const from = addDays(today, -6);
+    type List = { counts: Record<string, number>; total: number; page: number; pages: number; size: number; items: Array<{ id: string; orderNumber: string; statusKey: string; statusLabel: string; sellerName: string; supplierName: string; quantity: number; netQuantity: number; csQuantity: number; amount: number; salesShippingFee: number }> };
+    const list = (query: string) => api<List>(admin, `/api/baljuora/admin/sales/orders?from=${from}&to=${today}&${query}`);
+
+    const all = await list("status=all&size=5");
+    expect(all.status).toBe(200);
+    expect(all.data.counts).toMatchObject({ all: 8, pending: 1, accepted: 1, purchased: 0, preparing: 0, shipping: 1, delivered: 5, cancelled: 1, cs: 3, other: 0 });
+    expect(all.data).toMatchObject({ total: 8, page: 1, pages: 2, size: 5 });
+    // 새 주문 먼저(주문 시각 늦은 순), 취소 상태(r-5)는 전체에 없음
+    expect(all.data.items.map((item) => item.id)).toEqual(["r-9", "r-8", "r-7", "r-6", "r-4"]);
+    expect((await list("status=all&size=5&page=2")).data.items.map((item) => item.id)).toEqual(["r-3", "r-2", "r-1"]);
+    expect(all.data.items[0]!.orderNumber).toMatch(/^[0-9A-Z]{6}$/);
+    // 배송완료: 전량 반품된 r-3도 배송완료(취소·반품 2개 표시), 일부 반품 r-4는 남은 2개 금액
+    const delivered = await list("status=delivered");
+    expect(delivered.data.items.filter((item) => item.id === "r-3" || item.id === "r-4").map((item) => [item.id, item.statusLabel, item.quantity, item.csQuantity, item.amount])).toEqual([["r-4", "배송완료", 3, 1, 20000], ["r-3", "배송완료", 2, 2, 0]]);
+    // 취소·반품: 상태가 취소인 줄 + 남은 수량이 적은 줄
+    const cs = await list("status=cs");
+    expect(cs.data.items.map((item) => [item.id, item.statusLabel, item.csQuantity])).toEqual([["r-5", "취소", 1], ["r-4", "배송완료", 1], ["r-3", "배송완료", 2]]);
+    // 검색: 상품명·매출처·공급사
+    const tzen = await list("status=all&q=" + encodeURIComponent("티젠"));
+    expect(tzen.data.counts.all).toBe(1);
+    expect(tzen.data.items.map((item) => [item.id, item.sellerName, item.supplierName])).toEqual([["r-2", "티젠아이", "지리산마천농협"]]);
+    expect((await list("status=all&q=" + encodeURIComponent("김공장"))).data.items.map((item) => item.id)).toEqual(["r-6"]);
+    // 받는 사람 이름·연락처·주소 칸은 보내지 않음
+    expect(Object.keys(all.data.items[0]!).some((key) => /recipient|receiver|phone|address/i.test(key))).toBe(false);
+    // 운영 홈 '최근 7일간 주문 현황'(DB센터 주문 줄)도 같은 규칙
+    const ops = await api<{ orders: { recent: { total: number; cancelled: number; csLines: number; byStatus: Array<{ status: string; lines: number }> } | null } }>(admin, "/api/baljuora/admin/ops-sync");
+    expect(ops.data.orders.recent).toMatchObject({ total: 8, cancelled: 1, csLines: 3 });
+    expect(ops.data.orders.recent?.byStatus.find((item) => item.status === "delivered")?.lines).toBe(5);
+
+    expect((await list("status=wrong")).status).toBe(400);
+    expect((await api(admin, `/api/baljuora/admin/sales/orders?from=2026-13-01&to=${today}`)).status).toBe(400);
+    const anonymous = await app.fetch(new Request(`http://localhost/api/baljuora/admin/sales/orders`));
+    expect(anonymous.status).toBe(401);
   });
 
   it("발주오라가 다른 기준(배송비 뺌·주문 수)으로 세면 그 기준을 골라 판매 현황도 같은 숫자로 보여 줍니다", async () => {
@@ -282,6 +445,20 @@ describe("발주오라 대시보드 응답 읽기(공용 규칙)", () => {
     expect(parsePeriods({ thisMonth: { x: 12020997, y: 11630220, z: 390777 } })?.[0]).toMatchObject({ sales: 12020997, purchase: 11630220, margin: 390777 });
     expect(parseRecentOrders({ statusCounts: { PURCHASED: 2, SHIPPING: 48, DELIVERED: 94 }, totalCount: 144, csCounts: { cancelCount: 26, returnCount: 0, exchangeCount: 0 } })?.items.map((item) => [item.label, item.count])).toEqual([["발주완료", 2], ["배송중", 48], ["배송완료", 94], ["전체주문", 144], ["취소", 26], ["반품", 0], ["교환", 0]]);
     expect(parseRecentOrders([{ status: "pending", count: 0 }, { status: "in_delivery", count: 48 }])?.items.map((item) => item.key)).toEqual(["pending", "shipping"]);
+  });
+
+  it("발주오라 운영 응답 칸(2026-11-29 운영 기록)을 그대로 읽습니다 — 11월 월별 통계·매출처/상품 TOP targetText·최근 7일 cs 칸", () => {
+    // 관리자가 보낸 발주오라 월별 통계 2026-11
+    const november = { totalCount: 413, totalCs: 41, salesAmount: 12240622, salesShippingFeeAmount: 1203600, salesCsAmount: -1402725, salesVoucherAmount: 0, actualSalesAmount: 12041497, purchaseAmount: 11811870, purchaseShippingFeeAmount: 1126600, purchaseCsAmount: -1287750, purchaseVoucherAmount: 0, actualPurchaseAmount: 11650720, totalmargin: 390777 };
+    expect(parsePeriods({ today: { ...november, totalCount: 0 }, thisMonth: november })?.find((row) => row.key === "thisMonth")).toEqual({
+      key: "thisMonth", label: "이번달", sales: 12041497, purchase: 11650720, margin: 390777,
+      orders: 413, cs: 41, gross: 12240622, shipping: 1203600, csAmount: 1402725, voucher: 0, purchaseGross: 11811870, purchaseShipping: 1126600, purchaseCs: 1287750, purchaseVoucher: 0
+    });
+    expect(parseTopRows([{ ...november, targetText: "나도건강", totalCount: 102, actualSalesAmount: 4257500 }], "seller")).toEqual([{ name: "나도건강", orders: 102, amount: 4257500 }]);
+    expect(parseTopRows([{ ...november, targetText: " 토종 천마  70ml 30포 ", totalCount: 85, actualSalesAmount: 1178000 }], "product")).toEqual([{ name: "토종 천마 70ml 30포", quantity: null, orders: 85, amount: 1178000 }]);
+    expect(parseRecentOrders({ totalOrderItemCount: 124, pendingOrderItemCount: 0, acceptedOrderItemCount: 6, purchasedOrderItemCount: 2, preparingOrderItemCount: 0, shippingOrderItemCount: 30, deliveredOrderItemCount: 86, csCancelCount: 3, csExchangeCount: 1, csReturnCount: 9 })?.items.map((item) => [item.key, item.count])).toEqual([
+      ["pending", 0], ["accepted", 6], ["purchased", 2], ["preparing", 0], ["shipping", 30], ["delivered", 86], ["total", 124], ["cancelled", 3], ["returned", 9], ["exchanged", 1]
+    ]);
   });
 
   it("기준 고르기: 발주오라 숫자가 없으면 null", () => {

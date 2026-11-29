@@ -7,6 +7,15 @@
  * 책갈피(1.11.0)가 주문 동기화 때 발주오라 대시보드와 같은 API(statistics/…)를 읽어 보내면, 서버가
  *  ① 그 숫자를 그대로 보여 주고(아래 parse…) ② DB센터가 주문 줄로 계산하는 기준(SalesBasis)을 발주오라 숫자와 가장 많이 맞는 것으로 고릅니다
  *     (calibrateSalesBasis — 발주오라 응답 칸 이름·계산법이 공개되지 않아, 가능한 기준을 모두 계산해 맞춰 봄).
+ *
+ * 2026-11-29 관리자 신고 "동기화를 했는데 가격·매출·주문수가 발주오라 월별 통계와 싹 다 틀리다(발주오라 11월 주문건수 413 · 실매출 12,041,497,
+ * DB센터 372건 · 10,886,227원)": 운영 기록으로 본 발주오라 통계 응답 칸(summary-by-period·top-sellers·top-products 공통)은
+ * totalCount(주문건수) · totalCs(취소/반품건수) · salesAmount(매출 a) · salesShippingFeeAmount(매출배송비 b) · salesCsAmount(매출 취소/반품 c) ·
+ * salesVoucherAmount(매출전표 d) · actualSalesAmount(실매출 = a+b−c+d) · purchaseAmount(e) · purchaseShippingFeeAmount(f) · purchaseCsAmount(g) ·
+ * purchaseVoucherAmount(h) · actualPurchaseAmount(실매입 = e+f−g+h) · totalmargin(마진) · targetText(매출처·상품 이름)입니다.
+ * 예전에는 기간별 매출을 salesAmount(취소 전 매출 a)로 읽어 기준을 '배송비 뺌'으로 잘못 골랐고, 매출처·상품 TOP은 이름(targetText)을 못 읽었습니다.
+ * DB센터 판매 줄로는 a = 공급가 × 주문 수량(취소 전) · b = 매출 배송비 · c = 공급가 × 취소·반품 수량(+ 전량 취소·반품 줄의 배송비 — 'netShipRefund')로
+ * 같은 숫자를 계산하고, 주문건수는 취소·반품 줄도 셉니다(lines "all").
  */
 import { addDays, monthRange, nextMonthKey } from "./supplier-portal";
 
@@ -19,12 +28,15 @@ export type SalesBasis = {
   lines: "net" | "all";
   // 주문건 = 주문 상품 줄 수(lines) 또는 주문(orderId) 수(orders)
   count: "lines" | "orders";
-  // 금액 = 공급가 × 남은 수량 + 매출 배송비(netShip) · 공급가 × 남은 수량(net) · 공급가 × 주문 수량 + 매출 배송비(grossShip)
-  amount: "netShip" | "net" | "grossShip";
+  // 금액 = 공급가 × 남은 수량 + 매출 배송비(netShip = 발주오라 실매출 a+b−c) · 공급가 × 남은 수량(net) · 공급가 × 주문 수량 + 매출 배송비(grossShip) ·
+  //        netShip에서 전량 취소·반품된 줄의 배송비도 뺌(netShipRefund — 발주오라가 취소·반품에 배송비 환불을 넣을 때)
+  amount: "netShip" | "net" | "grossShip" | "netShipRefund";
 };
 
-// 발주오라 대시보드 글자('주문일자기준 · 배송비 포함')와 같게: 배송비 포함 · 주문 상품 줄 · 전량 취소·반품 줄 뺌
-export const DEFAULT_SALES_BASIS: SalesBasis = { pending: false, lines: "net", count: "lines", amount: "netShip" };
+const SALES_AMOUNTS = ["netShip", "net", "grossShip", "netShipRefund"] as const;
+
+// 발주오라 월별 통계와 같게(2026-11-29): 주문건수 = 취소·반품 줄도 센 주문 상품 줄 수 · 실매출 = 매출 + 매출배송비 − 매출 취소/반품 · 주문대기 뺌
+export const DEFAULT_SALES_BASIS: SalesBasis = { pending: false, lines: "all", count: "lines", amount: "netShip" };
 // 2026-11-27 전 DB센터 계산(배송비 뺌 · 주문 수 · 남은 수량 0인 줄의 주문도 셈)
 export const LEGACY_SALES_BASIS: SalesBasis = { pending: false, lines: "all", count: "orders", amount: "net" };
 
@@ -38,7 +50,7 @@ export function salesBasisCandidates(): SalesBasis[] {
   for (const pending of [false, true]) {
     for (const lines of ["net", "all"] as const) {
       for (const count of ["lines", "orders"] as const) {
-        for (const amount of ["netShip", "net", "grossShip"] as const) {
+        for (const amount of SALES_AMOUNTS) {
           const basis = { pending, lines, count, amount };
           if (!list.some((item) => sameBasis(item, basis))) list.push(basis);
         }
@@ -54,16 +66,16 @@ export function cleanSalesBasis(value: unknown): SalesBasis | null {
   if (typeof record.pending !== "boolean") return null;
   if (record.lines !== "net" && record.lines !== "all") return null;
   if (record.count !== "lines" && record.count !== "orders") return null;
-  if (record.amount !== "netShip" && record.amount !== "net" && record.amount !== "grossShip") return null;
-  return { pending: record.pending, lines: record.lines, count: record.count, amount: record.amount };
+  if (!(SALES_AMOUNTS as readonly unknown[]).includes(record.amount)) return null;
+  return { pending: record.pending, lines: record.lines, count: record.count, amount: record.amount as SalesBasis["amount"] };
 }
 
 /** 화면에 보여 줄 기준 설명 */
 export function describeSalesBasis(basis: SalesBasis) {
   return [
-    basis.amount === "net" ? "배송비 뺌" : "배송비 포함",
+    basis.amount === "net" ? "배송비 뺌" : basis.amount === "netShipRefund" ? "배송비 포함(전량 취소·반품 줄 배송비는 뺌)" : basis.amount === "grossShip" ? "배송비 포함 · 취소·반품 안 뺌" : "배송비 포함",
     basis.count === "lines" ? "주문 상품 줄 수" : "주문 수",
-    basis.lines === "net" ? "전량 취소·반품 줄 뺌" : "취소 처리 줄 포함",
+    basis.lines === "net" ? "전량 취소·반품 줄 뺌" : "취소·반품 줄도 셈",
     basis.pending ? "주문대기 포함" : "주문대기 뺌"
   ].join(" · ");
 }
@@ -83,6 +95,8 @@ export type DashboardSalesLine = {
   costAmount: number | null;
   salesShippingFee: number;
   purchaseShippingFee: number;
+  // 매입원가(1개, 주문 때 값) — 발주오라 매입(e)·매입 취소/반품(g)을 나눠 볼 때만 씀
+  unitCost?: number | null;
 };
 
 const ALWAYS_EXCLUDED = ["deleted", "cancelled", "canceled"];
@@ -96,15 +110,22 @@ export function lineCounts(line: Pick<DashboardSalesLine, "status" | "netQuantit
   return true;
 }
 
-export function lineSalesAmount(line: Pick<DashboardSalesLine, "amount" | "quantity" | "unitPrice" | "salesShippingFee">, basis: SalesBasis) {
+export function lineSalesAmount(line: Pick<DashboardSalesLine, "amount" | "quantity" | "unitPrice" | "salesShippingFee" | "netQuantity">, basis: SalesBasis) {
   if (basis.amount === "net") return line.amount;
   if (basis.amount === "grossShip") return line.quantity * line.unitPrice + line.salesShippingFee;
+  if (basis.amount === "netShipRefund") return line.amount + (line.netQuantity > 0 ? line.salesShippingFee : 0);
   return line.amount + line.salesShippingFee;
 }
 
-/** 매입 = 매입원가 × 남은 수량 + 매입 배송비 */
-export function linePurchaseAmount(line: Pick<DashboardSalesLine, "costAmount" | "purchaseShippingFee">) {
-  return (line.costAmount ?? 0) + line.purchaseShippingFee;
+/** 전량 취소·반품된 줄의 배송비를 취소·반품(환불)으로 보는 기준인지 — 공급사 정산 배송비도 같은 규칙 */
+export function refundsShippingOnFullCs(basis: SalesBasis) {
+  return basis.amount === "netShipRefund";
+}
+
+/** 매입 = 매입원가 × 남은 수량 + 매입 배송비(발주오라 실매입 e+f−g, netShipRefund면 전량 취소·반품 줄 배송비 뺌) */
+export function linePurchaseAmount(line: Pick<DashboardSalesLine, "costAmount" | "purchaseShippingFee"> & Partial<Pick<DashboardSalesLine, "netQuantity">>, basis?: SalesBasis) {
+  const shipping = basis && refundsShippingOnFullCs(basis) && line.netQuantity !== undefined && !(line.netQuantity > 0) ? 0 : line.purchaseShippingFee;
+  return (line.costAmount ?? 0) + shipping;
 }
 
 export type DashboardPeriodKey = "today" | "yesterday" | "thisMonth" | "lastMonth";
@@ -147,7 +168,7 @@ export function summarizeLines(lines: DashboardSalesLine[], basis: SalesBasis, f
   for (const line of lines) {
     if (!inRange(line, from, to) || !lineCounts(line, basis)) continue;
     sales += lineSalesAmount(line, basis);
-    purchase += linePurchaseAmount(line);
+    purchase += linePurchaseAmount(line, basis);
     quantity += line.netQuantity;
     lineCount += 1;
     orders.add(orderKey(line));
@@ -202,10 +223,25 @@ export type DashboardResponse = {
 export type BaljuoraDashboardRaw = { at: string; jobId: string | null; page: string | null; responses: DashboardResponse[] };
 
 export type OfficialRecentItem = { key: string; label: string; count: number };
-export type OfficialPeriodRow = { key: DashboardPeriodKey; label: string; sales: number | null; purchase: number | null; margin: number | null };
+// 발주오라 통계 한 줄(월별 통계·기간별 매출·TOP 공통 칸): orders = 주문건수(totalCount) · cs = 취소/반품건수 · gross = 매출(a) · shipping = 매출배송비(b) ·
+// csAmount = 매출 취소/반품(c, 양수로) · voucher = 매출전표(d) · purchaseGross·purchaseShipping·purchaseCs·purchaseVoucher = 매입 e·f·g·h
+export type OfficialStats = {
+  orders: number | null;
+  cs: number | null;
+  gross: number | null;
+  shipping: number | null;
+  csAmount: number | null;
+  voucher: number | null;
+  purchaseGross: number | null;
+  purchaseShipping: number | null;
+  purchaseCs: number | null;
+  purchaseVoucher: number | null;
+};
+export type OfficialPeriodRow = { key: DashboardPeriodKey; label: string; sales: number | null; purchase: number | null; margin: number | null } & Partial<OfficialStats>;
 export type OfficialRankPeriod = { key: "thisMonth" | "lastMonth" | "custom"; from: string; to: string; label: string };
 export type OfficialSeller = { name: string; orders: number | null; amount: number | null };
-export type OfficialProduct = { name: string; quantity: number | null; amount: number | null };
+// 발주오라 상품별 매출은 수량 칸 없이 주문건수(totalCount)만 줘서 orders로 둡니다(그때 quantity는 null).
+export type OfficialProduct = { name: string; quantity: number | null; amount: number | null; orders?: number | null };
 
 export type BaljuoraDashboardView = {
   at: string;
@@ -296,7 +332,49 @@ const AMOUNT_KEYS = ["totalAmount", "amount", "totalSalesAmount", "salesAmount",
 const AMOUNT_PATTERN = /(amount|total|sales|revenue|price|sum|금액)/i;
 const COUNTISH = /(count|cnt|quantity|qty)/i;
 
+// 발주오라 통계 응답의 정해진 칸 이름(운영 기록 2026-11-29)
+const STAT_FIELDS: Record<keyof OfficialStats, string> = {
+  orders: "totalCount",
+  cs: "totalCs",
+  gross: "salesAmount",
+  shipping: "salesShippingFeeAmount",
+  csAmount: "salesCsAmount",
+  voucher: "salesVoucherAmount",
+  purchaseGross: "purchaseAmount",
+  purchaseShipping: "purchaseShippingFeeAmount",
+  purchaseCs: "purchaseCsAmount",
+  purchaseVoucher: "purchaseVoucherAmount"
+};
+
+/** 발주오라 통계 칸(actualSalesAmount 등)이 있는 응답인지 */
+export function isBaljuoraStatsRecord(record: unknown): record is Record<string, unknown> {
+  return isRecord(record) && ("actualSalesAmount" in record || "totalmargin" in record) && "salesAmount" in record;
+}
+
+/** 발주오라 통계 칸 읽기(취소/반품 금액은 화면처럼 음수로 와도 양수로) */
+export function readOfficialStats(record: Record<string, unknown>): OfficialStats & { sales: number | null; purchase: number | null; margin: number | null } {
+  const stats = {} as OfficialStats;
+  for (const [field, key] of Object.entries(STAT_FIELDS) as Array<[keyof OfficialStats, string]>) {
+    const value = dashboardNumber(record[key]);
+    stats[field] = value === null ? null : field === "csAmount" || field === "purchaseCs" ? Math.abs(value) : value;
+  }
+  const sales = dashboardNumber(record.actualSalesAmount);
+  const purchase = dashboardNumber(record.actualPurchaseAmount);
+  const margin = dashboardNumber(record.totalmargin);
+  return {
+    ...stats,
+    sales: sales ?? (stats.gross === null ? null : stats.gross + (stats.shipping ?? 0) - (stats.csAmount ?? 0) + (stats.voucher ?? 0)),
+    purchase: purchase ?? (stats.purchaseGross === null ? null : stats.purchaseGross + (stats.purchaseShipping ?? 0) - (stats.purchaseCs ?? 0) + (stats.purchaseVoucher ?? 0)),
+    margin: margin ?? (sales !== null && purchase !== null ? sales - purchase : null)
+  };
+}
+
 function rankRow(record: Record<string, unknown>, kind: "seller" | "product") {
+  // 발주오라 매출처 TOP·상품별 매출: 이름 targetText · 주문건수 totalCount · 실매출 actualSalesAmount
+  if (isBaljuoraStatsRecord(record) && typeof record.targetText === "string" && record.targetText.trim()) {
+    const stats = readOfficialStats(record);
+    return { name: record.targetText.replace(/\s+/g, " ").trim(), small: stats.orders, large: stats.sales, statsShape: true };
+  }
   const name = kind === "seller"
     ? pickName(record, ["sellerName", "sellerCompanyName", "companyName", "buyerName", "storeName", "shopName", "name"], ["seller", "buyer", "sellerTarget", "store", "shop"])
     : pickName(record, ["productName", "name", "title"], ["product", "item"]);
@@ -312,7 +390,7 @@ function rankRow(record: Record<string, unknown>, kind: "seller" | "product") {
       if (large === null) large = values[values.length - 1];
     }
   }
-  return { name, small, large };
+  return { name, small, large, statsShape: false };
 }
 
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}/;
@@ -342,7 +420,7 @@ export function parseTopRows(data: unknown, kind: "seller" | "product"): Array<O
   if (rows.length === 0) return null;
   return kind === "seller"
     ? rows.map((row) => ({ name: row.name as string, orders: row.small, amount: row.large }))
-    : rows.map((row) => ({ name: row.name as string, quantity: row.small, amount: row.large }));
+    : rows.map((row) => row.statsShape ? { name: row.name as string, quantity: null, orders: row.small, amount: row.large } : { name: row.name as string, quantity: row.small, amount: row.large });
 }
 
 const PERIOD_PATTERNS: Array<[DashboardPeriodKey, RegExp]> = [
@@ -357,7 +435,9 @@ function periodKeyOf(text: string): DashboardPeriodKey | null {
   return null;
 }
 
-function periodValues(record: Record<string, unknown>) {
+function periodValues(record: Record<string, unknown>): { sales: number | null; purchase: number | null; margin: number | null } & Partial<OfficialStats> {
+  // 발주오라 통계 칸(운영 기록): 실매출·실매입·마진과 월별 통계 칸 모두
+  if (isBaljuoraStatsRecord(record)) return readOfficialStats(record);
   let sales = pickNumber(record, ["sales", "salesAmount", "sale", "saleAmount", "revenue", "totalSales", "sellAmount", "salesTotal", "매출"], /(sale|revenue|sell|매출)/i, /(count|cnt|quantity)/i)?.value ?? null;
   let purchase = pickNumber(record, ["purchase", "purchaseAmount", "purchases", "cost", "costAmount", "buy", "buyAmount", "purchaseTotal", "매입"], /(purchase|cost|buy|매입)/i, /(count|cnt|quantity)/i)?.value ?? null;
   let margin = pickNumber(record, ["margin", "marginAmount", "profit", "profitAmount", "grossProfit", "마진"], /(margin|profit|마진)/i)?.value ?? null;
@@ -416,10 +496,11 @@ const RECENT_KEYS: Array<{ key: string; label: string; pattern: RegExp }> = [
 ];
 
 function recentKeyOf(raw: string) {
-  // 발주오라 주문 상태 값(orders/items status)은 pending·accepted·purchased·preparing·shipping·delivered(DB센터 ORDER_STATUS_ORDER와 같음)
+  // 발주오라 주문 상태 값(orders/items status)은 pending·accepted·purchased·preparing·shipping·delivered(DB센터 ORDER_STATUS_ORDER와 같음).
+  // 운영 응답(2026-11-29): totalOrderItemCount·pendingOrderItemCount…deliveredOrderItemCount·csCancelCount·csReturnCount·csExchangeCount
   const base = raw.toLowerCase().replace(/[^a-z가-힣]/g, "");
   const trimmed = base.replace(/(counts|count|cnt|orders|order)$/, "") || base;
-  for (const text of [trimmed, trimmed.replace(/^(orders?|status)/, ""), base]) {
+  for (const text of [trimmed, trimmed.replace(/^(orders?|status)/, ""), trimmed.replace(/^cs/, ""), base]) {
     if (!text) continue;
     const found = RECENT_KEYS.find((item) => item.pattern.test(text));
     if (found) return found;
@@ -504,9 +585,12 @@ export function calibrateSalesBasis(lines: DashboardSalesLine[], view: BaljuoraD
     if (view.periods) {
       for (const row of view.periods) {
         const range = ranges.find((item) => item.key === row.key);
-        if (!range || row.sales === null) continue;
-        total += 1;
-        if (summarizeLines(lines, basis, range.from, range.to).sales === row.sales) { score += 1; periods += 1; }
+        if (!range) continue;
+        const mine = summarizeLines(lines, basis, range.from, range.to);
+        // 실매출·주문건수·실매입(발주오라 월별 통계·기간별 매출과 같은 칸)
+        if (row.sales !== null) { total += 1; if (mine.sales === row.sales) { score += 1; periods += 1; } }
+        if (row.orders !== undefined && row.orders !== null) { total += 1; if (mine.orders === row.orders) { score += 1; periods += 1; } }
+        if (row.orders !== undefined && row.purchase !== null) { total += 1; if (mine.purchase === row.purchase) { score += 1; periods += 1; } }
       }
     }
     if (view.topProducts) {
@@ -514,6 +598,7 @@ export function calibrateSalesBasis(lines: DashboardSalesLine[], view: BaljuoraD
       for (const row of view.topProducts.rows) {
         const mine = ours.get(nameKey(row.name));
         if (row.quantity !== null) { total += 1; if (mine && mine.quantity === row.quantity) { score += 1; productsMatched += 1; } }
+        if (row.orders !== undefined && row.orders !== null) { total += 1; if (mine && mine.orders === row.orders) { score += 1; productsMatched += 1; } }
         if (row.amount !== null) { total += 1; if (mine && mine.amount === row.amount) { score += 1; productsMatched += 1; } }
       }
     }
@@ -523,10 +608,56 @@ export function calibrateSalesBasis(lines: DashboardSalesLine[], view: BaljuoraD
   return best;
 }
 
+/** 서버 기록용: 기간마다 발주오라 숫자와 DB센터 계산(이 기준) — 차이가 남으면 어느 칸이 얼마나 다른지 */
+export function periodCheck(lines: DashboardSalesLine[], view: BaljuoraDashboardView, basis: SalesBasis, today: string) {
+  const ranges = dashboardRanges(today);
+  return (view.periods ?? []).map((row) => {
+    const range = ranges.find((item) => item.key === row.key) as DashboardRange;
+    const mine = ourPeriod(lines, basis, range.from, range.to);
+    return {
+      key: row.key,
+      official: { sales: row.sales, orders: row.orders ?? null, cs: row.cs ?? null, gross: row.gross ?? null, shipping: row.shipping ?? null, csAmount: row.csAmount ?? null, purchase: row.purchase, purchaseGross: row.purchaseGross ?? null, purchaseShipping: row.purchaseShipping ?? null, purchaseCs: row.purchaseCs ?? null, margin: row.margin },
+      ours: { sales: mine.sales, orders: mine.orders, cs: mine.csLines, gross: mine.gross, shipping: mine.shipping, csAmount: mine.csAmount, purchase: mine.purchase, purchaseGross: mine.purchaseGross, purchaseShipping: mine.purchaseShipping, purchaseCs: mine.purchaseCs, margin: mine.margin }
+    };
+  });
+}
+
+export type OurLineStats = { gross: number; shipping: number; csAmount: number; csLines: number; purchaseGross: number; purchaseShipping: number; purchaseCs: number };
+
+/**
+ * 발주오라 월별 통계 칸으로 나눈 DB센터 계산: 매출(a)·매출배송비(b)·매출 취소/반품(c)·취소·반품 줄 수 · 매입(e)·매입배송비(f)·매입 취소/반품(g).
+ * 환불 기준(netShipRefund)이면 전량 취소·반품된 줄의 배송비를 c·g에 넣습니다(b·f는 모든 줄의 배송비).
+ */
+export function lineStats(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string): OurLineStats {
+  const stats: OurLineStats = { gross: 0, shipping: 0, csAmount: 0, csLines: 0, purchaseGross: 0, purchaseShipping: 0, purchaseCs: 0 };
+  const refund = refundsShippingOnFullCs(basis);
+  for (const line of lines) {
+    if (!inRange(line, from, to) || !lineCounts(line, basis)) continue;
+    const returned = Math.max(0, line.quantity - line.netQuantity);
+    const fullCs = !(line.netQuantity > 0);
+    const unitCost = line.unitCost ?? (line.netQuantity > 0 && line.costAmount !== null ? line.costAmount / line.netQuantity : 0);
+    stats.gross += line.quantity * line.unitPrice;
+    stats.shipping += line.salesShippingFee;
+    stats.csAmount += returned * line.unitPrice + (refund && fullCs ? line.salesShippingFee : 0);
+    if (returned > 0) stats.csLines += 1;
+    stats.purchaseGross += Math.round(line.quantity * unitCost);
+    stats.purchaseShipping += line.purchaseShippingFee;
+    stats.purchaseCs += Math.round(returned * unitCost) + (refund && fullCs ? line.purchaseShippingFee : 0);
+  }
+  return stats;
+}
+
+export type OurPeriod = OurSummary & OurLineStats;
+
+/** 한 기간의 DB센터 계산(실매출·실매입·마진·주문건수 + 월별 통계 칸) */
+export function ourPeriod(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string): OurPeriod {
+  return { ...summarizeLines(lines, basis, from, to), ...lineStats(lines, basis, from, to) };
+}
+
 // ─── 화면: 발주오라 숫자 ↔ DB센터 계산 ─────────────────────────────────────────
 
 export type DashboardCompare = {
-  periods: Array<OfficialPeriodRow & { ours: OurSummary }>;
+  periods: Array<OfficialPeriodRow & { ours: OurPeriod }>;
   sellers: Array<OfficialSeller & { ours: OurRankRow | null }>;
   products: Array<OfficialProduct & { ours: OurRankRow | null }>;
 };
@@ -535,7 +666,7 @@ export function compareDashboard(lines: DashboardSalesLine[], view: BaljuoraDash
   const ranges = dashboardRanges(today);
   const periods = (view.periods ?? []).map((row) => {
     const range = ranges.find((item) => item.key === row.key) as DashboardRange;
-    return { ...row, ours: summarizeLines(lines, basis, range.from, range.to) };
+    return { ...row, ours: ourPeriod(lines, basis, range.from, range.to) };
   });
   const sellerMap = view.topSellers ? sellersBy(lines, basis, view.topSellers.period.from, view.topSellers.period.to) : new Map<string, OurRankRow>();
   const productMap = view.topProducts ? productsBy(lines, basis, view.topProducts.period.from, view.topProducts.period.to) : new Map<string, OurRankRow>();

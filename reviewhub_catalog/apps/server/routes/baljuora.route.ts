@@ -52,6 +52,7 @@ import { BANK_ACCOUNT_LIMITS, invoiceFileName } from "@repo/shared/supplier-invo
 import { getSupplierInvoice, saveSupplierBankAccount } from "../services/supplier-invoice";
 import { buildSupplierInvoicePdf, buildSupplierInvoiceXlsx } from "../services/supplier-invoice-files";
 import { catalogRevisionMiddleware } from "../services/catalog-version";
+import { listSalesOrders, parseSalesOrderQuery } from "../services/sales-orders";
 import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
 import { continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, runnerNextJob, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
 
@@ -395,6 +396,18 @@ baljuoraRouter.get("/admin/sales/official", adminRoute, async (c) => {
   try {
     c.header("Cache-Control", "no-store");
     return c.json(apiSuccess(await getOfficialDashboard()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 최근 주문 목록(2026-11-29 관리자 요청 "최근 7일간 주문 현황 버튼을 누르면 어떤 상품이 어떻게, 누구한테 배송되고 있는지 날짜·상품을 탭으로"):
+// 주문 동기화로 받은 주문 상품 줄을 상태 탭·검색·쪽 나누기로. 받는 사람 정보·송장은 저장하지 않아 매출처(주문한 셀러)까지만. 읽기만 합니다.
+baljuoraRouter.get("/admin/sales/orders", adminRoute, async (c) => {
+  try {
+    c.header("Cache-Control", "no-store");
+    const query = parseSalesOrderQuery({ status: c.req.query("status"), from: c.req.query("from"), to: c.req.query("to"), q: c.req.query("q"), page: c.req.query("page"), size: c.req.query("size") });
+    return c.json(apiSuccess(await listSalesOrders(query)));
   } catch (error) {
     return errorResponse(c, error);
   }

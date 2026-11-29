@@ -3,11 +3,14 @@
 // - 날짜별 판매 막대: 마우스를 올리거나(PC) 누르거나(휴대폰) 키보드로 고르면 그날 판매 금액(원 단위)·주문·수량 말풍선
 // - TOP 10 수량·판매 금액 글씨를 키움
 import { useMemo, useRef, useState } from "react";
-import { BadgePercent, Boxes, Crown, Package, Truck, Wallet } from "lucide-react";
+import { BadgePercent, Boxes, CheckCircle2, Crown, Package, Truck, Wallet } from "lucide-react";
 import { addDays, monthRange, nextMonthKey, weekdayOf } from "@repo/shared/supplier-portal";
 import { compactWon, percent, won, type SalesSyncState } from "./sales-admin-shared";
 
-export type SalesTotals = { amount: number; quantity: number; orders: number; buyers: number; cost: number; returnAmount: number; lines: number };
+// amount = 판매 금액(발주오라 실매출 = 매출 gross + 배송비 shipping − 취소·반품 returnAmount) · orders = 주문건수 · csLines = 취소·반품 줄 수 · purchase = 실매입
+export type SalesTotals = { amount: number; quantity: number; orders: number; buyers: number; cost: number; returnAmount: number; lines: number; gross?: number; shipping?: number; csLines?: number; purchase?: number };
+// 판매 현황 기간이 발주오라 기간별 매출(오늘·어제·이번달·저번달 — 마지막 주문 동기화 날 기준)과 같으면 서버가 발주오라 숫자를 그대로 줍니다(2026-11-29).
+export type SalesOfficial = { key: string; label: string; at: string; day: string; from: string; to: string; sales: number | null; purchase: number | null; margin: number | null; orders?: number | null; cs?: number | null; gross?: number | null; shipping?: number | null; csAmount?: number | null };
 export type SalesProductRank = { key: string; productId: string | null; name: string; supplierName: string | null; categoryName: string; amount: number; quantity: number; orders: number; imageUrl?: string | null };
 // 두고푸드 수익 나눠 보기(2026-11-25, 서버 profitBreakdown): 판매수수료 예상 · 일반 도매 마진 · 배송비 차익 · 공급사에 줄 배송비
 export type ProfitBreakdown = {
@@ -34,6 +37,7 @@ export type SalesSummary = {
   topBuyers: Array<{ key: string; name: string; amount: number; orders: number; quantity: number }>;
   // 숫자 계산 기준(2026-11-27, 발주오라 대시보드와 맞춤): 예 "배송비 포함 · 주문 상품 줄 수 · 전량 취소·반품 줄 뺌 · 주문대기 뺌"
   basisText?: string;
+  official?: SalesOfficial | null;
   sync: SalesSyncState;
 };
 
@@ -78,19 +82,58 @@ export function SalesThumb({ src, size = 44 }: { src?: string | null; size?: num
   return <img className="sa-thumb" src={src} alt="" width={size} height={size} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
+/** 발주오라 숫자와 DB센터 계산이 같으면 ✓, 다르면 DB센터 숫자 */
+function OfficialMatch({ official, ours, money = true }: { official: number | null | undefined; ours: number; money?: boolean }) {
+  if (official === null || official === undefined) return null;
+  if (official === ours) return <small className="sa-kpi-match is-same"><CheckCircle2 size={13} aria-hidden="true" /> 발주오라와 같음</small>;
+  return <small className="sa-kpi-match is-diff">DB센터 계산 {money ? won(ours) : `${count(ours)}건`}</small>;
+}
+
 export function SalesKpiCards({ summary }: { summary: SalesSummary }) {
   const totals = summary.totals;
   const margin = totals.amount - totals.cost;
   const profit = summary.breakdown?.profit;
+  // 발주오라 기간과 같으면 발주오라 숫자를 먼저 보여 줌(DB센터 계산이 다르면 그 숫자를 아래에)
+  const official = summary.official ?? null;
+  const sales = official?.sales ?? totals.amount;
+  const orders = official?.orders ?? totals.orders;
+  const gross = official?.gross ?? totals.gross;
+  const shipping = official?.shipping ?? totals.shipping;
+  const csAmount = official?.csAmount ?? totals.returnAmount;
+  const csLines = official?.cs ?? totals.csLines;
+  const purchase = official?.purchase ?? totals.purchase;
+  const baljuoraMargin = official?.margin ?? (totals.purchase === undefined ? null : totals.amount - totals.purchase);
   return (
     <section className="sales-kpi-grid sa-kpi">
-      <article><span>판매 금액</span><strong>{won(totals.amount)}</strong><SalesChange now={totals.amount} before={summary.previous.amount} /></article>
-      <article><span>주문</span><strong>{count(totals.orders)}건</strong><small>상품 {count(totals.quantity)}개{totals.returnAmount ? ` · 취소·반품 -${won(totals.returnAmount)}` : ""}</small></article>
+      <article>
+        <span>판매 금액 <em className="sa-kpi-tag">실매출</em></span>
+        <strong>{won(sales)}</strong>
+        <OfficialMatch official={official?.sales} ours={totals.amount} />
+        {gross !== undefined && shipping !== undefined ? (
+          <dl className="sa-kpi-calc" aria-label="판매 금액 계산">
+            <div><dt>매출</dt><dd>{won(gross)}</dd></div>
+            <div><dt>+ 배송비</dt><dd>{won(shipping)}</dd></div>
+            <div><dt>− 취소·반품</dt><dd>{won(csAmount)}</dd></div>
+          </dl>
+        ) : null}
+        <SalesChange now={totals.amount} before={summary.previous.amount} />
+      </article>
+      <article>
+        <span>주문건수</span>
+        <strong>{count(orders)}건</strong>
+        <OfficialMatch official={official?.orders} ours={totals.orders} money={false} />
+        <small>{csLines !== undefined && csLines !== null ? `취소·반품 ${count(csLines)}건 · ` : ""}상품 {count(totals.quantity)}개{csLines === undefined && totals.returnAmount ? ` · 취소·반품 -${won(totals.returnAmount)}` : ""}</small>
+      </article>
       <article><span>주문한 매출처</span><strong>{count(totals.buyers)}곳</strong><small>셀러(매출처) 수</small></article>
       {profit === undefined ? (
         <article><span>매입원가 뺀 금액</span><strong>{won(margin)}</strong><small>{totals.amount ? `판매 금액의 ${percent(margin, totals.amount)}% · 매입원가가 있는 줄 기준` : "판매 없음"}</small></article>
       ) : (
-        <article className="is-profit"><span>두고푸드 예상 수익</span><strong>{won(profit)}</strong><small>{totals.amount ? `판매 금액의 ${percent(profit, totals.amount)}% · 수수료 + 도매 마진 + 배송비 차익` : "판매 없음"}</small></article>
+        <article className="is-profit">
+          <span>두고푸드 예상 수익</span>
+          <strong>{won(profit)}</strong>
+          <small>{totals.amount ? `판매 금액의 ${percent(profit, totals.amount)}% · 수수료 + 도매 마진 + 배송비 차익` : "판매 없음"}</small>
+          {baljuoraMargin !== null && purchase !== undefined && purchase !== null ? <small className="sa-kpi-margin">발주오라 마진 {won(baljuoraMargin)} <span>(실매출 − 실매입 {won(purchase)})</span></small> : null}
+        </article>
       )}
     </section>
   );

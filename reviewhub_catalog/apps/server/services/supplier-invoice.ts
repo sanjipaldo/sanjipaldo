@@ -29,7 +29,8 @@ import { isSettlementPeriod, seoulDateKey, settlementAmounts, settlementRecordKe
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncStore, products, suppliers } from "../db/schema";
 import { getHometaxSettings, isMissingSalesTable } from "./baljuora-sales";
-import { loadSettlementDirectory, payoutState, revenueLines, settlementRecords, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
+import { lineShippingSql, loadSettlementDirectory, payoutState, revenueLines, settlementRecords, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
+import { shippingRefundOnFullCs } from "./sales-basis";
 
 const UNNAMED_SUPPLIER = "(공급사 미지정)";
 
@@ -102,6 +103,8 @@ function isoTime(value: string | null) {
 }
 
 async function invoiceLines(supplierName: string, start: string, end: string, wholesale: boolean): Promise<SupplierInvoiceLine[]> {
+  // 배송비는 정산 장부와 같은 규칙(전량 취소·반품 줄 배송비를 발주오라가 환불로 보면 0원) — 합계가 정산 화면과 같게
+  const refund = await shippingRefundOnFullCs();
   const rows = await getDb().select({
     id: L.id,
     orderId: L.orderId,
@@ -115,7 +118,7 @@ async function invoiceLines(supplierName: string, start: string, end: string, wh
     // 일반 도매는 공급가만 읽습니다(두고푸드 판매가·판매 금액은 읽지 않음).
     unit: wholesale ? unitCost : sql<number | null>`${L.unitPrice}`,
     lineAmount: wholesale ? sql<number | null>`null` : sql<number | null>`${L.amount}`,
-    shippingFee: L.purchaseShippingFee
+    shippingFee: lineShippingSql(L.purchaseShippingFee, refund)
   }).from(L).leftJoin(products, eq(products.id, L.productId))
     .where(and(gte(L.saleDate, start), lte(L.saleDate, end), revenueLines(), sql`trim(coalesce(${L.supplierName}, '')) = ${supplierName}`))
     .orderBy(asc(L.saleDate), asc(L.orderedAt), asc(L.sellerName), asc(L.orderId), asc(L.id))

@@ -202,8 +202,12 @@ describe("발주오라 판매·매출처 → 판매 현황·매출처·홈택스
     expect(summary.topProducts.find((item: any) => item.name === "사과 5kg")?.imageUrl).toBe("https://img.test/apple.jpg");
     expect(summary.topProducts.find((item: any) => item.name === "발주오라에만 있는 김")?.imageUrl).toBeNull();
     // 판매 금액은 발주오라 대시보드처럼 '배송비 포함'(2026-11-27): i-2의 매출 배송비 3,000원이 더해짐 · 주문 = 주문 상품 줄 수
-    expect(summary.basisText).toBe("배송비 포함 · 주문 상품 줄 수 · 전량 취소·반품 줄 뺌 · 주문대기 뺌");
-    expect(summary.totals).toMatchObject({ amount: 52000 + 76000 + 3000 + 33000 + 20000, quantity: 2 + 2 + 1 + 4, orders: 4, buyers: 2, returnAmount: 38000 });
+    // 2026-11-29: 발주오라 월별 통계와 같게 — 주문건수는 취소·반품 줄도 셈, 판매 금액 = 실매출(매출 + 배송비 − 취소·반품)
+    expect(summary.basisText).toBe("배송비 포함 · 주문 상품 줄 수 · 취소·반품 줄도 셈 · 주문대기 뺌");
+    expect(summary.totals).toMatchObject({ amount: 52000 + 76000 + 3000 + 33000 + 20000, quantity: 2 + 2 + 1 + 4, orders: 4, buyers: 2, returnAmount: 38000, gross: 52000 + 3 * 38000 + 33000 + 20000, shipping: 3000, csLines: 1 });
+    expect(summary.totals.gross + summary.totals.shipping - summary.totals.returnAmount).toBe(summary.totals.amount);
+    // 발주오라 기간별 매출과 같은 기간이 아니면(발주오라 숫자를 읽지 않음) 발주오라 숫자 없음
+    expect(summary.official).toBeNull();
     expect(summary.pending).toEqual({ count: 1, amount: 130000 });
     expect(summary.topProducts.map((item: any) => [item.name, item.amount])).toEqual([["배 7kg", 79000], ["사과 5kg", 52000], ["홍삼정", 33000], ["발주오라에만 있는 김", 20000]]);
     expect(summary.topSuppliers.map((item: any) => [item.name, item.amount])).toEqual([["봄날농원", 131000], ["바다상회", 33000], ["김공장", 20000]]);

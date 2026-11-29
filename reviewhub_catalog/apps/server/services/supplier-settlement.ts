@@ -28,6 +28,7 @@ import {
 } from "@repo/shared/supplier-portal";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncStore, products, supplierAccounts, supplierSettlements, suppliers } from "../db/schema";
+import { shippingRefundOnFullCs } from "./sales-basis";
 
 export const SETTLEMENT_SETTINGS_KEY = "supplier_settlement_settings";
 
@@ -179,23 +180,41 @@ const unitCost = sql`coalesce(nullif(${L.unitCost}, 0), nullif(${products.costPr
 
 export const revenueLines = (): SQL => sql`(${L.status} IS NULL OR lower(${L.status}) NOT IN (${sql.join(SALES_EXCLUDED_STATUSES.map((status) => sql`${status}`), sql`, `)}))`;
 
-const ledgerColumns = {
-  saleAmount: sql<number>`coalesce(sum(${L.quantity} * ${L.unitPrice}), 0)`,
-  returnAmount: sql<number>`coalesce(sum((${L.quantity} - ${L.netQuantity}) * ${L.unitPrice}), 0)`,
-  netAmount: sql<number>`coalesce(sum(${L.amount}), 0)`,
-  costAmount: sql<number>`coalesce(sum(${L.netQuantity} * coalesce(${unitCost}, 0)), 0)`,
-  costReturnAmount: sql<number>`coalesce(sum((${L.quantity} - ${L.netQuantity}) * coalesce(${unitCost}, 0)), 0)`,
-  costMissing: sql<number>`coalesce(sum(case when ${unitCost} is null and ${L.netQuantity} > 0 then 1 else 0 end), 0)`,
-  shippingFee: sql<number>`coalesce(sum(${L.purchaseShippingFee}), 0)`,
-  shippingReceived: sql<number>`coalesce(sum(${L.salesShippingFee}), 0)`,
-  quantity: sql<number>`coalesce(sum(${L.quantity}), 0)`,
-  netQuantity: sql<number>`coalesce(sum(${L.netQuantity}), 0)`,
-  orders: sql<number>`count(distinct coalesce(${L.orderId}, ${L.id}))`
-};
+/**
+ * 줄 하나의 배송비(공급사 매입 배송비·셀러에게 받은 매출 배송비). 발주오라가 전량 취소·반품된 줄의 배송비를 취소/반품(환불)에 넣는 기준이면
+ * (DB센터 판매 계산 기준이 그렇게 맞춰졌으면 — sales-basis `shippingRefundOnFullCs`, 2026-11-29 "발주오라 = DB센터, 공급사 정산에 빵구 없이")
+ * 그 줄의 배송비는 0으로 셉니다. 판매 현황 실매출·실매입과 공급사 정산·거래명세서가 같은 규칙입니다.
+ */
+export function lineShippingSql(column: typeof L.purchaseShippingFee | typeof L.salesShippingFee, refund: boolean): SQL<number> {
+  return refund ? sql<number>`(case when ${L.netQuantity} > 0 then ${column} else 0 end)` : sql<number>`${column}`;
+}
+
+function ledgerColumnsFor(refund: boolean) {
+  return {
+    saleAmount: sql<number>`coalesce(sum(${L.quantity} * ${L.unitPrice}), 0)`,
+    returnAmount: sql<number>`coalesce(sum((${L.quantity} - ${L.netQuantity}) * ${L.unitPrice}), 0)`,
+    netAmount: sql<number>`coalesce(sum(${L.amount}), 0)`,
+    costAmount: sql<number>`coalesce(sum(${L.netQuantity} * coalesce(${unitCost}, 0)), 0)`,
+    costReturnAmount: sql<number>`coalesce(sum((${L.quantity} - ${L.netQuantity}) * coalesce(${unitCost}, 0)), 0)`,
+    costMissing: sql<number>`coalesce(sum(case when ${unitCost} is null and ${L.netQuantity} > 0 then 1 else 0 end), 0)`,
+    shippingFee: sql<number>`coalesce(sum(${lineShippingSql(L.purchaseShippingFee, refund)}), 0)`,
+    shippingReceived: sql<number>`coalesce(sum(${lineShippingSql(L.salesShippingFee, refund)}), 0)`,
+    quantity: sql<number>`coalesce(sum(${L.quantity}), 0)`,
+    netQuantity: sql<number>`coalesce(sum(${L.netQuantity}), 0)`,
+    orders: sql<number>`count(distinct coalesce(${L.orderId}, ${L.id}))`
+  };
+}
+
+/** 장부 칸(배송비 규칙은 지금 DB센터 판매 계산 기준을 따름) */
+async function ledgerColumns() {
+  return ledgerColumnsFor(await shippingRefundOnFullCs());
+}
+
+type LedgerColumnKey = keyof ReturnType<typeof ledgerColumnsFor>;
 
 export type LedgerRow = SettlementLedger & { quantity: number; netQuantity: number; returnQuantity: number; orders: number };
 
-function toLedger(row: Record<keyof typeof ledgerColumns, unknown>): LedgerRow {
+function toLedger(row: Record<LedgerColumnKey, unknown>): LedgerRow {
   const quantity = Number(row.quantity ?? 0);
   const netQuantity = Number(row.netQuantity ?? 0);
   return {
@@ -226,7 +245,7 @@ function inRange(start: string, end: string, supplierName?: string) {
 
 /** 한 공급사의 날짜별 장부 */
 export async function supplierLedgerByDay(supplierName: string, start: string, end: string) {
-  const rows = await getDb().select({ date: L.saleDate, ...ledgerColumns })
+  const rows = await getDb().select({ date: L.saleDate, ...(await ledgerColumns()) })
     .from(L).leftJoin(products, eq(products.id, L.productId))
     .where(inRange(start, end, supplierName))
     .groupBy(L.saleDate);
@@ -242,7 +261,7 @@ export async function supplierLedgerByProduct(supplierName: string, start: strin
     productCode: sql<string | null>`max(${L.productCode})`,
     productName: sql<string>`max(${L.productName})`,
     imageUrl: sql<string | null>`max(${products.imageUrl})`,
-    ...ledgerColumns
+    ...(await ledgerColumns())
   }).from(L).leftJoin(products, eq(products.id, L.productId))
     .where(inRange(start, end, supplierName))
     .groupBy(key);
@@ -285,6 +304,7 @@ export async function supplierDayLines(supplierName: string, date: string, type:
   const wholesale = type === "wholesale";
   const key = sql<string>`coalesce(${L.productId}, 'bj:' || ${L.baljuoraProductId}, 'name:' || ${L.productName})`;
   const unit = wholesale ? sql<number | null>`${unitCost}` : sql<number | null>`${L.unitPrice}`;
+  const refund = await shippingRefundOnFullCs();
   const rows = await getDb().select({
     key,
     unit,
@@ -296,7 +316,7 @@ export async function supplierDayLines(supplierName: string, date: string, type:
     netQuantity: sql<number>`coalesce(sum(${L.netQuantity}), 0)`,
     // 판매 줄 금액은 두고푸드 판매가 기준이라 판매수수료 방식에서만 더합니다.
     lineAmount: wholesale ? sql<number>`0` : sql<number>`coalesce(sum(${L.amount}), 0)`,
-    shippingFee: sql<number>`coalesce(sum(${L.purchaseShippingFee}), 0)`,
+    shippingFee: sql<number>`coalesce(sum(${lineShippingSql(L.purchaseShippingFee, refund)}), 0)`,
     orders: sql<number>`count(distinct coalesce(${L.orderId}, ${L.id}))`
   }).from(L).leftJoin(products, eq(products.id, L.productId))
     .where(inRange(date, date, supplierName))
@@ -330,7 +350,7 @@ export async function supplierDayLines(supplierName: string, date: string, type:
 /** 공급사별 장부(이름 없는 판매는 "(공급사 미지정)") */
 export async function ledgerBySupplier(start: string, end: string) {
   const name = sql<string>`coalesce(nullif(trim(${L.supplierName}), ''), '(공급사 미지정)')`;
-  const rows = await getDb().select({ supplierName: name, ...ledgerColumns })
+  const rows = await getDb().select({ supplierName: name, ...(await ledgerColumns()) })
     .from(L).leftJoin(products, eq(products.id, L.productId))
     .where(inRange(start, end))
     .groupBy(name);
@@ -340,7 +360,7 @@ export async function ledgerBySupplier(start: string, end: string) {
 /** 공급사·날짜별 장부(주 정산 목록용) */
 export async function ledgerBySupplierDay(start: string, end: string) {
   const name = sql<string>`coalesce(nullif(trim(${L.supplierName}), ''), '(공급사 미지정)')`;
-  const rows = await getDb().select({ supplierName: name, date: L.saleDate, ...ledgerColumns })
+  const rows = await getDb().select({ supplierName: name, date: L.saleDate, ...(await ledgerColumns()) })
     .from(L).leftJoin(products, eq(products.id, L.productId))
     .where(inRange(start, end))
     .groupBy(name, L.saleDate);

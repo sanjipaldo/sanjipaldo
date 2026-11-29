@@ -91,7 +91,9 @@ export function supplierNameKey(value: string | null | undefined) {
 
 /**
  * 발주오라 주문 상품 줄 상태(발주오라 주문 관리 탭과 같은 이름·순서, 화면 코드의 주문 상태 값 확인 2026-11-27).
- * 취소는 상태(cancelled)이거나 남은 수량이 0인 줄(전부 취소·반품)로 따로 셉니다. 삭제(deleted)는 세지 않습니다.
+ * 발주오라 대시보드 '최근 7일간 주문 현황'처럼 취소·반품 처리가 있어도 줄의 상태(배송완료 등)로 세고(2026-11-29 — 예전에는 남은 수량 0인 줄을
+ * 취소로 빼서 배송완료·전체주문이 발주오라보다 적었음), 상태가 취소(cancelled)인 줄만 따로 셉니다. 삭제(deleted)는 세지 않습니다.
+ * 취소·반품 처리된 줄(수량보다 남은 수량이 적음)은 `orderLineHasCs`로 따로 셉니다.
  */
 export const ORDER_STATUS_ORDER = ["pending", "accepted", "purchased", "preparing", "shipping", "delivered"] as const;
 export type OrderStatusKey = (typeof ORDER_STATUS_ORDER)[number];
@@ -106,13 +108,17 @@ export const ORDER_STATUS_LABELS: Record<OrderStatusKey | "cancelled" | "other",
   other: "기타"
 };
 
-/** 주문 상품 줄 하나가 어느 칸으로 세어지는지(삭제는 null) */
-export function orderStatusBucket(status: string | null | undefined, quantity: number, netQuantity: number): OrderStatusKey | "cancelled" | "other" | null {
+/** 주문 상품 줄 하나가 어느 칸으로 세어지는지(삭제는 null, 취소·반품 처리가 있어도 상태대로) */
+export function orderStatusBucket(status: string | null | undefined): OrderStatusKey | "cancelled" | "other" | null {
   const value = String(status ?? "").trim().toLowerCase();
   if (value === "deleted") return null;
   if (value === "cancelled" || value === "canceled") return "cancelled";
-  if (quantity > 0 && netQuantity <= 0) return "cancelled";
   return (ORDER_STATUS_ORDER as readonly string[]).includes(value) ? value as OrderStatusKey : "other";
+}
+
+/** 취소·반품 처리가 있는 주문 상품 줄(상태가 취소이거나 남은 수량이 주문 수량보다 적음) */
+export function orderLineHasCs(status: string | null | undefined, quantity: number, netQuantity: number) {
+  return orderStatusBucket(status) === "cancelled" || (quantity > 0 && netQuantity < quantity);
 }
 
 /** DB센터에서 고칠 수 있는 세금계산서용 매출처 칸 */

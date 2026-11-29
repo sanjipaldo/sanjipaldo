@@ -70,7 +70,7 @@ async function compare(admin: string, snapshots: BaljuoraProductSnapshot[]) {
 
 type OpsStatus = {
   ready: boolean;
-  orders: { job: { id: string; status: string } | null; last: Record<string, unknown> & { suppliers: { read: number; added: number; names: string[]; fromLines: number; error: string | null } | null } | null; recent: { total: number; cancelled: number; byStatus: Array<{ status: string; label: string; lines: number }> } | null };
+  orders: { job: { id: string; status: string } | null; last: Record<string, unknown> & { suppliers: { read: number; added: number; names: string[]; fromLines: number; error: string | null } | null } | null; recent: { total: number; cancelled: number; csLines: number; byStatus: Array<{ status: string; label: string; lines: number }> } | null };
   products: { phase: string; compareJob: { id: string } | null; pushJob: { id: string; status: string } | null; planned: Record<string, number> | null; last: { nothing: boolean; result: Record<string, number> | null; planned: Record<string, number> | null; leftovers: Record<string, number> | null } | null };
 };
 
@@ -216,11 +216,13 @@ describe("운영 홈 주문 동기화", () => {
     expect(suppliers[0]).toMatchObject({ phone: "010-1111-2222", memo: null });
     expect(suppliers[1]).toMatchObject({ businessNumber: "123-45-67890", representative: "김대표" });
     expect(String(suppliers[1]!.memo)).toContain("발주오라 매입처에서 가져옴(주문 동기화");
-    // 최근 7일 주문 현황(상품 줄): 취소 = 취소 상태 + 남은 수량 0
+    // 최근 7일 주문 현황(상품 줄, 2026-11-29 발주오라 대시보드와 같게): 전량 반품된 줄(e)도 상태(배송완료)대로 세고, 취소 = 상태가 취소인 줄만,
+    // 취소·반품 처리 줄(csLines) = 취소 상태 + 남은 수량이 주문 수량보다 적은 줄
     const recent = status.data.orders.recent!;
-    expect(recent.total).toBe(3);
-    expect(recent.cancelled).toBe(2);
-    expect(Object.fromEntries(recent.byStatus.map((item) => [item.label, item.lines]))).toMatchObject({ 주문대기: 0, 주문접수: 1, 발주완료: 0, 배송준비중: 0, 배송중: 1, 배송완료: 1 });
+    expect(recent.total).toBe(4);
+    expect(recent.cancelled).toBe(1);
+    expect(recent.csLines).toBe(2);
+    expect(Object.fromEntries(recent.byStatus.map((item) => [item.label, item.lines]))).toMatchObject({ 주문대기: 0, 주문접수: 1, 발주완료: 0, 배송준비중: 0, 배송중: 1, 배송완료: 2 });
   });
 
   it("매입처 목록을 못 읽어도 주문 줄에 나온 매입처를 등록합니다", async () => {

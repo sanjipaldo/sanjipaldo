@@ -14,6 +14,7 @@ vi.mock("@/lib/api", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args
 import { baljuoraNumbers, sortByBaljuoraOrder } from "@/lib/baljuora-number";
 import { BaljuoraReconcileCard, type AlignView, type ReconcileView } from "@/pages/admin/BaljuoraReconcileCard";
 import { BaljuoraOfficialPanel, type OfficialDashboardData } from "@/pages/admin/BaljuoraOfficialPanel";
+import { SalesKpiCards } from "@/pages/admin/sales-widgets";
 import { DEFAULT_SALES_BASIS } from "@repo/shared/baljuora-dashboard";
 
 function json(data: unknown, status = 200) {
@@ -125,32 +126,57 @@ describe("발주오라 새로 읽고 맞추기", () => {
 });
 
 describe("발주오라 대시보드 칸", () => {
+  const ourPeriod = (values: Partial<Record<string, number>>) => ({ sales: 0, purchase: 0, margin: 0, orders: 0, quantity: 0, gross: 0, shipping: 0, csAmount: 0, csLines: 0, purchaseGross: 0, purchaseShipping: 0, purchaseCs: 0, ...values });
+  // 관리자가 보낸 발주오라 월별 통계 2026-11(이번달) + 오늘(DB센터 계산이 한 칸 다름)
+  const november = { orders: 413, cs: 41, gross: 12240622, shipping: 1203600, csAmount: 1402725, voucher: 0, purchaseGross: 11811870, purchaseShipping: 1126600, purchaseCs: 1287750, purchaseVoucher: 0 };
   const data: OfficialDashboardData = {
     available: true,
-    today: "2026-11-27",
+    today: "2026-11-29",
     basis: DEFAULT_SALES_BASIS,
-    basisText: "배송비 포함 · 주문 상품 줄 수 · 전량 취소·반품 줄 뺌 · 주문대기 뺌",
-    calibration: { basis: DEFAULT_SALES_BASIS, at: "2026-11-27T14:51:09.000Z", score: 9, total: 10 },
+    basisText: "배송비 포함 · 주문 상품 줄 수 · 취소·반품 줄도 셈 · 주문대기 뺌",
+    calibration: { basis: DEFAULT_SALES_BASIS, at: "2026-11-29T03:24:09.000Z", score: 9, total: 10 },
     view: {
-      at: "2026-11-27T14:51:09.000Z",
-      recentOrders: { items: [{ key: "purchased", label: "발주완료", count: 2 }, { key: "shipping", label: "배송중", count: 48 }, { key: "total", label: "전체주문", count: 144 }, { key: "cancelled", label: "취소", count: 26 }] },
-      periods: [{ key: "thisMonth", label: "이번달", sales: 12020997, purchase: 11630220, margin: 390777 }],
-      topSellers: { period: { key: "thisMonth", from: "2026-11-01", to: "2026-11-27", label: "이번달" }, rows: [{ name: "나도건강", orders: 102, amount: 4257500 }, { name: "티젠아이", orders: 38, amount: 2794300 }] },
+      at: "2026-11-29T03:24:09.000Z",
+      recentOrders: { items: [{ key: "purchased", label: "발주완료", count: 2 }, { key: "shipping", label: "배송중", count: 48 }, { key: "delivered", label: "배송완료", count: 86 }, { key: "total", label: "전체주문", count: 144 }, { key: "cancelled", label: "취소", count: 26 }, { key: "returned", label: "반품", count: 9 }] },
+      periods: [
+        { key: "today", label: "오늘", sales: 219710, purchase: 213300, margin: 6410, orders: 7, cs: 0, gross: 210710, shipping: 9000, csAmount: 0, voucher: 0, purchaseGross: 205300, purchaseShipping: 8000, purchaseCs: 0, purchaseVoucher: 0 },
+        { key: "thisMonth", label: "이번달", sales: 12041497, purchase: 11650720, margin: 390777, ...november }
+      ],
+      topSellers: { period: { key: "thisMonth", from: "2026-11-01", to: "2026-11-29", label: "이번달" }, rows: [{ name: "나도건강", orders: 102, amount: 4257500 }, { name: "티젠아이", orders: 38, amount: 2794300 }] },
       topProducts: null,
       errors: [{ endpoint: "statistics/top-products", status: 500, message: "Internal Server Error" }]
     },
     ours: {
-      periods: [{ key: "thisMonth", label: "이번달", sales: 12020997, purchase: 11630220, margin: 390777, ours: { sales: 12020997, purchase: 11630220, margin: 390777, orders: 0, quantity: 0 } }],
+      periods: [
+        { key: "today", label: "오늘", sales: 219710, purchase: 213300, margin: 6410, orders: 7, cs: 0, gross: 210710, shipping: 9000, csAmount: 0, voucher: 0, purchaseGross: 205300, purchaseShipping: 8000, purchaseCs: 0, purchaseVoucher: 0, ours: ourPeriod({ sales: 216710, purchase: 213300, margin: 3410, orders: 7, gross: 210710, shipping: 6000, purchaseGross: 205300, purchaseShipping: 8000 }) },
+        { key: "thisMonth", label: "이번달", sales: 12041497, purchase: 11650720, margin: 390777, ...november, ours: ourPeriod({ sales: 12041497, purchase: 11650720, margin: 390777, orders: 413, csLines: 41, gross: 12240622, shipping: 1203600, csAmount: 1402725, purchaseGross: 11811870, purchaseShipping: 1126600, purchaseCs: 1287750 }) }
+      ],
       sellers: [
         { name: "나도건강", orders: 102, amount: 4257500, ours: { name: "나도건강", orders: 102, quantity: 301, amount: 4257500 } },
         { name: "티젠아이", orders: 38, amount: 2794300, ours: { name: "티젠아이", orders: 36, quantity: 97, amount: 2794300 } }
       ],
       products: []
     },
-    recentOurs: { from: "2026-11-21", to: "2026-11-27", total: 144, orders: 120, cancelled: 26, byStatus: [{ status: "purchased", label: "발주완료", lines: 2 }, { status: "shipping", label: "배송중", lines: 47 }] }
+    recentOurs: { from: "2026-11-23", to: "2026-11-29", total: 144, orders: 120, cancelled: 26, csLines: 35, byStatus: [{ status: "purchased", label: "발주완료", lines: 2 }, { status: "shipping", label: "배송중", lines: 47 }, { status: "delivered", label: "배송완료", lines: 86 }] }
   };
 
-  it("발주오라 숫자를 그대로 보여 주고, DB센터 계산과 같으면 ✓, 다르면 DB센터 숫자를 붙입니다", async () => {
+  const orderList = (status: string) => ({
+    from: "2026-11-23",
+    to: "2026-11-29",
+    status,
+    q: "",
+    counts: { all: 144, pending: 0, accepted: 0, purchased: 2, preparing: 0, shipping: 47, delivered: 86, cancelled: 3, cs: 35, other: 0 },
+    total: status === "shipping" ? 47 : 144,
+    page: 1,
+    size: 20,
+    pages: status === "shipping" ? 3 : 8,
+    items: [
+      { id: "l-1", orderNumber: "7K2Q9M", saleDate: "2026-11-29", orderedAt: "2026-11-29T03:10:00.000Z", status, statusKey: status === "cs" ? "delivered" : status, statusLabel: status === "cs" ? "배송완료" : "배송중", productName: "토종 천마 70ml 30포", productCode: "PD-1", productId: "p-1", imageUrl: null, sellerName: "나도건강", supplierName: "지리산마천농협", quantity: 2, netQuantity: status === "cs" ? 1 : 2, csQuantity: status === "cs" ? 1 : 0, unitPrice: 10000, amount: status === "cs" ? 10000 : 20000, salesShippingFee: 3000 },
+      { id: "l-2", orderNumber: "H3ND8P", saleDate: "2026-11-28", orderedAt: "2026-11-28T05:00:00.000Z", status, statusKey: status === "cs" ? "delivered" : status, statusLabel: status === "cs" ? "배송완료" : "배송중", productName: "관절건강 MSM 30포", productCode: null, productId: null, imageUrl: null, sellerName: "티젠아이", supplierName: "바른건강", quantity: 1, netQuantity: 1, csQuantity: 0, unitPrice: 5000, amount: 5000, salesShippingFee: 0 }
+    ]
+  });
+
+  it("발주오라 숫자를 그대로 보여 주고, DB센터 계산과 같으면 ✓, 다르면 DB센터 숫자를 붙입니다 — 기간 탭·월별 통계 줄", async () => {
     apiFetch.mockImplementation(async () => json(data));
     render(<BaljuoraOfficialPanel stamp={1} />);
     expect(await screen.findByRole("heading", { name: "발주오라 대시보드" })).toBeTruthy();
@@ -158,19 +184,123 @@ describe("발주오라 대시보드 칸", () => {
     expect(within(recent).getByText("144")).toBeTruthy();
     // 배송중: 발주오라 48 · DB센터 47 → 다름
     expect(within(recent).getByText("DB센터 47")).toBeTruthy();
+    // 취소·반품·교환 접수는 발주오라 숫자만(비교 안 함) + DB센터 취소·반품 처리 줄
+    expect(within(recent).getByRole("button", { name: /반품\s*9/ })).toBeTruthy();
+    expect(within(recent).getByText("DB센터 취소·반품 처리 35줄")).toBeTruthy();
     expect(screen.getByText("4,257,500")).toBeTruthy();
-    expect(screen.getByText("12,020,997")).toBeTruthy();
+    // 기간별 매출: 처음에는 이번달 — 발주오라 월별 통계와 같은 줄
+    const statement = screen.getByRole("tabpanel", { name: "이번달 매출" });
+    expect(within(statement).getByText("12,041,497")).toBeTruthy();
+    expect(within(statement).getByText("413건")).toBeTruthy();
+    expect(within(statement).getByText("41건")).toBeTruthy();
+    expect(within(statement).getByText("12,240,622")).toBeTruthy();
+    expect(within(statement).getByText("−1,402,725")).toBeTruthy();
+    expect(within(statement).getByText("11,650,720")).toBeTruthy();
+    expect(within(statement).getByText("390,777")).toBeTruthy();
+    expect(within(statement).queryByText(/DB센터 \d/)).toBeNull();
+    // 오늘 탭: 배송비·실매출·마진이 DB센터와 다름
+    fireEvent.click(screen.getByRole("tab", { name: /오늘/ }));
+    const todayPanel = screen.getByRole("tabpanel", { name: "오늘 매출" });
+    expect(within(todayPanel).getByText("219,710")).toBeTruthy();
+    expect(within(todayPanel).getByText("DB센터 6,000")).toBeTruthy();
+    expect(within(todayPanel).getByText("DB센터 216,710")).toBeTruthy();
+    expect(within(todayPanel).getByText("DB센터 3,410")).toBeTruthy();
     // 티젠아이 주문건: 발주오라 38 · DB센터 36
     expect(screen.getByText("DB센터 36")).toBeTruthy();
     expect(screen.getAllByText("DB센터와 같음").length).toBeGreaterThanOrEqual(5);
+    // 전체 요약: 다른 칸 수
+    expect(screen.getByText(/칸이 DB센터와 달라요/)).toBeTruthy();
     expect(screen.getByText(/상품별 매출은\(는\) 발주오라 응답을 아직 읽지 못했어요/)).toBeTruthy();
     expect(screen.getByText(/DB센터 계산 기준: 배송비 포함 · 주문 상품 줄 수/)).toBeTruthy();
   });
 
+  it("최근 7일 주문 현황 칸을 누르면 그 상태의 주문 목록 팝업 — 탭·검색·쪽 이동, 받는 사람 대신 매출처·공급사", async () => {
+    apiFetch.mockImplementation(async (path: string) => {
+      if (path.startsWith("/baljuora/admin/sales/orders")) {
+        const status = new URLSearchParams(path.split("?")[1]).get("status") ?? "all";
+        return json(orderList(status));
+      }
+      return json(data);
+    });
+    render(<BaljuoraOfficialPanel stamp={1} />);
+    const recent = await screen.findByLabelText("최근 7일간 주문 현황");
+    fireEvent.click(within(recent).getByRole("button", { name: /배송중/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "최근 7일 주문 · 11.23 ~ 11.29" })).toBeTruthy();
+    await waitFor(() => expect(within(dialog).getByText("토종 천마 70ml 30포")).toBeTruthy());
+    const firstCall = apiFetch.mock.calls.map((call) => String(call[0])).find((path) => path.startsWith("/baljuora/admin/sales/orders"))!;
+    expect(firstCall).toContain("status=shipping");
+    expect(firstCall).toContain("from=2026-11-23");
+    expect(firstCall).toContain("to=2026-11-29");
+    expect(firstCall).toContain("size=20");
+    expect(within(dialog).getByRole("tab", { name: /배송중\s*47/, selected: true })).toBeTruthy();
+    // 날짜별 묶음 · 매출처 → 공급사 · 수량 · 금액 · 주문번호
+    expect(within(dialog).getByRole("heading", { name: "11월 29일 (일)" })).toBeTruthy();
+    expect(within(dialog).getByText("나도건강")).toBeTruthy();
+    expect(within(dialog).getByText("지리산마천농협")).toBeTruthy();
+    expect(within(dialog).getByText(/주문번호 7K2Q9M/)).toBeTruthy();
+    expect(within(dialog).getByText("20,000원")).toBeTruthy();
+    expect(within(dialog).getByText("1–20줄 / 총 47줄")).toBeTruthy();
+    // 다른 탭
+    fireEvent.click(within(dialog).getByRole("tab", { name: /취소·반품/ }));
+    await waitFor(() => expect(within(dialog).getByText("취소·반품 1개")).toBeTruthy());
+    expect(apiFetch.mock.calls.some((call) => String(call[0]).includes("status=cs"))).toBe(true);
+    // 검색은 입력을 멈춘 뒤 보냄
+    fireEvent.change(within(dialog).getByLabelText("주문 검색"), { target: { value: "티젠" } });
+    await waitFor(() => expect(apiFetch.mock.calls.some((call) => String(call[0]).includes(`q=${encodeURIComponent("티젠")}`))).toBe(true));
+    // 쪽 이동
+    fireEvent.click(within(dialog).getByRole("button", { name: "다음 쪽" }));
+    await waitFor(() => expect(apiFetch.mock.calls.some((call) => String(call[0]).includes("page=2"))).toBe(true));
+    // 닫기(Esc)
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("아직 주문 동기화로 읽은 숫자가 없으면 주문 동기화를 누르라고 안내합니다", async () => {
-    apiFetch.mockImplementation(async () => json({ available: false, basis: DEFAULT_SALES_BASIS, basisText: "배송비 포함 · 주문 상품 줄 수 · 전량 취소·반품 줄 뺌 · 주문대기 뺌", calibration: null }));
+    apiFetch.mockImplementation(async () => json({ available: false, basis: DEFAULT_SALES_BASIS, basisText: "배송비 포함 · 주문 상품 줄 수 · 취소·반품 줄도 셈 · 주문대기 뺌", calibration: null }));
     render(<BaljuoraOfficialPanel />);
     expect(await screen.findByText(/주문 동기화/)).toBeTruthy();
     expect(screen.getByText(/여기 그대로 보이고/)).toBeTruthy();
+  });
+});
+
+describe("판매 요약 카드(발주오라 월별 통계와 같은 칸)", () => {
+  const base = {
+    from: "2026-11-01",
+    to: "2026-11-29",
+    today: "2026-11-29",
+    hasData: true,
+    totals: { amount: 12041497, quantity: 980, orders: 413, buyers: 40, cost: 0, returnAmount: 1402725, lines: 413, gross: 12240622, shipping: 1203600, csLines: 41, purchase: 11650720 },
+    previous: { from: "2026-10-01", to: "2026-10-29", amount: 10000000, orders: 300 },
+    pending: { count: 0, amount: 0 },
+    todaySales: { totals: { amount: 0, quantity: 0, orders: 0, buyers: 0, cost: 0, returnAmount: 0, lines: 0 }, topProducts: [] },
+    daily: [],
+    topProducts: [],
+    topSuppliers: [],
+    categories: [],
+    topBuyers: [],
+    sync: null
+  };
+
+  it("발주오라 기간과 같으면 발주오라 숫자 + '발주오라와 같음', 판매 금액은 매출 + 배송비 − 취소·반품", () => {
+    const official = { key: "thisMonth", label: "이번달", at: "2026-11-29T03:24:09.000Z", day: "2026-11-29", from: "2026-11-01", to: "2026-11-29", sales: 12041497, purchase: 11650720, margin: 390777, orders: 413, cs: 41, gross: 12240622, shipping: 1203600, csAmount: 1402725 };
+    render(<SalesKpiCards summary={{ ...base, official, breakdown: { commission: { amount: 0, fee: 0, suppliers: 0, minRate: null, maxRate: null }, wholesale: { amount: 0, cost: 0, margin: 0, suppliers: 0, costMissing: 0 }, shipping: { received: 0, paid: 0, margin: 0 }, unassigned: { amount: 0, suppliers: 0 }, profit: 500000 } }} />);
+    expect(screen.getByText("12,041,497원")).toBeTruthy();
+    expect(screen.getByText("413건")).toBeTruthy();
+    expect(screen.getAllByText("발주오라와 같음").length).toBe(2);
+    const calc = screen.getByLabelText("판매 금액 계산");
+    expect(within(calc).getByText("12,240,622원")).toBeTruthy();
+    expect(within(calc).getByText("1,203,600원")).toBeTruthy();
+    expect(within(calc).getByText("1,402,725원")).toBeTruthy();
+    expect(screen.getByText(/취소·반품 41건/)).toBeTruthy();
+    expect(screen.getByText(/발주오라 마진 390,777원/)).toBeTruthy();
+  });
+
+  it("DB센터 계산이 다르면 발주오라 숫자를 보여 주고 DB센터 계산을 아래에 붙입니다", () => {
+    const official = { key: "thisMonth", label: "이번달", at: "2026-11-29T03:24:09.000Z", day: "2026-11-29", from: "2026-11-01", to: "2026-11-29", sales: 12041497, purchase: 11650720, margin: 390777, orders: 413, cs: 41, gross: 12240622, shipping: 1203600, csAmount: 1402725 };
+    render(<SalesKpiCards summary={{ ...base, totals: { ...base.totals, amount: 10886227, orders: 372 }, official }} />);
+    expect(screen.getByText("12,041,497원")).toBeTruthy();
+    expect(screen.getByText("DB센터 계산 10,886,227원")).toBeTruthy();
+    expect(screen.getByText("DB센터 계산 372건")).toBeTruthy();
   });
 });

@@ -13,7 +13,9 @@ import { BALJUORA_FIELD_SHORT_LABELS, type BaljuoraSyncField } from "@repo/share
 import { apiFetch } from "@/lib/api";
 import { clearJobCode, loadJobCode, saveJobCode } from "@/lib/baljuora-job-code";
 import { runnerOpenMessage, useBaljuoraRunner } from "@/lib/baljuora-window";
+import { addDays, seoulDateKey } from "@repo/shared/supplier-portal";
 import { AdminSheetModal } from "./admin-sheet-modal";
+import { SalesOrdersModal, salesOrderTabFor, type SalesOrderTab } from "./sales-orders-modal";
 import { BaljuoraRunnerHint, BaljuoraWindowLink, useBaljuoraOpener } from "./baljuora-window-ui";
 import { BaljuoraJobCode, type ReissuedJobCode } from "./BaljuoraJobCode";
 import "./ops-sync.css";
@@ -47,7 +49,7 @@ export type OrdersSummary = {
   complete: boolean;
   error: string | null;
 };
-export type RecentOrders = { from: string; to: string; total: number; orders: number; cancelled: number; byStatus: Array<{ status: string; label: string; lines: number }> };
+export type RecentOrders = { from: string; to: string; total: number; orders: number; cancelled: number; csLines?: number; byStatus: Array<{ status: string; label: string; lines: number }> };
 type Counts = { updates: number; creates: number; hides: number; categories: number };
 type Leftovers = { pull: number; initial: number; only: number; sameName: number; newSupplier: number; shippingUnlinked: number };
 export type ProductsSummary = {
@@ -395,6 +397,9 @@ function WaitingBlock({ state, job, text }: { state: OpsSyncState; job: OpsJobVi
 function OrdersPanel({ state }: { state: OpsSyncState }) {
   const { status, busy, finishedOrders, dismissed } = state;
   const runner = useBaljuoraRunner();
+  // 최근 7일 주문 현황 칸을 누르면 그 상태의 주문 목록(2026-11-29)
+  const [ordersTab, setOrdersTab] = useState<SalesOrderTab | null>(null);
+  const closeOrders = useCallback(() => setOrdersTab(null), []);
   const job = status?.orders.job ?? null;
   if (job && isActiveJob(job)) {
     return (
@@ -428,6 +433,8 @@ function OrdersPanel({ state }: { state: OpsSyncState }) {
   const recent = status?.orders.recent ?? null;
   const official = status?.orders.official ?? null;
   const suppliers = summary.suppliers;
+  const recentTo = recent?.to ?? seoulDateKey();
+  const recentFrom = recent?.from ?? addDays(recentTo, -6);
   return (
     <section className="admin-card osync-panel is-done" role="status">
       <div className="osync-panel-head"><CheckCircle2 size={18} aria-hidden="true" /><h2>주문 동기화 완료 · {formatSyncTime(summary.finishedAt)}</h2><button type="button" className="osync-close" onClick={state.closeOrders} aria-label="닫기"><X size={17} /></button></div>
@@ -439,23 +446,24 @@ function OrdersPanel({ state }: { state: OpsSyncState }) {
       </ul>
       {official && official.items.length > 0 ? (
         <div className="osync-status" aria-label="최근 7일 주문 현황(발주오라 대시보드)">
-          <span className="osync-status-title">최근 7일간 주문 현황 <small>발주오라 대시보드 그대로 · {formatSyncTime(official.at)}</small></span>
+          <span className="osync-status-title">최근 7일간 주문 현황 <small>발주오라 대시보드 그대로 · {formatSyncTime(official.at)} · 누르면 주문 목록</small></span>
           <div className="osync-chips">
-            {official.items.map((item) => <span key={item.key} className={`osync-chip${item.key === "total" ? " is-total" : item.key === "cancelled" || item.key === "returned" || item.key === "exchanged" ? " is-cancel" : item.count > 0 ? " has-value" : ""}`}><em>{item.label}</em><b>{count(item.count)}</b></span>)}
+            {official.items.map((item) => <button key={item.key} type="button" onClick={() => setOrdersTab(salesOrderTabFor(item.key))} title={`${item.label} 주문 목록 보기`} className={`osync-chip${item.key === "total" ? " is-total" : item.key === "cancelled" || item.key === "returned" || item.key === "exchanged" ? " is-cancel" : item.count > 0 ? " has-value" : ""}`}><em>{item.label}</em><b>{count(item.count)}</b></button>)}
           </div>
         </div>
       ) : recent && (
         <div className="osync-status" aria-label="최근 7일 주문 현황">
-          <span className="osync-status-title">최근 7일 주문 현황 <small>{shortDate(recent.from)} ~ {shortDate(recent.to)} · 주문 상품 줄</small></span>
+          <span className="osync-status-title">최근 7일 주문 현황 <small>{shortDate(recent.from)} ~ {shortDate(recent.to)} · 주문 상품 줄 · 누르면 주문 목록</small></span>
           <div className="osync-chips">
-            {recent.byStatus.map((item) => <span key={item.status} className={`osync-chip${item.lines > 0 ? " has-value" : ""}`}><em>{item.label}</em><b>{count(item.lines)}</b></span>)}
-            <span className="osync-chip is-total"><em>전체</em><b>{count(recent.total)}</b></span>
-            <span className="osync-chip is-cancel"><em>취소</em><b>{count(recent.cancelled)}</b></span>
+            {recent.byStatus.map((item) => <button key={item.status} type="button" onClick={() => setOrdersTab(salesOrderTabFor(item.status))} className={`osync-chip${item.lines > 0 ? " has-value" : ""}`}><em>{item.label}</em><b>{count(item.lines)}</b></button>)}
+            <button type="button" onClick={() => setOrdersTab("all")} className="osync-chip is-total"><em>전체</em><b>{count(recent.total)}</b></button>
+            <button type="button" onClick={() => setOrdersTab("cs")} className="osync-chip is-cancel"><em>취소·반품 처리</em><b>{count(recent.csLines ?? recent.cancelled)}</b></button>
           </div>
         </div>
       )}
       {!summary.complete && <p className="osync-warn">주문을 끝까지 읽지 못했어요{summary.error ? `: ${summary.error}` : ""}. 주문 동기화를 다시 눌러 주세요.</p>}
       <p className="osync-links">판매 현황(통계)·공급사 정산·세금계산서도 새 주문으로 계산돼요. <Link to="/admin/sales">판매 현황</Link> · <Link to="/admin/buyers">매출처</Link> · <Link to="/admin/suppliers">공급사 관리</Link> · <Link to="/admin/settlements">공급사 정산</Link></p>
+      {ordersTab && <SalesOrdersModal from={recentFrom} to={recentTo} initialTab={ordersTab} onClose={closeOrders} />}
     </section>
   );
 }
