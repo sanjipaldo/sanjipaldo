@@ -14,13 +14,13 @@ import { formatDateTime, readData } from "./sales-admin-shared";
 import { SalesOrdersModal, salesOrderTabFor, type SalesOrderTab } from "./sales-orders-modal";
 import "./baljuora-official.css";
 
-type RecentOurs = { from: string; to: string; total: number; orders: number; cancelled: number; csLines?: number; byStatus: Array<{ status: string; label: string; lines: number }>; rule?: "cs" | "order" | "item" };
+type RecentOurs = { from: string; to: string; since?: string | null; total: number; orders: number; cancelled: number; csLines?: number; byStatus: Array<{ status: string; label: string; lines: number }>; rule?: "hide" | "cs" | "order" | "item"; window?: string };
 type Calibration = { basis: SalesBasis; at: string; score: number; total: number } | null;
 // 기간마다 셀 줄 수와 그중 발주오라 취소·반품 요청 금액을 읽은 줄 수(2026-11-29 3차, 책갈피 1.13.0 이후 동기화)
 type CsCoverage = Partial<Record<DashboardPeriodKey, { lines: number; exact: number }>>;
 export type OfficialDashboardData =
   | { available: false; basis: SalesBasis; basisText: string; calibration: Calibration }
-  | { available: true; today: string; view: BaljuoraDashboardView; ours: DashboardCompare; recentOurs: RecentOurs | null; basis: SalesBasis; basisText: string; calibration: Calibration; csCoverage?: CsCoverage };
+  | { available: true; today: string; view: BaljuoraDashboardView; ours: DashboardCompare; recentOurs: RecentOurs | null; basis: SalesBasis; basisText: string; csRuleText?: string; recentText?: string | null; calibration: Calibration; csCoverage?: CsCoverage };
 
 type PeriodRow = DashboardCompare["periods"][number];
 type Verdict = "same" | "diff" | null;
@@ -306,8 +306,9 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
       <details className="bod-basis">
         <summary>DB센터 계산 기준 · ✓ = DB센터 계산과 같음, 주황 = 다름</summary>
         <p className="bod-basis-text">DB센터 계산 기준: {data.basisText}{data.calibration ? ` · 발주오라 숫자 ${count(data.calibration.total)}개 중 ${count(data.calibration.score)}개와 같은 기준으로 맞춤(${formatDateTime(data.calibration.at)})` : ""}. 주황 칸이 남으면 운영 홈 주문 동기화를 한 번 더 눌러 주세요(그날 새 주문·취소까지 다시 읽어 맞춰요).</p>
+        {(data.csRuleText || data.recentText) && <p className="bod-basis-text">{data.csRuleText ? `취소·반품 금액: ${data.csRuleText}` : ""}{data.csRuleText && data.recentText ? " · " : ""}{data.recentText ? `최근 7일: ${data.recentText}` : ""} — 주문 동기화 때마다 발주오라 숫자와 가장 많이 같은 규칙으로 다시 골라요.</p>}
       </details>
-      {ordersTab && <SalesOrdersModal from={recentFrom} to={recentTo} initialTab={ordersTab} onClose={closeOrders} />}
+      {ordersTab && <SalesOrdersModal from={recentFrom} to={recentTo} since={recentOurs?.since ?? null} initialTab={ordersTab} onClose={closeOrders} />}
     </section>
   );
 }

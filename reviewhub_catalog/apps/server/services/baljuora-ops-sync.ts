@@ -400,7 +400,7 @@ export async function getOpsSyncStatus() {
     if (changed) await writeOps(store);
     let recent: RecentOrderStatus | null = null;
     try {
-      recent = await recentOrderStatus(7);
+      recent = await recentOrderStatus();
     } catch {
       recent = null;
     }

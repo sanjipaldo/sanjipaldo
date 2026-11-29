@@ -13,6 +13,7 @@ import { plainCategoryName } from "@repo/shared/baljuora-sync";
 import {
   DASHBOARD_ENDPOINTS,
   compareDashboard,
+  csRuleDeltas,
   dashboardRanges,
   dashboardShape,
   describeSalesBasis,
@@ -22,11 +23,12 @@ import {
   type BaljuoraDashboardRaw,
   type DashboardEndpoint,
   type DashboardResponse,
+  type DashboardSalesLine,
   type OfficialPeriodRow,
   type SalesBasis
 } from "@repo/shared/baljuora-dashboard";
-import { calibrateFromDashboard, dashboardDay, dashboardLineRange, getRecentRule, getSalesBasis, loadDashboardLines, readDashboardRaw, STORE_DASHBOARD } from "./sales-basis";
-import { countRecentOrders, loadRecentLines, recentWindow, type RecentOrderStatus } from "./recent-orders";
+import { calibrateFromDashboard, csRuleOf, dashboardDay, dashboardLineRange, getRecentSettings, getSalesBasis, loadDashboardLines, priorDashboardLines, readDashboardRaw, readPriorCs, recentSettingsOf, STORE_DASHBOARD, writePriorCs, type PriorCsLine } from "./sales-basis";
+import { countRecentOrders, loadRecentLines, recentRangeOf, type RecentOrderStatus } from "./recent-orders";
 import {
   BUYER_OVERRIDE_FIELDS,
   DEFAULT_HOMETAX_SETTINGS,
@@ -38,8 +40,11 @@ import {
   MAX_SUPPLIERS_PER_POST,
   SALES_EXCLUDED_STATUSES,
   buildHometaxInvoices,
+  DEFAULT_CS_RULE,
   cleanCsRequests,
   csAmountsOf,
+  describeCsRule,
+  describeRecentWindow,
   hometaxBuyerProblems,
   hometaxRowCells,
   hometaxSupplierProblems,
@@ -52,12 +57,15 @@ import {
   type BaljuoraSalesLineInput,
   type BaljuoraSupplierInput,
   type BuyerOverrides,
+  type CsRule,
   type HometaxBuyer,
   type HometaxInvoice,
   type HometaxKind,
   type HometaxSaleLine,
   type HometaxSettings,
-  type RecentStatusRule
+  type RecentStatusRule,
+  type RecentWindowKind,
+  sameCsRule
 } from "@repo/shared/baljuora-sales";
 import {
   COMMISSION_INVOICE_ITEM,
@@ -388,6 +396,45 @@ export async function ingestSalesLines(jobId: string, rawLines: unknown[]) {
   });
 }
 
+/**
+ * 앞 달 취소·반품 줄 저장(2026-11-29 4차, 책갈피 1.13.1): 주문 동기화 기간 앞 달 주문 중 취소·반품 요청이 있는 줄만 받아 판매 줄 표가 아니라
+ * baljuora_sync_store(sales_prior_cs)에 둡니다(공급사 정산·판매 현황 기간에는 들어가지 않음). 처리일 기준 취소·반품 규칙에서만 씁니다.
+ */
+export async function ingestPriorCsLines(jobId: string, range: { start: string; end: string }, raw: unknown) {
+  return guarded(async () => {
+    const record = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+    const list = Array.isArray(record.lines) ? record.lines.slice(0, MAX_SALES_LINES_PER_POST) : [];
+    const context = await loadLineContext();
+    const lines: PriorCsLine[] = [];
+    for (const item of list) {
+      const line = sanitizeSalesLine(item);
+      if (!line || !Array.isArray(line.cs) || line.cs.length === 0) continue;
+      const row = lineRow(line, context, jobId);
+      if (!row.saleDate || row.saleDate < range.start || row.saleDate > range.end) continue;
+      lines.push({
+        id: row.id,
+        orderId: row.orderId ?? null,
+        saleDate: row.saleDate,
+        status: row.status ?? null,
+        sellerId: row.sellerId ?? null,
+        sellerName: row.sellerName ?? null,
+        productId: row.productId ?? null,
+        baljuoraProductId: row.baljuoraProductId ?? null,
+        productName: row.productName,
+        supplierName: row.supplierName ?? null,
+        categoryId: row.categoryId ?? null,
+        quantity: row.quantity ?? 0,
+        netQuantity: row.netQuantity ?? 0,
+        unitPrice: row.unitPrice ?? 0,
+        unitCost: row.unitCost ?? null,
+        cs: line.cs
+      });
+    }
+    await writePriorCs({ at: nowIso(), jobId, from: range.start, to: range.end, lines });
+    return lines.length;
+  });
+}
+
 const CS_COLUMN_KEYS = ["orderStatus", "csJson", "csSalesAmount", "csSalesShipping", "csPurchaseAmount", "csPurchaseShipping"] as const;
 
 /** 039 전 DB에 저장할 줄(새 칸 6개를 뺌) */
@@ -620,14 +667,17 @@ export async function orderSyncFacts(sinceIso: string) {
 export type { RecentOrderStatus };
 
 /**
- * 최근 N일(오늘 포함, 주문일 한국 날짜) 주문 상품 줄을 발주오라 주문 관리 탭처럼 상태별로 셉니다.
- * 셀 상태 규칙(전량 취소된 줄을 주문 상태로 셀지)은 주문 동기화 때 발주오라 숫자로 고른 것(recent-orders · sales-basis getRecentRule).
+ * 최근 7일 주문 상품 줄을 발주오라 주문 관리 탭처럼 상태별로 셉니다.
+ * 셀 상태 규칙(전량 취소·반품된 줄을 어떻게 셀지)과 기간(오늘 포함 7일·8일·UTC 0시·7×24시간)은 주문 동기화 때 발주오라 숫자로 고른 것
+ * (recent-orders · sales-basis getRecentSettings). at = 기간 기준 시각(발주오라 숫자와 견줄 때는 그 숫자를 읽은 때, 없으면 지금).
  */
-export async function recentOrderStatus(days = 7, today = seoulDateKey(), rule?: RecentStatusRule): Promise<RecentOrderStatus> {
+export async function recentOrderStatus(options: { at?: string | number | Date; rule?: RecentStatusRule; window?: RecentWindowKind } = {}): Promise<RecentOrderStatus> {
   return guarded(async () => {
-    const window = recentWindow(days, today);
-    const [lines, chosen] = await Promise.all([loadRecentLines(window.from, window.to), rule ? Promise.resolve(rule) : getRecentRule()]);
-    return countRecentOrders(lines, chosen, window.from, window.to);
+    const settings = options.rule && options.window ? { rule: options.rule, window: options.window } : await getRecentSettings();
+    const window = options.window ?? settings.window;
+    const range = recentRangeOf(window, options.at ?? new Date());
+    const lines = await loadRecentLines(range.from, range.to);
+    return countRecentOrders(lines, options.rule ?? settings.rule, range, window);
   });
 }
 
@@ -840,12 +890,80 @@ export async function getOfficialDashboard() {
     const view = parseBaljuoraDashboard(raw, today);
     const range = dashboardLineRange(today);
     const lines = await loadDashboardLines(range.from, range.to);
-    const ours = compareDashboard(lines, view, basis, today);
-    const recentOurs = await recentOrderStatus(7, today);
+    const rule = csRuleOf(stored);
+    const ours = compareDashboard(lines, view, basis, today, rule);
+    const recentOurs = await recentOrderStatus({ at: raw.at, ...recentSettingsOf(stored) });
     // 기간마다 발주오라 취소·반품 요청 금액을 읽은 줄 수(없으면 화면에 "다음 주문 동기화 때 발주오라 금액으로" 안내)
     const csCoverage = Object.fromEntries(dashboardRanges(today).map((item) => [item.key, exactCsCoverage(lines, basis, item.from, item.to)]));
-    return { available: true as const, today, view, ours, recentOurs, basis, basisText: describeSalesBasis(basis), calibration: stored, sync: syncState, csCoverage };
+    return { available: true as const, today, view, ours, recentOurs, basis, basisText: describeSalesBasis(basis), csRule: rule, csRuleText: describeCsRule(rule), recentText: recentOurs.window ? describeRecentWindow(recentOurs.window) : null, calibration: stored, sync: syncState, csCoverage };
   });
+}
+
+// ─── 취소·반품 규칙 고치기(2026-11-29 4차) ─────────────────────────────────────
+// 판매 현황·매출처 SQL은 줄의 주문일에 저장된 발주오라 취소·반품 금액(csSalesAmount — 완료된 요청·교환 포함)을 뺍니다. 주문 동기화 때 발주오라
+// 숫자로 고른 취소·반품 규칙(sales-basis getCsRule)이 그와 다르면(접수일·처리일 기준 등) 그 차이만큼 기간·상품·공급사·매출처·카테고리 금액을 고칩니다.
+
+type CsDeltaRow = { date: string; sales: number; purchase: number; productKey: string; supplierKey: string; sellerId: string | null; sellerName: string | null; categoryId: string | null };
+
+function supplierGroupKey(name: string | null) {
+  return (name ?? "").trim() || "(공급사 미지정)";
+}
+
+async function salesCsDeltas(basis: SalesBasis, rule: CsRule, withCs: boolean, from: string, to: string): Promise<CsDeltaRow[]> {
+  if (!withCs || basis.amount !== "exact" || sameCsRule(rule, DEFAULT_CS_RULE)) return [];
+  const L = baljuoraSalesLines;
+  const rows = await getDb().select({
+    id: L.id, orderId: L.orderId, saleDate: L.saleDate, status: L.status, sellerId: L.sellerId, sellerName: L.sellerName, productId: L.productId,
+    baljuoraProductId: L.baljuoraProductId, productName: L.productName, supplierName: L.supplierName, categoryId: L.categoryId, quantity: L.quantity,
+    netQuantity: L.netQuantity, unitPrice: L.unitPrice, amount: L.amount, costAmount: L.costAmount, unitCost: L.unitCost, salesShippingFee: L.salesShippingFee,
+    purchaseShippingFee: L.purchaseShippingFee, csJson: L.csJson, csSalesAmount: L.csSalesAmount, csPurchaseAmount: L.csPurchaseAmount
+  }).from(L).where(and(gte(L.saleDate, addDays(from, -120)), lte(L.saleDate, to), sql`${L.csJson} IS NOT NULL AND ${L.csJson} <> '[]'`));
+  const meta = new Map<string, Omit<CsDeltaRow, "date" | "sales" | "purchase">>();
+  const numberOrNull = (value: unknown) => value === null || value === undefined ? null : Number(value);
+  const lines: DashboardSalesLine[] = rows.map((row) => {
+    meta.set(row.id, { productKey: row.productId ?? row.baljuoraProductId ?? row.productName, supplierKey: supplierGroupKey(row.supplierName), sellerId: row.sellerId, sellerName: row.sellerName, categoryId: row.categoryId });
+    return {
+      id: row.id, orderId: row.orderId, saleDate: row.saleDate, status: row.status, sellerName: row.sellerName, productName: row.productName,
+      quantity: Number(row.quantity ?? 0), netQuantity: Number(row.netQuantity ?? 0), unitPrice: Number(row.unitPrice ?? 0), amount: Number(row.amount ?? 0),
+      costAmount: numberOrNull(row.costAmount), unitCost: numberOrNull(row.unitCost), salesShippingFee: Number(row.salesShippingFee ?? 0),
+      purchaseShippingFee: Number(row.purchaseShippingFee ?? 0), csSales: numberOrNull(row.csSalesAmount), csPurchase: numberOrNull(row.csPurchaseAmount),
+      cs: (() => { try { return cleanCsRequests(JSON.parse(String(row.csJson))); } catch { return null; } })()
+    };
+  });
+  const prior = await readPriorCs().catch(() => null);
+  for (const line of prior?.lines ?? []) {
+    if (!meta.has(line.id)) meta.set(line.id, { productKey: line.productId ?? line.baljuoraProductId ?? line.productName, supplierKey: supplierGroupKey(line.supplierName), sellerId: line.sellerId, sellerName: line.sellerName, categoryId: line.categoryId });
+  }
+  const all = [...lines, ...priorDashboardLines(prior, new Set(rows.map((row) => row.id)))];
+  return csRuleDeltas(all, basis, rule)
+    .filter((delta) => delta.date >= from && delta.date <= to && meta.has(delta.line.id))
+    .map((delta) => ({ date: delta.date, sales: delta.sales, purchase: delta.purchase, ...meta.get(delta.line.id)! }));
+}
+
+/** 합계에 고칠 값 더하기(실매출·실매입 += 값, 취소·반품 −= 값) */
+function withDeltas(totals: Totals, deltas: CsDeltaRow[], from: string, to: string): Totals {
+  let sales = 0;
+  let purchase = 0;
+  for (const delta of deltas) {
+    if (delta.date < from || delta.date > to) continue;
+    sales += delta.sales;
+    purchase += delta.purchase;
+  }
+  if (sales === 0 && purchase === 0) return totals;
+  return { ...totals, amount: totals.amount + sales, returnAmount: totals.returnAmount - sales, purchase: totals.purchase + purchase };
+}
+
+/** 묶음(상품·공급사·매출처·카테고리·날짜)마다 고칠 값을 더하고, 금액 순서였으면 다시 줄 세움 */
+function adjustGroups<T extends { amount: number }>(rows: T[], keyOf: (row: T) => string, deltas: CsDeltaRow[], deltaKey: (delta: CsDeltaRow) => string, options: { limit?: number; sort?: boolean } = {}): T[] {
+  if (deltas.length === 0) return options.limit ? rows.slice(0, options.limit) : rows;
+  const sums = new Map<string, number>();
+  for (const delta of deltas) sums.set(deltaKey(delta), (sums.get(deltaKey(delta)) ?? 0) + delta.sales);
+  const adjusted = rows.map((row) => {
+    const add = sums.get(keyOf(row)) ?? 0;
+    return add ? { ...row, amount: row.amount + add } : row;
+  });
+  if (options.sort) adjusted.sort((a, b) => b.amount - a.amount);
+  return options.limit ? adjusted.slice(0, options.limit) : adjusted;
 }
 
 // ─── 판매 현황(대시보드) ─────────────────────────────────────────────────────
@@ -922,12 +1040,19 @@ export async function getSalesDashboard(input: { from?: string | null; to?: stri
     let to = isDateKey(input.to) ? input.to : today;
     if (from > to) [from, to] = [to, from];
     // 계산 기준(2026-11-27): 발주오라 대시보드와 같게 — 배송비 포함 · 주문 상품 줄 · 전량 취소·반품 줄 뺌(주문 동기화 때 발주오라 숫자로 맞춰 고름)
-    const [{ basis }, dashboardRaw, withCs] = await Promise.all([getSalesBasis(), readDashboardRaw(), salesCsColumnsReady()]);
+    const [{ basis, stored }, dashboardRaw, withCs] = await Promise.all([getSalesBasis(), readDashboardRaw(), salesCsColumnsReady()]);
     const b = basisSql(basis, withCs);
     const inRange = and(gte(baljuoraSalesLines.saleDate, from), lte(baljuoraSalesLines.saleDate, to), b.status);
     const todayWhere = and(eq(baljuoraSalesLines.saleDate, today), b.status);
     const previous = shiftDays(from, to);
     const previousWhere = and(gte(baljuoraSalesLines.saleDate, previous.start), lte(baljuoraSalesLines.saleDate, previous.end), b.status);
+    // 취소·반품 규칙이 기본과 다르면 고칠 값(기본이면 빈 목록 — 예전과 같은 SQL 그대로)
+    const csRule = csRuleOf(stored);
+    const allDeltas = await salesCsDeltas(basis, csRule, withCs, previous.start < today ? previous.start : today, to > today ? to : today);
+    const deltas = allDeltas.filter((delta) => delta.date >= from && delta.date <= to);
+    const todayDeltas = allDeltas.filter((delta) => delta.date === today);
+    // 고칠 값이 있으면 순위가 바뀔 수 있어 넉넉히 읽고 다시 줄 세움
+    const extra = allDeltas.length > 0 ? 40 : 0;
 
     const supplierKey = sql<string>`coalesce(nullif(trim(${baljuoraSalesLines.supplierName}), ''), '(공급사 미지정)')`;
     const buyerKey = sql<string>`coalesce(${baljuoraSalesLines.sellerId}, ${baljuoraSalesLines.sellerName}, '(매출처 미지정)')`;
@@ -939,14 +1064,14 @@ export async function getSalesDashboard(input: { from?: string | null; to?: stri
         .where(and(gte(baljuoraSalesLines.saleDate, from), lte(baljuoraSalesLines.saleDate, to), sql`lower(${baljuoraSalesLines.status}) = 'pending'`)),
       db.select({ date: baljuoraSalesLines.saleDate, amount: b.amount, orders: b.orders, quantity: b.quantity })
         .from(baljuoraSalesLines).where(inRange).groupBy(baljuoraSalesLines.saleDate).orderBy(asc(baljuoraSalesLines.saleDate)),
-      topProducts(inRange, 10, b),
-      topProducts(todayWhere, 5, b),
+      topProducts(inRange, 10 + extra, b),
+      topProducts(todayWhere, 5 + extra, b),
       db.select({ name: supplierKey, amount: b.amount, quantity: b.quantity, products: b.products })
-        .from(baljuoraSalesLines).where(inRange).groupBy(supplierKey).having(sql`${b.lines} > 0`).orderBy(sql`${b.amount} desc`).limit(10),
+        .from(baljuoraSalesLines).where(inRange).groupBy(supplierKey).having(sql`${b.lines} > 0`).orderBy(sql`${b.amount} desc`).limit(10 + extra),
       db.select({ categoryId: baljuoraSalesLines.categoryId, amount: b.amount, quantity: b.quantity })
         .from(baljuoraSalesLines).where(inRange).groupBy(baljuoraSalesLines.categoryId).having(sql`${b.lines} > 0`).orderBy(sql`${b.amount} desc`),
       db.select({ key: buyerKey, name: sql<string>`coalesce(max(${baljuoraSalesLines.sellerName}), '(매출처 미지정)')`, amount: b.amount, orders: b.orders, quantity: b.quantity })
-        .from(baljuoraSalesLines).where(inRange).groupBy(buyerKey).having(sql`${b.lines} > 0`).orderBy(sql`${b.amount} desc`).limit(10),
+        .from(baljuoraSalesLines).where(inRange).groupBy(buyerKey).having(sql`${b.lines} > 0`).orderBy(sql`${b.amount} desc`).limit(10 + extra),
       db.select({ id: baljuoraSalesLines.id }).from(baljuoraSalesLines).limit(1),
       db.select({ id: categories.id, name: categories.name }).from(categories),
       getSalesSyncState()
@@ -958,6 +1083,13 @@ export async function getSalesDashboard(input: { from?: string | null; to?: stri
     const imageRows = imageIds.length > 0 ? await db.select({ id: products.id, imageUrl: products.imageUrl }).from(products).where(inArray(products.id, imageIds)) : [];
     const imageById = new Map(imageRows.map((row) => [row.id, row.imageUrl]));
     const withImage = <T extends { productId: string | null; categoryId: string | null }>(row: T) => ({ ...named(row), imageUrl: row.productId ? imageById.get(row.productId) ?? null : null });
+    const productKeyOf = (row: { key: string }) => row.key;
+    const topProductRows = adjustGroups(products10, productKeyOf, deltas, (delta) => delta.productKey, { limit: 10, sort: true });
+    const todayTopRows = adjustGroups(todayTop, productKeyOf, todayDeltas, (delta) => delta.productKey, { limit: 5, sort: true });
+    const supplierRows = adjustGroups(suppliers10.map((row) => ({ name: row.name, amount: Number(row.amount), quantity: Number(row.quantity), products: Number(row.products) })), (row) => row.name, deltas, (delta) => delta.supplierKey, { limit: 10, sort: true });
+    const categoryList = adjustGroups(categoryRows.map((row) => ({ categoryId: row.categoryId, amount: Number(row.amount), quantity: Number(row.quantity) })), (row) => String(row.categoryId ?? ""), deltas, (delta) => String(delta.categoryId ?? ""), { sort: true });
+    const buyerRows = adjustGroups(buyers10.map((row) => ({ key: row.key, name: row.name, amount: Number(row.amount), orders: Number(row.orders), quantity: Number(row.quantity) })), (row) => row.key, deltas, (delta) => delta.sellerId ?? delta.sellerName ?? "(매출처 미지정)", { limit: 10, sort: true });
+    const dailyRows = adjustGroups(daily.map((row) => ({ date: row.date, amount: Number(row.amount), orders: Number(row.orders), quantity: Number(row.quantity) })), (row) => row.date, deltas, (delta) => delta.date);
     // 두고푸드 수익 나눠 보기(판매수수료 예상 · 일반 도매 마진 · 배송비 차익 · 공급사에 줄 배송비)
     const [ledgers, directory] = await Promise.all([ledgerBySupplier(from, to), loadSettlementDirectory()]);
     return {
@@ -965,19 +1097,21 @@ export async function getSalesDashboard(input: { from?: string | null; to?: stri
       to,
       today,
       hasData: anyRows.length > 0,
-      totals,
+      totals: withDeltas(totals, deltas, from, to),
       breakdown: profitBreakdown(ledgers, directory),
-      previous: { from: previous.start, to: previous.end, amount: previousTotals.amount, orders: previousTotals.orders },
+      previous: (() => { const value = withDeltas(previousTotals, allDeltas, previous.start, previous.end); return { from: previous.start, to: previous.end, amount: value.amount, orders: value.orders }; })(),
       pending: { count: Number(pendingRows[0]?.count ?? 0), amount: Number(pendingRows[0]?.amount ?? 0) },
-      todaySales: { totals: todayTotals, topProducts: todayTop.map(withImage) },
-      daily: daily.map((row) => ({ date: row.date, amount: Number(row.amount), orders: Number(row.orders), quantity: Number(row.quantity) })),
-      topProducts: products10.map(withImage),
-      topSuppliers: suppliers10.map((row) => ({ name: row.name, amount: Number(row.amount), quantity: Number(row.quantity), products: Number(row.products) })),
-      categories: categoryRows.map((row) => named({ categoryId: row.categoryId, amount: Number(row.amount), quantity: Number(row.quantity) })),
-      topBuyers: buyers10.map((row) => ({ key: row.key, name: row.name, amount: Number(row.amount), orders: Number(row.orders), quantity: Number(row.quantity) })),
+      todaySales: { totals: withDeltas(todayTotals, todayDeltas, today, today), topProducts: todayTopRows.map(withImage) },
+      daily: dailyRows,
+      topProducts: topProductRows.map(withImage),
+      topSuppliers: supplierRows,
+      categories: categoryList.map((row) => named(row)),
+      topBuyers: buyerRows,
       // 숫자 계산 기준(화면 작은 글씨 "배송비 포함 · 주문 상품 줄 수 …")
       basis,
       basisText: describeSalesBasis(basis),
+      csRule,
+      csRuleText: describeCsRule(csRule),
       // 발주오라 월별 통계·기간별 매출과 같은 기간이면 발주오라 숫자 그대로(화면은 이 숫자를 먼저 보여 줌)
       official: officialPeriodFor(dashboardRaw, from, to),
       sync: syncState
@@ -1020,8 +1154,12 @@ export async function listBuyers(input: { search?: string | null } = {}) {
     const { start, end } = monthRange(month);
     const buyerKey = sql<string>`coalesce(${baljuoraSalesLines.sellerId}, 'name:' || ${baljuoraSalesLines.sellerName})`;
     // 판매 현황과 같은 계산 기준(발주오라 대시보드와 맞춤: 배송비 포함 · 주문 상품 줄 …)
-    const [{ basis }, withCs] = await Promise.all([getSalesBasis(), salesCsColumnsReady()]);
+    const [{ basis, stored }, withCs] = await Promise.all([getSalesBasis(), salesCsColumnsReady()]);
     const b = basisSql(basis, withCs);
+    // 취소·반품 규칙이 기본과 다르면 매출처 금액을 그 규칙으로(이번 달 · 동기화로 읽은 전체 기간)
+    const csRule = csRuleOf(stored);
+    const buyerDeltas = await salesCsDeltas(basis, csRule, withCs, "2000-01-01", end);
+    const deltaKey = (delta: CsDeltaRow) => delta.sellerId ?? `name:${delta.sellerName}`;
     const [rows, stats, monthStats, state] = await Promise.all([
       db.select().from(baljuoraBuyers).orderBy(asc(baljuoraBuyers.companyName)),
       db.select({ key: buyerKey, name: sql<string | null>`max(${baljuoraSalesLines.sellerName})`, amount: b.amount, orders: b.orders, lastDate: sql<string>`max(${baljuoraSalesLines.saleDate})` })
@@ -1030,8 +1168,14 @@ export async function listBuyers(input: { search?: string | null } = {}) {
         .from(baljuoraSalesLines).where(and(gte(baljuoraSalesLines.saleDate, start), lte(baljuoraSalesLines.saleDate, end), b.status)).groupBy(buyerKey),
       getSalesSyncState()
     ]);
-    const statByKey = new Map(stats.map((row) => [row.key, row]));
-    const monthByKey = new Map(monthStats.map((row) => [row.key, Number(row.amount)]));
+    const allAdjust = new Map<string, number>();
+    const monthAdjust = new Map<string, number>();
+    for (const delta of buyerDeltas) {
+      allAdjust.set(deltaKey(delta), (allAdjust.get(deltaKey(delta)) ?? 0) + delta.sales);
+      if (delta.date >= start && delta.date <= end) monthAdjust.set(deltaKey(delta), (monthAdjust.get(deltaKey(delta)) ?? 0) + delta.sales);
+    }
+    const statByKey = new Map(stats.map((row) => [row.key, { ...row, amount: Number(row.amount) + (allAdjust.get(row.key) ?? 0) }]));
+    const monthByKey = new Map(monthStats.map((row) => [row.key, Number(row.amount) + (monthAdjust.get(row.key) ?? 0)]));
     const matched = new Set<string>();
     const keyword = (input.search ?? "").trim().toLowerCase();
     const buyers = rows.map((row) => {

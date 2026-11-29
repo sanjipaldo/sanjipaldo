@@ -99,7 +99,7 @@ function groupByDate(items: SalesOrderItem[]) {
   return groups;
 }
 
-export function SalesOrdersModal({ from, to, initialTab = "all", onClose, title = "최근 7일 주문" }: { from: string; to: string; initialTab?: SalesOrderTab; onClose: () => void; title?: string }) {
+export function SalesOrdersModal({ from, to, since = null, initialTab = "all", onClose, title = "최근 7일 주문" }: { from: string; to: string; since?: string | null; initialTab?: SalesOrderTab; onClose: () => void; title?: string }) {
   const [tab, setTab] = useState<SalesOrderTab>(initialTab);
   const [input, setInput] = useState("");
   const [query, setQuery] = useState("");
@@ -129,6 +129,8 @@ export function SalesOrdersModal({ from, to, initialTab = "all", onClose, title 
     setLoading(true);
     setError(null);
     const params = new URLSearchParams({ status: tab, from, to, page: String(page), size: "20" });
+    // 발주오라 '최근 7일'이 주문 시각으로 정해지면(2026-11-29 4차) 그 시각 뒤 주문만
+    if (since) params.set("since", since);
     if (query) params.set("q", query);
     apiFetch(`/baljuora/admin/sales/orders?${params.toString()}`, { silent: true })
       .then((response) => readData<SalesOrderList>(response))
@@ -136,7 +138,7 @@ export function SalesOrdersModal({ from, to, initialTab = "all", onClose, title 
       .catch((failure: unknown) => { if (alive) setError(failure instanceof Error ? failure.message : "주문 목록을 불러오지 못했어요."); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [tab, query, page, from, to]);
+  }, [tab, query, page, from, to, since]);
 
   const goPage = (next: number) => {
     setPage(next);

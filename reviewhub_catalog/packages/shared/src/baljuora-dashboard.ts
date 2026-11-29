@@ -22,6 +22,7 @@
  * 책갈피 1.13.0이 그 요청을 그대로 보내고(@repo/shared/baljuora-sales `csAmountsOf`), 금액 기준 'exact'는 그 금액이 있는 줄은 발주오라 금액으로,
  * 없는 줄(예전 동기화)은 netShip과 같게 계산합니다.
  */
+import { DEFAULT_CS_RULE, csRequestAmounts, csRequestCounts, csRequestDate, csRuleCandidates, sameCsRule, type BaljuoraCsRequest, type CsRule } from "./baljuora-sales";
 import { addDays, monthRange, nextMonthKey } from "./supplier-portal";
 
 // ─── DB센터 계산 기준 ─────────────────────────────────────────────────────────
@@ -114,6 +115,11 @@ export type DashboardSalesLine = {
   csPurchase?: number | null;
   csPurchaseShipping?: number | null;
   orderStatus?: string | null;
+  // 2026-11-29 4차: 발주오라 취소·반품 요청 그대로(csJson) — 취소·반품 규칙(CsRule)이 기본과 다를 때 다시 계산. null·undefined = 읽지 않음
+  cs?: BaljuoraCsRequest[] | null;
+  // 판매 줄 표에는 없고 취소·반품 요청만 읽어 둔 저번달 앞 달 주문 줄(처리일 기준 규칙에서만 씀) · 그 요청을 셀 수 있는 첫날
+  priorOnly?: boolean;
+  csCountFrom?: string | null;
 };
 
 /** 발주오라 취소·반품 요청 금액을 읽은 줄인지 */
@@ -199,29 +205,75 @@ export function nameKey(value: string | null | undefined) {
 
 export type OurSummary = { sales: number; purchase: number; margin: number; orders: number; quantity: number };
 
-export function summarizeLines(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string): OurSummary {
+export function summarizeLines(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string, rule: CsRule = DEFAULT_CS_RULE): OurSummary {
   let sales = 0;
   let purchase = 0;
   let quantity = 0;
   const orders = new Set<string>();
   let lineCount = 0;
   for (const line of lines) {
-    if (!inRange(line, from, to) || !lineCounts(line, basis)) continue;
+    if (line.priorOnly || !inRange(line, from, to) || !lineCounts(line, basis)) continue;
     sales += lineSalesAmount(line, basis);
     purchase += linePurchaseAmount(line, basis);
     quantity += line.netQuantity;
     lineCount += 1;
     orders.add(orderKey(line));
   }
+  for (const delta of csRuleDeltas(lines, basis, rule)) {
+    if (delta.date < from || delta.date > to) continue;
+    sales += delta.sales;
+    purchase += delta.purchase;
+  }
   return { sales, purchase, margin: sales - purchase, orders: basis.count === "lines" ? lineCount : orders.size, quantity };
+}
+
+// ─── 취소·반품 규칙(2026-11-29 4차) ───────────────────────────────────────────
+
+/** 실매출(sales)·실매입(purchase)에 더할 값 — 날짜(date)가 기간 안이면 그 기간에 더함 */
+export type CsRuleDelta = { line: DashboardSalesLine; date: string; sales: number; purchase: number };
+
+/**
+ * 취소·반품 규칙(@repo/shared/baljuora-sales CsRule)이 기본(주문일 · 완료된 요청 · 교환 포함 · 매출로 세는 줄)과 다를 때 실매출·실매입에 더할 값.
+ * 기본 계산(그 줄의 주문일에 저장된 발주오라 금액 csSales·csPurchase를 뺌 — 판매 현황 SQL도 같음)을 되돌리고 규칙대로 다시 뺍니다.
+ * 금액 기준이 exact가 아니거나 규칙이 기본이면 빈 목록. 요청을 읽지 않은 줄(예전 동기화)은 그대로 둡니다.
+ */
+export function csRuleDeltas(lines: DashboardSalesLine[], basis: SalesBasis, rule: CsRule): CsRuleDelta[] {
+  if (basis.amount !== "exact" || sameCsRule(rule, DEFAULT_CS_RULE)) return [];
+  const deltas: CsRuleDelta[] = [];
+  for (const line of lines) {
+    if (!Array.isArray(line.cs)) continue;
+    // 판매 줄 표에 없는 앞 달 줄은 처리일 기준 규칙에서만, 셀 수 있는 날부터
+    if (line.priorOnly && rule.date === "order") continue;
+    if (!line.priorOnly && !hasExactCs(line)) continue;
+    const exactPurchase = typeof line.unitCost === "number" && (line.priorOnly || typeof line.csPurchase === "number");
+    if (!line.priorOnly && lineCounts(line, basis)) {
+      const purchase = exactPurchase ? line.csPurchase ?? 0 : 0;
+      if (line.csSales !== 0 || purchase !== 0) deltas.push({ line, date: line.saleDate, sales: line.csSales as number, purchase });
+    }
+    const status = String(line.status ?? "").trim().toLowerCase();
+    if (!(rule.lines === "any" ? status !== "deleted" : lineCounts(line, basis))) continue;
+    for (const request of line.cs) {
+      if (!csRequestCounts(request, rule)) continue;
+      const date = csRequestDate(request, rule, line.saleDate);
+      if (line.priorOnly && line.csCountFrom && date < line.csCountFrom) continue;
+      const one = csRequestAmounts(request, line.unitPrice, line.unitCost ?? null);
+      deltas.push({ line, date, sales: -(one.salesGoods + one.salesShipping), purchase: exactPurchase ? -(one.purchaseGoods + one.purchaseShipping) : 0 });
+    }
+  }
+  return deltas;
+}
+
+/** 서버 기록용 규칙 이름("order/done/ex/counted") */
+export function csRuleKey(rule: CsRule) {
+  return `${rule.date}/${rule.status}/${rule.exchange ? "ex" : "noEx"}/${rule.lines}`;
 }
 
 export type OurRankRow = { name: string; orders: number; quantity: number; amount: number };
 
-function rankBy(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string, nameOf: (line: DashboardSalesLine) => string | null) {
+function rankBy(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string, nameOf: (line: DashboardSalesLine) => string | null, rule: CsRule = DEFAULT_CS_RULE) {
   const groups = new Map<string, { name: string; orders: Set<string>; lines: number; quantity: number; amount: number }>();
   for (const line of lines) {
-    if (!inRange(line, from, to) || !lineCounts(line, basis)) continue;
+    if (line.priorOnly || !inRange(line, from, to) || !lineCounts(line, basis)) continue;
     const name = nameOf(line);
     const key = nameKey(name);
     if (!key) continue;
@@ -232,15 +284,21 @@ function rankBy(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to
     group.amount += lineSalesAmount(line, basis);
     groups.set(key, group);
   }
+  // 취소·반품 규칙: 그 매출처·상품이 이 기간에 있을 때만 더함(앞 달 주문의 취소·반품만 있는 매출처는 순위에 없음)
+  for (const delta of csRuleDeltas(lines, basis, rule)) {
+    if (delta.date < from || delta.date > to) continue;
+    const group = groups.get(nameKey(nameOf(delta.line)));
+    if (group) group.amount += delta.sales;
+  }
   return new Map([...groups].map(([key, group]) => [key, { name: group.name, orders: basis.count === "lines" ? group.lines : group.orders.size, quantity: group.quantity, amount: group.amount }]));
 }
 
-export function sellersBy(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string) {
-  return rankBy(lines, basis, from, to, (line) => line.sellerName);
+export function sellersBy(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string, rule: CsRule = DEFAULT_CS_RULE) {
+  return rankBy(lines, basis, from, to, (line) => line.sellerName, rule);
 }
 
-export function productsBy(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string) {
-  return rankBy(lines, basis, from, to, (line) => line.productName);
+export function productsBy(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string, rule: CsRule = DEFAULT_CS_RULE) {
+  return rankBy(lines, basis, from, to, (line) => line.productName, rule);
 }
 
 // ─── 발주오라 대시보드 응답 읽기 ───────────────────────────────────────────────
@@ -604,56 +662,87 @@ export function parseBaljuoraDashboard(raw: BaljuoraDashboardRaw, today: string)
 
 export type BasisScore = { basis: SalesBasis; score: number; total: number; sellers: number; periods: number; products: number };
 
+/** 한 기준·취소·반품 규칙으로 발주오라 숫자와 같은 칸 수(매출처 TOP·기간별 실매출·주문건수·실매입·상품 TOP) */
+export function scoreSalesBasis(lines: DashboardSalesLine[], view: BaljuoraDashboardView, basis: SalesBasis, today: string, rule: CsRule = DEFAULT_CS_RULE): BasisScore {
+  const ranges = dashboardRanges(today);
+  let score = 0;
+  let total = 0;
+  let sellers = 0;
+  let periods = 0;
+  let productsMatched = 0;
+  if (view.topSellers) {
+    const ours = sellersBy(lines, basis, view.topSellers.period.from, view.topSellers.period.to, rule);
+    for (const row of view.topSellers.rows) {
+      const mine = ours.get(nameKey(row.name));
+      if (row.orders !== null) { total += 1; if (mine && mine.orders === row.orders) { score += 1; sellers += 1; } }
+      if (row.amount !== null) { total += 1; if (mine && mine.amount === row.amount) { score += 1; sellers += 1; } }
+    }
+  }
+  if (view.periods) {
+    for (const row of view.periods) {
+      const range = ranges.find((item) => item.key === row.key);
+      if (!range) continue;
+      const mine = summarizeLines(lines, basis, range.from, range.to, rule);
+      // 실매출·주문건수·실매입(발주오라 월별 통계·기간별 매출과 같은 칸)
+      if (row.sales !== null) { total += 1; if (mine.sales === row.sales) { score += 1; periods += 1; } }
+      if (row.orders !== undefined && row.orders !== null) { total += 1; if (mine.orders === row.orders) { score += 1; periods += 1; } }
+      if (row.orders !== undefined && row.purchase !== null) { total += 1; if (mine.purchase === row.purchase) { score += 1; periods += 1; } }
+    }
+  }
+  if (view.topProducts) {
+    const ours = productsBy(lines, basis, view.topProducts.period.from, view.topProducts.period.to, rule);
+    for (const row of view.topProducts.rows) {
+      const mine = ours.get(nameKey(row.name));
+      if (row.quantity !== null) { total += 1; if (mine && mine.quantity === row.quantity) { score += 1; productsMatched += 1; } }
+      if (row.orders !== undefined && row.orders !== null) { total += 1; if (mine && mine.orders === row.orders) { score += 1; productsMatched += 1; } }
+      if (row.amount !== null) { total += 1; if (mine && mine.amount === row.amount) { score += 1; productsMatched += 1; } }
+    }
+  }
+  return { basis, score, total, sellers, periods, products: productsMatched };
+}
+
 /** 발주오라 대시보드 숫자와 가장 많이 같은 DB센터 계산 기준(같은 점수면 기본 기준). 맞춰 볼 숫자가 없으면 null. */
 export function calibrateSalesBasis(lines: DashboardSalesLine[], view: BaljuoraDashboardView, today: string): BasisScore | null {
-  const ranges = dashboardRanges(today);
   let best: BasisScore | null = null;
   for (const basis of salesBasisCandidates()) {
-    let score = 0;
-    let total = 0;
-    let sellers = 0;
-    let periods = 0;
-    let productsMatched = 0;
-    if (view.topSellers) {
-      const ours = sellersBy(lines, basis, view.topSellers.period.from, view.topSellers.period.to);
-      for (const row of view.topSellers.rows) {
-        const mine = ours.get(nameKey(row.name));
-        if (row.orders !== null) { total += 1; if (mine && mine.orders === row.orders) { score += 1; sellers += 1; } }
-        if (row.amount !== null) { total += 1; if (mine && mine.amount === row.amount) { score += 1; sellers += 1; } }
-      }
-    }
-    if (view.periods) {
-      for (const row of view.periods) {
-        const range = ranges.find((item) => item.key === row.key);
-        if (!range) continue;
-        const mine = summarizeLines(lines, basis, range.from, range.to);
-        // 실매출·주문건수·실매입(발주오라 월별 통계·기간별 매출과 같은 칸)
-        if (row.sales !== null) { total += 1; if (mine.sales === row.sales) { score += 1; periods += 1; } }
-        if (row.orders !== undefined && row.orders !== null) { total += 1; if (mine.orders === row.orders) { score += 1; periods += 1; } }
-        if (row.orders !== undefined && row.purchase !== null) { total += 1; if (mine.purchase === row.purchase) { score += 1; periods += 1; } }
-      }
-    }
-    if (view.topProducts) {
-      const ours = productsBy(lines, basis, view.topProducts.period.from, view.topProducts.period.to);
-      for (const row of view.topProducts.rows) {
-        const mine = ours.get(nameKey(row.name));
-        if (row.quantity !== null) { total += 1; if (mine && mine.quantity === row.quantity) { score += 1; productsMatched += 1; } }
-        if (row.orders !== undefined && row.orders !== null) { total += 1; if (mine && mine.orders === row.orders) { score += 1; productsMatched += 1; } }
-        if (row.amount !== null) { total += 1; if (mine && mine.amount === row.amount) { score += 1; productsMatched += 1; } }
-      }
-    }
-    if (total === 0) return null;
-    if (!best || score > best.score) best = { basis, score, total, sellers, periods, products: productsMatched };
+    const result = scoreSalesBasis(lines, view, basis, today);
+    if (result.total === 0) return null;
+    if (!best || result.score > best.score) best = result;
   }
   return best;
 }
 
+export type CsRuleScore = { rule: CsRule; score: number; total: number };
+
+/**
+ * 취소·반품 규칙 고르기(2026-11-29 4차): 고른 기준(exact)에서 규칙마다 발주오라 숫자와 같은 칸 수를 세어 가장 많은 것(같으면 기본 규칙).
+ * 서버 기록용으로 규칙마다 이번달·저번달 매출 취소/반품(c)·매입 취소/반품(g)도 돌려줍니다.
+ */
+export function calibrateCsRule(lines: DashboardSalesLine[], view: BaljuoraDashboardView, basis: SalesBasis, today: string) {
+  if (basis.amount !== "exact") return null;
+  const ranges = dashboardRanges(today);
+  const month = (key: DashboardPeriodKey) => ranges.find((item) => item.key === key) as DashboardRange;
+  let best: CsRuleScore | null = null;
+  const candidates: Array<{ rule: string; score: number; thisMonth: [number, number]; lastMonth: [number, number] }> = [];
+  for (const rule of csRuleCandidates()) {
+    const result = scoreSalesBasis(lines, view, basis, today, rule);
+    if (result.total === 0) return null;
+    const stat = (key: DashboardPeriodKey) => {
+      const item = lineStats(lines, basis, month(key).from, month(key).to, rule);
+      return [item.csAmount, item.purchaseCs] as [number, number];
+    };
+    candidates.push({ rule: csRuleKey(rule), score: result.score, thisMonth: stat("thisMonth"), lastMonth: stat("lastMonth") });
+    if (!best || result.score > best.score) best = { rule, score: result.score, total: result.total };
+  }
+  return { best, candidates };
+}
+
 /** 서버 기록용: 기간마다 발주오라 숫자와 DB센터 계산(이 기준) — 차이가 남으면 어느 칸이 얼마나 다른지 */
-export function periodCheck(lines: DashboardSalesLine[], view: BaljuoraDashboardView, basis: SalesBasis, today: string) {
+export function periodCheck(lines: DashboardSalesLine[], view: BaljuoraDashboardView, basis: SalesBasis, today: string, rule: CsRule = DEFAULT_CS_RULE) {
   const ranges = dashboardRanges(today);
   return (view.periods ?? []).map((row) => {
     const range = ranges.find((item) => item.key === row.key) as DashboardRange;
-    const mine = ourPeriod(lines, basis, range.from, range.to);
+    const mine = ourPeriod(lines, basis, range.from, range.to, rule);
     return {
       key: row.key,
       official: { sales: row.sales, orders: row.orders ?? null, cs: row.cs ?? null, gross: row.gross ?? null, shipping: row.shipping ?? null, csAmount: row.csAmount ?? null, purchase: row.purchase, purchaseGross: row.purchaseGross ?? null, purchaseShipping: row.purchaseShipping ?? null, purchaseCs: row.purchaseCs ?? null, margin: row.margin },
@@ -662,18 +751,34 @@ export function periodCheck(lines: DashboardSalesLine[], view: BaljuoraDashboard
   });
 }
 
+/** 서버 기록용: 매출처·상품 TOP 줄마다 발주오라 ↔ DB센터(주문건수·실매출) — 매출처는 순번만, 상품은 이름 앞 16자 */
+export function rankCheck(lines: DashboardSalesLine[], view: BaljuoraDashboardView, basis: SalesBasis, rule: CsRule = DEFAULT_CS_RULE) {
+  const sellerMap = view.topSellers ? sellersBy(lines, basis, view.topSellers.period.from, view.topSellers.period.to, rule) : null;
+  const productMap = view.topProducts ? productsBy(lines, basis, view.topProducts.period.from, view.topProducts.period.to, rule) : null;
+  return {
+    sellers: (view.topSellers?.rows ?? []).map((row, index) => {
+      const mine = sellerMap?.get(nameKey(row.name));
+      return { i: index + 1, official: [row.orders, row.amount], ours: mine ? [mine.orders, mine.amount] : null };
+    }),
+    products: (view.topProducts?.rows ?? []).map((row) => {
+      const mine = productMap?.get(nameKey(row.name));
+      return { name: row.name.slice(0, 16), official: [row.orders ?? null, row.amount], ours: mine ? [mine.orders, mine.amount] : null };
+    })
+  };
+}
+
 export type OurLineStats = { gross: number; shipping: number; csAmount: number; csLines: number; purchaseGross: number; purchaseShipping: number; purchaseCs: number };
 
 /**
  * 발주오라 월별 통계 칸으로 나눈 DB센터 계산: 매출(a)·매출배송비(b)·매출 취소/반품(c)·취소·반품 줄 수 · 매입(e)·매입배송비(f)·매입 취소/반품(g).
  * 환불 기준(netShipRefund)이면 전량 취소·반품된 줄의 배송비를 c·g에 넣습니다(b·f는 모든 줄의 배송비).
  */
-export function lineStats(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string): OurLineStats {
+export function lineStats(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string, rule: CsRule = DEFAULT_CS_RULE): OurLineStats {
   const stats: OurLineStats = { gross: 0, shipping: 0, csAmount: 0, csLines: 0, purchaseGross: 0, purchaseShipping: 0, purchaseCs: 0 };
   const refund = refundsShippingOnFullCs(basis);
   const exact = basis.amount === "exact";
   for (const line of lines) {
-    if (!inRange(line, from, to) || !lineCounts(line, basis)) continue;
+    if (line.priorOnly || !inRange(line, from, to) || !lineCounts(line, basis)) continue;
     const returned = Math.max(0, line.quantity - line.netQuantity);
     const fullCs = !(line.netQuantity > 0);
     const unitCost = unitCostOf(line);
@@ -687,6 +792,12 @@ export function lineStats(lines: DashboardSalesLine[], basis: SalesBasis, from: 
       ? line.csPurchase
       : Math.round(returned * unitCost) + (refund && fullCs ? line.purchaseShippingFee : 0);
   }
+  // 취소·반품 규칙: 실매출에 더한 값만큼 c가 줄어듦(실매입·g도 같음)
+  for (const delta of csRuleDeltas(lines, basis, rule)) {
+    if (delta.date < from || delta.date > to) continue;
+    stats.csAmount -= delta.sales;
+    stats.purchaseCs -= delta.purchase;
+  }
   return stats;
 }
 
@@ -695,7 +806,7 @@ export function exactCsCoverage(lines: DashboardSalesLine[], basis: SalesBasis, 
   let counted = 0;
   let exact = 0;
   for (const line of lines) {
-    if (!inRange(line, from, to) || !lineCounts(line, basis)) continue;
+    if (line.priorOnly || !inRange(line, from, to) || !lineCounts(line, basis)) continue;
     counted += 1;
     if (hasExactCs(line)) exact += 1;
   }
@@ -705,8 +816,8 @@ export function exactCsCoverage(lines: DashboardSalesLine[], basis: SalesBasis, 
 export type OurPeriod = OurSummary & OurLineStats;
 
 /** 한 기간의 DB센터 계산(실매출·실매입·마진·주문건수 + 월별 통계 칸) */
-export function ourPeriod(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string): OurPeriod {
-  return { ...summarizeLines(lines, basis, from, to), ...lineStats(lines, basis, from, to) };
+export function ourPeriod(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string, rule: CsRule = DEFAULT_CS_RULE): OurPeriod {
+  return { ...summarizeLines(lines, basis, from, to, rule), ...lineStats(lines, basis, from, to, rule) };
 }
 
 // ─── 화면: 발주오라 숫자 ↔ DB센터 계산 ─────────────────────────────────────────
@@ -717,14 +828,14 @@ export type DashboardCompare = {
   products: Array<OfficialProduct & { ours: OurRankRow | null }>;
 };
 
-export function compareDashboard(lines: DashboardSalesLine[], view: BaljuoraDashboardView, basis: SalesBasis, today: string): DashboardCompare {
+export function compareDashboard(lines: DashboardSalesLine[], view: BaljuoraDashboardView, basis: SalesBasis, today: string, rule: CsRule = DEFAULT_CS_RULE): DashboardCompare {
   const ranges = dashboardRanges(today);
   const periods = (view.periods ?? []).map((row) => {
     const range = ranges.find((item) => item.key === row.key) as DashboardRange;
-    return { ...row, ours: ourPeriod(lines, basis, range.from, range.to) };
+    return { ...row, ours: ourPeriod(lines, basis, range.from, range.to, rule) };
   });
-  const sellerMap = view.topSellers ? sellersBy(lines, basis, view.topSellers.period.from, view.topSellers.period.to) : new Map<string, OurRankRow>();
-  const productMap = view.topProducts ? productsBy(lines, basis, view.topProducts.period.from, view.topProducts.period.to) : new Map<string, OurRankRow>();
+  const sellerMap = view.topSellers ? sellersBy(lines, basis, view.topSellers.period.from, view.topSellers.period.to, rule) : new Map<string, OurRankRow>();
+  const productMap = view.topProducts ? productsBy(lines, basis, view.topProducts.period.from, view.topProducts.period.to, rule) : new Map<string, OurRankRow>();
   return {
     periods,
     sellers: (view.topSellers?.rows ?? []).map((row) => ({ ...row, ours: sellerMap.get(nameKey(row.name)) ?? null })),

@@ -8,6 +8,7 @@
 // - 설정·마지막 비교 결과(매입원가 포함)는 공개 단가표가 내보내는 content_settings가 아니라 baljuora_sync_store에 둡니다.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { addDays, nextMonthKey } from "@repo/shared/supplier-portal";
 import {
   BALJUORA_CODE_ALPHABET,
   BALJUORA_CODE_LENGTH,
@@ -57,7 +58,7 @@ import {
 } from "@repo/shared/baljuora-sync";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncJobs, baljuoraSyncStore, categories, externalProductLinks, products, shippingPolicies, subcategories, type BaljuoraSyncJob } from "../db/schema";
-import { addSuppliersFromSalesLines, finalizeSalesSync, ingestBaljuoraDashboard, ingestBaljuoraSuppliers, ingestBuyers, ingestProductTax, ingestSalesLines, isMissingSalesTable, knownTaxProductIds, orderSyncFacts, salesRangeFor } from "./baljuora-sales";
+import { addSuppliersFromSalesLines, finalizeSalesSync, ingestBaljuoraDashboard, ingestBaljuoraSuppliers, ingestBuyers, ingestPriorCsLines, ingestProductTax, ingestSalesLines, isMissingSalesTable, knownTaxProductIds, orderSyncFacts, salesRangeFor } from "./baljuora-sales";
 import { asProductInput } from "./catalog-excel";
 import { createCategory, createProduct, createShippingPolicy, createSubcategory, getAdminCatalog, restoreDeletedProduct, updateProduct } from "./catalog";
 import { emptyProductExtras, type ProductExtras } from "@repo/shared/product-extras";
@@ -155,7 +156,8 @@ export type PushPlanItem = {
 // 판매·매출처 읽기(책갈피): start~end(주문일, 한국 날짜) 주문 상품 줄 + 매출처 회원. knownTax = 과세 여부를 이미 아는 발주오라 상품 id.
 // suppliers = 발주오라 매입처 목록도 읽어 DB센터 공급사 관리에 없는 곳을 등록(운영 홈 '주문 동기화'만, 2026-11-27).
 // dashboard = 발주오라 대시보드 숫자(statistics/…)도 읽어 DB센터 판매 숫자와 맞춰 봄(책갈피 1.11.0, 2026-11-27).
-export type SalesStep = { start: string; end: string; buyers: boolean; knownTax: string[]; suppliers?: boolean; dashboard?: boolean };
+// priorCs(1.13.1): 기간 앞 달 주문 중 취소·반품 요청이 있는 줄만 따로 읽음(처리일 기준 취소·반품 규칙용, 판매 줄 표에는 넣지 않음)
+export type SalesStep = { start: string; end: string; buyers: boolean; knownTax: string[]; suppliers?: boolean; dashboard?: boolean; priorCs?: { start: string; end: string } | null };
 // 운영 홈 동기화 버튼(2026-11-27): orders = 주문 동기화(발주오라 → DB센터 주문·매출처·매입처), products = 상품 동기화(비교 → DB센터 변경 보내기)
 export type OpsSyncKind = "orders" | "products";
 // daily: 운영 홈 '발주오라 → DB센터 동기화'(아침 동기화, 2026-11-26) — 판매·매출처를 늘 함께 읽고, 끝나면 운영 홈이 발주오라 변경을 DB센터에 반영합니다.
@@ -209,6 +211,8 @@ export type RunnerResultInput = {
   supplierError?: string | null;
   // 발주오라 대시보드 숫자(1.11.0, 주문 동기화): statistics/… 응답 그대로(받는 사람 정보 칸은 책갈피가 뺌)
   dashboard?: unknown;
+  // 앞 달 취소·반품 줄(1.13.1): { start, end, complete, lines }
+  priorCs?: unknown;
 };
 
 export type CategoryTreeResult = {
@@ -234,7 +238,7 @@ type JobResults = {
   received: number;
   bundles?: number;
   categoryTree?: CategoryTreeResult;
-  sales?: { lines: number; buyers: number; taxRead: number; done: boolean; complete: boolean; error: string | null; suppliers?: SupplierSyncResult; dashboard?: { read: number; failed: number } };
+  sales?: { lines: number; buyers: number; taxRead: number; done: boolean; complete: boolean; error: string | null; suppliers?: SupplierSyncResult; dashboard?: { read: number; failed: number }; priorCs?: number };
   // 비교 때 읽은 발주오라 상품 수(묶음 제외): 전체 · 판매중 · 품절 · 노출 · 미노출 · 미노출이면서 품절(2026-11-27)
   states?: BaljuoraStateCounts;
   // 비교 중에만: 발주오라 상품 id → [등록일시 ms, 목록 순서]. 끝까지 읽으면 STORE_ORDER로 옮기고 작업 기록에서는 뺍니다.
@@ -618,7 +622,9 @@ async function buildSalesStep(months: number): Promise<SalesStep | null> {
   try {
     const range = salesRangeFor(months);
     // dashboard: 발주오라 대시보드 숫자(statistics/…)도 함께 읽어 DB센터 판매 숫자와 맞춰 봅니다(책갈피 1.11.0).
-    return { ...range, buyers: true, knownTax: await knownTaxProductIds(), dashboard: true };
+    // priorCs: 앞 달 1일 ~ 기간 시작 전날 주문의 취소·반품 요청(책갈피 1.13.1, 처리일 기준 취소·반품 규칙용)
+    const priorCs = { start: `${nextMonthKey(range.start.slice(0, 7), -1)}-01`, end: addDays(range.start, -1) };
+    return { ...range, buyers: true, knownTax: await knownTaxProductIds(), dashboard: true, priorCs };
   } catch (error) {
     if (isMissingSalesTable(error)) return null;
     throw error;
@@ -1487,6 +1493,8 @@ export async function ingestRunnerResults(code: string, input: RunnerResultInput
         sales.suppliers = supplierState;
       }
       if (Array.isArray(input.salesLines) && input.salesLines.length > 0) sales.lines += await ingestSalesLines(row.id, input.salesLines);
+      // 앞 달 취소·반품 줄(1.13.1) — 판매 줄을 다 받기 전(salesDone보다 먼저) 옵니다
+      if (salesStep.priorCs && input.priorCs !== undefined && input.priorCs !== null) sales.priorCs = await ingestPriorCsLines(row.id, salesStep.priorCs, input.priorCs);
       const finishing = Boolean(input.salesDone) || (Boolean(input.final) && (sales.lines > 0 || sales.buyers > 0));
       if (finishing && !sales.done) {
         sales.done = true;

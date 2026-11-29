@@ -49,7 +49,7 @@ export type OrdersSummary = {
   complete: boolean;
   error: string | null;
 };
-export type RecentOrders = { from: string; to: string; total: number; orders: number; cancelled: number; csLines?: number; byStatus: Array<{ status: string; label: string; lines: number }> };
+export type RecentOrders = { from: string; to: string; since?: string | null; total: number; orders: number; cancelled: number; csLines?: number; byStatus: Array<{ status: string; label: string; lines: number }> };
 type Counts = { updates: number; creates: number; hides: number; categories: number };
 type Leftovers = { pull: number; initial: number; only: number; sameName: number; newSupplier: number; shippingUnlinked: number };
 export type ProductsSummary = {
@@ -463,7 +463,7 @@ function OrdersPanel({ state }: { state: OpsSyncState }) {
       )}
       {!summary.complete && <p className="osync-warn">주문을 끝까지 읽지 못했어요{summary.error ? `: ${summary.error}` : ""}. 주문 동기화를 다시 눌러 주세요.</p>}
       <p className="osync-links">판매 현황(통계)·공급사 정산·세금계산서도 새 주문으로 계산돼요. <Link to="/admin/sales">판매 현황</Link> · <Link to="/admin/buyers">매출처</Link> · <Link to="/admin/suppliers">공급사 관리</Link> · <Link to="/admin/settlements">공급사 정산</Link></p>
-      {ordersTab && <SalesOrdersModal from={recentFrom} to={recentTo} initialTab={ordersTab} onClose={closeOrders} />}
+      {ordersTab && <SalesOrdersModal from={recentFrom} to={recentTo} since={recent?.since ?? null} initialTab={ordersTab} onClose={closeOrders} />}
     </section>
   );
 }

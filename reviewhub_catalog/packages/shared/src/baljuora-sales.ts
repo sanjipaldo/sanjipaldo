@@ -71,6 +71,8 @@ export type BaljuoraCsRequest = {
   salesCollect: number | null;
   purchaseShip: number | null;
   purchaseCollect: number | null;
+  // 2026-11-29 4차(책갈피 1.13.1): 처리(완료)한 때 confirmedAt — 예전 책갈피 기록은 없음(undefined·null)
+  confirmedAt?: string | null;
 };
 
 export type CsAmounts = {
@@ -118,7 +120,8 @@ export function cleanCsRequests(raw: unknown): BaljuoraCsRequest[] | null {
       salesShip: csMoney(record.salesShip),
       salesCollect: csMoney(record.salesCollect),
       purchaseShip: csMoney(record.purchaseShip),
-      purchaseCollect: csMoney(record.purchaseCollect)
+      purchaseCollect: csMoney(record.purchaseCollect),
+      confirmedAt: typeof record.confirmedAt === "string" && record.confirmedAt.trim() ? record.confirmedAt.trim().slice(0, 40) : null
     });
   }
   return list;
@@ -137,21 +140,108 @@ export function csAmountsOf(requests: BaljuoraCsRequest[], unitPrice: number, un
   const amounts: CsAmounts = { salesGoods: 0, salesShipping: 0, purchaseGoods: 0, purchaseShipping: 0, quantity: 0, count: 0 };
   for (const request of requests) {
     if (!options.all && !csRequestDone(request)) continue;
-    if (options.all && /^(rejected|withdrawn|cancelled|canceled|deleted)$/.test(String(request.status ?? ""))) continue;
-    const type = String(request.type ?? "").toLowerCase();
+    if (options.all && csRequestWithdrawn(request)) continue;
+    const one = csRequestAmounts(request, unitPrice, unitCost);
     amounts.count += 1;
     amounts.quantity += request.quantity;
-    amounts.salesGoods += request.supply ?? Math.round(unitPrice * request.quantity);
-    amounts.purchaseGoods += request.purchase ?? Math.round((unitCost ?? 0) * request.quantity);
-    if (type === "cancel") {
-      amounts.salesShipping += request.salesShip ?? 0;
-      amounts.purchaseShipping += request.purchaseShip ?? 0;
-    } else if (type === "return" || type === "exchange") {
-      amounts.salesShipping += (request.salesShip ?? 0) - (request.salesCollect ?? 0);
-      amounts.purchaseShipping += (request.purchaseShip ?? 0) - (request.purchaseCollect ?? 0);
-    }
+    amounts.salesGoods += one.salesGoods;
+    amounts.salesShipping += one.salesShipping;
+    amounts.purchaseGoods += one.purchaseGoods;
+    amounts.purchaseShipping += one.purchaseShipping;
   }
   return amounts;
+}
+
+/** 거절·철회·삭제된 요청(접수된 요청까지 셀 때도 빼는 것) */
+export function csRequestWithdrawn(request: Pick<BaljuoraCsRequest, "status">) {
+  return /^(rejected|withdrawn|cancelled|canceled|deleted)$/.test(String(request.status ?? "").trim().toLowerCase());
+}
+
+/** 요청 하나의 금액(취소 = 배송비 환불만, 반품·교환 = 환불 − 회수비, 상품 금액 칸이 없으면 공급가·매입원가 × CS 수량) */
+export function csRequestAmounts(request: BaljuoraCsRequest, unitPrice: number, unitCost: number | null) {
+  const type = String(request.type ?? "").toLowerCase();
+  const salesGoods = request.supply ?? Math.round(unitPrice * request.quantity);
+  const purchaseGoods = request.purchase ?? Math.round((unitCost ?? 0) * request.quantity);
+  let salesShipping = 0;
+  let purchaseShipping = 0;
+  if (type === "cancel") {
+    salesShipping = request.salesShip ?? 0;
+    purchaseShipping = request.purchaseShip ?? 0;
+  } else if (type === "return" || type === "exchange") {
+    salesShipping = (request.salesShip ?? 0) - (request.salesCollect ?? 0);
+    purchaseShipping = (request.purchaseShip ?? 0) - (request.purchaseCollect ?? 0);
+  }
+  return { salesGoods, salesShipping, purchaseGoods, purchaseShipping };
+}
+
+/**
+ * 발주오라 매출·매입 취소/반품(c·g)을 어느 기간에 어떤 요청으로 넣는지(2026-11-29 4차, 관리자 신고 "상품·주문 동기화를 완벽하게 했는데도
+ * 이번달 취소·반품 발주오라 −1,402,725 · DB센터 1,378,525, 매입 −1,287,750 · 1,267,750, 저번달도 다름"): 책갈피 1.13.0으로 이번달 줄 414개의
+ * 요청을 모두 읽었는데 이번달 c가 24,200원(g 20,000원) 적고 저번달은 11,400원(8,150원) 많았습니다(주문건수·취소/반품건수·매출·배송비·매입은 같음).
+ * 발주오라 통계가 요청을 어떻게 세는지는 공개되지 않아 — 주문일 기준인지 접수일·처리일 기준인지, 완료 전(접수) 요청·교환·주문대기 줄의 취소도
+ * 넣는지 — 가능한 규칙을 모두 계산해 주문 동기화 때 발주오라 숫자(기간별 실매출·실매입, 매출처·상품 TOP)와 가장 많이 맞는 것을 고릅니다
+ * (sales-basis `cs`, 같은 점수면 기본 규칙). 공급사 정산·거래명세서는 이 규칙과 상관없이 주문일 기준 완료된 요청 그대로입니다.
+ *   date     order = 그 줄의 주문일 · created = 요청 접수일(createdAt) · confirmed = 처리일(confirmedAt, 없으면 접수일)
+ *   status   done = 완료된 요청만 · all = 접수만 된 요청도
+ *   exchange 교환 요청 금액도 넣을지
+ *   lines    counted = 매출로 세는 줄만(주문대기·취소·삭제 줄 뺌) · any = 주문대기·취소 줄의 요청도(삭제 줄만 뺌)
+ */
+export type CsRule = { date: "order" | "created" | "confirmed"; status: "done" | "all"; exchange: boolean; lines: "counted" | "any" };
+export const DEFAULT_CS_RULE: CsRule = { date: "order", status: "done", exchange: true, lines: "counted" };
+const CS_RULE_DATES = ["order", "created", "confirmed"] as const;
+
+export function sameCsRule(first: CsRule, second: CsRule) {
+  return first.date === second.date && first.status === second.status && first.exchange === second.exchange && first.lines === second.lines;
+}
+
+/** 맞춰 볼 규칙 전부(기본 규칙이 맨 앞 — 점수가 같으면 앞의 것) */
+export function csRuleCandidates(): CsRule[] {
+  const list: CsRule[] = [DEFAULT_CS_RULE];
+  for (const date of CS_RULE_DATES) {
+    for (const status of ["done", "all"] as const) {
+      for (const exchange of [true, false]) {
+        for (const lines of ["counted", "any"] as const) {
+          const rule = { date, status, exchange, lines };
+          if (!list.some((item) => sameCsRule(item, rule))) list.push(rule);
+        }
+      }
+    }
+  }
+  return list;
+}
+
+export function cleanCsRule(value: unknown): CsRule | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (!(CS_RULE_DATES as readonly unknown[]).includes(record.date)) return null;
+  if (record.status !== "done" && record.status !== "all") return null;
+  if (typeof record.exchange !== "boolean") return null;
+  if (record.lines !== "counted" && record.lines !== "any") return null;
+  return { date: record.date as CsRule["date"], status: record.status, exchange: record.exchange, lines: record.lines };
+}
+
+/** 화면 설명("취소·반품: 주문일 기준 · 완료된 요청 · 교환 포함") */
+export function describeCsRule(rule: CsRule) {
+  return [
+    rule.date === "order" ? "주문일 기준" : rule.date === "created" ? "취소·반품 접수일 기준" : "취소·반품 처리일 기준",
+    rule.status === "done" ? "완료된 요청" : "접수된 요청도",
+    rule.exchange ? "교환 포함" : "교환 뺌",
+    ...(rule.lines === "any" ? ["주문대기 줄의 취소도"] : [])
+  ].join(" · ");
+}
+
+/** 이 규칙으로 세는 요청인지(상태·교환) */
+export function csRequestCounts(request: BaljuoraCsRequest, rule: CsRule) {
+  if (rule.status === "done" ? !csRequestDone(request) : csRequestWithdrawn(request)) return false;
+  if (!rule.exchange && String(request.type ?? "").toLowerCase() === "exchange") return false;
+  return true;
+}
+
+/** 이 규칙에서 요청 금액이 들어가는 날(한국 날짜) — 날짜를 모르면 주문일 */
+export function csRequestDate(request: BaljuoraCsRequest, rule: CsRule, orderDate: string) {
+  if (rule.date === "order") return orderDate;
+  const at = rule.date === "confirmed" ? request.confirmedAt || request.at : request.at;
+  return seoulDateOf(at) ?? orderDate;
 }
 
 /** 책갈피가 보내는 매출처(셀러) 회원(계좌·비밀번호·사업자등록증 파일은 보내지 않음) */
@@ -241,9 +331,15 @@ export function orderLineHasCs(status: string | null | undefined, quantity: numb
  *  - "order": 모든 줄을 주문 상태로(주문 상태를 모르면 "cs"와 같음)
  *  - "item": 줄의 상태 그대로(2026-11-29 2차까지)
  * 발주오라 숫자와 가장 많이 맞는 것을 주문 동기화 때 고릅니다(sales-basis `recentRule`, 같은 점수면 앞의 것).
+ *
+ * 2026-11-29 4차: 1.13.0 동기화 뒤 기록으로 보니 그 13줄은 같은 주문의 다른 상품이 없는 줄이었고(규칙 cs가 13줄을 모두 뺌), 발주오라에만 있는
+ * 배송완료 12줄은 기간 차이였습니다(아래 RecentWindowKind). 발주오라 주문 관리 목록이 전량 취소·반품된 줄을 숨기는 것과 같은
+ *  - "hide": 남은 수량이 없는 줄(전량 취소·반품)은 모두 빼고, 나머지는 줄 상태 그대로
+ * 를 후보에 더했습니다(지금 숫자로는 cs와 같고, 같은 주문에 남은 상품이 있거나 배송 뒤 전량 반품된 줄이 생기면 달라짐 — 주문 동기화 때마다 다시 고름,
+ * 같은 점수면 cs).
  */
-export type RecentStatusRule = "cs" | "order" | "item";
-export const RECENT_STATUS_RULES: RecentStatusRule[] = ["cs", "order", "item"];
+export type RecentStatusRule = "hide" | "cs" | "order" | "item";
+export const RECENT_STATUS_RULES: RecentStatusRule[] = ["cs", "hide", "order", "item"];
 
 export function cleanRecentRule(value: unknown): RecentStatusRule | null {
   return (RECENT_STATUS_RULES as unknown[]).includes(value) ? value as RecentStatusRule : null;
@@ -278,6 +374,14 @@ export function effectiveOrderStatuses(lines: RecentStatusLine[], rule: RecentSt
     for (const line of lines) result.set(line.id, line.status);
     return result;
   }
+  if (rule === "hide") {
+    for (const line of lines) {
+      const own = String(line.status ?? "").trim().toLowerCase();
+      const fullCs = line.quantity > 0 && !(line.netQuantity > 0);
+      result.set(line.id, own !== "deleted" && fullCs ? "cancelled" : line.status);
+    }
+    return result;
+  }
   // 같은 주문의 남은 줄(남은 수량 > 0, 상태가 6단계 중 하나) 중 가장 많이 진행된 상태
   const active = new Map<string, string>();
   for (const line of lines) {
@@ -300,6 +404,55 @@ export function effectiveOrderStatuses(lines: RecentStatusLine[], rule: RecentSt
     result.set(line.id, cancelled ? "cancelled" : line.status);
   }
   return result;
+}
+
+/**
+ * '최근 7일'을 어디부터 셀지(2026-11-29 4차): 1.13.0 동기화 뒤에도 발주오라 배송완료가 DB센터보다 12줄 많았고(13:31·16:32 두 번 모두 12줄),
+ * 나머지 칸은 같았습니다 — 발주오라가 DB센터(오늘 포함 7일, 한국 날짜)보다 앞쪽(오래된, 대부분 배송완료) 줄을 더 셉니다. 발주오라 서버의 기간 계산이
+ * 공개되지 않아 후보를 모두 세어 주문 동기화 때 발주오라 7칸(전체·상태 6칸)과 가장 많이 맞는 것을 고릅니다(sales-basis `recentWindow`).
+ *   kst7    오늘 포함 7일(한국 날짜) — 2026-11-29 3차까지
+ *   kst8    오늘 포함 8일(한국 날짜, 오늘 − 7일 0시부터)
+ *   utc7    발주오라를 읽은 때 − 7일의 UTC 0시(한국 9시)부터
+ *   rolling 발주오라를 읽은 때 − 7×24시간부터
+ * since가 있으면 주문 시각(orderedAt)이 그 뒤인 줄만(주문 시각을 모르는 줄은 날짜로만) 셉니다.
+ */
+export type RecentWindowKind = "kst7" | "kst8" | "utc7" | "rolling";
+export const RECENT_WINDOWS: RecentWindowKind[] = ["kst7", "kst8", "utc7", "rolling"];
+
+export function cleanRecentWindow(value: unknown): RecentWindowKind | null {
+  return (RECENT_WINDOWS as unknown[]).includes(value) ? value as RecentWindowKind : null;
+}
+
+function shiftDateKey(date: string, days: number) {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** 기간 후보 → 주문일(한국 날짜) from~to + 주문 시각 since(ISO, 없으면 null). at = 발주오라 숫자를 읽은 때(또는 지금). */
+export function recentWindowOf(kind: RecentWindowKind, at: Date | string | number, days = 7): { from: string; to: string; since: string | null } {
+  const time = at instanceof Date ? at.getTime() : typeof at === "number" ? at : Date.parse(at);
+  const now = Number.isFinite(time) ? time : Date.now();
+  const to = new Date(now + 9 * 3600_000).toISOString().slice(0, 10);
+  const span = Math.max(1, Math.round(days));
+  if (kind === "kst7") return { from: shiftDateKey(to, -(span - 1)), to, since: null };
+  if (kind === "kst8") return { from: shiftDateKey(to, -span), to, since: null };
+  const start = kind === "utc7"
+    ? Date.parse(`${new Date(now - span * 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`)
+    : now - span * 86_400_000;
+  return { from: new Date(start + 9 * 3600_000).toISOString().slice(0, 10), to, since: new Date(start).toISOString() };
+}
+
+/** 이 줄이 기간 안인지(since가 있으면 주문 시각으로도) */
+export function inRecentWindow(line: { saleDate?: string | null; orderedAt?: string | null }, window: { from: string; to: string; since: string | null }) {
+  const date = line.saleDate ?? seoulDateOf(line.orderedAt ?? null);
+  if (!date || date < window.from || date > window.to) return false;
+  if (!window.since || !line.orderedAt) return true;
+  const ordered = Date.parse(line.orderedAt);
+  return !Number.isFinite(ordered) || ordered >= Date.parse(window.since);
+}
+
+/** 화면 설명 */
+export function describeRecentWindow(kind: RecentWindowKind) {
+  return kind === "kst7" ? "오늘 포함 7일" : kind === "kst8" ? "오늘 포함 8일(7일 전 0시부터)" : kind === "utc7" ? "7일 전 오전 9시부터" : "발주오라를 읽은 때부터 7×24시간";
 }
 
 /** DB센터에서 고칠 수 있는 세금계산서용 매출처 칸 */

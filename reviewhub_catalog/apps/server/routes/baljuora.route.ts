@@ -406,7 +406,7 @@ baljuoraRouter.get("/admin/sales/official", adminRoute, async (c) => {
 baljuoraRouter.get("/admin/sales/orders", adminRoute, async (c) => {
   try {
     c.header("Cache-Control", "no-store");
-    const query = parseSalesOrderQuery({ status: c.req.query("status"), from: c.req.query("from"), to: c.req.query("to"), q: c.req.query("q"), page: c.req.query("page"), size: c.req.query("size") });
+    const query = parseSalesOrderQuery({ status: c.req.query("status"), from: c.req.query("from"), to: c.req.query("to"), since: c.req.query("since"), q: c.req.query("q"), page: c.req.query("page"), size: c.req.query("size") });
     return c.json(apiSuccess(await listSalesOrders(query)));
   } catch (error) {
     return errorResponse(c, error);
@@ -691,7 +691,9 @@ baljuoraRouter.post("/runner/:code/results", publicRoute, async (c) => {
       suppliers: Array.isArray(body.suppliers) ? body.suppliers : undefined,
       supplierError: typeof body.supplierError === "string" ? body.supplierError : null,
       // 발주오라 대시보드 숫자(1.11.0, 주문 동기화 — 서비스에서 주소·칸을 정리함)
-      dashboard: body.dashboard && typeof body.dashboard === "object" && !Array.isArray(body.dashboard) ? body.dashboard : undefined
+      dashboard: body.dashboard && typeof body.dashboard === "object" && !Array.isArray(body.dashboard) ? body.dashboard : undefined,
+      // 앞 달 취소·반품 줄(1.13.1, 주문 동기화 — 서비스에서 줄을 정리함)
+      priorCs: body.priorCs && typeof body.priorCs === "object" && !Array.isArray(body.priorCs) ? body.priorCs : undefined
     })));
   } catch (error) {
     return errorResponse(c, error);

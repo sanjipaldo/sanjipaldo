@@ -13,11 +13,13 @@
  *     자동 동기화 스크립트(doogo-sync.user.js — 휴대폰 파이어폭스 등에서 발주오라 창이 열릴 때마다 이 파일을 불러옴)가 넘긴 작업 코드도 받습니다.
  *  7) (1.13.0) 주문 동기화 때 주문 상품 줄의 취소·반품·교환 요청(금액·배송비 환불·회수비)과 주문 상태를 함께 보냅니다
  *     (DB센터 실매출·실매입·마진·최근 7일 주문 현황을 발주오라와 똑같이 맞추려고).
+ *  8) (1.13.1) 취소·반품 요청의 처리 시각(confirmedAt)도 보내고, 주문 동기화 기간 앞 달 주문 중 취소·반품 요청이 있는 줄만 따로 읽어 보냅니다
+ *     (발주오라가 취소·반품 금액을 처리한 달에 넣는지 DB센터가 맞춰 볼 수 있게).
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.13.0";
+  var VERSION = "1.13.1";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -375,7 +377,9 @@
         salesShip: toNumber(request.returnSalesShippingFee),
         salesCollect: toNumber(request.collectionSalesShippingFee),
         purchaseShip: toNumber(request.returnPurchaseShippingFee),
-        purchaseCollect: toNumber(request.collectionPurchaseShippingFee)
+        purchaseCollect: toNumber(request.collectionPurchaseShippingFee),
+        // 1.13.1: 처리(완료)한 때 — 발주오라가 취소·반품 금액을 처리한 달에 넣는지 맞춰 봄
+        confirmedAt: pickString(request, ["confirmedAt"])
       };
     });
   }
@@ -1803,11 +1807,30 @@
         report.progress(Math.min(index + 1000, lines.length), lines.length, "판매 " + lines.length + "줄을 DB센터로 보내는 중…");
       }
       result.lines = lines.length;
+      // 1.13.1: 앞 달 주문 중 취소·반품 요청이 있는 줄만(판매 줄로는 저장하지 않음 — 처리한 달 기준 취소·반품 금액 맞춰 보기용). 못 읽어도 주문 동기화는 그대로.
+      var priorCount = null;
+      if (step.priorCs && step.priorCs.start && step.priorCs.end) {
+        report.progress(0, 0, "앞 달(" + step.priorCs.start + " ~ " + step.priorCs.end + ") 취소·반품을 읽는 중…");
+        try {
+          var priorRaw = await listAll("orders/items", { rangeType: "order", startDate: step.priorCs.start, endDate: step.priorCs.end }, {
+            limit: 100,
+            maxPages: 1000,
+            optionalParams: ["rangeType"],
+            onPage: function (count) { report.progress(count, 0, "앞 달 주문 " + count + "줄 읽음"); }
+          });
+          var priorLines = priorRaw.map(normalizeOrderItem).filter(function (line) { return line && line.orderedAt && line.cs && line.cs.length > 0; });
+          await sendResults(report, { final: false, priorCs: { start: step.priorCs.start, end: step.priorCs.end, complete: true, lines: priorLines.slice(0, 2000) } });
+          priorCount = priorLines.length;
+        } catch (error) {
+          state.errors.push({ path: "GET orders/items (prior)", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+          report.log("앞 달 취소·반품을 읽지 못했습니다(주문 동기화는 그대로): " + describeError(error), true);
+        }
+      }
       var isFinal = opts.final !== false;
       await sendResults(report, {
         final: isFinal,
         salesDone: { complete: result.complete, error: result.error },
-        diagnostics: isFinal ? diagnostics({ sales: { start: step.start, end: step.end, lines: result.lines, buyers: result.buyers, suppliers: result.suppliers, taxRead: unknown.length, complete: result.complete, csLines: lines.filter(function (line) { return line.cs && line.cs.length > 0; }).length, statusPairs: statusPairs } }) : undefined
+        diagnostics: isFinal ? diagnostics({ sales: { start: step.start, end: step.end, lines: result.lines, buyers: result.buyers, suppliers: result.suppliers, taxRead: unknown.length, complete: result.complete, csLines: lines.filter(function (line) { return line.cs && line.cs.length > 0; }).length, priorCsLines: priorCount, statusPairs: statusPairs } }) : undefined
       });
       return result;
     }

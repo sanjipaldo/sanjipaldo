@@ -7,7 +7,7 @@
  * 그래서 같은 주문의 다른 상품을 따라 셀 줄을 알려면 검색과 상관없이 기간 안 줄을 모두 보고, 탭·검색·쪽 나누기는 그다음에 합니다.
  */
 import { and, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
-import { ORDER_STATUS_LABELS, ORDER_STATUS_ORDER, csHasDoneCancel, effectiveOrderStatuses, orderLineHasCs, orderStatusBucket } from "@repo/shared/baljuora-sales";
+import { ORDER_STATUS_LABELS, ORDER_STATUS_ORDER, csHasDoneCancel, effectiveOrderStatuses, inRecentWindow, orderLineHasCs, orderStatusBucket } from "@repo/shared/baljuora-sales";
 import { orderNumberOf } from "@repo/shared/supplier-invoice";
 import { addDays, seoulDateKey } from "@repo/shared/supplier-portal";
 import { DatabaseError, getDb } from "../_core/db";
@@ -46,6 +46,8 @@ export type SalesOrderItem = {
 export type SalesOrderList = {
   from: string;
   to: string;
+  // 주문 시각 시작(발주오라 '최근 7일'이 시각으로 정해질 때 — 2026-11-29 4차)
+  since: string | null;
   status: SalesOrderTab;
   q: string;
   counts: Record<SalesOrderTab, number>;
@@ -77,7 +79,7 @@ function searchWhere(q: string): SQL | undefined {
   return sql`instr(${haystack}, ${q.toLowerCase()}) > 0`;
 }
 
-export function parseSalesOrderQuery(input: { status?: string | null; from?: string | null; to?: string | null; q?: string | null; page?: string | null; size?: string | null }) {
+export function parseSalesOrderQuery(input: { status?: string | null; from?: string | null; to?: string | null; since?: string | null; q?: string | null; page?: string | null; size?: string | null }) {
   const status = (SALES_ORDER_TABS as readonly string[]).includes(String(input.status ?? "all")) ? (String(input.status ?? "all") as SalesOrderTab) : null;
   if (!status) throw new DatabaseError("DATABASE_QUERY_FAILED", "주문 상태를 확인해 주세요.", 400);
   const today = seoulDateKey();
@@ -88,7 +90,10 @@ export function parseSalesOrderQuery(input: { status?: string | null; from?: str
   const page = Math.max(1, Math.floor(Number(input.page ?? 1)) || 1);
   const size = Math.min(100, Math.max(5, Math.floor(Number(input.size ?? 20)) || 20));
   const q = String(input.q ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-  return { status, from, to, page, size, q };
+  const sinceTime = input.since ? Date.parse(String(input.since)) : NaN;
+  if (input.since && !Number.isFinite(sinceTime)) throw new DatabaseError("DATABASE_QUERY_FAILED", "기간을 확인해 주세요.", 400);
+  const since = Number.isFinite(sinceTime) ? new Date(sinceTime).toISOString() : null;
+  return { status, from, to, since, page, size, q };
 }
 
 /** 기간 안 주문 상품 줄 목록(상태 탭·검색·쪽 나누기) + 탭마다 줄 수 */
@@ -101,7 +106,8 @@ export async function listSalesOrders(input: ReturnType<typeof parseSalesOrderQu
     const lightRows = withCs
       ? (await db.select({ ...lightFields, orderStatus: L.orderStatus, csJson: L.csJson }).from(L).where(range)).map(({ csJson, ...row }) => ({ ...row, csCancel: csHasDoneCancel(csJson) }))
       : (await db.select(lightFields).from(L).where(range)).map((row) => ({ ...row, orderStatus: null as string | null, csCancel: null as boolean | null }));
-    const lines: LightLine[] = lightRows.map((row) => ({ ...row, quantity: Number(row.quantity ?? 0), netQuantity: Number(row.netQuantity ?? 0) }));
+    const window = { from: input.from, to: input.to, since: input.since };
+    const lines: LightLine[] = lightRows.map((row) => ({ ...row, quantity: Number(row.quantity ?? 0), netQuantity: Number(row.netQuantity ?? 0) })).filter((line) => inRecentWindow(line, window));
     const statusOf = effectiveOrderStatuses(lines, rule);
     const matched = input.q ? new Set((await db.select({ id: L.id }).from(L).where(and(range, searchWhere(input.q)))).map((row) => row.id)) : null;
     const counts = Object.fromEntries(SALES_ORDER_TABS.map((tab) => [tab, 0])) as Record<SalesOrderTab, number>;
@@ -170,7 +176,7 @@ export async function listSalesOrders(input: ReturnType<typeof parseSalesOrderQu
         salesShippingFee: Number(row.salesShippingFee ?? 0)
       };
     });
-    return { from: input.from, to: input.to, status: input.status, q: input.q, counts, total, page, size: input.size, pages, items };
+    return { from: input.from, to: input.to, since: input.since, status: input.status, q: input.q, counts, total, page, size: input.size, pages, items };
   } catch (error) {
     if (isMissingSalesTable(error)) throw new DatabaseError("DATABASE_QUERY_FAILED", "DB 업데이트(036 판매·매출처 표)가 아직 적용되지 않았습니다. 운영 배포 후 사용할 수 있어요.", 503);
     throw error;

@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { BaljuoraProductSnapshot } from "@repo/shared/baljuora-sync";
-import { DEFAULT_SALES_BASIS, calibrateSalesBasis, parseBaljuoraDashboard, parsePeriods, parseRecentOrders, parseTopRows } from "@repo/shared/baljuora-dashboard";
+import { DEFAULT_SALES_BASIS, calibrateSalesBasis, csRuleDeltas, parseBaljuoraDashboard, parsePeriods, parseRecentOrders, parseTopRows, type DashboardSalesLine } from "@repo/shared/baljuora-dashboard";
+import { DEFAULT_CS_RULE, cleanCsRule, csRequestCounts, csRequestDate, csRuleCandidates, describeCsRule, effectiveOrderStatuses, inRecentWindow, recentWindowOf, type BaljuoraCsRequest } from "@repo/shared/baljuora-sales";
 import { addDays, nextMonthKey, seoulDateKey } from "@repo/shared/supplier-portal";
 
 process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "baljuora-numbers-")), "test.db")}`;
@@ -161,6 +162,7 @@ const today = seoulDateKey();
 const month = today.slice(0, 7);
 const firstDay = `${month}-01`;
 const at = (date: string, hour = 3) => `${date}T${String(hour).padStart(2, "0")}:00:00.000Z`;
+const seoulDateKeyOf = (iso: string) => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(0, 10);
 
 function line(id: string, partial: Record<string, unknown>) {
   return { id, orderId: `o-${id}`, orderedAt: at(firstDay), status: "delivered", productId: "bj-tm", productCode: null, productName: "토종 천마 70ml 30포", supplierId: "bj-sup", supplierName: "지리산마천농협", sellerId: "s-nado", sellerName: "나도건강", quantity: 1, netQuantity: 1, supplyPrice: 10000, purchaseCost: 9000, salesShippingFee: 0, purchaseShippingFee: 0, ...partial };
@@ -295,7 +297,7 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     expect(official.data.available).toBe(true);
     expect(official.data.basis).toEqual(DEFAULT_SALES_BASIS);
     // 매출처 4칸 + 기간(오늘·어제·이번달·저번달 × 실매출·주문건수·실매입) 12칸 + 상품 4칸 — 모두 같음
-    expect(official.data.calibration).toMatchObject({ score: 20, total: 20, v: 3 });
+    expect(official.data.calibration).toMatchObject({ score: 20, total: 20, v: 4 });
     expect(official.data.view.recentOrders?.items.map((item) => [item.label, item.count])).toEqual([["주문대기", 1], ["주문접수", 0], ["발주완료", 0], ["배송준비중", 0], ["배송중", 0], ["배송완료", 4], ["전체주문", 4], ["취소", 1], ["반품", 1], ["교환", 0]]);
     expect(official.data.view.topSellers?.period.key).toBe("thisMonth");
     expect(official.data.ours.sellers.map((row) => [row.name, row.orders, row.ours?.orders, row.amount, row.ours?.amount])).toEqual([["나도건강", 3, 3, 31000, 31000], ["티젠아이", 1, 1, 24000, 24000]]);
@@ -322,7 +324,7 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     await executeSql("UPDATE baljuora_sync_store SET value = ? WHERE key = 'sales_basis'", [JSON.stringify({ basis: { pending: false, lines: "net", count: "lines", amount: "netShip" }, at: "2026-11-29T03:24:00.000Z", jobId: null, score: 2, total: 4, sellers: 2, periods: 0, products: 0 })]);
     const relearned = await api<Official>(admin, "/api/baljuora/admin/sales/official");
     expect(relearned.data.basis).toEqual(DEFAULT_SALES_BASIS);
-    expect(relearned.data.calibration).toMatchObject({ v: 3, lazy: true, score: 20, total: 20 });
+    expect(relearned.data.calibration).toMatchObject({ v: 4, lazy: true, score: 20, total: 20 });
     const storedRow = (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = 'sales_basis'")).rows[0] as { value: string };
     expect(JSON.parse(storedRow.value).v).toBeUndefined();
   });
@@ -472,7 +474,7 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     // 예전 짐작 기준(netShip 12,000 · netShipRefund 15,000)으로는 취소·반품이 맞지 않고, 발주오라 금액 그대로(exact)만 모두 같음
     expect(official.data.basis).toEqual(DEFAULT_SALES_BASIS);
     expect(official.data.basis.amount).toBe("exact");
-    expect(official.data.calibration).toMatchObject({ v: 3, score: 18, total: 18 });
+    expect(official.data.calibration).toMatchObject({ v: 4, score: 18, total: 18 });
     const thisMonth = official.data.ours.periods.find((row) => row.key === "thisMonth")!;
     expect(thisMonth).toMatchObject({ sales: 58670, csAmount: 13330, purchase: 53500, purchaseCs: 11500, margin: 5170 });
     expect(thisMonth.ours).toMatchObject({ sales: 58670, orders: 4, csLines: 2, gross: 62000, shipping: 10000, csAmount: 13330, purchase: 53500, purchaseGross: 55500, purchaseShipping: 9500, purchaseCs: 11500, margin: 5170 });
@@ -522,7 +524,7 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     expect(Object.fromEntries(official.data.recentOurs.byStatus.map((item) => [item.status, item.lines]))).toMatchObject({ pending: 0, accepted: 0, purchased: 0, preparing: 0, shipping: 1, delivered: 4 });
     // 주문 동기화 때 발주오라 숫자로 고른 규칙(줄 상태 그대로면 주문대기 1 · 주문접수 2 · 배송완료 2 · 전체 6으로 달라짐)
     const basisRow = (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = 'sales_basis'")).rows[0] as { value: string };
-    expect(JSON.parse(basisRow.value)).toMatchObject({ v: 3, recentRule: "cs", recentScore: 7, recentTotal: 7 });
+    expect(JSON.parse(basisRow.value)).toMatchObject({ v: 4, recentRule: "cs", recentScore: 7, recentTotal: 7 });
 
     // 최근 주문 목록 팝업도 같은 규칙(배송완료 탭에 주문을 따라간 취소 줄 · 취소 탭에 주문 전체 취소)
     const from = addDays(today, -6);
@@ -536,6 +538,113 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     // 검색으로 한 상품만 골라도 같은 주문의 다른 상품을 따라 셉니다
     const searched = await list("status=all&q=" + encodeURIComponent("천마"));
     expect(searched.data.counts.delivered).toBe(4);
+  });
+
+  it("4차: 발주오라가 취소·반품 금액을 접수한 달에 넣으면(주문일이 아니라) 그 규칙을 골라 이번달·저번달·판매 현황·매출처 금액을 똑같이 맞춥니다(앞 달 주문의 취소·반품 포함)", async () => {
+    const admin = await adminToken();
+    const lastMonth = nextMonthKey(month, -1);
+    const priorMonth = nextMonthKey(month, -2);
+    // L1: 저번달 주문인데 이번달 1일에 전량 반품(24,200원 · 매입 20,000원) · L2: 이번달 주문 · L3: 저번달 주문
+    const lines = [
+      line("r-1", { orderId: "o-r1", orderedAt: at(`${lastMonth}-15`), supplyPrice: 24200, purchaseCost: 20000, netQuantity: 0, cs: [{ type: "return", status: "confirmed", quantity: 1, at: at(firstDay, 5), confirmedAt: at(firstDay, 6), supply: 24200, purchase: 20000, salesShip: 0, salesCollect: 0, purchaseShip: 0, purchaseCollect: 0 }] }),
+      line("r-2", { orderId: "o-r2", orderedAt: at(firstDay), quantity: 2, netQuantity: 2, cs: [] }),
+      line("r-3", { orderId: "o-r3", orderedAt: at(`${lastMonth}-10`), supplyPrice: 15000, purchaseCost: 12000, cs: [] })
+    ];
+    // 앞 달(저번달 전 달) 주문 P1을 저번달 3일에 취소(9,800 + 배송비 3,000 = 12,800 · 매입 8,850 + 3,000 = 11,850) — 판매 줄 표에는 넣지 않음
+    const prior = line("p-1", { orderId: "o-p1", orderedAt: at(`${priorMonth}-20`), supplyPrice: 9800, purchaseCost: 8850, salesShippingFee: 3000, purchaseShippingFee: 3000, netQuantity: 0, cs: [cancelCs(1, 9800, 8850, 3000, 3000)].map((item) => ({ ...item, at: at(`${lastMonth}-03`) })) });
+    // 발주오라(접수한 달 기준): 이번달 c = L1 24,200 → 실매출 20,000 − 24,200 = −4,200 · 저번달 c = P1 12,800 → 39,200 − 12,800 = 26,400
+    const thisMonthStats = stats({ count: 1, cs: 0, gross: 20000, shipping: 0, csAmount: 24200, purchaseGross: 18000, purchaseShipping: 0, purchaseCs: 20000 });
+    const lastMonthStats = stats({ count: 2, cs: 1, gross: 39200, shipping: 0, csAmount: 12800, purchaseGross: 32000, purchaseShipping: 0, purchaseCs: 11850 });
+    const payload = {
+      at: new Date().toISOString(),
+      page: "/doogofood/dashboard",
+      responses: [{ endpoint: "statistics/summary-by-period", params: {}, fromPage: true, status: 200, data: { thisMonth: thisMonthStats, lastMonth: lastMonthStats } }]
+    };
+    const created = await api<{ code: string }>(admin, "/api/baljuora/admin/jobs", "POST", { type: "sales", months: 2 });
+    const start = await runner(created.data.code);
+    // 판매 작업은 앞 달 1일 ~ 기간 시작 전날 주문의 취소·반품도 읽으라고 알려 줌(책갈피 1.13.1)
+    expect(start.body?.data?.plan).toMatchObject({ priorCs: { start: `${priorMonth}-01`, end: addDays(`${lastMonth}-01`, -1) } });
+    await runner(created.data.code, "/results", { final: false, dashboard: payload });
+    await runner(created.data.code, "/results", { final: false, buyers: BUYERS });
+    await runner(created.data.code, "/results", { final: false, salesLines: lines });
+    await runner(created.data.code, "/results", { final: false, priorCs: { start: `${priorMonth}-01`, end: addDays(`${lastMonth}-01`, -1), complete: true, lines: [prior, line("p-out", { orderedAt: at(firstDay), cs: [cancelCs(1, 1, 1, 0, 0)] })] } });
+    await runner(created.data.code, "/results", { final: true, salesDone: { complete: true, error: null } });
+    // 앞 달 줄은 판매 줄 표가 아니라 따로 저장(기간 밖 줄 p-out은 버림)
+    expect(((await executeSql("SELECT count(*) AS n FROM baljuora_sales_lines WHERE id LIKE 'p-%'")).rows[0] as unknown as { n: number }).n).toBe(0);
+    const priorRow = (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = 'sales_prior_cs'")).rows[0] as { value: string };
+    expect(JSON.parse(priorRow.value).lines.map((item: { id: string }) => item.id)).toEqual(["p-1"]);
+
+    const official = await api<Official & { csRuleText: string }>(admin, "/api/baljuora/admin/sales/official");
+    expect(official.data.calibration).toMatchObject({ v: 4, cs: { date: "created", status: "done", exchange: true, lines: "counted" }, csScore: 6 });
+    expect(official.data.csRuleText).toBe("취소·반품 접수일 기준 · 완료된 요청 · 교환 포함");
+    const period = (key: string) => official.data.ours.periods.find((row) => row.key === key)!.ours;
+    expect(period("thisMonth")).toMatchObject({ sales: -4200, orders: 1, csLines: 0, gross: 20000, csAmount: 24200, purchase: -2000, purchaseCs: 20000 });
+    expect(period("lastMonth")).toMatchObject({ sales: 26400, orders: 2, csLines: 1, gross: 39200, csAmount: 12800, purchase: 20150, purchaseCs: 11850 });
+
+    // 판매 현황 합계도 같은 규칙(이번 달 · 저번달)
+    const thisSummary = await api<SalesSummaryView>(admin, `/api/baljuora/admin/sales/summary?from=${firstDay}&to=${today}`);
+    expect(thisSummary.data.totals).toMatchObject({ amount: -4200, returnAmount: 24200, purchase: -2000, orders: 1 });
+    expect(thisSummary.data.topBuyers.map((row) => [row.name, row.amount])).toEqual([["나도건강", -4200]]);
+    const lastEnd = addDays(firstDay, -1);
+    const lastSummary = await api<SalesSummaryView>(admin, `/api/baljuora/admin/sales/summary?from=${lastMonth}-01&to=${lastEnd}`);
+    expect(lastSummary.data.totals).toMatchObject({ amount: 26400, returnAmount: 12800, purchase: 20150, orders: 2 });
+    // 매출처 화면 이번 달 금액도 같은 규칙
+    const buyers = await api<{ buyers: Array<{ id: string; monthAmount: number }> }>(admin, "/api/baljuora/admin/buyers");
+    expect(buyers.data.buyers.find((row) => row.id === "s-nado")?.monthAmount).toBe(-4200);
+    // 공급사 정산은 그대로 주문일 기준(완료된 요청 금액이 그 줄의 주문일에 빠짐)
+    const ledger = await api<{ totals: { goods: number } }>(admin, `/api/baljuora/admin/settlements/invoice?kind=monthly&period=${lastMonth}&supplier=${encodeURIComponent("지리산마천농협")}`);
+    expect(ledger.status).toBe(200);
+  });
+
+  it("4차: 발주오라가 완료 전(접수) 반품 금액도 취소·반품에 넣으면 그 규칙(주문일 · 접수된 요청도)을 고릅니다", async () => {
+    const admin = await adminToken();
+    const lines = [
+      line("s-1", { orderId: "o-s1", quantity: 2, netQuantity: 2, cs: [] }),
+      // 반품 접수만(남은 수량 그대로) — 발주오라는 금액 20,000원을 이번달 취소·반품에 넣음
+      line("s-2", { orderId: "o-s2", supplyPrice: 20000, purchaseCost: 18000, cs: [returnCs(1, 20000, 18000, [0, 0, 0, 0], "received")] })
+    ];
+    const month4 = { count: 2, cs: 0, gross: 40000, shipping: 0, csAmount: 20000, purchaseGross: 36000, purchaseShipping: 0, purchaseCs: 18000 };
+    await salesSync(admin, realDashboard({ month: month4, sellers: [{ targetText: "나도건강", ...month4 }], products: [] }), lines);
+    const official = await api<Official>(admin, "/api/baljuora/admin/sales/official");
+    expect(official.data.calibration).toMatchObject({ cs: { date: "order", status: "all", exchange: true, lines: "counted" } });
+    expect(official.data.ours.periods.find((row) => row.key === "thisMonth")!.ours).toMatchObject({ sales: 20000, csAmount: 20000, purchase: 18000, purchaseCs: 18000 });
+    expect(official.data.ours.sellers.map((row) => [row.name, row.ours?.amount])).toEqual([["나도건강", 20000]]);
+    const summary = await api<SalesSummaryView>(admin, `/api/baljuora/admin/sales/summary?from=${firstDay}&to=${today}`);
+    expect(summary.data.totals).toMatchObject({ amount: 20000, returnAmount: 20000, purchase: 18000 });
+  });
+
+  it("4차: 발주오라 '최근 7일'이 DB센터보다 하루 더 앞(7일 전 0시)부터면 그 기간을 골라 주문 현황·주문 목록을 똑같이 셉니다", async () => {
+    const admin = await adminToken();
+    const eighth = addDays(today, -7);
+    const lines = [
+      line("w-1", { orderId: "o-w1", orderedAt: at(today, 1), status: "shipping", cs: [] }),
+      line("w-2", { orderId: "o-w2", orderedAt: at(addDays(today, -3), 1), status: "delivered", cs: [] }),
+      // 8일째(오늘 − 7일, 한국 날짜) 배송완료 2줄
+      line("w-3", { orderId: "o-w3", orderedAt: `${addDays(eighth, -1)}T16:30:00.000Z`, status: "delivered", cs: [] }),
+      line("w-4", { orderId: "o-w4", orderedAt: `${eighth}T02:00:00.000Z`, status: "delivered", cs: [] })
+    ];
+    const payload = {
+      at: new Date().toISOString(),
+      page: "/doogofood/dashboard",
+      responses: [
+        { endpoint: "statistics/recent-orders", params: {}, fromPage: true, status: 200, data: { totalOrderItemCount: 4, pendingOrderItemCount: 0, acceptedOrderItemCount: 0, purchasedOrderItemCount: 0, preparingOrderItemCount: 0, shippingOrderItemCount: 1, deliveredOrderItemCount: 3, csCancelCount: 0, csExchangeCount: 0, csReturnCount: 0 } },
+        // 기간별 매출(이번달 줄 수만 맞으면 됨 — 기준이 정해져야 최근 7일 규칙도 저장)
+        { endpoint: "statistics/summary-by-period", params: {}, fromPage: true, status: 200, data: { thisMonth: stats({ ...ZERO_STATS, count: lines.filter((item) => String(item.orderedAt) >= `${firstDay}T00:00:00.000Z` || seoulDateKeyOf(String(item.orderedAt)) >= firstDay).length }) } }
+      ]
+    };
+    await salesSync(admin, payload, lines);
+    const official = await api<Official & { recentOurs: { from: string; total: number; window: string; since: string | null }; recentText: string }>(admin, "/api/baljuora/admin/sales/official");
+    expect(official.data.recentOurs).toMatchObject({ from: eighth, total: 4, window: "kst8", since: null });
+    expect(official.data.recentText).toBe("오늘 포함 8일(7일 전 0시부터)");
+    const basisRow = (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = 'sales_basis'")).rows[0] as { value: string };
+    expect(JSON.parse(basisRow.value)).toMatchObject({ recentWindow: "kst8", recentScore: 7, recentTotal: 7 });
+    // 주문 목록 팝업(화면이 recentOurs.from·to로 엶)도 4줄
+    const list = await api<{ counts: Record<string, number> }>(admin, `/api/baljuora/admin/sales/orders?status=all&from=${eighth}&to=${today}`);
+    expect(list.data.counts).toMatchObject({ all: 4, shipping: 1, delivered: 3 });
+    // 주문 시각으로 자르면(since) 그 뒤 줄만
+    const since = await api<{ counts: Record<string, number>; since: string }>(admin, `/api/baljuora/admin/sales/orders?status=all&from=${eighth}&to=${today}&since=${encodeURIComponent(`${eighth}T00:00:00.000Z`)}`);
+    expect(since.data).toMatchObject({ since: `${eighth}T00:00:00.000Z`, counts: { all: 3 } });
+    expect((await api(admin, `/api/baljuora/admin/sales/orders?status=all&since=nope`)).status).toBe(400);
   });
 
   it("migration 039 전 DB(운영 DB를 같이 쓰는 미리보기)에서도 새 책갈피 판매 줄을 저장하고 예전 규칙으로 계산합니다", async () => {
@@ -599,5 +708,74 @@ describe("발주오라 대시보드 응답 읽기(공용 규칙)", () => {
   it("기준 고르기: 발주오라 숫자가 없으면 null", () => {
     const view = parseBaljuoraDashboard({ at: "2026-11-27T00:00:00.000Z", jobId: null, page: null, responses: [] }, "2026-11-27");
     expect(calibrateSalesBasis([], view, "2026-11-27")).toBeNull();
+  });
+});
+
+describe("4차 공용 규칙: 취소·반품 규칙 · 최근 7일 기간", () => {
+  const request = (partial: Partial<BaljuoraCsRequest>): BaljuoraCsRequest => ({ type: "return", status: "confirmed", quantity: 1, at: "2026-10-31T16:30:00.000Z", supply: 10000, purchase: 9000, salesShip: 0, salesCollect: 0, purchaseShip: 0, purchaseCollect: 0, ...partial });
+
+  it("취소·반품 규칙 후보 24가지(기본 = 주문일 · 완료된 요청 · 교환 포함 · 매출로 세는 줄이 맨 앞) · 저장 값 정리 · 설명", () => {
+    const list = csRuleCandidates();
+    expect(list).toHaveLength(24);
+    expect(list[0]).toEqual(DEFAULT_CS_RULE);
+    expect(new Set(list.map((rule) => JSON.stringify(rule))).size).toBe(24);
+    expect(cleanCsRule({ date: "confirmed", status: "all", exchange: false, lines: "any" })).toEqual({ date: "confirmed", status: "all", exchange: false, lines: "any" });
+    expect(cleanCsRule({ date: "later", status: "all", exchange: false, lines: "any" })).toBeNull();
+    expect(describeCsRule(DEFAULT_CS_RULE)).toBe("주문일 기준 · 완료된 요청 · 교환 포함");
+    expect(describeCsRule({ date: "confirmed", status: "all", exchange: false, lines: "any" })).toBe("취소·반품 처리일 기준 · 접수된 요청도 · 교환 뺌 · 주문대기 줄의 취소도");
+  });
+
+  it("요청이 들어가는 날(한국 날짜)과 세는 요청: 접수일 · 처리일(없으면 접수일) · 완료/접수 · 거절·철회 · 교환", () => {
+    // 10월 31일 16:30 UTC = 한국 11월 1일 01:30
+    expect(csRequestDate(request({}), DEFAULT_CS_RULE, "2026-10-20")).toBe("2026-10-20");
+    expect(csRequestDate(request({}), { ...DEFAULT_CS_RULE, date: "created" }, "2026-10-20")).toBe("2026-11-01");
+    expect(csRequestDate(request({ confirmedAt: "2026-11-03T02:00:00.000Z" }), { ...DEFAULT_CS_RULE, date: "confirmed" }, "2026-10-20")).toBe("2026-11-03");
+    expect(csRequestDate(request({ confirmedAt: null }), { ...DEFAULT_CS_RULE, date: "confirmed" }, "2026-10-20")).toBe("2026-11-01");
+    expect(csRequestDate(request({ at: null }), { ...DEFAULT_CS_RULE, date: "created" }, "2026-10-20")).toBe("2026-10-20");
+    expect(csRequestCounts(request({ status: "received" }), DEFAULT_CS_RULE)).toBe(false);
+    expect(csRequestCounts(request({ status: "received" }), { ...DEFAULT_CS_RULE, status: "all" })).toBe(true);
+    expect(csRequestCounts(request({ status: "rejected" }), { ...DEFAULT_CS_RULE, status: "all" })).toBe(false);
+    expect(csRequestCounts(request({ type: "exchange" }), DEFAULT_CS_RULE)).toBe(true);
+    expect(csRequestCounts(request({ type: "exchange" }), { ...DEFAULT_CS_RULE, exchange: false })).toBe(false);
+  });
+
+  it("규칙이 기본이거나 금액 기준이 exact가 아니면 고칠 값이 없고, 접수일 기준이면 주문일에서 되돌려 접수일에 뺍니다", () => {
+    const base: DashboardSalesLine = { id: "l-1", orderId: "o-1", saleDate: "2026-10-20", status: "delivered", sellerName: "나도건강", productName: "천마", quantity: 1, netQuantity: 0, unitPrice: 10000, amount: 0, costAmount: 0, unitCost: 9000, salesShippingFee: 0, purchaseShippingFee: 0, csSales: 10000, csPurchase: 9000, cs: [request({})] };
+    expect(csRuleDeltas([base], DEFAULT_SALES_BASIS, DEFAULT_CS_RULE)).toEqual([]);
+    expect(csRuleDeltas([base], { ...DEFAULT_SALES_BASIS, amount: "netShip" }, { ...DEFAULT_CS_RULE, date: "created" })).toEqual([]);
+    const deltas = csRuleDeltas([base], DEFAULT_SALES_BASIS, { ...DEFAULT_CS_RULE, date: "created" });
+    expect(deltas.map((item) => [item.date, item.sales, item.purchase])).toEqual([["2026-10-20", 10000, 9000], ["2026-11-01", -10000, -9000]]);
+    // 판매 줄 표에 없는 앞 달 줄: 주문일 기준 규칙에서는 쓰지 않고, 셀 수 있는 첫날 전 요청도 뺌
+    const prior: DashboardSalesLine = { ...base, id: "p-1", saleDate: "2026-09-20", csSales: null, csPurchase: null, priorOnly: true, csCountFrom: "2026-11-02" };
+    expect(csRuleDeltas([prior], DEFAULT_SALES_BASIS, { ...DEFAULT_CS_RULE, status: "all" })).toEqual([]);
+    expect(csRuleDeltas([prior], DEFAULT_SALES_BASIS, { ...DEFAULT_CS_RULE, date: "created" })).toEqual([]);
+    expect(csRuleDeltas([{ ...prior, csCountFrom: "2026-10-01" }], DEFAULT_SALES_BASIS, { ...DEFAULT_CS_RULE, date: "created" }).map((item) => [item.date, item.sales])).toEqual([["2026-11-01", -10000]]);
+  });
+
+  it("최근 7일 기간 후보: 오늘 포함 7일 · 8일 · 7일 전 UTC 0시 · 7×24시간(발주오라를 읽은 때 기준)", () => {
+    const read = "2026-11-29T07:32:00.000Z";
+    expect(recentWindowOf("kst7", read)).toEqual({ from: "2026-11-23", to: "2026-11-29", since: null });
+    expect(recentWindowOf("kst8", read)).toEqual({ from: "2026-11-22", to: "2026-11-29", since: null });
+    expect(recentWindowOf("utc7", read)).toEqual({ from: "2026-11-22", to: "2026-11-29", since: "2026-11-22T00:00:00.000Z" });
+    expect(recentWindowOf("rolling", read)).toEqual({ from: "2026-11-22", to: "2026-11-29", since: "2026-11-22T07:32:00.000Z" });
+    const window = recentWindowOf("utc7", read);
+    expect(inRecentWindow({ saleDate: "2026-11-22", orderedAt: "2026-11-21T23:59:00.000Z" }, window)).toBe(false);
+    expect(inRecentWindow({ saleDate: "2026-11-22", orderedAt: "2026-11-22T00:00:00.000Z" }, window)).toBe(true);
+    expect(inRecentWindow({ saleDate: "2026-11-22", orderedAt: null }, window)).toBe(true);
+    expect(inRecentWindow({ saleDate: "2026-11-21", orderedAt: null }, window)).toBe(false);
+  });
+
+  it("셀 상태 규칙 hide: 전량 취소·반품된 줄은 모두 빼고(같은 주문 남은 상품·배송 뒤 반품도) 나머지는 줄 상태 그대로", () => {
+    const lines = [
+      { id: "a", orderId: "o-1", status: "delivered", quantity: 1, netQuantity: 1 },
+      { id: "b", orderId: "o-1", status: "accepted", quantity: 1, netQuantity: 0, csCancel: true },
+      { id: "c", orderId: "o-2", status: "delivered", quantity: 2, netQuantity: 0, csCancel: false },
+      { id: "d", orderId: "o-3", status: "deleted", quantity: 1, netQuantity: 0 }
+    ];
+    const hide = effectiveOrderStatuses(lines, "hide");
+    expect([...hide]).toEqual([["a", "delivered"], ["b", "cancelled"], ["c", "cancelled"], ["d", "deleted"]]);
+    const cs = effectiveOrderStatuses(lines, "cs");
+    expect(cs.get("b")).toBe("delivered");
+    expect(cs.get("c")).toBe("delivered");
   });
 });
