@@ -327,7 +327,7 @@ function FirefoxAutoSetup({ origin, consoleHome }: { origin: string; consoleHome
           )}
         </li>
       </ol>
-      <p className="bjw-auto-note">발주오라 아이디·비밀번호·로그인 정보는 읽거나 보내지 않아요(로그인은 직접). PC 크롬·엣지도 Tampermonkey나 Violentmonkey에 같은 주소로 설치하면 책갈피 없이 동기화 버튼이 늘 켜져요. 로그아웃돼 있었다면 로그인한 뒤 DB센터에서 창을 한 번 더 열어 주세요.</p>
+      <p className="bjw-auto-note">발주오라 아이디·비밀번호·로그인 정보는 읽거나 보내지 않아요(로그인은 직접). PC 크롬·엣지도 Tampermonkey나 Violentmonkey에 같은 주소로 설치하면 책갈피 없이 동기화 버튼이 늘 켜져요. 발주오라에 로그아웃돼 있었다면 그 창에서 로그인하면 기다리던 작업이 저절로 시작돼요.</p>
     </section>
   );
 }
