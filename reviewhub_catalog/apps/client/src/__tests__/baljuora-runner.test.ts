@@ -2324,7 +2324,8 @@ describe("발주오라 창에 남는 동기화 버튼(1.12.0)", () => {
       await internals.main(win);
       win.location.hash = "#doogo-sync=SECOND2345";
       win.dispatch("hashchange");
-      expect(calls).toContain("GET SECOND2345");
+      // 1.12.2: 발주오라 로그인부터 확인한 뒤 작업을 받습니다.
+      await vi.waitFor(() => expect(calls).toContain("GET SECOND2345"), { timeout: 3000 });
       expect(win.__doogoSyncRunning).toBe(true);
       expect(fabOf().getAttribute("data-state")).toBe("running");
       // 작업 중에 온 다음 코드는 기다렸다가
@@ -2418,6 +2419,171 @@ describe("발주오라 창에 남는 동기화 버튼(1.12.0)", () => {
     } finally {
       resident?.dispose();
       doc.elementsFromPoint = original;
+    }
+  });
+
+  it("1.12.2: 발주오라에 로그인되어 있지 않으면 작업을 받지 않고(DB센터에서 그대로 기다림) '로그인하면 시작'으로 기다렸다가, 로그인하면 시작합니다", async () => {
+    const { win, posted, calls } = residentWindow({ hash: "#doogo-sync=LOGIN23456" });
+    const loggedOut = { value: true };
+    const realFetch = win.fetch;
+    win.fetch = async (input: string, init: RequestInit = {}) => {
+      if (loggedOut.value && new URL(input).pathname === "/api/auth/refresh") return jsonResponse(401, { statusCode: 401, message: "Unauthorized" });
+      return realFetch(input, init);
+    };
+    win.location.pathname = "/doogobiz24/login";
+    try {
+      await internals.main(win);
+      // 작업을 받지 않았고(GET 없음) 결과·오류도 보내지 않았습니다 → DB센터 작업은 그대로 '기다리는 중'
+      expect(calls.filter((call) => call.startsWith("GET"))).toEqual([]);
+      expect(posted.LOGIN23456).toBeUndefined();
+      expect(win.__doogoSyncRunning).toBe(false);
+      const panel = document.getElementById("doogo-sync-panel") as HTMLElement;
+      expect(panel.textContent).toContain("발주오라에 로그인되어 있지 않아요");
+      expect(panel.textContent).toContain("작업은 DB센터에서 그대로 기다려요");
+      (panel.querySelector("[data-close]") as HTMLButtonElement).click();
+      const fab = fabOf();
+      expect(fab.getAttribute("data-state")).toBe("login");
+      expect(fab.textContent).toContain("로그인하면 시작");
+      expect(win.__doogoSyncResident.state()).toMatchObject({ job: "login", loginCode: "LOGIN23456" });
+      // 아직 로그인 전에 버튼을 누르면 다시 확인만(여전히 기다림)
+      fab.click();
+      await vi.waitFor(() => expect(win.__doogoSyncRunning).toBe(false));
+      expect(calls.filter((call) => call.startsWith("GET"))).toEqual([]);
+      // 로그인하면(화면이 대시보드로) 버튼을 누르거나 2초마다 확인할 때 시작합니다.
+      loggedOut.value = false;
+      win.location.pathname = "/doogobiz24/dashboard";
+      fabOf().click();
+      await vi.waitFor(() => expect(finished(posted, "LOGIN23456")).toBe(true), { timeout: 3000 });
+      expect(calls.filter((call) => call === "GET LOGIN23456")).toHaveLength(1);
+      await vi.waitFor(() => expect(fabOf().getAttribute("data-state")).toBe("done"));
+      expect(win.__doogoSyncResident.state().loginCode).toBeNull();
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.12.2: 로그인한 뒤 발주오라가 페이지를 새로 열어도(새로 고침) 기다리던 작업을 이 탭에서 이어서 한 번만 시작합니다", async () => {
+    const store = new Map<string, string>();
+    const tabStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, String(value)); },
+      removeItem: (key: string) => { store.delete(key); }
+    };
+    // ① 로그인 전: 작업을 받지 않고 이 탭에 '기다리는 작업'을 기억
+    const first = residentWindow({ hash: "#doogo-sync=RELOAD2345" });
+    first.win.sessionStorage = tabStorage;
+    const firstFetch = first.win.fetch;
+    first.win.fetch = async (input: string, init: RequestInit = {}) => {
+      if (new URL(input).pathname === "/api/auth/refresh") return jsonResponse(401, { statusCode: 401, message: "Unauthorized" });
+      return firstFetch(input, init);
+    };
+    first.win.location.pathname = "/doogobiz24/login";
+    try {
+      await internals.main(first.win);
+      expect(first.calls.filter((call) => call.startsWith("GET"))).toEqual([]);
+      expect(JSON.parse(store.get("doogo-sync-login-wait") as string)).toMatchObject({ code: "RELOAD2345" });
+      expect(internals.loginWaitCode({ sessionStorage: tabStorage })).toBe("RELOAD2345");
+    } finally {
+      first.win.__doogoSyncResident?.dispose();
+    }
+    // ② 로그인 뒤 발주오라가 페이지를 새로 엶 → 주소에 코드가 없어도 자동 동기화 스크립트(autoload)가 이어서 시작
+    const second = residentWindow({ hash: "" });
+    second.win.sessionStorage = tabStorage;
+    const bare = document.createElement("script");
+    bare.src = "https://doogofood.test/baljuora-sync.js";
+    bare.setAttribute("data-doogo-autoload", "1");
+    const realDocument = document;
+    second.win.document = new Proxy(realDocument, {
+      get(target, key) {
+        if (key === "currentScript") return bare;
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+    });
+    try {
+      await internals.main(second.win);
+      await vi.waitFor(() => expect(finished(second.posted, "RELOAD2345")).toBe(true), { timeout: 3000 });
+      expect(second.calls.filter((call) => call === "GET RELOAD2345")).toHaveLength(1);
+      // 작업을 받기 직전에 지워 같은 작업을 두 번 시작하지 않습니다.
+      expect(store.has("doogo-sync-login-wait")).toBe(false);
+      expect(second.win.prompt).not.toHaveBeenCalled();
+    } finally {
+      second.win.__doogoSyncResident?.dispose();
+    }
+    // ③ 책갈피로 다시 눌러도(코드 없는 화면) 할 일 고르기 대신 기다리던 작업부터
+    store.set("doogo-sync-login-wait", JSON.stringify({ code: "BOOKM23456", at: Date.now() }));
+    const third = residentWindow({ hash: "" });
+    third.win.sessionStorage = tabStorage;
+    try {
+      await internals.main(third.win);
+      await vi.waitFor(() => expect(finished(third.posted, "BOOKM23456")).toBe(true), { timeout: 3000 });
+      expect(third.win.prompt).not.toHaveBeenCalled();
+      expect(document.getElementById("doogo-sync-panel")?.textContent ?? "").not.toContain("무엇을 할까요?");
+    } finally {
+      third.win.__doogoSyncResident?.dispose();
+    }
+    // 30분(작업 코드 만료)이 지났거나 모양이 다른 기록은 쓰지 않고 지웁니다.
+    store.set("doogo-sync-login-wait", JSON.stringify({ code: "OLDCO23456", at: Date.now() - 31 * 60 * 1000 }));
+    expect(internals.loginWaitCode({ sessionStorage: tabStorage })).toBeNull();
+    expect(store.has("doogo-sync-login-wait")).toBe(false);
+    store.set("doogo-sync-login-wait", "{not json");
+    expect(internals.loginWaitCode({ sessionStorage: tabStorage })).toBeNull();
+    store.set("doogo-sync-login-wait", JSON.stringify({ code: "<bad>", at: Date.now() }));
+    expect(internals.loginWaitCode({ sessionStorage: tabStorage })).toBeNull();
+    expect(internals.loginWaitCode({ sessionStorage: { getItem: () => { throw new Error("blocked"); } } })).toBeNull();
+  });
+
+  it("1.12.2: 자동 동기화 스크립트가 넘긴 값(<script data-doogo-autoload data-doogo-code>)으로 주소에 코드가 없어도 시작하고, 코드가 없으면 버튼만 켭니다", async () => {
+    const script = document.createElement("script");
+    script.src = "https://doogofood.test/baljuora-sync.js?h=1";
+    script.setAttribute("data-doogo-autoload", "1");
+    script.setAttribute("data-doogo-code", "HANDO23456");
+    expect(internals.scriptHandoff({ document: { currentScript: script } })).toEqual({ origin: "https://doogofood.test", autoload: true, code: "HANDO23456" });
+    script.setAttribute("data-doogo-code", "<bad code>");
+    expect(internals.scriptHandoff({ document: { currentScript: script } }).code).toBe("");
+    expect(internals.scriptHandoff({ document: {} })).toEqual({ origin: "", autoload: false, code: "" });
+    script.setAttribute("data-doogo-code", "HANDO23456");
+    // 발주오라가 주소를 로그인 화면 등으로 바꿔 #doogo-sync=가 사라진 창이라도 넘긴 코드로 시작
+    const { win, posted, calls } = residentWindow({ hash: "" });
+    const realDocument = document;
+    win.document = new Proxy(realDocument, {
+      get(target, key) {
+        if (key === "currentScript") return script;
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+    });
+    delete win.__doogoSyncOrigin;
+    try {
+      await internals.main(win);
+      await vi.waitFor(() => expect(finished(posted, "HANDO23456")).toBe(true), { timeout: 3000 });
+      expect(calls).toContain("GET HANDO23456");
+      expect(win.alert).not.toHaveBeenCalled();
+      expect(win.prompt).not.toHaveBeenCalled();
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+    // 코드 없이 자동으로 불러온 창: 버튼만 켜고 할 일 고르기·코드 묻기는 하지 않습니다.
+    const quiet = residentWindow({ hash: "" });
+    const bare = document.createElement("script");
+    bare.src = "https://doogofood.test/baljuora-sync.js";
+    bare.setAttribute("data-doogo-autoload", "1");
+    quiet.win.document = new Proxy(realDocument, {
+      get(target, key) {
+        if (key === "currentScript") return bare;
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+    });
+    try {
+      await internals.main(quiet.win);
+      expect(fabOf()).toBeTruthy();
+      expect(fabOf().getAttribute("data-state")).toBe("idle");
+      expect(document.getElementById("doogo-sync-panel")).toBeNull();
+      expect(quiet.win.prompt).not.toHaveBeenCalled();
+      expect(quiet.calls).toEqual([]);
+    } finally {
+      quiet.win.__doogoSyncResident?.dispose();
     }
   });
 

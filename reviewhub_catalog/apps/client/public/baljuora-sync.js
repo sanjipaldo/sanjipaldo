@@ -9,11 +9,13 @@
  *  3) 결과와 진단 정보(발주오라 응답의 칸 이름·형식, 오류 문구)를 DB센터로 돌려줍니다. 발주오라 로그인 토큰은 보내지 않습니다.
  *  4) (1.12.0) 한 번 누른 창에는 오른쪽 아래 '동기화' 버튼이 남고, DB센터가 같은 창으로 보낸 다음 작업(#doogo-sync=코드)을 바로 시작합니다.
  *  5) (1.12.1) DB센터 화면에서 누르면 책갈피가 잘 실행되는지 시험만 합니다(휴대폰 북마크 확인용).
+ *  6) (1.12.2) 작업을 받기 전에 발주오라 로그인부터 확인합니다(로그인 전이면 작업을 쓰지 않고 기다렸다가 로그인하면 저절로 시작).
+ *     자동 동기화 스크립트(doogo-sync.user.js — 휴대폰 파이어폭스 등에서 발주오라 창이 열릴 때마다 이 파일을 불러옴)가 넘긴 작업 코드도 받습니다.
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.12.1";
+  var VERSION = "1.12.2";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -3033,6 +3035,7 @@
     + "#doogo-sync-fab[data-state=running] svg{animation:doogo-sync-spin 1.1s linear infinite}"
     + "#doogo-sync-fab[data-state=done]{background:#9fe870;color:#163300;border-color:#163300}"
     + "#doogo-sync-fab[data-state=error]{background:#fff;color:#c2343f;border-color:#c2343f}"
+    + "#doogo-sync-fab[data-state=login]{background:#fff8e6;color:#6a4b00;border-color:#e0a100}"
     + "#doogo-sync-fab:focus-visible{outline:3px solid #2a78d6;outline-offset:3px}"
     + "@keyframes doogo-sync-spin{to{transform:rotate(360deg)}}"
     + "@media (prefers-reduced-motion:reduce){#doogo-sync-fab[data-state=running] svg{animation:none}}";
@@ -3070,7 +3073,7 @@
     fab.innerHTML = FAB_ICON + "<span data-fab-text>동기화</span>";
     doc.body.appendChild(fab);
 
-    var state = { disposed: false, job: "idle", panel: null, queued: null, started: {}, lastResult: "", lastPath: null, ticks: 0, doneTimer: 0, lift: 0 };
+    var state = { disposed: false, job: "idle", panel: null, queued: null, started: {}, lastResult: "", lastPath: null, ticks: 0, doneTimer: 0, lift: 0, loginCode: null, loginPath: null, loginTries: 0 };
     var resident = null;
 
     function panelVisible() {
@@ -3086,9 +3089,10 @@
       var text = state.job === "running" ? (percent === null ? "동기화 중" : "동기화 " + percent + "%")
         : state.job === "done" ? "동기화 완료"
           : state.job === "error" ? "동기화 확인"
-            : "동기화";
+            : state.job === "login" ? "로그인하면 시작"
+              : "동기화";
       fab.querySelector("[data-fab-text]").textContent = text;
-      var label = "두고푸드 " + text + (state.job === "running" ? " · 눌러서 진행 보기" : " · 눌러서 할 일 고르기");
+      var label = "두고푸드 " + text + (state.job === "running" ? " · 눌러서 진행 보기" : state.job === "login" ? " · 발주오라에 로그인하면 기다리는 작업이 시작돼요(누르면 다시 확인)" : " · 눌러서 할 일 고르기");
       fab.setAttribute("aria-label", label);
       fab.title = label;
     }
@@ -3113,6 +3117,15 @@
     function startCode(code) {
       if (state.disposed) return;
       void runSyncJob(win, doogoOrigin, code);
+    }
+
+    // 1.12.2: 로그인 전이라 기다리는 작업 — 화면이 바뀌면(로그인 화면 → 대시보드)·30초마다·버튼을 누르면 다시 확인합니다(30분 = 작업 코드 만료까지).
+    function retryLogin(force) {
+      if (state.disposed || state.job !== "login" || !state.loginCode || win.__doogoSyncRunning || win.__doogoSyncChoosing) return;
+      if (!force && state.loginTries >= 60) return;
+      state.loginTries += 1;
+      state.loginPath = whereNow().path;
+      startCode(state.loginCode);
     }
 
     // 주소 뒤 #doogo-sync=코드(DB센터가 같은 창으로 보낸 새 작업) 또는 #doogo-settle을 봅니다.
@@ -3177,6 +3190,7 @@
       var hash = "";
       try { hash = String(win.location.hash || ""); } catch { hash = ""; }
       if (/doogo-sync=|doogo-settle/.test(hash)) checkLocation();
+      else if (state.job === "login" && (where.path !== state.loginPath || state.ticks % 15 === 0)) retryLogin(false);
     }
 
     async function openMenu() {
@@ -3202,6 +3216,7 @@
         if (state.panel && !state.panel.closed) state.panel.show();
         return;
       }
+      if (state.job === "login" && state.loginCode) { retryLogin(true); return; }
       void openMenu();
     });
     win.addEventListener("hashchange", onLocation);
@@ -3237,8 +3252,22 @@
         render();
         beat("running");
       },
-      jobEnded: function (outcome, panel) {
+      jobEnded: function (outcome, panel, code) {
         if (state.disposed) return;
+        if (outcome === "login") {
+          // 1.12.2: 발주오라 로그인 전 — 작업은 DB센터에서 그대로 기다리고, 로그인하면 이 창에서 저절로 시작합니다.
+          if (code && state.loginCode !== code) state.loginTries = 0;
+          state.job = "login";
+          state.loginCode = code || state.loginCode;
+          state.loginPath = whereNow().path;
+          if (code) delete state.started[codeKey(code)];
+          state.lastResult = (panel && panel.statusText) || "";
+          render();
+          beat("ready");
+          return;
+        }
+        state.loginCode = null;
+        state.loginTries = 0;
         state.job = outcome === "done" ? "done" : "error";
         state.lastResult = (panel && panel.statusText) || "";
         render();
@@ -3263,7 +3292,7 @@
         return false;
       },
       check: checkLocation,
-      state: function () { return { job: state.job, queued: state.queued, lastResult: state.lastResult, lastPath: state.lastPath, lift: state.lift }; },
+      state: function () { return { job: state.job, queued: state.queued, lastResult: state.lastResult, lastPath: state.lastPath, lift: state.lift, loginCode: state.loginCode, loginTries: state.loginTries }; },
       dispose: function () {
         if (state.disposed) return;
         state.disposed = true;
@@ -3286,6 +3315,23 @@
     placeFab();
     beat("ready");
     return resident;
+  }
+
+  // 1.12.2: 발주오라 로그인 전이라 기다리는 작업 코드를 이 탭에 30분(작업 코드 만료) 기억합니다.
+  // 로그인한 뒤 발주오라가 페이지를 새로 열어도(새로 고침) 자동 동기화 스크립트·책갈피가 그 작업을 이어서 시작해요.
+  var LOGIN_WAIT_KEY = "doogo-sync-login-wait";
+  function rememberLoginWait(win, code) {
+    try { win.sessionStorage.setItem(LOGIN_WAIT_KEY, JSON.stringify({ code: code, at: Date.now() })); } catch { /* 저장이 막힌 브라우저 */ }
+  }
+  function clearLoginWait(win) {
+    try { win.sessionStorage.removeItem(LOGIN_WAIT_KEY); } catch { /* 무시 */ }
+  }
+  function loginWaitCode(win) {
+    var saved = null;
+    try { saved = JSON.parse(win.sessionStorage.getItem(LOGIN_WAIT_KEY) || "null"); } catch { saved = null; }
+    if (!saved || typeof saved.code !== "string" || !/^[0-9A-Za-z-]{10,16}$/.test(saved.code) || typeof saved.at !== "number") return null;
+    if (Date.now() - saved.at > 30 * 60 * 1000 || saved.at > Date.now() + 60000) { clearLoginWait(win); return null; }
+    return saved.code;
   }
 
   function codeFromLocation(win) {
@@ -3380,10 +3426,21 @@
     return true;
   }
 
+  // 자동 동기화 스크립트(doogo-sync.user.js)가 이 파일을 불러온 <script>에 붙여 준 값(1.12.2): data-doogo-autoload="1" · data-doogo-code
+  function scriptHandoff(win) {
+    var script = null;
+    try { script = win.document && win.document.currentScript; } catch { script = null; }
+    var read = function (name) { try { return script && typeof script.getAttribute === "function" ? String(script.getAttribute(name) || "") : ""; } catch { return ""; } };
+    var origin = "";
+    try { origin = new URL(script && script.src).origin; } catch { origin = ""; }
+    var code = read("data-doogo-code").trim();
+    return { origin: origin, autoload: read("data-doogo-autoload") === "1", code: /^[0-9A-Za-z-]{10,16}$/.test(code) ? code : "" };
+  }
+
   async function main(win) {
-    var doogoOrigin = win.__doogoSyncOrigin || (function () {
-      try { return new URL(win.document.currentScript && win.document.currentScript.src).origin; } catch { return ""; }
-    })();
+    var handoff = scriptHandoff(win);
+    var doogoOrigin = win.__doogoSyncOrigin || handoff.origin;
+    var autoload = Boolean(win.__doogoSyncAutoload) || handoff.autoload;
     if (!/console\.baljuora\.com$/.test(win.location.hostname) && !win.__doogoSyncAllowAnyHost) {
       // 1.12.1: DB센터 화면에서 누르면 '책갈피 시험'(휴대폰에서 북마크를 만든 뒤 잘 실행되는지 DB센터가 알려 줌)
       if (bookmarkletTest(win, doogoOrigin)) return;
@@ -3399,11 +3456,23 @@
     // 1.12.0: 이 창 오른쪽 아래에 동기화 버튼을 켜 둡니다(예전 버튼은 새 버전으로). 다음 작업은 DB센터가 이 창으로 보내면 바로 시작돼요.
     installResident(win, doogoOrigin);
     // 작업 코드가 주소에 있으면 동기화, 없으면 정산 반영 도우미(정산 화면·#doogo-settle) 또는 고르기
-    var code = codeFromLocation(win);
+    // (자동 동기화 스크립트가 넘긴 코드: 발주오라가 로그인 화면 등으로 주소를 바꿔 주소에서 코드가 사라졌어도 시작)
+    var code = codeFromLocation(win) || handoff.code || null;
+    if (code && handoff.code === code) {
+      try { win.sessionStorage.setItem("doogo-sync-code", code); } catch { /* 저장이 막힌 브라우저 */ }
+    }
     if (!code) {
-      // 확장 프로그램·사용자 스크립트가 발주오라 창을 열 때마다 불러온 경우(__doogoSyncAutoload): 버튼만 켜 둡니다.
-      if (win.__doogoSyncAutoload) return;
+      // 확장 프로그램·사용자 스크립트가 발주오라 창을 열 때마다 불러온 경우(autoload): 버튼만 켜 둡니다(#doogo-settle이면 정산 도우미).
+      // 로그인을 기다리던 작업이 있으면(로그인 뒤 페이지가 새로 열림) 그 작업을 이어서 시작합니다.
+      if (autoload) {
+        if (settleRequested(win)) return runSettlementMode(win);
+        var waitingAuto = loginWaitCode(win);
+        if (waitingAuto) return runSyncJob(win, doogoOrigin, waitingAuto);
+        return;
+      }
       if (settleRequested(win) || isBankPage(win)) return runSettlementMode(win);
+      var waitingCode = loginWaitCode(win);
+      if (waitingCode) return runSyncJob(win, doogoOrigin, waitingCode);
       win.__doogoSyncChoosing = true;
       var picked;
       try { picked = await chooseMode(win); } finally { win.__doogoSyncChoosing = false; }
@@ -3467,6 +3536,26 @@
     }
     var runner = null;
     try {
+      var loadedScripts = [];
+      try { loadedScripts = Array.prototype.map.call(win.document.scripts, function (script) { return script.src; }).filter(Boolean); } catch { /* 무시 */ }
+      // resourceEntries(1.11.0): 대시보드 화면이 이미 부른 발주오라 주소(쿼리 포함)를 같은 조건으로 다시 부르려고 읽습니다(값·토큰 없음).
+      var resourceEntries = function () { try { return win.performance && win.performance.getEntriesByType ? win.performance.getEntriesByType("resource") : []; } catch { return []; } };
+      var runnerEnv = { fetch: win.fetch.bind(win), locks: win.navigator && win.navigator.locks, consoleOrigin: win.location.origin, pagePath: win.location.pathname, loadedScripts: loadedScripts, apiBase: win.__doogoSyncApiBase || API_BASE, doogoOrigin: doogoOrigin, convertImage: makeImageConverter(win), resourceEntries: resourceEntries };
+      runner = createRunner(runnerEnv);
+      // 1.12.2: 작업을 받기 전에 발주오라 로그인부터 확인합니다. 로그인 전이면 작업을 쓰지 않고(DB센터에서 그대로 기다림) 이 창에서 기다렸다가
+      // 로그인하면 저절로 시작합니다(예전에는 작업을 받은 뒤 로그인 오류로 작업이 끝나 DB센터에서 다시 눌러야 했음).
+      panel.status("발주오라 로그인 확인 중…");
+      try {
+        runner.state.token = await runner.refreshToken();
+      } catch (loginError) {
+        outcome = "login";
+        rememberLoginWait(win, code);
+        panel.status("발주오라에 로그인되어 있지 않아요. 이 창에서 로그인하면 기다리는 작업이 저절로 시작돼요.");
+        panel.log(describeError(loginError) + " (작업은 DB센터에서 그대로 기다려요)");
+        return;
+      }
+      // 작업을 받기 직전에 기다리는 표시를 지웁니다(작업 중에 페이지가 새로 열려도 같은 작업을 두 번 시작하지 않게).
+      clearLoginWait(win);
       var job = await postJson("");
       var jobLabel = job.type === "compare"
         ? (job.plan.ops === "products" ? "상품 동기화(발주오라 상품 읽기 → DB센터 변경 보내기)" : "발주오라 상품 불러오기(비교)" + (job.plan.sales ? " + 판매·매출처" : ""))
@@ -3474,14 +3563,6 @@
           ? (job.plan.ops === "orders" ? "주문 동기화(주문·매출처·매입처 " + job.plan.start + " ~ " + job.plan.end + ")" : "판매·매출처 불러오기(" + job.plan.start + " ~ " + job.plan.end + ")")
           : "DB센터 변경 " + job.plan.items.length + "개 보내기";
       panel.log("작업을 받았습니다: " + jobLabel);
-      var loadedScripts = [];
-      try { loadedScripts = Array.prototype.map.call(win.document.scripts, function (script) { return script.src; }).filter(Boolean); } catch { /* 무시 */ }
-      // resourceEntries(1.11.0): 대시보드 화면이 이미 부른 발주오라 주소(쿼리 포함)를 같은 조건으로 다시 부르려고 읽습니다(값·토큰 없음).
-      var resourceEntries = function () { try { return win.performance && win.performance.getEntriesByType ? win.performance.getEntriesByType("resource") : []; } catch { return []; } };
-      var runnerEnv = { fetch: win.fetch.bind(win), locks: win.navigator && win.navigator.locks, consoleOrigin: win.location.origin, pagePath: win.location.pathname, loadedScripts: loadedScripts, apiBase: win.__doogoSyncApiBase || API_BASE, doogoOrigin: doogoOrigin, convertImage: makeImageConverter(win), resourceEntries: resourceEntries };
-      runner = createRunner(runnerEnv);
-      panel.status("발주오라 로그인 확인 중…");
-      runner.state.token = await runner.refreshToken();
       if (job.type === "compare") {
         var compared = await runner.runCompare(job.plan, report);
         if (job.plan.ops === "products") {
@@ -3525,7 +3606,7 @@
       } catch { /* 작업이 이미 끝났거나 만료 */ }
     } finally {
       win.__doogoSyncRunning = false;
-      if (resident) resident.jobEnded(outcome, panel);
+      if (resident) resident.jobEnded(outcome, panel, code);
     }
   }
 
@@ -3582,6 +3663,7 @@
     readCode: readCode,
     codeFromLocation: codeFromLocation,
     settleRequested: settleRequested,
+    loginWaitCode: loginWaitCode,
     readBankTable: readBankTable,
     readableText: readableText,
     readWaitingCount: readWaitingCount,
@@ -3590,6 +3672,7 @@
     createPanel: createPanel,
     installResident: installResident,
     bookmarkletTest: bookmarkletTest,
+    scriptHandoff: scriptHandoff,
     runSyncJob: runSyncJob,
     chooseMode: chooseMode,
     codeKey: codeKey,

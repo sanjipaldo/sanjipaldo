@@ -52,3 +52,34 @@
   .bjw-open-go { width: 100%; justify-content: center; }
   .bjw-open-skip { justify-content: center; }
 }
+
+/* 파이어폭스 자동 동기화(2026-11-29, 삼성 인터넷은 책갈피를 실행하지 않아 휴대폰은 파이어폭스 + 자동 동기화 스크립트) */
+.bjw-auto { display: grid; gap: 12px; padding: 14px; border: 2px solid #9fe870; border-radius: 14px; background: #f6fdf0; }
+.bjw-auto-head { display: flex; align-items: flex-start; gap: 10px; }
+.bjw-auto-icon { flex: 0 0 auto; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: #163300; color: #9fe870; }
+.bjw-auto-head h3 { margin: 0 0 4px; color: #163300; font-size: 15.5px; font-weight: 850; letter-spacing: -.01em; }
+.bjw-auto-head h3 small { margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #9fe870; color: #163300; font-size: 11.5px; font-weight: 800; vertical-align: 2px; }
+.bjw-auto-head p { margin: 0; color: #3d4a3b; font-size: 13px; line-height: 1.6; }
+.bjw-auto-ok { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 9px 12px; border-radius: 10px; background: #fff; color: #13603d; font-size: 13px; font-weight: 700; line-height: 1.5; }
+.bjw-auto-ok svg { flex: 0 0 auto; margin-top: 2px; }
+.bjw-auto-steps { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; counter-reset: bjw-astep; }
+.bjw-auto-steps li { position: relative; display: grid; gap: 6px; justify-items: start; padding: 10px 12px 10px 44px; border-radius: 12px; background: #fff; color: #26301f; font-size: 13.5px; line-height: 1.55; counter-increment: bjw-astep; }
+.bjw-auto-steps li::before { content: counter(bjw-astep); position: absolute; top: 11px; left: 12px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #163300; color: #9fe870; font-size: 12px; font-weight: 800; line-height: 1; }
+.bjw-auto-steps li > a { min-height: 40px; }
+.bjw-auto-steps small { color: #6b746a; font-size: 12px; line-height: 1.5; word-break: break-all; }
+.bjw-auto-steps code { font-size: 11.5px; }
+.bjw-auto-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+.bjw-auto-toggle input { width: 20px; height: 20px; accent-color: #163300; }
+.bjw-auto-note { margin: 0; color: #6b746a; font-size: 12px; line-height: 1.55; }
+.bjw-mobile-sub { margin: 4px 0 0; color: #163300; font-size: 14.5px; font-weight: 850; }
+.bjw-mobile-sub small { margin-left: 6px; color: #6b746a; font-size: 12px; font-weight: 600; }
+.bjw-open-firefox { display: grid; gap: 10px; margin-top: 14px; padding: 12px; border: 1.5px dashed #7fb85c; border-radius: 12px; background: #f6fdf0; }
+.bjw-open-firefox p { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: #26301f; font-size: 13px; line-height: 1.55; }
+.bjw-open-firefox p svg { flex: 0 0 auto; margin-top: 2px; color: #3f7d1f; }
+.bjw-open-firefox > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.bjw-open-firefox > div a:not(.outline-button) { color: #0f7a52; font-size: 13px; font-weight: 800; }
+.bjw-open-firefox.is-first { margin: 0 0 16px; }
+.bjw-firefox-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 16px; border: 1.5px solid #163300; border-radius: 999px; background: #fff; color: #163300; font-size: 13.5px; font-weight: 800; text-decoration: none; white-space: nowrap; }
+.bjw-firefox-button:hover { background: #effaf3; }
+.bjw-open-alt { min-height: 44px; padding: 0 14px; border: 1.5px solid #c9d3c3; border-radius: 999px; background: #fff; color: #26301f; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.bjw-link-button { padding: 0; border: 0; background: none; color: #0f7a52; font: inherit; font-weight: 800; text-decoration: underline; cursor: pointer; }

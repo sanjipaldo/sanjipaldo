@@ -248,6 +248,82 @@ export function setOpenGuideHidden(hidden: boolean) {
   }
 }
 
+// ─── 자동 동기화 스크립트 · 파이어폭스로 열기(2026-11-29) ─────────────────────────
+// 관리자 신고 "삼성 인터넷에서는 책갈피를 넣어도 아무 반응이 없다 — 휴대폰으로 동기화를 아예 못 한다": 삼성 인터넷은 북마크 목록에서
+// 누른 javascript: 북마크를 실행하지 않습니다. 그래서 휴대폰 파이어폭스 + Violentmonkey(무료 부가 기능)에 자동 동기화 스크립트
+// (public/doogo-sync.user.js)를 한 번 설치해 두면, 발주오라 창이 열릴 때마다 동기화 스크립트가 저절로 실행되게 했습니다.
+//  ① 그 스크립트는 DB센터 화면(<html data-doogo-userscript="버전">)에도 표시를 남겨, 이 브라우저에서는 책갈피 안내 없이 바로 엽니다.
+//  ② 삼성 인터넷에서 DB센터를 쓰면 '파이어폭스에서 열기'(안드로이드 intent 주소)로 발주오라 창만 파이어폭스에서 엽니다.
+//     작업 코드는 주소 ?doogo-sync=코드로 넘깁니다(intent 주소의 # 자리는 #Intent;…가 씀).
+export const USERSCRIPT_PATH = "/doogo-sync.user.js";
+export const USERSCRIPT_ATTRIBUTE = "data-doogo-userscript";
+export const FIREFOX_PACKAGE = "org.mozilla.firefox";
+export const FIREFOX_STORE_URL = "https://play.google.com/store/apps/details?id=org.mozilla.firefox";
+export const VIOLENTMONKEY_URL = "https://addons.mozilla.org/ko/android/addon/violentmonkey/";
+const OPEN_IN_KEY = "doogo:baljuora-open-in";
+const preferenceSubscribers = new Set<() => void>();
+
+// 이 브라우저에 자동 동기화 스크립트가 설치돼 있으면 그 버전(없으면 null)
+export function userscriptVersion(): string | null {
+  if (typeof document === "undefined" || !document.documentElement) return null;
+  const value = document.documentElement.getAttribute(USERSCRIPT_ATTRIBUTE);
+  return value && /^[0-9][0-9.]{0,11}$/.test(value) ? value : null;
+}
+
+function subscribeUserscript(notify: () => void) {
+  if (typeof MutationObserver === "undefined" || typeof document === "undefined") return () => undefined;
+  const observer = new MutationObserver(notify);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: [USERSCRIPT_ATTRIBUTE] });
+  return () => observer.disconnect();
+}
+
+export function useUserscriptVersion() {
+  return useSyncExternalStore(subscribeUserscript, userscriptVersion, () => null);
+}
+
+// 발주오라 주소를 파이어폭스로 여는 안드로이드 intent 주소. #doogo-sync=코드·#doogo-settle은 ?doogo-sync=코드·?doogo-settle로 옮깁니다.
+export function firefoxIntentUrl(url: string, fallbackUrl?: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (parsed.protocol !== "https:") return url;
+  const fragment = parsed.hash.replace(/^#/, "");
+  const query = [parsed.search.replace(/^\?/, ""), fragment].filter(Boolean).join("&");
+  const fallback = fallbackUrl ? `;S.browser_fallback_url=${encodeURIComponent(fallbackUrl)}` : "";
+  return `intent://${parsed.host}${parsed.pathname}${query ? `?${query}` : ""}#Intent;scheme=https;package=${FIREFOX_PACKAGE}${fallback};end`;
+}
+
+// '이 휴대폰은 파이어폭스로 자동 동기화'(이 기기에 기억) — 켜면 발주오라 창을 열 때 '파이어폭스에서 열기'를 먼저 보여 줍니다.
+export function openInFirefoxPreferred() {
+  try {
+    return window.localStorage.getItem(OPEN_IN_KEY) === "firefox";
+  } catch {
+    return false;
+  }
+}
+
+export function setOpenInFirefox(on: boolean) {
+  try {
+    if (on) window.localStorage.setItem(OPEN_IN_KEY, "firefox");
+    else window.localStorage.removeItem(OPEN_IN_KEY);
+  } catch {
+    // 저장이 막힌 브라우저: 이 화면에서만 바뀝니다.
+  }
+  preferenceSubscribers.forEach((notify) => notify());
+}
+
+function subscribePreference(notify: () => void) {
+  preferenceSubscribers.add(notify);
+  return () => { preferenceSubscribers.delete(notify); };
+}
+
+export function useOpenInFirefox() {
+  return useSyncExternalStore(subscribePreference, openInFirefoxPreferred, () => false);
+}
+
 // 테스트용: 기억한 창 정보·책갈피 시험 기록을 지웁니다.
 export function resetBaljuoraRunnerForTest() {
   current = undefined;
@@ -256,6 +332,8 @@ export function resetBaljuoraRunnerForTest() {
     window.sessionStorage.removeItem(STORE_KEY);
     window.localStorage.removeItem(BOOKMARKLET_OK_KEY);
     window.localStorage.removeItem(OPEN_GUIDE_HIDDEN_KEY);
+    window.localStorage.removeItem(OPEN_IN_KEY);
+    if (typeof document !== "undefined") document.documentElement.removeAttribute(USERSCRIPT_ATTRIBUTE);
   } catch {
     // 무시
   }

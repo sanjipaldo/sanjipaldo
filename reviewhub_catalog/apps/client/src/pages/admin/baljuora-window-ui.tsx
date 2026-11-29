@@ -5,20 +5,32 @@
 // 2026-11-28 관리자 신고 "삼성 인터넷에서는 동기화 버튼이 안 생긴다": 삼성 인터넷·안드로이드 크롬은 북마크 목록에서 누르면 실행되지 않고
 // 주소창에 북마크 이름을 쳐서 별(★)이 붙은 줄을 눌러야 실행돼서, 안내를 그 순서로 바꾸고 ① DB센터 화면에서 먼저 시험해 보기
 // ② 휴대폰에서 발주오라 창을 열기 직전에 '발주오라 창에서 할 일'을 보여 주는 창(책갈피가 켜진 창이 없을 때)을 더했습니다.
+// 2026-11-29 관리자 신고 "삼성 인터넷에서는 책갈피를 넣어도 아무 반응이 없다": 휴대폰은 파이어폭스 + 자동 동기화 스크립트
+// (public/doogo-sync.user.js)로 확실하게 — '파이어폭스(자동)' 안내 탭, 안내 창의 '파이어폭스에서 열기', 설치된 브라우저는 안내 없이 바로.
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { CheckCircle2, Copy, ExternalLink, RefreshCw, Smartphone } from "lucide-react";
+import { CheckCircle2, Copy, ExternalLink, RefreshCw, Smartphone, Zap } from "lucide-react";
 import { toast } from "sonner";
+import { BALJUORA_CONSOLE_ORIGIN } from "@repo/shared/baljuora-sync";
 import { detectInstallPlatform } from "@/lib/app-install";
 import {
   BALJUORA_WINDOW_NAME,
+  FIREFOX_STORE_URL,
+  USERSCRIPT_PATH,
+  VIOLENTMONKEY_URL,
   baljuoraRunner,
   bookmarkletHref,
+  firefoxIntentUrl,
   openBaljuoraWindow,
   openGuideHidden,
+  openInFirefoxPreferred,
   setOpenGuideHidden,
+  setOpenInFirefox,
   useBaljuoraRunner,
-  useBookmarkletCheck
+  useBookmarkletCheck,
+  useOpenInFirefox,
+  userscriptVersion,
+  useUserscriptVersion
 } from "@/lib/baljuora-window";
 import { AdminSheetModal } from "./admin-sheet-modal";
 import "./baljuora-window.css";
@@ -29,37 +41,101 @@ function checkedAtText(at: number) {
   return new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
 }
 
-// 휴대폰이고 책갈피가 켜진 발주오라 창이 없으면(그리고 '바로 열기'를 고르지 않았으면) 열기 전에 할 일을 보여 줍니다.
-export function needsBaljuoraOpenGuide() {
-  return detectInstallPlatform().mobile && !baljuoraRunner() && !openGuideHidden();
+export type BaljuoraOpenMode = "direct" | "guide" | "firefox";
+
+// 발주오라 창을 어떻게 열지: 책갈피가 켜진 창이 있거나 이 브라우저에 자동 동기화 스크립트가 있으면 바로,
+// 휴대폰이면 '파이어폭스로 자동 동기화'를 켠 안드로이드는 '파이어폭스에서 열기', 그 밖에는 '발주오라 창에서 할 일'(바로 열기를 고르면 바로).
+export function baljuoraOpenMode(): BaljuoraOpenMode {
+  const platform = detectInstallPlatform();
+  if (!platform.mobile || baljuoraRunner() || userscriptVersion()) return "direct";
+  if (platform.os === "android" && platform.browser !== "firefox" && openInFirefoxPreferred()) return "firefox";
+  return openGuideHidden() ? "direct" : "guide";
 }
 
-// 발주오라 창 열기: 필요하면 '발주오라 창에서 할 일' 창을 먼저 띄우고 그 창의 버튼으로 엽니다. open()은 바로 열었으면 true.
+export function needsBaljuoraOpenGuide() {
+  return baljuoraOpenMode() !== "direct";
+}
+
+// 발주오라 창 열기: 필요하면 안내 창을 먼저 띄우고 그 창의 버튼으로 엽니다. open()은 바로 열었으면 true.
 export function useBaljuoraOpener() {
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ url: string; mode: BaljuoraOpenMode } | null>(null);
   const open = useCallback((url: string) => {
-    if (needsBaljuoraOpenGuide()) {
-      setPending(url);
+    const mode = baljuoraOpenMode();
+    if (mode !== "direct") {
+      setPending({ url, mode });
       return false;
     }
     openBaljuoraWindow(url);
     return true;
   }, []);
   const close = useCallback(() => setPending(null), []);
-  const sheet = pending ? <BaljuoraOpenSheet url={pending} onClose={close} /> : null;
+  const sheet = pending ? <BaljuoraOpenSheet url={pending.url} mode={pending.mode} onClose={close} /> : null;
   return { open, sheet };
 }
 
-// 휴대폰에서 발주오라 창을 열기 직전에 보여 주는 '발주오라 창에서 할 일'(창이 열리면 바로 그 창으로 넘어가 DB센터 안내를 볼 수 없어서)
-export function BaljuoraOpenSheet({ url, onClose }: { url: string; onClose: () => void }) {
+// 파이어폭스에서 여는 링크: 진짜 링크(<a>)를 눌러야 휴대폰이 파이어폭스를 엽니다. 안내 창은 링크가 열린 다음에 닫습니다.
+function FirefoxOpenLink({ url, className, children, onOpened }: { url: string; className?: string; children: ReactNode; onOpened?: () => void }) {
+  return (
+    <a className={className} href={firefoxIntentUrl(url)} onClick={() => { if (onOpened) window.setTimeout(onOpened, 0); }}>{children}</a>
+  );
+}
+
+// 휴대폰에서 발주오라 창을 열기 직전에 보여 주는 안내 창(창이 열리면 바로 그 창으로 넘어가 DB센터 안내를 볼 수 없어서)
+export function BaljuoraOpenSheet({ url, mode = "guide", onClose }: { url: string; mode?: BaljuoraOpenMode; onClose: () => void }) {
+  const [view, setView] = useState<BaljuoraOpenMode>(mode === "firefox" ? "firefox" : "guide");
+  if (view === "firefox") return <FirefoxOpenSheet url={url} onClose={onClose} onUseThisBrowser={() => setView("guide")} />;
+  return <GuideOpenSheet url={url} onClose={onClose} />;
+}
+
+// '이 휴대폰은 파이어폭스로 자동 동기화'를 켠 경우: 파이어폭스(자동 동기화 스크립트 설치됨)에서 발주오라 창을 엽니다.
+function FirefoxOpenSheet({ url, onClose, onUseThisBrowser }: { url: string; onClose: () => void; onUseThisBrowser: () => void }) {
+  return (
+    <AdminSheetModal
+      kicker="파이어폭스 자동 동기화"
+      title="파이어폭스에서 발주오라 창을 열어요"
+      description="파이어폭스에 설치한 두고푸드 자동 동기화가 그 창에서 작업을 바로 시작해요."
+      onClose={onClose}
+      className="bjw-open-dialog"
+      footer={(
+        <div className="bjw-open-foot">
+          <button type="button" className="bjw-open-alt" onClick={onUseThisBrowser}>이 브라우저에서 열기(책갈피)</button>
+          <FirefoxOpenLink url={url} className="primary-action bjw-open-go" onOpened={onClose}><Zap size={16} aria-hidden="true" /> 파이어폭스에서 열기</FirefoxOpenLink>
+        </div>
+      )}
+    >
+      <ol className="bjw-open-steps">
+        <li><b>파이어폭스에서 열기</b>를 누르면 파이어폭스가 열리고 발주오라 창에서 동기화가 저절로 시작돼요. 로그인 화면이 나오면 로그인해 주세요(로그인하면 이어서 시작).</li>
+        <li>오른쪽 아래 버튼이 <b>동기화 완료</b>가 되면 이 화면으로 돌아와 결과를 확인하세요. DB센터는 끝난 것을 저절로 알아채요.</li>
+      </ol>
+      <p className="bjw-open-check">
+        <span>파이어폭스가 열리지 않으면 <Link to="/admin/sync#bookmarklet-mobile" onClick={onClose}>파이어폭스 설치 방법 ›</Link> · <button type="button" className="bjw-link-button" onClick={() => { setOpenInFirefox(false); onUseThisBrowser(); }}>파이어폭스 자동 동기화 끄기</button></span>
+      </p>
+    </AdminSheetModal>
+  );
+}
+
+function GuideOpenSheet({ url, onClose }: { url: string; onClose: () => void }) {
   const check = useBookmarkletCheck();
   const [skipNext, setSkipNext] = useState(false);
-  const ios = detectInstallPlatform().os === "ios";
+  const platform = detectInstallPlatform();
+  const ios = platform.os === "ios";
+  const android = platform.os === "android";
+  // 삼성 인터넷은 책갈피를 실행하지 않는 일이 많아 파이어폭스 칸을 맨 위에, 다른 안드로이드 브라우저는 아래에 둡니다.
+  const samsung = platform.browser === "samsung";
   const open = () => {
     if (skipNext) setOpenGuideHidden(true);
     openBaljuoraWindow(url);
     onClose();
   };
+  const firefoxBox = android ? (
+    <div className={`bjw-open-firefox${samsung ? " is-first" : ""}`}>
+      <p><Zap size={16} aria-hidden="true" /><span><b>{samsung ? "삼성 인터넷은 책갈피가 실행되지 않을 수 있어요." : "책갈피가 실행되지 않으면"}</b> {samsung ? "파이어폭스 자동 동기화를 쓰면 확실해요(북마크 목록에서 누르면 실행되지 않아요)." : "(북마크 목록에서 누르면 실행되지 않아요) 파이어폭스 자동 동기화를 쓰세요."} 처음 한 번 설치하면 그다음부터는 버튼만 누르면 돼요.</span></p>
+      <div>
+        <FirefoxOpenLink url={url} className="bjw-firefox-button" onOpened={onClose}><Zap size={15} aria-hidden="true" /> 파이어폭스에서 열기</FirefoxOpenLink>
+        <Link to="/admin/sync#bookmarklet-mobile" onClick={onClose}>처음 설치 방법 ›</Link>
+      </div>
+    </div>
+  ) : null;
   return (
     <AdminSheetModal
       kicker="발주오라 창에서 할 일"
@@ -74,6 +150,7 @@ export function BaljuoraOpenSheet({ url, onClose }: { url: string; onClose: () =
         </div>
       )}
     >
+      {samsung && firefoxBox}
       <ol className="bjw-open-steps">
         <li><b>발주오라 창 열기</b>를 누르면 발주오라 관리자 창이 열려요. 로그인 화면이 나오면 먼저 로그인해 주세요.</li>
         {ios
@@ -84,6 +161,7 @@ export function BaljuoraOpenSheet({ url, onClose }: { url: string; onClose: () =
       {check
         ? <p className="bjw-open-check is-ok"><CheckCircle2 size={16} aria-hidden="true" /><span>이 기기에서 책갈피가 잘 작동하는 걸 확인했어요({checkedAtText(check.at)})</span></p>
         : <p className="bjw-open-check"><span>아직 이 기기에서 책갈피를 확인하지 않았어요. 북마크가 없으면 먼저 <Link to="/admin/sync#bookmarklet-mobile" onClick={onClose}>책갈피 만들기 ›</Link> (만든 작업은 그대로 기다려요)</span></p>}
+      {!samsung && firefoxBox}
     </AdminSheetModal>
   );
 }
@@ -107,7 +185,25 @@ export function BaljuoraWindowLink({ href, className, children }: { href: string
 // 작업을 기다리는 칸 아래 한 줄: 책갈피가 켜진 발주오라 창이 있으면 "그 창에서 바로 시작", 없으면 처음 한 번 할 일(휴대폰은 주소창 순서)
 export function BaljuoraRunnerHint() {
   const runner = useBaljuoraRunner();
+  const userscript = useUserscriptVersion();
+  const firefox = useOpenInFirefox();
   const platform = detectInstallPlatform();
+  if (userscript && !runner) {
+    return (
+      <p className="bjw-hint is-on" role="note">
+        <Zap size={15} aria-hidden="true" />
+        <span>이 브라우저에는 <b>자동 동기화</b>가 설치돼 있어요. 발주오라 창이 열리면 동기화가 저절로 시작돼요(로그인 화면이면 로그인한 뒤 시작). 창을 닫았다면 <b>발주오라 관리자 창 다시 열기</b>를 눌러 주세요.</span>
+      </p>
+    );
+  }
+  if (!runner && firefox && platform.os === "android" && platform.browser !== "firefox") {
+    return (
+      <p className="bjw-hint is-on" role="note">
+        <Zap size={15} aria-hidden="true" />
+        <span><b>파이어폭스 자동 동기화</b>가 켜져 있어요. <b>발주오라 관리자 창 다시 열기</b> › <b>파이어폭스에서 열기</b>를 누르면 파이어폭스 발주오라 창에서 저절로 시작돼요.</span>
+      </p>
+    );
+  }
   if (runner) {
     return (
       <p className="bjw-hint is-on" role="note">
@@ -125,6 +221,7 @@ export function BaljuoraRunnerHint() {
             ? <>발주오라 창에서 북마크(책 모양) › <b>{BOOKMARK_NAME}</b>를 누르면 시작돼요.</>
             : <>발주오라 창 <b>주소창</b>에 <b>{BOOKMARK_NAME}</b>를 입력하고 <b>별(★)이 붙은 줄</b>을 누르면 시작돼요(북마크 목록에서 누르면 실행되지 않아요).</>}
           {" "}한 번 실행하면 그 창 오른쪽 아래에 <b>동기화</b> 버튼이 생겨 다음부터는 DB센터 버튼만 누르면 돼요. <Link to="/admin/sync#bookmarklet-mobile">책갈피 만들기 ›</Link>
+          {platform.os === "android" && <> · 책갈피가 안 되면 <Link to="/admin/sync#bookmarklet-mobile">파이어폭스 자동 동기화 ›</Link></>}
         </span>
       </p>
     );
@@ -177,9 +274,68 @@ const GUIDE_STEPS: Record<GuideTab, ReactNode[]> = {
   ]
 };
 
-// 휴대폰에서 책갈피 쓰기: 북마크를 하나 만들고 주소를 책갈피 주소로 바꾼 뒤, 이 화면에서 먼저 시험하고 발주오라 창에서 실행
-export function MobileBookmarkletGuide({ origin, open }: { origin: string; open: boolean }) {
+// 파이어폭스 자동 동기화 설치(안드로이드 추천, 2026-11-29): 파이어폭스 → Violentmonkey → 두고푸드 자동 동기화 → 발주오라 로그인 → (삼성 인터넷이면) 파이어폭스로 열기 켜기
+function FirefoxAutoSetup({ origin, consoleHome }: { origin: string; consoleHome: string }) {
+  const platform = detectInstallPlatform();
+  const userscript = useUserscriptVersion();
+  const preferred = useOpenInFirefox();
+  const inFirefox = platform.browser === "firefox";
+  const android = platform.os === "android";
+  const scriptUrl = `${origin}${USERSCRIPT_PATH}`;
+  // 안드로이드의 다른 브라우저(삼성 인터넷·크롬)에서는 파이어폭스로 바로 열고, 파이어폭스·PC에서는 그대로 엽니다.
+  const viaFirefox = (url: string) => (android && !inFirefox ? firefoxIntentUrl(url) : url);
+  const openLabel = android && !inFirefox ? "파이어폭스에서 열기" : "열기";
+  return (
+    <section className="bjw-auto" id="firefox-auto" aria-labelledby="bjw-auto-title">
+      <div className="bjw-auto-head">
+        <span className="bjw-auto-icon" aria-hidden="true"><Zap size={18} /></span>
+        <div>
+          <h3 id="bjw-auto-title">파이어폭스 자동 동기화 <small>안드로이드 추천</small></h3>
+          <p>삼성 인터넷은 북마크 목록에서 누른 책갈피를 실행하지 않아요. 파이어폭스에 <b>두고푸드 자동 동기화</b>를 한 번 설치하면 발주오라 창이 열릴 때마다 동기화가 저절로 시작돼요(책갈피·주소창 입력 없음).</p>
+        </div>
+      </div>
+      {userscript && <p className="bjw-auto-ok"><CheckCircle2 size={16} aria-hidden="true" /> 이 브라우저에 자동 동기화가 설치돼 있어요(버전 {userscript}). 주문 동기화·상품 동기화를 누르면 발주오라 창에서 바로 시작돼요.</p>}
+      <ol className="bjw-auto-steps">
+        <li>
+          <span><b>파이어폭스</b>를 설치합니다.</span>
+          <a className="bjw-firefox-button" href={FIREFOX_STORE_URL} target="_blank" rel="noreferrer">Play 스토어에서 받기</a>
+        </li>
+        <li>
+          <span>파이어폭스에서 <b>Violentmonkey</b>(무료 부가 기능)를 <b>파이어폭스에 추가</b> → <b>추가</b>합니다.</span>
+          <a className="bjw-firefox-button" href={viaFirefox(VIOLENTMONKEY_URL)}>{openLabel}</a>
+        </li>
+        <li>
+          <span>파이어폭스에서 <b>두고푸드 자동 동기화</b>를 열어 Violentmonkey 화면의 <b>설치</b>를 누릅니다.</span>
+          <a className="bjw-firefox-button" href={viaFirefox(scriptUrl)}>{openLabel}</a>
+          <small>설치 화면이 안 나오면 Violentmonkey 메뉴 › + › 'URL에서 설치'에 <code>{scriptUrl}</code></small>
+        </li>
+        <li>
+          <span>파이어폭스에서 <b>발주오라에 로그인</b>합니다. 오른쪽 아래에 <b>동기화</b> 버튼이 보이면 설치 끝이에요.</span>
+          <a className="bjw-firefox-button" href={viaFirefox(consoleHome)}>{openLabel}</a>
+        </li>
+        <li>
+          {android && !inFirefox ? (
+            <>
+              <label className="bjw-auto-toggle">
+                <input type="checkbox" checked={preferred} onChange={(event) => { setOpenInFirefox(event.target.checked); toast.success(event.target.checked ? "이제 발주오라 창을 열 때 '파이어폭스에서 열기'로 시작해요." : "파이어폭스 자동 동기화를 껐어요."); }} />
+                <span><b>이 휴대폰은 파이어폭스로 자동 동기화</b></span>
+              </label>
+              <small>켜 두면 이 브라우저(DB센터)에서 <b>주문 동기화</b>·<b>상품 동기화</b>를 누를 때 <b>파이어폭스에서 열기</b> 한 번으로 시작돼요. DB센터도 파이어폭스로 열면 버튼 한 번이면 돼요.</small>
+            </>
+          ) : (
+            <span>이제 이 브라우저에서 DB센터 <b>주문 동기화</b>·<b>상품 동기화</b>를 누르면 발주오라 창에서 저절로 시작돼요.</span>
+          )}
+        </li>
+      </ol>
+      <p className="bjw-auto-note">발주오라 아이디·비밀번호·로그인 정보는 읽거나 보내지 않아요(로그인은 직접). PC 크롬·엣지도 Tampermonkey나 Violentmonkey에 같은 주소로 설치하면 책갈피 없이 동기화 버튼이 늘 켜져요. 로그아웃돼 있었다면 로그인한 뒤 DB센터에서 창을 한 번 더 열어 주세요.</p>
+    </section>
+  );
+}
+
+// 휴대폰에서 동기화하기: ① 파이어폭스 자동 동기화(안드로이드 추천) ② 책갈피(북마크를 하나 만들고 주소를 책갈피 주소로 바꾼 뒤, 이 화면에서 먼저 시험하고 발주오라 창에서 실행)
+export function MobileBookmarkletGuide({ origin, open, consoleHome = `${BALJUORA_CONSOLE_ORIGIN}/` }: { origin: string; open: boolean; consoleHome?: string }) {
   const [tab, setTab] = useState<GuideTab>(defaultGuideTab);
+  const ios = detectInstallPlatform().os === "ios";
   const [copied, setCopied] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
   const check = useBookmarkletCheck();
@@ -205,10 +361,12 @@ export function MobileBookmarkletGuide({ origin, open }: { origin: string; open:
     <details className="bjw-mobile" id="bookmarklet-mobile" ref={ref} open={open}>
       <summary>
         <Smartphone size={17} aria-hidden="true" />
-        <span>휴대폰에서 책갈피 쓰기</span>
-        <small>삼성 인터넷 · 크롬 · 아이폰</small>
+        <span>휴대폰에서 동기화하기</span>
+        <small>{ios ? "아이폰 책갈피" : "파이어폭스 자동 · 책갈피"}</small>
       </summary>
       <div className="bjw-mobile-body">
+        {!ios && <FirefoxAutoSetup origin={origin} consoleHome={consoleHome} />}
+        <h3 className="bjw-mobile-sub">책갈피로 쓰기 <small>삼성 인터넷 · 크롬 · 아이폰</small></h3>
         {check && <p className="bjw-mobile-check" role="status"><CheckCircle2 size={16} aria-hidden="true" /> 이 기기에서 책갈피가 잘 작동해요({checkedAtText(check.at)} 확인)</p>}
         <div className="bjw-mobile-copy">
           <button type="button" className="primary-action" onClick={() => void copy()}><Copy size={15} aria-hidden="true" /> {copied ? "복사했어요" : "책갈피 주소 복사"}</button>

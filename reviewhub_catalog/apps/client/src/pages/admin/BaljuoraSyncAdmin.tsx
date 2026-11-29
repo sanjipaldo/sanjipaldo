@@ -590,7 +590,7 @@ export function BaljuoraSyncAdmin() {
             <small>즐겨찾기 막대가 안 보이면 Ctrl+Shift+B(맥은 ⌘+Shift+B)</small>
           </div>
         )}
-        <MobileBookmarkletGuide origin={origin} open={mobileDevice} />
+        <MobileBookmarkletGuide origin={origin} open={mobileDevice} consoleHome={`${BALJUORA_CONSOLE_ORIGIN}/${overview?.settings.merchantSlug || BALJUORA_DEFAULT_MERCHANT_SLUG}/dashboard`} />
       </section>
 
       {/* 숫자 카드를 누르면 그 상품 목록 팝업(2026-11-27 관리자 요청 "누르면 어떤 상품인지 팝업으로, 20개씩 1/2/3 페이지") */}

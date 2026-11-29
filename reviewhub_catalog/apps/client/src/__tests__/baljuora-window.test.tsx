@@ -23,15 +23,19 @@ import {
   bookmarkletCheck,
   bookmarkletHref,
   cleanRunnerPath,
+  firefoxIntentUrl,
   handleRunnerMessage,
   listenBaljuoraRunner,
   openBaljuoraWindow,
   openGuideHidden,
+  openInFirefoxPreferred,
   resetBaljuoraRunnerForTest,
   runnerOpenMessage,
+  setOpenInFirefox,
+  userscriptVersion,
   whenBookmarkletTested
 } from "@/lib/baljuora-window";
-import { BaljuoraRunnerHint, BaljuoraWindowLink, MobileBookmarkletGuide } from "@/pages/admin/baljuora-window-ui";
+import { BaljuoraRunnerHint, BaljuoraWindowLink, MobileBookmarkletGuide, baljuoraOpenMode } from "@/pages/admin/baljuora-window-ui";
 import { OpsSyncButtons, OpsSyncPanel, useOpsSync, type OpsStatus } from "@/pages/admin/OpsSync";
 
 const CONSOLE = "https://console.baljuora.com";
@@ -60,12 +64,13 @@ function runBookmarklet(href: string, scope: { window: unknown; document: unknow
   new Function("window", "document", "alert", code)(scope.window, scope.document, scope.alert);
 }
 
-// 책갈피가 불러오는 진짜 스크립트(public/baljuora-sync.js)
-function runnerSource() {
-  const file = [resolve(process.cwd(), "public/baljuora-sync.js"), resolve(process.cwd(), "apps/client/public/baljuora-sync.js")].find((candidate) => existsSync(candidate));
-  if (!file) throw new Error("public/baljuora-sync.js를 찾지 못했습니다.");
+// 책갈피가 불러오는 진짜 스크립트(public/baljuora-sync.js) · 자동 동기화 스크립트(public/doogo-sync.user.js)
+function publicSource(name: string) {
+  const file = [resolve(process.cwd(), `public/${name}`), resolve(process.cwd(), `apps/client/public/${name}`)].find((candidate) => existsSync(candidate));
+  if (!file) throw new Error(`public/${name}를 찾지 못했습니다.`);
   return readFileSync(file, "utf8");
 }
+const runnerSource = () => publicSource("baljuora-sync.js");
 
 beforeEach(() => {
   resetBaljuoraRunnerForTest();
@@ -418,5 +423,194 @@ describe("휴대폰에서 발주오라 창을 열기 전 '발주오라 창에서
     fireEvent.click(screen.getByRole("link", { name: "다시 열기" }));
     expect(open).toHaveBeenCalledWith(consoleUrl, BALJUORA_WINDOW_NAME);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("파이어폭스 자동 동기화(2026-11-29, 삼성 인터넷은 책갈피를 실행하지 않음)", () => {
+  const consoleUrl = `${CONSOLE}/doogobiz24/dashboard#doogo-sync=ABCDE23456`;
+  // 테스트 브라우저가 intent 링크로 실제 이동하지 않게 링크 누르기만 막습니다(체크칸은 그대로).
+  const preventNavigation = (event: Event) => { if ((event.target as Element | null)?.closest?.("a")) event.preventDefault(); };
+  beforeEach(() => document.addEventListener("click", preventNavigation));
+  afterEach(() => document.removeEventListener("click", preventNavigation));
+
+  it("발주오라 주소를 파이어폭스로 여는 intent 주소: #doogo-sync=코드·#doogo-settle은 ?로 옮기고, https가 아니면 그대로", () => {
+    expect(firefoxIntentUrl(consoleUrl)).toBe("intent://console.baljuora.com/doogobiz24/dashboard?doogo-sync=ABCDE23456#Intent;scheme=https;package=org.mozilla.firefox;end");
+    expect(firefoxIntentUrl(`${CONSOLE}/doogobiz24/products?page=2#doogo-sync=ABCDE23456`)).toBe("intent://console.baljuora.com/doogobiz24/products?page=2&doogo-sync=ABCDE23456#Intent;scheme=https;package=org.mozilla.firefox;end");
+    expect(firefoxIntentUrl(`${CONSOLE}/doogobiz24/dashboard#doogo-settle`)).toBe("intent://console.baljuora.com/doogobiz24/dashboard?doogo-settle#Intent;scheme=https;package=org.mozilla.firefox;end");
+    expect(firefoxIntentUrl("https://doogofood.site/doogo-sync.user.js", "https://play.google.com/store/apps/details?id=org.mozilla.firefox")).toBe("intent://doogofood.site/doogo-sync.user.js#Intent;scheme=https;package=org.mozilla.firefox;S.browser_fallback_url=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dorg.mozilla.firefox;end");
+    expect(firefoxIntentUrl("javascript:alert(1)")).toBe("javascript:alert(1)");
+  });
+
+  it("자동 동기화 스크립트가 설치된 브라우저(DB센터 <html data-doogo-userscript>)는 휴대폰이어도 안내 없이 바로 열고 '자동 동기화가 설치돼 있어요'", async () => {
+    setUserAgent(UA.samsung);
+    expect(baljuoraOpenMode()).toBe("guide");
+    document.documentElement.setAttribute("data-doogo-userscript", "<script>");
+    expect(userscriptVersion()).toBeNull();
+    document.documentElement.setAttribute("data-doogo-userscript", "1.0.0");
+    expect(userscriptVersion()).toBe("1.0.0");
+    expect(baljuoraOpenMode()).toBe("direct");
+    const open = vi.fn(() => null);
+    vi.stubGlobal("open", open);
+    render(<MemoryRouter><BaljuoraWindowLink href={consoleUrl}>다시 열기</BaljuoraWindowLink><BaljuoraRunnerHint /></MemoryRouter>);
+    expect(screen.getByRole("note").textContent).toContain("자동 동기화가 설치돼 있어요");
+    fireEvent.click(screen.getByRole("link", { name: "다시 열기" }));
+    expect(open).toHaveBeenCalledWith(consoleUrl, BALJUORA_WINDOW_NAME);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // 설치 표시는 화면이 열린 뒤에 생겨도 바로 반영(MutationObserver)
+    act(() => { document.documentElement.removeAttribute("data-doogo-userscript"); });
+    await waitFor(() => expect(screen.getByRole("note").textContent).toContain("주소창에 두고동기화를 입력하고"));
+  });
+
+  it("'이 휴대폰은 파이어폭스로 자동 동기화'를 켠 삼성 인터넷: 주문 동기화 → '파이어폭스에서 열기'(intent 링크) 창, 이 브라우저로 바꾸기·끄기", async () => {
+    setUserAgent(UA.samsung);
+    setOpenInFirefox(true);
+    expect(baljuoraOpenMode()).toBe("firefox");
+    const open = vi.fn(() => null);
+    vi.stubGlobal("open", open);
+    render(<MemoryRouter><BaljuoraWindowLink href={consoleUrl}>다시 열기</BaljuoraWindowLink><BaljuoraRunnerHint /></MemoryRouter>);
+    expect(screen.getByRole("note").textContent).toContain("파이어폭스 자동 동기화");
+    fireEvent.click(screen.getByRole("link", { name: "다시 열기" }));
+    const dialog = screen.getByRole("dialog", { name: "파이어폭스에서 발주오라 창을 열어요" });
+    const firefox = within(dialog).getByRole("link", { name: /파이어폭스에서 열기/ });
+    expect(firefox.getAttribute("href")).toBe("intent://console.baljuora.com/doogobiz24/dashboard?doogo-sync=ABCDE23456#Intent;scheme=https;package=org.mozilla.firefox;end");
+    expect(open).not.toHaveBeenCalled();
+    // 링크를 누르면(휴대폰이 파이어폭스를 엶) 안내 창은 그다음에 닫힙니다.
+    fireEvent.click(firefox);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(open).not.toHaveBeenCalled();
+    // 이 브라우저에서 열기(책갈피) → 책갈피 안내로
+    fireEvent.click(screen.getByRole("link", { name: "다시 열기" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /이 브라우저에서 열기/ }));
+    const guide = screen.getByRole("dialog", { name: "열리는 발주오라 창에서 책갈피를 한 번 실행해 주세요" });
+    expect(within(guide).getByRole("link", { name: "파이어폭스에서 열기" }).getAttribute("href")).toContain("package=org.mozilla.firefox");
+    fireEvent.click(within(guide).getByRole("button", { name: /발주오라 창 열기/ }));
+    expect(open).toHaveBeenCalledWith(consoleUrl, BALJUORA_WINDOW_NAME);
+    // 끄기
+    fireEvent.click(screen.getByRole("link", { name: "다시 열기" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "파이어폭스 자동 동기화 끄기" }));
+    expect(openInFirefoxPreferred()).toBe(false);
+    expect(screen.getByRole("dialog", { name: "열리는 발주오라 창에서 책갈피를 한 번 실행해 주세요" })).toBeTruthy();
+  });
+
+  it("아이폰 안내 창에는 파이어폭스 칸이 없고, 안드로이드(크롬)에는 '책갈피가 실행되지 않으면 파이어폭스'", () => {
+    setUserAgent(UA.iphone);
+    const first = render(<MemoryRouter><BaljuoraWindowLink href={consoleUrl}>다시 열기</BaljuoraWindowLink></MemoryRouter>);
+    fireEvent.click(screen.getByRole("link", { name: "다시 열기" }));
+    expect(screen.getByRole("dialog").textContent).not.toContain("파이어폭스");
+    first.unmount();
+    setUserAgent(UA.androidChrome);
+    render(<MemoryRouter><BaljuoraWindowLink href={consoleUrl}>다시 열기</BaljuoraWindowLink></MemoryRouter>);
+    fireEvent.click(screen.getByRole("link", { name: "다시 열기" }));
+    expect(screen.getByRole("dialog").textContent).toContain("책갈피가 실행되지 않으면");
+    expect(within(screen.getByRole("dialog")).getByRole("link", { name: "처음 설치 방법 ›" }).getAttribute("href")).toBe("/admin/sync#bookmarklet-mobile");
+  });
+
+  it("휴대폰 안내 '파이어폭스 자동 동기화': 설치 순서와 파이어폭스로 여는 링크, '이 휴대폰은 파이어폭스로 자동 동기화' 켜기, 설치되면 표시", () => {
+    setUserAgent(UA.samsung);
+    const view = render(<MobileBookmarkletGuide origin="https://doogofood.site" open consoleHome={`${CONSOLE}/doogobiz24/dashboard`} />);
+    const auto = document.getElementById("firefox-auto") as HTMLElement;
+    expect(auto.textContent).toContain("파이어폭스 자동 동기화");
+    const hrefs = [...auto.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    expect(hrefs).toEqual([
+      "https://play.google.com/store/apps/details?id=org.mozilla.firefox",
+      "intent://addons.mozilla.org/ko/android/addon/violentmonkey/#Intent;scheme=https;package=org.mozilla.firefox;end",
+      "intent://doogofood.site/doogo-sync.user.js#Intent;scheme=https;package=org.mozilla.firefox;end",
+      "intent://console.baljuora.com/doogobiz24/dashboard#Intent;scheme=https;package=org.mozilla.firefox;end"
+    ]);
+    expect(auto.textContent).toContain("https://doogofood.site/doogo-sync.user.js");
+    const toggle = within(auto).getByRole("checkbox", { name: /이 휴대폰은 파이어폭스로 자동 동기화/ });
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(toggle);
+    expect(openInFirefoxPreferred()).toBe(true);
+    expect((toggle as HTMLInputElement).checked).toBe(true);
+    expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("파이어폭스에서 열기"));
+    // 책갈피 칸은 아래에 그대로(삼성 인터넷 탭부터)
+    expect(screen.getByRole("tab", { name: "삼성 인터넷" }).getAttribute("aria-selected")).toBe("true");
+    view.unmount();
+    // 파이어폭스에서 열면 링크는 그대로 열고, 설치되면 표시
+    setUserAgent("Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0");
+    document.documentElement.setAttribute("data-doogo-userscript", "1.0.0");
+    const firefoxView = render(<MobileBookmarkletGuide origin="https://doogofood.site" open />);
+    const inFirefox = document.getElementById("firefox-auto") as HTMLElement;
+    expect(inFirefox.textContent).toContain("이 브라우저에 자동 동기화가 설치돼 있어요(버전 1.0.0)");
+    expect([...inFirefox.querySelectorAll("a")].map((link) => link.getAttribute("href"))[2]).toBe("https://doogofood.site/doogo-sync.user.js");
+    expect(within(inFirefox).queryByRole("checkbox")).toBeNull();
+    firefoxView.unmount();
+    // 아이폰은 파이어폭스 칸 없이 책갈피만
+    setUserAgent(UA.iphone);
+    render(<MobileBookmarkletGuide origin="https://doogofood.site" open />);
+    expect(document.getElementById("firefox-auto")).toBeNull();
+  });
+});
+
+describe("자동 동기화 스크립트(public/doogo-sync.user.js)", () => {
+  type FakeElement = { tag: string; attrs: Record<string, string>; src?: string; setAttribute: (name: string, value: string) => void; getAttribute: (name: string) => string | null };
+  function fakeElement(tag: string): FakeElement {
+    const element: FakeElement = {
+      tag,
+      attrs: {},
+      setAttribute(name, value) { element.attrs[name] = String(value); },
+      getAttribute(name) { return name in element.attrs ? element.attrs[name]! : null; }
+    };
+    return element;
+  }
+  function runUserscript(href: string, options: { framed?: boolean; readyState?: string } = {}) {
+    const url = new URL(href);
+    const root = fakeElement("html");
+    const appended: FakeElement[] = [];
+    const listeners: Record<string, () => void> = {};
+    const fakeDocument = {
+      documentElement: root,
+      readyState: options.readyState ?? "complete",
+      head: { appendChild: (element: FakeElement) => appended.push(element) },
+      createElement: (tag: string) => fakeElement(tag),
+      querySelector: (selector: string) => (selector === "script[data-doogo-autoload]" ? appended.find((element) => element.attrs["data-doogo-autoload"]) ?? null : null),
+      addEventListener: (type: string, listener: () => void) => { listeners[type] = listener; }
+    };
+    const self = {};
+    const fakeWindow = { self, top: options.framed ? {} : self };
+    const run = () => new Function("location", "document", "window", publicSource("doogo-sync.user.js"))({ hostname: url.hostname, href: url.toString() }, fakeDocument, fakeWindow);
+    run();
+    return { root, appended, listeners, run };
+  }
+
+  it("메타데이터: 발주오라·DB센터에서만, 문서 시작에 · 권한 없이(@grant none) · 자기 주소로 업데이트", () => {
+    const source = publicSource("doogo-sync.user.js");
+    const meta = source.slice(source.indexOf("// ==UserScript=="), source.indexOf("// ==/UserScript==")).split("\n").map((line) => line.replace(/^\/\/\s*/, "").trim()).filter((line) => line.startsWith("@"));
+    expect(meta.filter((line) => line.startsWith("@match"))).toEqual(["@match        https://console.baljuora.com/*", "@match        https://doogofood.site/*"]);
+    expect(meta).toEqual(expect.arrayContaining(["@run-at       document-start", "@grant        none", "@noframes", "@downloadURL  https://doogofood.site/doogo-sync.user.js", "@updateURL    https://doogofood.site/doogo-sync.user.js"]));
+    expect(meta.find((line) => line.startsWith("@version"))).toMatch(/^@version\s+\d+\.\d+\.\d+$/);
+    // 발주오라 로그인 정보를 읽는 코드가 없습니다.
+    expect(source).not.toMatch(/cookie|localStorage|password|accessToken/i);
+  });
+
+  it("발주오라 창: 동기화 스크립트를 data-doogo-autoload로 한 번만 불러오고, 주소의 작업 코드(?·#)를 넘깁니다", () => {
+    const query = runUserscript(`${CONSOLE}/doogobiz24/dashboard?doogo-sync=ABCDE23456`);
+    expect(query.appended).toHaveLength(1);
+    expect(query.appended[0]!.src).toMatch(/^https:\/\/doogofood\.site\/baljuora-sync\.js\?h=\d+$/);
+    expect(query.appended[0]!.attrs).toEqual({ "data-doogo-autoload": "1", "data-doogo-code": "ABCDE23456" });
+    expect(query.root.attrs["data-doogo-userscript"]).toMatch(/^\d+\.\d+\.\d+$/);
+    query.run();
+    expect(query.appended).toHaveLength(1);
+    const hash = runUserscript(`${CONSOLE}/doogobiz24/products?page=2#doogo-sync=QWERT67890`);
+    expect(hash.appended[0]!.attrs["data-doogo-code"]).toBe("QWERT67890");
+    const plain = runUserscript(`${CONSOLE}/doogobiz24/orders`);
+    expect(plain.appended[0]!.attrs).toEqual({ "data-doogo-autoload": "1" });
+    // 문서를 읽는 중이면 다 읽은 뒤에
+    const loading = runUserscript(`${CONSOLE}/doogobiz24/dashboard`, { readyState: "loading" });
+    expect(loading.appended).toHaveLength(0);
+    loading.listeners.DOMContentLoaded!();
+    expect(loading.appended).toHaveLength(1);
+  });
+
+  it("DB센터에서는 설치 표시만, 다른 사이트·발주오라 안 작은 창(iframe)에서는 아무것도 하지 않습니다", () => {
+    const doogo = runUserscript("https://doogofood.site/admin/home");
+    expect(doogo.root.attrs["data-doogo-userscript"]).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(doogo.appended).toHaveLength(0);
+    const other = runUserscript("https://example.com/");
+    expect(other.root.attrs).toEqual({});
+    expect(other.appended).toHaveLength(0);
+    const framed = runUserscript(`${CONSOLE}/doogobiz24/dashboard`, { framed: true });
+    expect(framed.appended).toHaveLength(0);
   });
 });
