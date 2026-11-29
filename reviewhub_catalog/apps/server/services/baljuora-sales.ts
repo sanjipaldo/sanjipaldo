@@ -16,6 +16,7 @@ import {
   dashboardRanges,
   dashboardShape,
   describeSalesBasis,
+  exactCsCoverage,
   parseBaljuoraDashboard,
   refundsShippingOnFullCs,
   type BaljuoraDashboardRaw,
@@ -24,7 +25,8 @@ import {
   type OfficialPeriodRow,
   type SalesBasis
 } from "@repo/shared/baljuora-dashboard";
-import { calibrateFromDashboard, dashboardDay, dashboardLineRange, getSalesBasis, loadDashboardLines, readDashboardRaw, STORE_DASHBOARD } from "./sales-basis";
+import { calibrateFromDashboard, dashboardDay, dashboardLineRange, getRecentRule, getSalesBasis, loadDashboardLines, readDashboardRaw, STORE_DASHBOARD } from "./sales-basis";
+import { countRecentOrders, loadRecentLines, recentWindow, type RecentOrderStatus } from "./recent-orders";
 import {
   BUYER_OVERRIDE_FIELDS,
   DEFAULT_HOMETAX_SETTINGS,
@@ -34,17 +36,15 @@ import {
   HOMETAX_MAX_ROWS,
   HOMETAX_SHEET_NAME,
   MAX_SUPPLIERS_PER_POST,
-  ORDER_STATUS_LABELS,
-  ORDER_STATUS_ORDER,
   SALES_EXCLUDED_STATUSES,
   buildHometaxInvoices,
+  cleanCsRequests,
+  csAmountsOf,
   hometaxBuyerProblems,
   hometaxRowCells,
   hometaxSupplierProblems,
   lastDayOfMonth,
   normalizeBusinessNumber,
-  orderLineHasCs,
-  orderStatusBucket,
   seoulDateOf,
   supplierNameKey,
   truncateHometax,
@@ -56,7 +56,8 @@ import {
   type HometaxInvoice,
   type HometaxKind,
   type HometaxSaleLine,
-  type HometaxSettings
+  type HometaxSettings,
+  type RecentStatusRule
 } from "@repo/shared/baljuora-sales";
 import {
   COMMISSION_INVOICE_ITEM,
@@ -92,9 +93,11 @@ import {
   type SettlementDirectory,
   type SupplierTaxProfile
 } from "./supplier-settlement";
+import { salesCsColumnsReady } from "./sales-line-columns";
 import {
   baljuoraBuyers,
   baljuoraSalesLines,
+  baljuoraSalesLinesBefore039,
   baljuoraSyncStore,
   categories,
   externalProductLinks,
@@ -210,7 +213,10 @@ export function sanitizeSalesLine(raw: unknown): BaljuoraSalesLineInput | null {
     supplyPrice: cleanInt(record.supplyPrice, 0, 1_000_000_000) ?? 0,
     purchaseCost: cleanInt(record.purchaseCost, 0, 1_000_000_000),
     salesShippingFee: cleanInt(record.salesShippingFee, 0, 100_000_000) ?? 0,
-    purchaseShippingFee: cleanInt(record.purchaseShippingFee, 0, 100_000_000) ?? 0
+    purchaseShippingFee: cleanInt(record.purchaseShippingFee, 0, 100_000_000) ?? 0,
+    // 책갈피 1.13.0(2026-11-29 3차): 주문 상태 · 취소·반품·교환 요청(없으면 = 예전 책갈피 → 저장 칸을 비워 둠)
+    orderStatus: cleanText(record.orderStatus, 40)?.toLowerCase() ?? null,
+    cs: cleanCsRequests(record.cs)
   };
 }
 
@@ -325,7 +331,26 @@ function lineRow(line: BaljuoraSalesLineInput, context: LineContext, jobId: stri
     isTaxable: tax.isTaxable,
     taxSource: tax.source,
     syncJobId: jobId,
-    updatedAt: nowIso()
+    updatedAt: nowIso(),
+    ...csColumnsOf(line)
+  };
+}
+
+/**
+ * migration 039 칸(2026-11-29 3차): 발주오라 취소·반품 요청을 그대로(csJson) + 완료된 요청의 금액(발주오라 주문 관리 화면과 같은 계산).
+ * 예전 책갈피라 요청을 받지 못했으면 금액 칸은 비워 두고(NULL) 계산은 예전 규칙(공급가 × 취소·반품 수량)을 씁니다.
+ */
+function csColumnsOf(line: BaljuoraSalesLineInput) {
+  const requests = line.cs ?? null;
+  if (!requests) return { orderStatus: line.orderStatus ?? null, csJson: null, csSalesAmount: null, csSalesShipping: null, csPurchaseAmount: null, csPurchaseShipping: null };
+  const amounts = csAmountsOf(requests, line.supplyPrice, line.purchaseCost);
+  return {
+    orderStatus: line.orderStatus ?? null,
+    csJson: JSON.stringify(requests),
+    csSalesAmount: amounts.salesGoods + amounts.salesShipping,
+    csSalesShipping: amounts.salesShipping,
+    csPurchaseAmount: amounts.purchaseGoods + amounts.purchaseShipping,
+    csPurchaseShipping: amounts.purchaseShipping
   };
 }
 
@@ -337,40 +362,70 @@ export async function ingestSalesLines(jobId: string, rawLines: unknown[]) {
     const context = await loadLineContext();
     const unique = new Map(lines.map((line) => [line.id, lineRow(line, context, jobId)]));
     const db = getDb();
+    // migration 039 전 DB(운영 DB를 같이 쓰는 미리보기)면 새 칸 없이 예전 모양으로 저장합니다.
+    const withCs = await salesCsColumnsReady();
+    if (!withCs) {
+      for (const part of chunk([...unique.values()], 40)) {
+        await db.insert(baljuoraSalesLinesBefore039).values(part.map(withoutCsColumns)).onConflictDoUpdate({ target: baljuoraSalesLinesBefore039.id, set: salesLineUpdateSet() });
+      }
+      return unique.size;
+    }
     for (const part of chunk([...unique.values()], 40)) {
       await db.insert(baljuoraSalesLines).values(part).onConflictDoUpdate({
         target: baljuoraSalesLines.id,
         set: {
-          orderId: sql`excluded.orderId`,
-          saleDate: sql`excluded.saleDate`,
-          orderedAt: sql`excluded.orderedAt`,
-          status: sql`excluded.status`,
-          baljuoraProductId: sql`excluded.baljuoraProductId`,
-          productId: sql`excluded.productId`,
-          productCode: sql`excluded.productCode`,
-          productName: sql`excluded.productName`,
-          categoryId: sql`excluded.categoryId`,
-          supplierName: sql`excluded.supplierName`,
-          baljuoraSupplierName: sql`excluded.baljuoraSupplierName`,
-          sellerId: sql`excluded.sellerId`,
-          sellerName: sql`excluded.sellerName`,
-          quantity: sql`excluded.quantity`,
-          netQuantity: sql`excluded.netQuantity`,
-          unitPrice: sql`excluded.unitPrice`,
-          unitCost: sql`excluded.unitCost`,
-          amount: sql`excluded.amount`,
-          costAmount: sql`excluded.costAmount`,
-          salesShippingFee: sql`excluded.salesShippingFee`,
-          purchaseShippingFee: sql`excluded.purchaseShippingFee`,
-          isTaxable: sql`excluded.isTaxable`,
-          taxSource: sql`excluded.taxSource`,
-          syncJobId: sql`excluded.syncJobId`,
-          updatedAt: sql`excluded.updatedAt`
+          ...salesLineUpdateSet(),
+          orderStatus: sql`excluded.orderStatus`,
+          csJson: sql`excluded.csJson`,
+          csSalesAmount: sql`excluded.csSalesAmount`,
+          csSalesShipping: sql`excluded.csSalesShipping`,
+          csPurchaseAmount: sql`excluded.csPurchaseAmount`,
+          csPurchaseShipping: sql`excluded.csPurchaseShipping`
         }
       });
     }
     return unique.size;
   });
+}
+
+const CS_COLUMN_KEYS = ["orderStatus", "csJson", "csSalesAmount", "csSalesShipping", "csPurchaseAmount", "csPurchaseShipping"] as const;
+
+/** 039 전 DB에 저장할 줄(새 칸 6개를 뺌) */
+function withoutCsColumns(row: typeof baljuoraSalesLines.$inferInsert): typeof baljuoraSalesLinesBefore039.$inferInsert {
+  const copy: Record<string, unknown> = { ...row };
+  for (const key of CS_COLUMN_KEYS) delete copy[key];
+  return copy as typeof baljuoraSalesLinesBefore039.$inferInsert;
+}
+
+/** 같은 줄 id를 다시 받으면 덮어쓸 칸(036 칸 — 039 칸은 따로) */
+function salesLineUpdateSet() {
+  return {
+    orderId: sql`excluded.orderId`,
+    saleDate: sql`excluded.saleDate`,
+    orderedAt: sql`excluded.orderedAt`,
+    status: sql`excluded.status`,
+    baljuoraProductId: sql`excluded.baljuoraProductId`,
+    productId: sql`excluded.productId`,
+    productCode: sql`excluded.productCode`,
+    productName: sql`excluded.productName`,
+    categoryId: sql`excluded.categoryId`,
+    supplierName: sql`excluded.supplierName`,
+    baljuoraSupplierName: sql`excluded.baljuoraSupplierName`,
+    sellerId: sql`excluded.sellerId`,
+    sellerName: sql`excluded.sellerName`,
+    quantity: sql`excluded.quantity`,
+    netQuantity: sql`excluded.netQuantity`,
+    unitPrice: sql`excluded.unitPrice`,
+    unitCost: sql`excluded.unitCost`,
+    amount: sql`excluded.amount`,
+    costAmount: sql`excluded.costAmount`,
+    salesShippingFee: sql`excluded.salesShippingFee`,
+    purchaseShippingFee: sql`excluded.purchaseShippingFee`,
+    isTaxable: sql`excluded.isTaxable`,
+    taxSource: sql`excluded.taxSource`,
+    syncJobId: sql`excluded.syncJobId`,
+    updatedAt: sql`excluded.updatedAt`
+  };
 }
 
 /** 책갈피가 보낸 매출처를 저장합니다. DB센터에서 고친 칸(overrides)과 메모는 그대로 둡니다. */
@@ -562,43 +617,17 @@ export async function orderSyncFacts(sinceIso: string) {
   });
 }
 
-export type RecentOrderStatus = {
-  from: string;
-  to: string;
-  // 상태가 취소인 줄을 뺀 주문 상품 줄 수(발주오라 대시보드 '전체주문'처럼 — 취소·반품 처리가 있어도 상태대로 셈)
-  total: number;
-  orders: number;
-  // 상태가 취소인 줄
-  cancelled: number;
-  // 취소·반품 처리가 있는 줄(상태 취소 포함)
-  csLines: number;
-  byStatus: Array<{ status: string; label: string; lines: number }>;
-};
+export type { RecentOrderStatus };
 
-/** 최근 N일(오늘 포함, 주문일 한국 날짜) 주문 상품 줄을 발주오라 주문 관리 탭처럼 상태별로 셉니다. */
-export async function recentOrderStatus(days = 7, today = seoulDateKey()): Promise<RecentOrderStatus> {
+/**
+ * 최근 N일(오늘 포함, 주문일 한국 날짜) 주문 상품 줄을 발주오라 주문 관리 탭처럼 상태별로 셉니다.
+ * 셀 상태 규칙(전량 취소된 줄을 주문 상태로 셀지)은 주문 동기화 때 발주오라 숫자로 고른 것(recent-orders · sales-basis getRecentRule).
+ */
+export async function recentOrderStatus(days = 7, today = seoulDateKey(), rule?: RecentStatusRule): Promise<RecentOrderStatus> {
   return guarded(async () => {
-    const from = addDays(today, -(Math.max(1, days) - 1));
-    const rows = await getDb().select({
-      status: baljuoraSalesLines.status,
-      quantity: baljuoraSalesLines.quantity,
-      netQuantity: baljuoraSalesLines.netQuantity,
-      orderId: baljuoraSalesLines.orderId,
-      id: baljuoraSalesLines.id
-    }).from(baljuoraSalesLines).where(and(gte(baljuoraSalesLines.saleDate, from), lte(baljuoraSalesLines.saleDate, today)));
-    const counts = new Map<string, number>();
-    const orders = new Set<string>();
-    let csLines = 0;
-    for (const row of rows) {
-      const bucket = orderStatusBucket(row.status);
-      if (!bucket) continue;
-      counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
-      if (orderLineHasCs(row.status, Number(row.quantity ?? 0), Number(row.netQuantity ?? 0))) csLines += 1;
-      if (bucket !== "cancelled") orders.add(row.orderId ?? row.id);
-    }
-    const keys = [...ORDER_STATUS_ORDER, ...(counts.get("other") ? ["other" as const] : [])];
-    const byStatus = keys.map((status) => ({ status, label: ORDER_STATUS_LABELS[status], lines: counts.get(status) ?? 0 }));
-    return { from, to: today, total: byStatus.reduce((sum, item) => sum + item.lines, 0), orders: orders.size, cancelled: counts.get("cancelled") ?? 0, csLines, byStatus };
+    const window = recentWindow(days, today);
+    const [lines, chosen] = await Promise.all([loadRecentLines(window.from, window.to), rule ? Promise.resolve(rule) : getRecentRule()]);
+    return countRecentOrders(lines, chosen, window.from, window.to);
   });
 }
 
@@ -619,19 +648,28 @@ export const revenueWhere = (): SQL => sql`(${baljuoraSalesLines.status} IS NULL
  * 판매 현황·운영 홈·매출처 숫자의 계산 기준(SalesBasis, 발주오라 대시보드와 맞춰 고름 — getSalesBasis)을 SQL로.
  * status = 셀 주문 상태, counted = 셀 줄(남은 수량이 있는 줄만 등), amount = 금액(배송비 포함 등), orders = 주문건(줄 수 또는 주문 수).
  */
-function basisSql(basis: SalesBasis) {
+function basisSql(basis: SalesBasis, withCs: boolean) {
   const L = baljuoraSalesLines;
   const excluded = basis.pending ? SALES_EXCLUDED_STATUSES.filter((status) => status !== "pending") : SALES_EXCLUDED_STATUSES;
   const status = sql`(${L.status} IS NULL OR lower(${L.status}) NOT IN (${sql.join(excluded.map((value) => sql`${value}`), sql`, `)}))`;
   const counted = basis.lines === "net" ? sql`${L.netQuantity} > 0` : sql`1 = 1`;
   const refund = refundsShippingOnFullCs(basis);
+  // exact(2026-11-29 3차): 발주오라 취소·반품 요청 금액(039 칸)을 그대로 — 요청을 아직 읽지 않은 줄·039 전 DB는 공급가 × 취소·반품 수량
+  const exact = basis.amount === "exact" && withCs;
+  const plainCs = sql`((${L.quantity} - ${L.netQuantity}) * ${L.unitPrice})`;
   const amountExpr = basis.amount === "net" ? sql`${L.amount}`
     : basis.amount === "grossShip" ? sql`(${L.quantity} * ${L.unitPrice} + ${L.salesShippingFee})`
       : refund ? sql`(${L.amount} + case when ${L.netQuantity} > 0 then ${L.salesShippingFee} else 0 end)`
-        : sql`(${L.amount} + ${L.salesShippingFee})`;
-  // 발주오라 월별 통계 칸: 매출 취소/반품(c) = 공급가 × 취소·반품 수량(+ 전량 취소·반품 줄 배송비 — 환불 기준일 때) · 실매입 = 매입원가 × 남은 수량 + 매입 배송비
-  const csExpr = refund ? sql`((${L.quantity} - ${L.netQuantity}) * ${L.unitPrice} + case when ${L.netQuantity} > 0 then 0 else ${L.salesShippingFee} end)` : sql`((${L.quantity} - ${L.netQuantity}) * ${L.unitPrice})`;
-  const purchaseExpr = refund ? sql`(coalesce(${L.costAmount}, 0) + case when ${L.netQuantity} > 0 then ${L.purchaseShippingFee} else 0 end)` : sql`(coalesce(${L.costAmount}, 0) + ${L.purchaseShippingFee})`;
+        : exact ? sql`(${L.quantity} * ${L.unitPrice} + ${L.salesShippingFee} - coalesce(${L.csSalesAmount}, ${plainCs}))`
+          : sql`(${L.amount} + ${L.salesShippingFee})`;
+  // 발주오라 월별 통계 칸: 매출 취소/반품(c) = 공급가 × 취소·반품 수량(+ 전량 취소·반품 줄 배송비 — 환불 기준일 때, 발주오라 요청 금액 — exact일 때) ·
+  // 실매입 = 매입원가 × 남은 수량 + 매입 배송비(exact면 매입원가 × 주문 수량 + 매입 배송비 − 발주오라 매입 취소/반품)
+  const csExpr = refund ? sql`(${plainCs} + case when ${L.netQuantity} > 0 then 0 else ${L.salesShippingFee} end)`
+    : exact ? sql`coalesce(${L.csSalesAmount}, ${plainCs})`
+      : plainCs;
+  const purchaseExpr = refund ? sql`(coalesce(${L.costAmount}, 0) + case when ${L.netQuantity} > 0 then ${L.purchaseShippingFee} else 0 end)`
+    : exact ? sql`(case when ${L.csPurchaseAmount} is not null and ${L.unitCost} is not null then ${L.quantity} * ${L.unitCost} + ${L.purchaseShippingFee} - ${L.csPurchaseAmount} else coalesce(${L.costAmount}, 0) + ${L.purchaseShippingFee} end)`
+      : sql`(coalesce(${L.costAmount}, 0) + ${L.purchaseShippingFee})`;
   return {
     status,
     amount: sql<number>`coalesce(sum(case when ${counted} then ${amountExpr} else 0 end), 0)`,
@@ -804,7 +842,9 @@ export async function getOfficialDashboard() {
     const lines = await loadDashboardLines(range.from, range.to);
     const ours = compareDashboard(lines, view, basis, today);
     const recentOurs = await recentOrderStatus(7, today);
-    return { available: true as const, today, view, ours, recentOurs, basis, basisText: describeSalesBasis(basis), calibration: stored, sync: syncState };
+    // 기간마다 발주오라 취소·반품 요청 금액을 읽은 줄 수(없으면 화면에 "다음 주문 동기화 때 발주오라 금액으로" 안내)
+    const csCoverage = Object.fromEntries(dashboardRanges(today).map((item) => [item.key, exactCsCoverage(lines, basis, item.from, item.to)]));
+    return { available: true as const, today, view, ours, recentOurs, basis, basisText: describeSalesBasis(basis), calibration: stored, sync: syncState, csCoverage };
   });
 }
 
@@ -882,8 +922,8 @@ export async function getSalesDashboard(input: { from?: string | null; to?: stri
     let to = isDateKey(input.to) ? input.to : today;
     if (from > to) [from, to] = [to, from];
     // 계산 기준(2026-11-27): 발주오라 대시보드와 같게 — 배송비 포함 · 주문 상품 줄 · 전량 취소·반품 줄 뺌(주문 동기화 때 발주오라 숫자로 맞춰 고름)
-    const [{ basis }, dashboardRaw] = await Promise.all([getSalesBasis(), readDashboardRaw()]);
-    const b = basisSql(basis);
+    const [{ basis }, dashboardRaw, withCs] = await Promise.all([getSalesBasis(), readDashboardRaw(), salesCsColumnsReady()]);
+    const b = basisSql(basis, withCs);
     const inRange = and(gte(baljuoraSalesLines.saleDate, from), lte(baljuoraSalesLines.saleDate, to), b.status);
     const todayWhere = and(eq(baljuoraSalesLines.saleDate, today), b.status);
     const previous = shiftDays(from, to);
@@ -980,8 +1020,8 @@ export async function listBuyers(input: { search?: string | null } = {}) {
     const { start, end } = monthRange(month);
     const buyerKey = sql<string>`coalesce(${baljuoraSalesLines.sellerId}, 'name:' || ${baljuoraSalesLines.sellerName})`;
     // 판매 현황과 같은 계산 기준(발주오라 대시보드와 맞춤: 배송비 포함 · 주문 상품 줄 …)
-    const { basis } = await getSalesBasis();
-    const b = basisSql(basis);
+    const [{ basis }, withCs] = await Promise.all([getSalesBasis(), salesCsColumnsReady()]);
+    const b = basisSql(basis, withCs);
     const [rows, stats, monthStats, state] = await Promise.all([
       db.select().from(baljuoraBuyers).orderBy(asc(baljuoraBuyers.companyName)),
       db.select({ key: buyerKey, name: sql<string | null>`max(${baljuoraSalesLines.sellerName})`, amount: b.amount, orders: b.orders, lastDate: sql<string>`max(${baljuoraSalesLines.saleDate})` })

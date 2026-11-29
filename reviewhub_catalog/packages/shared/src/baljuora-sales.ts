@@ -42,7 +42,117 @@ export type BaljuoraSalesLineInput = {
   purchaseCost: number | null;
   salesShippingFee: number;
   purchaseShippingFee: number;
+  // 2026-11-29 3차(책갈피 1.13.0): 주문(order)의 상태와 취소·반품·교환 요청(csRequests). 예전 책갈피면 없음(undefined).
+  orderStatus?: string | null;
+  cs?: BaljuoraCsRequest[] | null;
 };
+
+/**
+ * 발주오라 취소·반품·교환 요청(2026-11-29 3차, 관리자 신고 "DB센터 취소·반품 1,424,395 · 발주오라 −1,402,725 — 동기화가 발주오라 DB를
+ * 그대로 가져와 똑같이"): 발주오라 주문 상품 줄의 csRequests 칸 그대로(발주오라 주문 관리 화면이 CS 줄을 만드는 공개 화면 코드 6598 확인).
+ *   type   csType: cancel(취소)·return(반품)·exchange(교환)
+ *   status received(접수)·confirmed(완료) — 남은 수량(effectiveQuantity)은 완료된 요청만 뺍니다
+ *   quantity csQuantity · at createdAt
+ *   supply   returnTotalSupplyPrice(매출 취소/반품 금액, 없으면 공급가 × CS 수량)
+ *   purchase returnTotalPurchaseCost(매입 취소/반품 금액, 없으면 매입원가 × CS 수량)
+ *   salesShip·salesCollect       returnSalesShippingFee(매출 배송비 환불)·collectionSalesShippingFee(회수비)
+ *   purchaseShip·purchaseCollect returnPurchaseShippingFee·collectionPurchaseShippingFee(매입)
+ * 발주오라 화면 규칙: 취소 = 배송비 환불만, 반품·교환 = 환불 − 회수비. 그래서 전량 취소된 줄이라도 배송비를 모두 돌려주지는 않습니다
+ * (예전 DB센터는 '전량 취소·반품 줄의 배송비를 모두 환불'로 짐작해 11월 매출 취소/반품이 21,670원 많았음).
+ */
+export type BaljuoraCsRequest = {
+  type: string | null;
+  status: string | null;
+  quantity: number;
+  at: string | null;
+  supply: number | null;
+  purchase: number | null;
+  salesShip: number | null;
+  salesCollect: number | null;
+  purchaseShip: number | null;
+  purchaseCollect: number | null;
+};
+
+export type CsAmounts = {
+  // 매출 취소/반품(c) = 상품 금액 + 배송비(환불 − 회수비)
+  salesGoods: number;
+  salesShipping: number;
+  // 매입 취소/반품(g)
+  purchaseGoods: number;
+  purchaseShipping: number;
+  quantity: number;
+  count: number;
+};
+
+const CS_DONE_STATUSES = ["confirmed", "completed", "complete", "done"];
+const CS_MAX_REQUESTS = 30;
+
+function csMoney(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const number = typeof value === "number" ? value : Number(String(value).replace(/,/g, ""));
+  if (!Number.isFinite(number)) return null;
+  return Math.round(Math.max(-1_000_000_000, Math.min(1_000_000_000, number)));
+}
+
+function csText(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim().toLowerCase();
+  return text ? text.slice(0, max) : null;
+}
+
+/** 책갈피가 보낸 csRequests 정리(배열이 아니면 null = 읽지 못함, 빈 배열 = 요청 없음) */
+export function cleanCsRequests(raw: unknown): BaljuoraCsRequest[] | null {
+  if (!Array.isArray(raw)) return null;
+  const list: BaljuoraCsRequest[] = [];
+  for (const item of raw.slice(0, CS_MAX_REQUESTS)) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const quantity = csMoney(record.quantity);
+    list.push({
+      type: csText(record.type, 20),
+      status: csText(record.status, 20),
+      quantity: quantity === null ? 0 : Math.max(0, Math.min(1_000_000, quantity)),
+      at: typeof record.at === "string" && record.at.trim() ? record.at.trim().slice(0, 40) : null,
+      supply: csMoney(record.supply),
+      purchase: csMoney(record.purchase),
+      salesShip: csMoney(record.salesShip),
+      salesCollect: csMoney(record.salesCollect),
+      purchaseShip: csMoney(record.purchaseShip),
+      purchaseCollect: csMoney(record.purchaseCollect)
+    });
+  }
+  return list;
+}
+
+/** 완료된(남은 수량에서 빠진) 취소·반품·교환 요청인지 */
+export function csRequestDone(request: Pick<BaljuoraCsRequest, "status">) {
+  return CS_DONE_STATUSES.includes(String(request.status ?? "").trim().toLowerCase());
+}
+
+/**
+ * 한 주문 상품 줄의 취소·반품 금액(발주오라 주문 관리 화면과 같은 계산). 기본은 완료된 요청만(all이면 접수된 요청도 — 서버 기록에서 견줘 봄).
+ * unitCost를 모르면 매입 금액 칸이 없는 요청의 매입 상품 금액은 0원입니다.
+ */
+export function csAmountsOf(requests: BaljuoraCsRequest[], unitPrice: number, unitCost: number | null, options: { all?: boolean } = {}): CsAmounts {
+  const amounts: CsAmounts = { salesGoods: 0, salesShipping: 0, purchaseGoods: 0, purchaseShipping: 0, quantity: 0, count: 0 };
+  for (const request of requests) {
+    if (!options.all && !csRequestDone(request)) continue;
+    if (options.all && /^(rejected|withdrawn|cancelled|canceled|deleted)$/.test(String(request.status ?? ""))) continue;
+    const type = String(request.type ?? "").toLowerCase();
+    amounts.count += 1;
+    amounts.quantity += request.quantity;
+    amounts.salesGoods += request.supply ?? Math.round(unitPrice * request.quantity);
+    amounts.purchaseGoods += request.purchase ?? Math.round((unitCost ?? 0) * request.quantity);
+    if (type === "cancel") {
+      amounts.salesShipping += request.salesShip ?? 0;
+      amounts.purchaseShipping += request.purchaseShip ?? 0;
+    } else if (type === "return" || type === "exchange") {
+      amounts.salesShipping += (request.salesShip ?? 0) - (request.salesCollect ?? 0);
+      amounts.purchaseShipping += (request.purchaseShip ?? 0) - (request.purchaseCollect ?? 0);
+    }
+  }
+  return amounts;
+}
 
 /** 책갈피가 보내는 매출처(셀러) 회원(계좌·비밀번호·사업자등록증 파일은 보내지 않음) */
 export type BaljuoraBuyerInput = {
@@ -119,6 +229,77 @@ export function orderStatusBucket(status: string | null | undefined): OrderStatu
 /** 취소·반품 처리가 있는 주문 상품 줄(상태가 취소이거나 남은 수량이 주문 수량보다 적음) */
 export function orderLineHasCs(status: string | null | undefined, quantity: number, netQuantity: number) {
   return orderStatusBucket(status) === "cancelled" || (quantity > 0 && netQuantity < quantity);
+}
+
+/**
+ * 최근 7일 주문 현황을 어느 상태로 셀지(2026-11-29 3차, 관리자 신고 "발주오라 주문대기 6·주문접수 2·배송완료 89 · DB센터 9·12·77,
+ * 전체 127 · 128"): 차이 13줄이 그 기간 취소 처리 13건과 같았습니다 — 발주오라는 전량 취소된 상품 줄의 상태가 취소한 때(주문대기·주문접수)에
+ * 멈춰 있어도 그 줄을 **주문(order)의 상태**로 셉니다(같은 주문의 다른 상품이 배송완료면 배송완료, 주문 전체가 취소면 세지 않음).
+ *  - "cs"(기본): 남은 수량이 있는 줄은 줄의 상태, 전량 취소·반품된 줄만 주문 상태(책갈피 1.13.0이 보낸 orderStatus) → 없으면 같은 주문의
+ *    남은 줄 상태(가장 많이 진행된 것) → 남은 줄도 없으면 출고 전 취소(발주오라 취소 요청, 모르면 줄 상태가 주문대기~배송준비중)는 주문 전체가
+ *    취소된 것으로(전체주문에서 빠짐), 배송 뒤 반품은 줄 상태 그대로
+ *  - "order": 모든 줄을 주문 상태로(주문 상태를 모르면 "cs"와 같음)
+ *  - "item": 줄의 상태 그대로(2026-11-29 2차까지)
+ * 발주오라 숫자와 가장 많이 맞는 것을 주문 동기화 때 고릅니다(sales-basis `recentRule`, 같은 점수면 앞의 것).
+ */
+export type RecentStatusRule = "cs" | "order" | "item";
+export const RECENT_STATUS_RULES: RecentStatusRule[] = ["cs", "order", "item"];
+
+export function cleanRecentRule(value: unknown): RecentStatusRule | null {
+  return (RECENT_STATUS_RULES as unknown[]).includes(value) ? value as RecentStatusRule : null;
+}
+
+// csCancel: 완료된 발주오라 취소(cancel) 요청이 있는지(true) · 요청은 읽었는데 취소는 없음(false = 반품·교환) · 모름(null, 예전 동기화)
+export type RecentStatusLine = { id: string; orderId: string | null; status: string | null; orderStatus?: string | null; quantity: number; netQuantity: number; csCancel?: boolean | null };
+
+// 출고 전 상태(이때 전량 취소·반품 처리된 줄은 취소로 봄)
+const PRE_SHIPMENT_STATUSES = ["pending", "accepted", "purchased", "preparing"];
+
+function statusRank(status: string | null | undefined) {
+  return (ORDER_STATUS_ORDER as readonly string[]).indexOf(String(status ?? "").trim().toLowerCase());
+}
+
+/** 저장된 취소·반품 요청(csJson)에 완료된 취소 요청이 있는지(읽지 못한 줄은 null) */
+export function csHasDoneCancel(json: string | null | undefined): boolean | null {
+  if (!json) return null;
+  try {
+    const list = cleanCsRequests(JSON.parse(json));
+    if (!list) return null;
+    return list.some((request) => request.type === "cancel" && csRequestDone(request));
+  } catch {
+    return null;
+  }
+}
+
+/** 줄마다 최근 7일 주문 현황에서 셀 상태(줄 id → 상태, 세는 칸은 orderStatusBucket) */
+export function effectiveOrderStatuses(lines: RecentStatusLine[], rule: RecentStatusRule): Map<string, string | null> {
+  const result = new Map<string, string | null>();
+  if (rule === "item") {
+    for (const line of lines) result.set(line.id, line.status);
+    return result;
+  }
+  // 같은 주문의 남은 줄(남은 수량 > 0, 상태가 6단계 중 하나) 중 가장 많이 진행된 상태
+  const active = new Map<string, string>();
+  for (const line of lines) {
+    if (!line.orderId || !(line.netQuantity > 0)) continue;
+    const rank = statusRank(line.status);
+    if (rank < 0) continue;
+    const current = active.get(line.orderId);
+    if (current === undefined || statusRank(current) < rank) active.set(line.orderId, String(line.status).trim().toLowerCase());
+  }
+  for (const line of lines) {
+    const own = String(line.status ?? "").trim().toLowerCase();
+    const orderStatus = String(line.orderStatus ?? "").trim().toLowerCase() || null;
+    if (own === "deleted") { result.set(line.id, own); continue; }
+    if (rule === "order" && orderStatus) { result.set(line.id, orderStatus); continue; }
+    const fullCs = line.quantity > 0 && !(line.netQuantity > 0);
+    if (!fullCs) { result.set(line.id, line.status); continue; }
+    const follow = orderStatus || (line.orderId ? active.get(line.orderId) : undefined);
+    if (follow) { result.set(line.id, follow); continue; }
+    const cancelled = line.csCancel === true || (line.csCancel !== false && PRE_SHIPMENT_STATUSES.includes(own));
+    result.set(line.id, cancelled ? "cancelled" : line.status);
+  }
+  return result;
 }
 
 /** DB센터에서 고칠 수 있는 세금계산서용 매출처 칸 */

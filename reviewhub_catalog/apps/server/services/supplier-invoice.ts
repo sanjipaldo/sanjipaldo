@@ -30,7 +30,7 @@ import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncStore, products, suppliers } from "../db/schema";
 import { getHometaxSettings, isMissingSalesTable } from "./baljuora-sales";
 import { lineShippingSql, loadSettlementDirectory, payoutState, revenueLines, settlementRecords, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
-import { shippingRefundOnFullCs } from "./sales-basis";
+import { settlementShippingMode } from "./sales-basis";
 
 const UNNAMED_SUPPLIER = "(공급사 미지정)";
 
@@ -103,8 +103,8 @@ function isoTime(value: string | null) {
 }
 
 async function invoiceLines(supplierName: string, start: string, end: string, wholesale: boolean): Promise<SupplierInvoiceLine[]> {
-  // 배송비는 정산 장부와 같은 규칙(전량 취소·반품 줄 배송비를 발주오라가 환불로 보면 0원) — 합계가 정산 화면과 같게
-  const refund = await shippingRefundOnFullCs();
+  // 배송비는 정산 장부와 같은 규칙(발주오라 취소·반품 요청의 배송비 환불 − 회수비를 뺌 등, settlementShippingMode) — 합계가 정산 화면과 같게
+  const refund = await settlementShippingMode();
   const rows = await getDb().select({
     id: L.id,
     orderId: L.orderId,

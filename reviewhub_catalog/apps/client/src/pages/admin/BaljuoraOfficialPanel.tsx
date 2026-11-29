@@ -14,11 +14,13 @@ import { formatDateTime, readData } from "./sales-admin-shared";
 import { SalesOrdersModal, salesOrderTabFor, type SalesOrderTab } from "./sales-orders-modal";
 import "./baljuora-official.css";
 
-type RecentOurs = { from: string; to: string; total: number; orders: number; cancelled: number; csLines?: number; byStatus: Array<{ status: string; label: string; lines: number }> };
+type RecentOurs = { from: string; to: string; total: number; orders: number; cancelled: number; csLines?: number; byStatus: Array<{ status: string; label: string; lines: number }>; rule?: "cs" | "order" | "item" };
 type Calibration = { basis: SalesBasis; at: string; score: number; total: number } | null;
+// 기간마다 셀 줄 수와 그중 발주오라 취소·반품 요청 금액을 읽은 줄 수(2026-11-29 3차, 책갈피 1.13.0 이후 동기화)
+type CsCoverage = Partial<Record<DashboardPeriodKey, { lines: number; exact: number }>>;
 export type OfficialDashboardData =
   | { available: false; basis: SalesBasis; basisText: string; calibration: Calibration }
-  | { available: true; today: string; view: BaljuoraDashboardView; ours: DashboardCompare; recentOurs: RecentOurs | null; basis: SalesBasis; basisText: string; calibration: Calibration };
+  | { available: true; today: string; view: BaljuoraDashboardView; ours: DashboardCompare; recentOurs: RecentOurs | null; basis: SalesBasis; basisText: string; calibration: Calibration; csCoverage?: CsCoverage };
 
 type PeriodRow = DashboardCompare["periods"][number];
 type Verdict = "same" | "diff" | null;
@@ -180,6 +182,12 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
   const periods = ours.periods;
   const selectedKey = periodKey && periods.some((row) => row.key === periodKey) ? periodKey : periods.find((row) => row.key === "thisMonth")?.key ?? periods[0]?.key ?? null;
   const selected = periods.find((row) => row.key === selectedKey) ?? null;
+  // 취소·반품 금액이 다르고 그 기간 줄을 예전 동기화로만 받았으면(발주오라 취소·반품 요청 금액 없음) 다음 주문 동기화 때 맞춘다고 알려 줍니다.
+  const coverage = selected ? data.csCoverage?.[selected.key] : undefined;
+  const csDiff = selected ? verdictOf(selected.csAmount, selected.ours.csAmount) === "diff" || verdictOf(selected.purchaseCs, selected.ours.purchaseCs) === "diff" : false;
+  const csNote = selected && coverage && coverage.lines > 0 && coverage.exact < coverage.lines && csDiff
+    ? "취소·반품 금액은 다음 주문 동기화 때 발주오라 금액(배송비 환불·회수비 포함)을 그대로 가져와 맞춰요."
+    : null;
   const unread = [
     !view.recentOrders && "최근 7일간 주문 현황",
     !view.periods && "기간별 매출",
@@ -239,6 +247,7 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
               })}
             </div>
             <Statement row={selected} />
+            {csNote && <p className="bod-cs-note"><AlertTriangle size={13} aria-hidden="true" /> {csNote}</p>}
           </div>
         )}
         {view.topSellers && (

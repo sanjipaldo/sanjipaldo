@@ -691,9 +691,8 @@ export type SupplierSale = typeof supplierSales.$inferSelect;
 
 // 발주오라 판매·매출처(migration 036). 관리자 동기화(책갈피) 때마다 고른 기간의 발주오라 주문 상품 줄을 다시 읽어 덮어씁니다.
 // netQuantity = 취소·반품을 뺀 수량, amount = 공급가(unitPrice) × netQuantity. isTaxable 1 = 과세, 0 = 면세.
-export const baljuoraSalesLines = sqliteTable(
-  "baljuora_sales_lines",
-  {
+function salesLineBaseColumns() {
+  return {
     id: text("id").primaryKey(),
     orderId: text("orderId"),
     saleDate: text("saleDate").notNull(),
@@ -721,6 +720,21 @@ export const baljuoraSalesLines = sqliteTable(
     syncJobId: text("syncJobId"),
     createdAt: text("createdAt").notNull().default(sql`CURRENT_TIMESTAMP`),
     updatedAt: text("updatedAt").notNull().default(sql`CURRENT_TIMESTAMP`)
+  };
+}
+
+export const baljuoraSalesLines = sqliteTable(
+  "baljuora_sales_lines",
+  {
+    ...salesLineBaseColumns(),
+    // migration 039(2026-11-29 3차, 책갈피 1.13.0): 주문 상태 · 발주오라 취소·반품·교환 요청(JSON)과 그 금액(완료된 요청, 상품 + 배송비 환불 − 회수비).
+    // NULL = 아직 요청을 읽지 않은 예전 줄. 039 전 DB(운영 DB를 같이 쓰는 미리보기)에는 칸이 없어 services/sales-line-columns.ts로 확인합니다.
+    orderStatus: text("orderStatus"),
+    csJson: text("csJson"),
+    csSalesAmount: integer("csSalesAmount"),
+    csSalesShipping: integer("csSalesShipping"),
+    csPurchaseAmount: integer("csPurchaseAmount"),
+    csPurchaseShipping: integer("csPurchaseShipping")
   },
   (table) => [
     index("idx_baljuora_sales_date").on(table.saleDate),
@@ -728,6 +742,9 @@ export const baljuoraSalesLines = sqliteTable(
     index("idx_baljuora_sales_seller").on(table.sellerId, table.saleDate)
   ]
 );
+
+// 같은 표의 migration 039 전 모양(칸 6개 없음) — 039 전 DB에 판매 줄을 저장할 때만 씁니다(drizzle은 INSERT에 표의 모든 칸을 넣어서).
+export const baljuoraSalesLinesBefore039 = sqliteTable("baljuora_sales_lines", salesLineBaseColumns());
 
 // 발주오라 매출처(셀러). overrides = DB센터에서 고친 세금계산서용 칸(JSON, 동기화가 덮어쓰지 않음).
 export const baljuoraBuyers = sqliteTable(

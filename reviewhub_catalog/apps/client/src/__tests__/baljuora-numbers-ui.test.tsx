@@ -256,6 +256,30 @@ describe("발주오라 대시보드 칸", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("취소·반품 금액이 다르고 그 기간 줄을 예전 동기화로만 받았으면 '다음 주문 동기화 때 발주오라 금액으로' 안내(3차, 책갈피 1.13.0)", async () => {
+    // 운영 신고 숫자: 발주오라 취소·반품 1,402,725 · DB센터 1,424,395(전량 취소 줄 배송비를 모두 환불로 짐작) · 매입 1,287,750 · 1,309,450
+    const thisMonth = data.ours.periods[1]!;
+    const guessed: OfficialDashboardData = {
+      ...data,
+      csCoverage: { thisMonth: { lines: 414, exact: 0 }, today: { lines: 7, exact: 0 } },
+      ours: { ...data.ours, periods: [data.ours.periods[0]!, { ...thisMonth, ours: { ...thisMonth.ours, csAmount: 1424395, purchaseCs: 1309450, sales: 12057327, purchase: 11666520, margin: 390807 } }] }
+    } as OfficialDashboardData;
+    apiFetch.mockImplementation(async () => json(guessed));
+    const { unmount } = render(<BaljuoraOfficialPanel stamp={1} />);
+    const statement = await screen.findByRole("tabpanel", { name: "이번달 매출" });
+    expect(within(statement).getByText("DB센터 1,424,395")).toBeTruthy();
+    expect(screen.getByText(/취소·반품 금액은 다음 주문 동기화 때 발주오라 금액\(배송비 환불·회수비 포함\)을 그대로 가져와 맞춰요/)).toBeTruthy();
+    // 오늘 탭은 취소·반품이 같아 안내 없음
+    fireEvent.click(screen.getByRole("tab", { name: /오늘/ }));
+    expect(screen.queryByText(/취소·반품 금액은 다음 주문 동기화 때/)).toBeNull();
+    unmount();
+    // 발주오라 금액을 읽은 줄로 계산했으면(모두 exact) 안내 없음
+    apiFetch.mockImplementation(async () => json({ ...data, csCoverage: { thisMonth: { lines: 413, exact: 413 } } }));
+    render(<BaljuoraOfficialPanel stamp={2} />);
+    await screen.findByRole("tabpanel", { name: "이번달 매출" });
+    expect(screen.queryByText(/취소·반품 금액은 다음 주문 동기화 때/)).toBeNull();
+  });
+
   it("아직 주문 동기화로 읽은 숫자가 없으면 주문 동기화를 누르라고 안내합니다", async () => {
     apiFetch.mockImplementation(async () => json({ available: false, basis: DEFAULT_SALES_BASIS, basisText: "배송비 포함 · 주문 상품 줄 수 · 취소·반품 줄도 셈 · 주문대기 뺌", calibration: null }));
     render(<BaljuoraOfficialPanel />);

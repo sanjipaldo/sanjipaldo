@@ -2,15 +2,19 @@
  * 최근 주문 목록(2026-11-29 관리자 요청 "최근 7일간 주문 현황 버튼을 누르면 어떤 상품이 어떻게 배송되고 있고, 누구한테 가고 있는지 —
  * 날짜·상품을 탭으로"): 주문 동기화로 받은 주문 상품 줄(`baljuora_sales_lines`)을 발주오라 주문 관리처럼 상태별로 보여 줍니다.
  * 받는 사람 이름·연락처·주소·송장번호는 DB센터에 저장하지 않아(개인 정보) '누구한테'는 주문한 매출처(셀러)로 보여 줍니다. 읽기만 합니다.
- * 상태별 숫자는 운영 홈·판매 현황 '최근 7일간 주문 현황'(recentOrderStatus)과 같은 규칙입니다 — 취소·반품 처리가 있어도 줄의 상태대로 셈.
+ * 상태별 숫자는 운영 홈·판매 현황 '최근 7일간 주문 현황'(recentOrderStatus)과 같은 규칙입니다 — 취소·반품 처리가 있어도 줄의 상태대로 세고,
+ * 2026-11-29 3차부터 전량 취소된 줄은 발주오라처럼 주문의 상태로 셉니다(셀 상태 규칙은 주문 동기화 때 발주오라 숫자로 고른 것 — getRecentRule).
+ * 그래서 같은 주문의 다른 상품을 따라 셀 줄을 알려면 검색과 상관없이 기간 안 줄을 모두 보고, 탭·검색·쪽 나누기는 그다음에 합니다.
  */
-import { and, asc, desc, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
-import { ORDER_STATUS_LABELS, ORDER_STATUS_ORDER, orderLineHasCs, orderStatusBucket } from "@repo/shared/baljuora-sales";
+import { and, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
+import { ORDER_STATUS_LABELS, ORDER_STATUS_ORDER, csHasDoneCancel, effectiveOrderStatuses, orderLineHasCs, orderStatusBucket } from "@repo/shared/baljuora-sales";
 import { orderNumberOf } from "@repo/shared/supplier-invoice";
 import { addDays, seoulDateKey } from "@repo/shared/supplier-portal";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, products } from "../db/schema";
 import { isMissingSalesTable } from "./baljuora-sales";
+import { getRecentRule } from "./sales-basis";
+import { salesCsColumnsReady } from "./sales-line-columns";
 
 export const SALES_ORDER_TABS = ["all", ...ORDER_STATUS_ORDER, "cancelled", "cs", "other"] as const;
 export type SalesOrderTab = (typeof SALES_ORDER_TABS)[number];
@@ -56,17 +60,15 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 366;
 
 const L = baljuoraSalesLines;
-const statusText = sql<string>`lower(trim(coalesce(${L.status}, '')))`;
-const KNOWN = [...ORDER_STATUS_ORDER] as string[];
-const CANCELLED = ["cancelled", "canceled"];
 
-function tabWhere(tab: SalesOrderTab): SQL | undefined {
-  const list = (values: string[]) => sql.join(values.map((value) => sql`${value}`), sql`, `);
-  if (tab === "all") return sql`${statusText} NOT IN (${list(["deleted", ...CANCELLED])})`;
-  if (tab === "cancelled") return sql`${statusText} IN (${list(CANCELLED)})`;
-  if (tab === "cs") return sql`${statusText} <> 'deleted' AND (${statusText} IN (${list(CANCELLED)}) OR (${L.quantity} > 0 AND ${L.netQuantity} < ${L.quantity}))`;
-  if (tab === "other") return sql`${statusText} NOT IN (${list(["deleted", ...CANCELLED, ...KNOWN])})`;
-  return sql`${statusText} = ${tab}`;
+type LightLine = { id: string; orderId: string | null; saleDate: string; orderedAt: string | null; status: string | null; orderStatus: string | null; quantity: number; netQuantity: number; csCancel: boolean | null };
+
+/** 이 줄이 탭에 들어가는지(bucket = 셀 상태 칸, 취소·반품 처리는 줄 자체의 상태·수량으로) */
+function inTab(tab: SalesOrderTab, bucket: ReturnType<typeof orderStatusBucket>, line: LightLine) {
+  if (!bucket) return false;
+  if (tab === "all") return bucket !== "cancelled";
+  if (tab === "cs") return bucket === "cancelled" || orderLineHasCs(line.status, line.quantity, line.netQuantity);
+  return bucket === tab;
 }
 
 function searchWhere(q: string): SQL | undefined {
@@ -93,25 +95,33 @@ export function parseSalesOrderQuery(input: { status?: string | null; from?: str
 export async function listSalesOrders(input: ReturnType<typeof parseSalesOrderQuery>): Promise<SalesOrderList> {
   try {
     const db = getDb();
-    const range = and(gte(L.saleDate, input.from), lte(L.saleDate, input.to), searchWhere(input.q));
-    const grouped = await db.select({
-      status: statusText,
-      lines: sql<number>`count(*)`,
-      cs: sql<number>`sum(case when ${L.quantity} > 0 and ${L.netQuantity} < ${L.quantity} then 1 else 0 end)`
-    }).from(L).where(range).groupBy(statusText);
+    const range = and(gte(L.saleDate, input.from), lte(L.saleDate, input.to));
+    const lightFields = { id: L.id, orderId: L.orderId, saleDate: L.saleDate, orderedAt: L.orderedAt, status: L.status, quantity: L.quantity, netQuantity: L.netQuantity };
+    const [withCs, rule] = await Promise.all([salesCsColumnsReady(), getRecentRule()]);
+    const lightRows = withCs
+      ? (await db.select({ ...lightFields, orderStatus: L.orderStatus, csJson: L.csJson }).from(L).where(range)).map(({ csJson, ...row }) => ({ ...row, csCancel: csHasDoneCancel(csJson) }))
+      : (await db.select(lightFields).from(L).where(range)).map((row) => ({ ...row, orderStatus: null as string | null, csCancel: null as boolean | null }));
+    const lines: LightLine[] = lightRows.map((row) => ({ ...row, quantity: Number(row.quantity ?? 0), netQuantity: Number(row.netQuantity ?? 0) }));
+    const statusOf = effectiveOrderStatuses(lines, rule);
+    const matched = input.q ? new Set((await db.select({ id: L.id }).from(L).where(and(range, searchWhere(input.q)))).map((row) => row.id)) : null;
     const counts = Object.fromEntries(SALES_ORDER_TABS.map((tab) => [tab, 0])) as Record<SalesOrderTab, number>;
-    for (const row of grouped) {
-      const bucket = orderStatusBucket(row.status);
+    const bucketOf = new Map<string, ReturnType<typeof orderStatusBucket>>();
+    const selected: LightLine[] = [];
+    for (const line of lines) {
+      if (matched && !matched.has(line.id)) continue;
+      const bucket = orderStatusBucket(statusOf.get(line.id) ?? line.status);
+      bucketOf.set(line.id, bucket);
       if (!bucket) continue;
-      const lines = Number(row.lines ?? 0);
-      counts[bucket] += lines;
-      if (bucket !== "cancelled") counts.all += lines;
-      counts.cs += bucket === "cancelled" ? lines : Number(row.cs ?? 0);
+      for (const tab of SALES_ORDER_TABS) if (inTab(tab, bucket, line)) counts[tab] += 1;
+      if (inTab(input.status, bucket, line)) selected.push(line);
     }
     const total = counts[input.status];
     const pages = Math.max(1, Math.ceil(total / input.size));
     const page = Math.min(input.page, pages);
-    const rows = total === 0 ? [] : await db.select({
+    // 주문 시각 늦은 순(같으면 주문일 늦은 순 → 줄 id)
+    selected.sort((a, b) => (b.orderedAt ?? "").localeCompare(a.orderedAt ?? "") || b.saleDate.localeCompare(a.saleDate) || a.id.localeCompare(b.id));
+    const pageIds = selected.slice((page - 1) * input.size, page * input.size).map((line) => line.id);
+    const fetched = pageIds.length === 0 ? [] : await db.select({
       id: L.id,
       orderId: L.orderId,
       saleDate: L.saleDate,
@@ -127,16 +137,16 @@ export async function listSalesOrders(input: ReturnType<typeof parseSalesOrderQu
       unitPrice: L.unitPrice,
       amount: L.amount,
       salesShippingFee: L.salesShippingFee
-    }).from(L).where(and(range, tabWhere(input.status)))
-      .orderBy(desc(L.orderedAt), desc(L.saleDate), asc(L.id))
-      .limit(input.size).offset((page - 1) * input.size);
+    }).from(L).where(inArray(L.id, pageIds));
+    const byId = new Map(fetched.map((row) => [row.id, row]));
+    const rows = pageIds.map((id) => byId.get(id)).filter((row): row is (typeof fetched)[number] => Boolean(row));
     const productIds = [...new Set(rows.map((row) => row.productId).filter((id): id is string => Boolean(id)))];
     const images = productIds.length > 0 ? await db.select({ id: products.id, imageUrl: products.imageUrl }).from(products).where(inArray(products.id, productIds)) : [];
     const imageById = new Map(images.map((row) => [row.id, row.imageUrl]));
     const items = rows.map((row): SalesOrderItem => {
       const quantity = Number(row.quantity ?? 0);
       const netQuantity = Number(row.netQuantity ?? 0);
-      const bucket = orderStatusBucket(row.status) ?? "other";
+      const bucket = bucketOf.get(row.id) ?? orderStatusBucket(row.status) ?? "other";
       const cancelled = bucket === "cancelled";
       return {
         id: row.id,
@@ -154,7 +164,7 @@ export async function listSalesOrders(input: ReturnType<typeof parseSalesOrderQu
         supplierName: row.supplierName,
         quantity,
         netQuantity,
-        csQuantity: cancelled ? quantity : orderLineHasCs(row.status, quantity, netQuantity) ? Math.max(0, quantity - netQuantity) : 0,
+        csQuantity: cancelled || orderStatusBucket(row.status) === "cancelled" ? quantity : orderLineHasCs(row.status, quantity, netQuantity) ? Math.max(0, quantity - netQuantity) : 0,
         unitPrice: Number(row.unitPrice ?? 0),
         amount: Number(row.amount ?? 0),
         salesShippingFee: Number(row.salesShippingFee ?? 0)

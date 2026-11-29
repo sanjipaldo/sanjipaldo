@@ -9,6 +9,7 @@
 //   수수료 "fee:YYYY-MM").
 import { and, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { SALES_EXCLUDED_STATUSES } from "@repo/shared/baljuora-sales";
+import type { SettlementShippingMode } from "@repo/shared/baljuora-dashboard";
 import {
   DEFAULT_SETTLEMENT_SETTINGS,
   DEFAULT_SUPPLIER_COMMISSION_RATE,
@@ -28,7 +29,7 @@ import {
 } from "@repo/shared/supplier-portal";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncStore, products, supplierAccounts, supplierSettlements, suppliers } from "../db/schema";
-import { shippingRefundOnFullCs } from "./sales-basis";
+import { settlementShippingMode } from "./sales-basis";
 
 export const SETTLEMENT_SETTINGS_KEY = "supplier_settlement_settings";
 
@@ -181,15 +182,22 @@ const unitCost = sql`coalesce(nullif(${L.unitCost}, 0), nullif(${products.costPr
 export const revenueLines = (): SQL => sql`(${L.status} IS NULL OR lower(${L.status}) NOT IN (${sql.join(SALES_EXCLUDED_STATUSES.map((status) => sql`${status}`), sql`, `)}))`;
 
 /**
- * 줄 하나의 배송비(공급사 매입 배송비·셀러에게 받은 매출 배송비). 발주오라가 전량 취소·반품된 줄의 배송비를 취소/반품(환불)에 넣는 기준이면
- * (DB센터 판매 계산 기준이 그렇게 맞춰졌으면 — sales-basis `shippingRefundOnFullCs`, 2026-11-29 "발주오라 = DB센터, 공급사 정산에 빵구 없이")
- * 그 줄의 배송비는 0으로 셉니다. 판매 현황 실매출·실매입과 공급사 정산·거래명세서가 같은 규칙입니다.
+ * 줄 하나의 배송비(공급사 매입 배송비·셀러에게 받은 매출 배송비) — 판매 현황 실매출·실매입과 공급사 정산·거래명세서가 같은 규칙
+ * (sales-basis `settlementShippingMode`, 2026-11-29 "발주오라 = DB센터, 공급사 정산에 빵구 없이"):
+ *  - exact(3차, 책갈피 1.13.0): 발주오라 취소·반품 요청의 배송비(환불 − 회수비)를 뺌 — 발주오라 실매입(e+f−g)과 같은 배송비
+ *    (요청을 아직 읽지 않은 예전 줄은 그대로)
+ *  - refund: 전량 취소·반품된 줄의 배송비 0원(2차 짐작 규칙)
+ *  - plain: 그대로
  */
-export function lineShippingSql(column: typeof L.purchaseShippingFee | typeof L.salesShippingFee, refund: boolean): SQL<number> {
-  return refund ? sql<number>`(case when ${L.netQuantity} > 0 then ${column} else 0 end)` : sql<number>`${column}`;
+export function lineShippingSql(column: typeof L.purchaseShippingFee | typeof L.salesShippingFee, mode: SettlementShippingMode): SQL<number> {
+  if (mode === "exact") {
+    const refund = column === L.salesShippingFee ? L.csSalesShipping : L.csPurchaseShipping;
+    return sql<number>`(${column} - coalesce(${refund}, 0))`;
+  }
+  return mode === "refund" ? sql<number>`(case when ${L.netQuantity} > 0 then ${column} else 0 end)` : sql<number>`${column}`;
 }
 
-function ledgerColumnsFor(refund: boolean) {
+function ledgerColumnsFor(refund: SettlementShippingMode) {
   return {
     saleAmount: sql<number>`coalesce(sum(${L.quantity} * ${L.unitPrice}), 0)`,
     returnAmount: sql<number>`coalesce(sum((${L.quantity} - ${L.netQuantity}) * ${L.unitPrice}), 0)`,
@@ -207,7 +215,7 @@ function ledgerColumnsFor(refund: boolean) {
 
 /** 장부 칸(배송비 규칙은 지금 DB센터 판매 계산 기준을 따름) */
 async function ledgerColumns() {
-  return ledgerColumnsFor(await shippingRefundOnFullCs());
+  return ledgerColumnsFor(await settlementShippingMode());
 }
 
 type LedgerColumnKey = keyof ReturnType<typeof ledgerColumnsFor>;
@@ -304,7 +312,7 @@ export async function supplierDayLines(supplierName: string, date: string, type:
   const wholesale = type === "wholesale";
   const key = sql<string>`coalesce(${L.productId}, 'bj:' || ${L.baljuoraProductId}, 'name:' || ${L.productName})`;
   const unit = wholesale ? sql<number | null>`${unitCost}` : sql<number | null>`${L.unitPrice}`;
-  const refund = await shippingRefundOnFullCs();
+  const refund = await settlementShippingMode();
   const rows = await getDb().select({
     key,
     unit,

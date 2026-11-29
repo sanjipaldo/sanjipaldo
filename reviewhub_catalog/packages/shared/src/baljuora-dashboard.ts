@@ -16,6 +16,11 @@
  * 예전에는 기간별 매출을 salesAmount(취소 전 매출 a)로 읽어 기준을 '배송비 뺌'으로 잘못 골랐고, 매출처·상품 TOP은 이름(targetText)을 못 읽었습니다.
  * DB센터 판매 줄로는 a = 공급가 × 주문 수량(취소 전) · b = 매출 배송비 · c = 공급가 × 취소·반품 수량(+ 전량 취소·반품 줄의 배송비 — 'netShipRefund')로
  * 같은 숫자를 계산하고, 주문건수는 취소·반품 줄도 셉니다(lines "all").
+ *
+ * 2026-11-29 3차(관리자 신고 "배포 뒤에도 취소·반품 −1,402,725 · DB센터 1,424,395, 실매출·실매입·마진이 다르다"): 발주오라 c·g는 줄마다
+ * 취소·반품·교환 요청(csRequests)의 금액(returnTotalSupplyPrice)과 배송비 환불 − 회수비로 계산합니다(전량 취소라도 배송비를 다 돌려주지 않음).
+ * 책갈피 1.13.0이 그 요청을 그대로 보내고(@repo/shared/baljuora-sales `csAmountsOf`), 금액 기준 'exact'는 그 금액이 있는 줄은 발주오라 금액으로,
+ * 없는 줄(예전 동기화)은 netShip과 같게 계산합니다.
  */
 import { addDays, monthRange, nextMonthKey } from "./supplier-portal";
 
@@ -29,14 +34,15 @@ export type SalesBasis = {
   // 주문건 = 주문 상품 줄 수(lines) 또는 주문(orderId) 수(orders)
   count: "lines" | "orders";
   // 금액 = 공급가 × 남은 수량 + 매출 배송비(netShip = 발주오라 실매출 a+b−c) · 공급가 × 남은 수량(net) · 공급가 × 주문 수량 + 매출 배송비(grossShip) ·
-  //        netShip에서 전량 취소·반품된 줄의 배송비도 뺌(netShipRefund — 발주오라가 취소·반품에 배송비 환불을 넣을 때)
-  amount: "netShip" | "net" | "grossShip" | "netShipRefund";
+  //        netShip에서 전량 취소·반품된 줄의 배송비도 뺌(netShipRefund — 발주오라가 취소·반품에 배송비 환불을 넣을 때) ·
+  //        exact = 발주오라 취소·반품 요청 금액(c·g)을 그대로(책갈피 1.13.0, 없는 줄은 netShip)
+  amount: "netShip" | "net" | "grossShip" | "netShipRefund" | "exact";
 };
 
-const SALES_AMOUNTS = ["netShip", "net", "grossShip", "netShipRefund"] as const;
+const SALES_AMOUNTS = ["exact", "netShip", "net", "grossShip", "netShipRefund"] as const;
 
-// 발주오라 월별 통계와 같게(2026-11-29): 주문건수 = 취소·반품 줄도 센 주문 상품 줄 수 · 실매출 = 매출 + 매출배송비 − 매출 취소/반품 · 주문대기 뺌
-export const DEFAULT_SALES_BASIS: SalesBasis = { pending: false, lines: "all", count: "lines", amount: "netShip" };
+// 발주오라 월별 통계와 같게(2026-11-29): 주문건수 = 취소·반품 줄도 센 주문 상품 줄 수 · 실매출 = 매출 + 매출배송비 − 매출 취소/반품(발주오라 금액) · 주문대기 뺌
+export const DEFAULT_SALES_BASIS: SalesBasis = { pending: false, lines: "all", count: "lines", amount: "exact" };
 // 2026-11-27 전 DB센터 계산(배송비 뺌 · 주문 수 · 남은 수량 0인 줄의 주문도 셈)
 export const LEGACY_SALES_BASIS: SalesBasis = { pending: false, lines: "all", count: "orders", amount: "net" };
 
@@ -73,7 +79,11 @@ export function cleanSalesBasis(value: unknown): SalesBasis | null {
 /** 화면에 보여 줄 기준 설명 */
 export function describeSalesBasis(basis: SalesBasis) {
   return [
-    basis.amount === "net" ? "배송비 뺌" : basis.amount === "netShipRefund" ? "배송비 포함(전량 취소·반품 줄 배송비는 뺌)" : basis.amount === "grossShip" ? "배송비 포함 · 취소·반품 안 뺌" : "배송비 포함",
+    basis.amount === "net" ? "배송비 뺌"
+      : basis.amount === "netShipRefund" ? "배송비 포함(전량 취소·반품 줄 배송비는 뺌)"
+        : basis.amount === "grossShip" ? "배송비 포함 · 취소·반품 안 뺌"
+          : basis.amount === "exact" ? "배송비 포함 · 취소·반품은 발주오라 금액 그대로"
+            : "배송비 포함",
     basis.count === "lines" ? "주문 상품 줄 수" : "주문 수",
     basis.lines === "net" ? "전량 취소·반품 줄 뺌" : "취소·반품 줄도 셈",
     basis.pending ? "주문대기 포함" : "주문대기 뺌"
@@ -97,7 +107,19 @@ export type DashboardSalesLine = {
   purchaseShippingFee: number;
   // 매입원가(1개, 주문 때 값) — 발주오라 매입(e)·매입 취소/반품(g)을 나눠 볼 때만 씀
   unitCost?: number | null;
+  // 2026-11-29 3차(책갈피 1.13.0, migration 039): 발주오라 취소·반품 요청 금액(상품 + 배송비 환불 − 회수비)과 그중 배송비, 주문 상태.
+  // null·undefined = 그 줄의 요청을 아직 읽지 않음(예전 동기화) → exact 기준도 netShip처럼 계산
+  csSales?: number | null;
+  csSalesShipping?: number | null;
+  csPurchase?: number | null;
+  csPurchaseShipping?: number | null;
+  orderStatus?: string | null;
 };
+
+/** 발주오라 취소·반품 요청 금액을 읽은 줄인지 */
+export function hasExactCs(line: Pick<DashboardSalesLine, "csSales">): line is Pick<DashboardSalesLine, "csSales"> & { csSales: number } {
+  return typeof line.csSales === "number" && Number.isFinite(line.csSales);
+}
 
 const ALWAYS_EXCLUDED = ["deleted", "cancelled", "canceled"];
 
@@ -110,10 +132,12 @@ export function lineCounts(line: Pick<DashboardSalesLine, "status" | "netQuantit
   return true;
 }
 
-export function lineSalesAmount(line: Pick<DashboardSalesLine, "amount" | "quantity" | "unitPrice" | "salesShippingFee" | "netQuantity">, basis: SalesBasis) {
+export function lineSalesAmount(line: Pick<DashboardSalesLine, "amount" | "quantity" | "unitPrice" | "salesShippingFee" | "netQuantity"> & Partial<Pick<DashboardSalesLine, "csSales">>, basis: SalesBasis) {
   if (basis.amount === "net") return line.amount;
   if (basis.amount === "grossShip") return line.quantity * line.unitPrice + line.salesShippingFee;
   if (basis.amount === "netShipRefund") return line.amount + (line.netQuantity > 0 ? line.salesShippingFee : 0);
+  // 발주오라 실매출 = 매출(a) + 매출배송비(b) − 매출 취소/반품(c, 발주오라 요청 금액)
+  if (basis.amount === "exact" && hasExactCs(line)) return line.quantity * line.unitPrice + line.salesShippingFee - line.csSales;
   return line.amount + line.salesShippingFee;
 }
 
@@ -122,8 +146,24 @@ export function refundsShippingOnFullCs(basis: SalesBasis) {
   return basis.amount === "netShipRefund";
 }
 
-/** 매입 = 매입원가 × 남은 수량 + 매입 배송비(발주오라 실매입 e+f−g, netShipRefund면 전량 취소·반품 줄 배송비 뺌) */
-export function linePurchaseAmount(line: Pick<DashboardSalesLine, "costAmount" | "purchaseShippingFee"> & Partial<Pick<DashboardSalesLine, "netQuantity">>, basis?: SalesBasis) {
+/** 공급사 정산·거래명세서 배송비 규칙: 발주오라 요청 금액(exact) · 전량 취소·반품 줄 배송비 0원(refund) · 그대로(plain) */
+export type SettlementShippingMode = "exact" | "refund" | "plain";
+
+export function settlementShippingModeOf(basis: SalesBasis): SettlementShippingMode {
+  return basis.amount === "exact" ? "exact" : refundsShippingOnFullCs(basis) ? "refund" : "plain";
+}
+
+/** 매입원가(1개) — 칸이 없으면 매입 금액 ÷ 남은 수량 */
+function unitCostOf(line: Pick<DashboardSalesLine, "costAmount" | "netQuantity"> & Partial<Pick<DashboardSalesLine, "unitCost">>) {
+  if (typeof line.unitCost === "number") return line.unitCost;
+  return line.netQuantity > 0 && line.costAmount !== null ? line.costAmount / line.netQuantity : 0;
+}
+
+/** 매입 = 매입원가 × 남은 수량 + 매입 배송비(발주오라 실매입 e+f−g, netShipRefund면 전량 취소·반품 줄 배송비 뺌, exact면 발주오라 매입 취소/반품 금액) */
+export function linePurchaseAmount(line: Pick<DashboardSalesLine, "costAmount" | "purchaseShippingFee"> & Partial<Pick<DashboardSalesLine, "netQuantity" | "quantity" | "unitCost" | "csPurchase">>, basis?: SalesBasis) {
+  if (basis?.amount === "exact" && typeof line.csPurchase === "number" && typeof line.quantity === "number" && typeof line.unitCost === "number") {
+    return Math.round(line.quantity * line.unitCost) + line.purchaseShippingFee - line.csPurchase;
+  }
   const shipping = basis && refundsShippingOnFullCs(basis) && line.netQuantity !== undefined && !(line.netQuantity > 0) ? 0 : line.purchaseShippingFee;
   return (line.costAmount ?? 0) + shipping;
 }
@@ -631,20 +671,35 @@ export type OurLineStats = { gross: number; shipping: number; csAmount: number; 
 export function lineStats(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string): OurLineStats {
   const stats: OurLineStats = { gross: 0, shipping: 0, csAmount: 0, csLines: 0, purchaseGross: 0, purchaseShipping: 0, purchaseCs: 0 };
   const refund = refundsShippingOnFullCs(basis);
+  const exact = basis.amount === "exact";
   for (const line of lines) {
     if (!inRange(line, from, to) || !lineCounts(line, basis)) continue;
     const returned = Math.max(0, line.quantity - line.netQuantity);
     const fullCs = !(line.netQuantity > 0);
-    const unitCost = line.unitCost ?? (line.netQuantity > 0 && line.costAmount !== null ? line.costAmount / line.netQuantity : 0);
+    const unitCost = unitCostOf(line);
     stats.gross += line.quantity * line.unitPrice;
     stats.shipping += line.salesShippingFee;
-    stats.csAmount += returned * line.unitPrice + (refund && fullCs ? line.salesShippingFee : 0);
+    stats.csAmount += exact && hasExactCs(line) ? line.csSales : returned * line.unitPrice + (refund && fullCs ? line.salesShippingFee : 0);
     if (returned > 0) stats.csLines += 1;
     stats.purchaseGross += Math.round(line.quantity * unitCost);
     stats.purchaseShipping += line.purchaseShippingFee;
-    stats.purchaseCs += Math.round(returned * unitCost) + (refund && fullCs ? line.purchaseShippingFee : 0);
+    stats.purchaseCs += exact && typeof line.csPurchase === "number" && typeof line.unitCost === "number"
+      ? line.csPurchase
+      : Math.round(returned * unitCost) + (refund && fullCs ? line.purchaseShippingFee : 0);
   }
   return stats;
+}
+
+/** 기간 안에서 발주오라 취소·반품 요청 금액을 읽은 줄 수(화면: '발주오라 금액 그대로' / '추정') */
+export function exactCsCoverage(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string) {
+  let counted = 0;
+  let exact = 0;
+  for (const line of lines) {
+    if (!inRange(line, from, to) || !lineCounts(line, basis)) continue;
+    counted += 1;
+    if (hasExactCs(line)) exact += 1;
+  }
+  return { lines: counted, exact };
 }
 
 export type OurPeriod = OurSummary & OurLineStats;

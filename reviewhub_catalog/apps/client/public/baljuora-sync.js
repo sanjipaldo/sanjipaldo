@@ -11,11 +11,13 @@
  *  5) (1.12.1) DB센터 화면에서 누르면 책갈피가 잘 실행되는지 시험만 합니다(휴대폰 북마크 확인용).
  *  6) (1.12.2) 작업을 받기 전에 발주오라 로그인부터 확인합니다(로그인 전이면 작업을 쓰지 않고 기다렸다가 로그인하면 저절로 시작).
  *     자동 동기화 스크립트(doogo-sync.user.js — 휴대폰 파이어폭스 등에서 발주오라 창이 열릴 때마다 이 파일을 불러옴)가 넘긴 작업 코드도 받습니다.
+ *  7) (1.13.0) 주문 동기화 때 주문 상품 줄의 취소·반품·교환 요청(금액·배송비 환불·회수비)과 주문 상태를 함께 보냅니다
+ *     (DB센터 실매출·실매입·마진·최근 7일 주문 현황을 발주오라와 똑같이 맞추려고).
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.12.2";
+  var VERSION = "1.13.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -356,6 +358,28 @@
     return found ? found.value : null;
   }
 
+  // 취소·반품·교환 요청(1.13.0, 2026-11-29 3차 관리자 신고 "DB센터 취소·반품 1,424,395 · 발주오라 −1,402,725"): 발주오라 주문 관리 화면이 CS 줄을
+  // 만드는 칸 그대로 보냅니다(공개 화면 코드 6598 확인) — 종류 csType·상태(접수 received/완료 confirmed)·수량 csQuantity·접수 시각 ·
+  // 금액 returnTotalSupplyPrice/returnTotalPurchaseCost · 배송비 환불 returnSales/PurchaseShippingFee · 회수비 collectionSales/PurchaseShippingFee.
+  // DB센터가 발주오라와 같은 계산(취소 = 배송비 환불, 반품·교환 = 환불 − 회수비)으로 매출·매입 취소/반품을 맞춥니다. 사유·메모·사진은 보내지 않습니다.
+  function csRequestsOf(record) {
+    if (!Array.isArray(record.csRequests)) return null;
+    return record.csRequests.filter(isObject).slice(0, 30).map(function (request) {
+      return {
+        type: (pickString(request, ["csType", "type"]) || "").toLowerCase() || null,
+        status: (pickString(request, ["status"]) || "").toLowerCase() || null,
+        quantity: Math.max(0, toNumber(request.csQuantity !== undefined ? request.csQuantity : request.quantity) || 0),
+        at: pickString(request, ["createdAt"]),
+        supply: toNumber(request.returnTotalSupplyPrice),
+        purchase: toNumber(request.returnTotalPurchaseCost),
+        salesShip: toNumber(request.returnSalesShippingFee),
+        salesCollect: toNumber(request.collectionSalesShippingFee),
+        purchaseShip: toNumber(request.returnPurchaseShippingFee),
+        purchaseCollect: toNumber(request.collectionPurchaseShippingFee)
+      };
+    });
+  }
+
   function normalizeOrderItem(record) {
     if (!isObject(record)) return null;
     var id = pickString(record, ["id", "orderItemId", "itemId"]);
@@ -386,7 +410,10 @@
       supplyPrice: supplyPrice === null ? 0 : supplyPrice,
       purchaseCost: toNumber(record.purchaseCost),
       salesShippingFee: Math.max(0, toNumber(record.salesShippingFee) || 0),
-      purchaseShippingFee: Math.max(0, toNumber(record.purchaseShippingFee) || 0)
+      purchaseShippingFee: Math.max(0, toNumber(record.purchaseShippingFee) || 0),
+      // 1.13.0: 주문(order)의 상태 — 발주오라 '최근 7일간 주문 현황'은 전량 취소된 상품 줄을 주문 상태로 셉니다
+      orderStatus: (pickString(order, ["status", "orderStatus"]) || "").toLowerCase() || null,
+      cs: csRequestsOf(record)
     };
   }
 
@@ -1718,6 +1745,7 @@
       }
       report.progress(0, 0, "발주오라 주문(" + step.start + " ~ " + step.end + ")을 읽는 중…");
       var lines = [];
+      var statusPairs = null;
       try {
         var rawItems = await listAll("orders/items", { rangeType: "order", startDate: step.start, endDate: step.end }, {
           limit: 100,
@@ -1728,6 +1756,18 @@
         });
         lines = rawItems.map(normalizeOrderItem).filter(function (line) { return line && line.orderedAt; });
         result.complete = true;
+        // 1.13.0 진단(값 없음, 칸 이름·상태 값만): 취소·반품 요청 칸 구조 · 최근 8일 줄의 '줄 상태 > 주문 상태 · 남은 수량 0' 짝 수
+        var csSample = rawItems.find(function (item) { return isObject(item) && Array.isArray(item.csRequests) && item.csRequests.length > 0; });
+        if (csSample) state.structure.csRequest = structureOf(csSample.csRequests[0]);
+        var recentSince = Date.now() - 8 * 86400000;
+        var pairs = {};
+        lines.forEach(function (line) {
+          var time = Date.parse(line.orderedAt || "");
+          if (!isFinite(time) || time < recentSince) return;
+          var key = (line.status || "-") + ">" + (line.orderStatus || "-") + (line.netQuantity === 0 && line.quantity > 0 ? "|cs0" : "") + (line.cs && line.cs.length ? "|cs" + line.cs.length : "");
+          pairs[key] = (pairs[key] || 0) + 1;
+        });
+        statusPairs = pairs;
       } catch (error) {
         result.error = describeError(error);
         state.errors.push({ path: "GET orders/items", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
@@ -1767,7 +1807,7 @@
       await sendResults(report, {
         final: isFinal,
         salesDone: { complete: result.complete, error: result.error },
-        diagnostics: isFinal ? diagnostics({ sales: { start: step.start, end: step.end, lines: result.lines, buyers: result.buyers, suppliers: result.suppliers, taxRead: unknown.length, complete: result.complete } }) : undefined
+        diagnostics: isFinal ? diagnostics({ sales: { start: step.start, end: step.end, lines: result.lines, buyers: result.buyers, suppliers: result.suppliers, taxRead: unknown.length, complete: result.complete, csLines: lines.filter(function (line) { return line.cs && line.cs.length > 0; }).length, statusPairs: statusPairs } }) : undefined
       });
       return result;
     }

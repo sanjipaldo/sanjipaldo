@@ -274,7 +274,7 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     const admin = await adminToken();
     const before = await api<Official>(admin, "/api/baljuora/admin/sales/official");
     // 기본 기준 = 발주오라 월별 통계 방식(2026-11-29): 주문건수는 취소·반품 줄도 셈
-    expect(before.data).toMatchObject({ available: false, basisText: "배송비 포함 · 주문 상품 줄 수 · 취소·반품 줄도 셈 · 주문대기 뺌" });
+    expect(before.data).toMatchObject({ available: false, basisText: "배송비 포함 · 취소·반품은 발주오라 금액 그대로 · 주문 상품 줄 수 · 취소·반품 줄도 셈 · 주문대기 뺌" });
 
     // 이번 달(LINES, 취소 c-1·주문대기 d-1 뺌): 4줄(전량 반품 a-3 포함) · 매출 52,000 + 배송비 10,000 − 취소·반품 7,000 = 실매출 55,000 ·
     // 매입 49,500 + 매입 배송비 7,000 − 매입 취소·반품 9,000 = 실매입 47,500 · 마진 7,500
@@ -295,7 +295,7 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     expect(official.data.available).toBe(true);
     expect(official.data.basis).toEqual(DEFAULT_SALES_BASIS);
     // 매출처 4칸 + 기간(오늘·어제·이번달·저번달 × 실매출·주문건수·실매입) 12칸 + 상품 4칸 — 모두 같음
-    expect(official.data.calibration).toMatchObject({ score: 20, total: 20, v: 2 });
+    expect(official.data.calibration).toMatchObject({ score: 20, total: 20, v: 3 });
     expect(official.data.view.recentOrders?.items.map((item) => [item.label, item.count])).toEqual([["주문대기", 1], ["주문접수", 0], ["발주완료", 0], ["배송준비중", 0], ["배송중", 0], ["배송완료", 4], ["전체주문", 4], ["취소", 1], ["반품", 1], ["교환", 0]]);
     expect(official.data.view.topSellers?.period.key).toBe("thisMonth");
     expect(official.data.ours.sellers.map((row) => [row.name, row.orders, row.ours?.orders, row.amount, row.ours?.amount])).toEqual([["나도건강", 3, 3, 31000, 31000], ["티젠아이", 1, 1, 24000, 24000]]);
@@ -322,7 +322,7 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     await executeSql("UPDATE baljuora_sync_store SET value = ? WHERE key = 'sales_basis'", [JSON.stringify({ basis: { pending: false, lines: "net", count: "lines", amount: "netShip" }, at: "2026-11-29T03:24:00.000Z", jobId: null, score: 2, total: 4, sellers: 2, periods: 0, products: 0 })]);
     const relearned = await api<Official>(admin, "/api/baljuora/admin/sales/official");
     expect(relearned.data.basis).toEqual(DEFAULT_SALES_BASIS);
-    expect(relearned.data.calibration).toMatchObject({ v: 2, lazy: true, score: 20, total: 20 });
+    expect(relearned.data.calibration).toMatchObject({ v: 3, lazy: true, score: 20, total: 20 });
     const storedRow = (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = 'sales_basis'")).rows[0] as { value: string };
     expect(JSON.parse(storedRow.value).v).toBeUndefined();
   });
@@ -429,6 +429,141 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     const official = await api<Official>(admin, "/api/baljuora/admin/sales/official");
     expect(official.data.basis).toEqual(DEFAULT_SALES_BASIS);
     expect(official.data.calibration).toBeNull();
+  });
+
+  // ─── 2026-11-29 3차: 발주오라 취소·반품 요청 금액 그대로(책갈피 1.13.0, migration 039) ───────────────────────────
+  // 운영 신고: 배포 뒤에도 매출 취소/반품 발주오라 −1,402,725 · DB센터 1,424,395(전량 취소 줄 배송비를 모두 환불로 짐작) — 발주오라는
+  // 취소 요청마다 배송비 환불(returnSalesShippingFee)·회수비(collectionSalesShippingFee)를 따로 셉니다(전량 취소라도 배송비 일부만 환불).
+  const cancelCs = (quantity: number, supply: number, purchase: number, salesShip: number, purchaseShip: number, status = "confirmed") => ({ type: "cancel", status, quantity, at: at(firstDay, 5), supply, purchase, salesShip, salesCollect: null, purchaseShip, purchaseCollect: null });
+  const returnCs = (quantity: number, supply: number, purchase: number, ship: [number, number, number, number], status = "confirmed") => ({ type: "return", status, quantity, at: at(firstDay, 6), supply, purchase, salesShip: ship[0], salesCollect: ship[1], purchaseShip: ship[2], purchaseCollect: ship[3] });
+
+  it("발주오라 취소·반품 요청 금액(배송비 환불·회수비)을 그대로 가져와 실매출·실매입·마진과 공급사 정산 배송비를 발주오라와 똑같이 맞춥니다", async () => {
+    const admin = await adminToken();
+    // x-2: 전량 취소인데 매출 배송비 3,000원 중 1,330원만 환불(매입 배송비 2,500원 중 1,000원) · x-3: 1개 반품(배송비 환불 = 회수비) ·
+    // x-4: 반품 접수만(완료 전 — 남은 수량 그대로라 셈에 넣지 않음)
+    const lines = [
+      line("x-1", { orderId: "o-x1", quantity: 2, netQuantity: 2, salesShippingFee: 3000, purchaseShippingFee: 3000, orderStatus: "delivered", cs: [] }),
+      line("x-2", { orderId: "o-x2", status: "accepted", supplyPrice: 7000, purchaseCost: 6000, netQuantity: 0, salesShippingFee: 3000, purchaseShippingFee: 2500, orderStatus: "cancelled", cs: [cancelCs(1, 7000, 6000, 1330, 1000)] }),
+      line("x-3", { orderId: "o-x3", quantity: 3, netQuantity: 2, supplyPrice: 5000, purchaseCost: 4500, orderStatus: "delivered", cs: [returnCs(1, 5000, 4500, [3000, 3000, 2500, 2500])] }),
+      line("x-4", { orderId: "o-x4", sellerId: "s-tzen", sellerName: "티젠아이", supplyPrice: 20000, purchaseCost: 18000, salesShippingFee: 4000, purchaseShippingFee: 4000, orderStatus: "delivered", cs: [returnCs(1, 20000, 18000, [0, 0, 0, 0], "received")] })
+    ];
+    // 매출 62,000 + 배송비 10,000 − 취소·반품(7,000 + 1,330 + 5,000 + 0) 13,330 = 실매출 58,670 ·
+    // 매입 55,500 + 매입 배송비 9,500 − 매입 취소·반품(6,000 + 1,000 + 4,500 + 0) 11,500 = 실매입 53,500 · 마진 5,170
+    const month = { count: 4, cs: 2, gross: 62000, shipping: 10000, csAmount: 13330, purchaseGross: 55500, purchaseShipping: 9500, purchaseCs: 11500 };
+    await salesSync(admin, realDashboard({
+      month,
+      sellers: [
+        { targetText: "나도건강", count: 3, cs: 2, gross: 42000, shipping: 6000, csAmount: 13330, purchaseGross: 37500, purchaseShipping: 5500, purchaseCs: 11500 },
+        { targetText: "티젠아이", count: 1, cs: 0, gross: 20000, shipping: 4000, csAmount: 0, purchaseGross: 18000, purchaseShipping: 4000, purchaseCs: 0 }
+      ],
+      products: [{ targetText: "토종 천마 70ml 30포", ...month }]
+    }), lines);
+    // 저장: 요청 그대로(csJson) + 완료된 요청 금액
+    const stored = (await executeSql("SELECT id, orderStatus, csJson, csSalesAmount, csSalesShipping, csPurchaseAmount, csPurchaseShipping FROM baljuora_sales_lines WHERE id LIKE 'x-%' ORDER BY id")).rows as unknown as Array<Record<string, unknown>>;
+    expect(stored.map((row) => [row.id, row.orderStatus, row.csSalesAmount, row.csSalesShipping, row.csPurchaseAmount, row.csPurchaseShipping])).toEqual([
+      ["x-1", "delivered", 0, 0, 0, 0],
+      ["x-2", "cancelled", 8330, 1330, 7000, 1000],
+      ["x-3", "delivered", 5000, 0, 4500, 0],
+      ["x-4", "delivered", 0, 0, 0, 0]
+    ]);
+    expect(JSON.parse(String(stored[1]!.csJson))).toEqual([expect.objectContaining({ type: "cancel", status: "confirmed", quantity: 1, supply: 7000, salesShip: 1330, purchaseShip: 1000 })]);
+
+    const official = await api<Official & { csCoverage: Record<string, { lines: number; exact: number }> }>(admin, "/api/baljuora/admin/sales/official");
+    // 예전 짐작 기준(netShip 12,000 · netShipRefund 15,000)으로는 취소·반품이 맞지 않고, 발주오라 금액 그대로(exact)만 모두 같음
+    expect(official.data.basis).toEqual(DEFAULT_SALES_BASIS);
+    expect(official.data.basis.amount).toBe("exact");
+    expect(official.data.calibration).toMatchObject({ v: 3, score: 18, total: 18 });
+    const thisMonth = official.data.ours.periods.find((row) => row.key === "thisMonth")!;
+    expect(thisMonth).toMatchObject({ sales: 58670, csAmount: 13330, purchase: 53500, purchaseCs: 11500, margin: 5170 });
+    expect(thisMonth.ours).toMatchObject({ sales: 58670, orders: 4, csLines: 2, gross: 62000, shipping: 10000, csAmount: 13330, purchase: 53500, purchaseGross: 55500, purchaseShipping: 9500, purchaseCs: 11500, margin: 5170 });
+    expect(official.data.csCoverage.thisMonth).toEqual({ lines: 4, exact: 4 });
+    expect(official.data.ours.sellers.map((row) => [row.name, row.ours?.orders, row.ours?.amount])).toEqual([["나도건강", 3, 34670], ["티젠아이", 1, 24000]]);
+
+    // 판매 현황 합계도 같은 금액
+    const summary = await api<SalesSummaryView>(admin, `/api/baljuora/admin/sales/summary?from=${firstDay}&to=${today}`);
+    expect(summary.data.totals).toMatchObject({ amount: 58670, returnAmount: 13330, purchase: 53500, orders: 4, csLines: 2 });
+
+    // 공급사 정산·거래명세서 배송비 = 매입 배송비 − 발주오라 매입 배송비 환불(− 회수비): 3,000 + (2,500 − 1,000) + 0 + 4,000 = 8,500
+    const invoice = await api<{ totals: { shippingFee: number }; settlement: { shippingFee: number; matches: boolean }; lines: Array<{ id: string; shippingFee: number }> }>(admin, `/api/baljuora/admin/settlements/invoice?kind=daily&period=${firstDay}&supplier=${encodeURIComponent("지리산마천농협")}`);
+    expect(invoice.status).toBe(200);
+    expect(invoice.data.totals.shippingFee).toBe(8500);
+    expect(invoice.data.settlement).toMatchObject({ shippingFee: 8500, matches: true });
+    expect(invoice.data.lines.find((item) => item.id === "x-2")?.shippingFee).toBe(1500);
+  });
+
+  it("최근 7일 주문 현황: 전량 취소된 상품 줄은 발주오라처럼 주문 상태로 셉니다(같은 주문 남은 상품 · 주문 상태 · 출고 전 취소는 빠짐, 배송 뒤 반품은 그대로)", async () => {
+    const admin = await adminToken();
+    const recentLine = (id: string, hour: number, partial: Record<string, unknown>) => line(id, { orderId: `o-${id}`, orderedAt: at(today, hour), ...partial });
+    const lines = [
+      recentLine("q-1", 1, { orderId: "o-q1", status: "delivered", cs: [] }),
+      // 같은 주문의 다른 상품이 배송완료 → 주문접수에 멈춘 취소 줄도 배송완료로
+      recentLine("q-2", 2, { orderId: "o-q1", status: "accepted", netQuantity: 0, cs: [cancelCs(1, 10000, 9000, 0, 0)] }),
+      // 주문 전체를 출고 전에 취소 → 세지 않음(취소)
+      recentLine("q-3", 3, { status: "pending", netQuantity: 0, cs: [cancelCs(1, 10000, 9000, 0, 0)] }),
+      // 배송 뒤 전량 반품 → 배송완료 그대로
+      recentLine("q-4", 4, { status: "delivered", quantity: 2, netQuantity: 0, cs: [returnCs(2, 20000, 18000, [0, 0, 0, 0])] }),
+      recentLine("q-5", 5, { status: "shipping", cs: [] }),
+      // 책갈피 1.13.0이 보낸 주문 상태(배송완료)
+      recentLine("q-6", 6, { status: "accepted", netQuantity: 0, orderStatus: "delivered", cs: [cancelCs(1, 10000, 9000, 0, 0)] })
+    ];
+    // 이번 달(주문대기 q-3 뺌) 5줄: 매출 60,000 − 취소·반품 40,000 = 실매출 20,000 · 매입 54,000 − 36,000 = 18,000
+    const month = stats({ count: 5, cs: 3, gross: 60000, shipping: 0, csAmount: 40000, purchaseGross: 54000, purchaseShipping: 0, purchaseCs: 36000 });
+    const payload = {
+      at: new Date().toISOString(),
+      page: "/doogofood/dashboard",
+      responses: [
+        { endpoint: "statistics/recent-orders", params: {}, fromPage: true, status: 200, data: { totalOrderItemCount: 5, pendingOrderItemCount: 0, acceptedOrderItemCount: 0, purchasedOrderItemCount: 0, preparingOrderItemCount: 0, shippingOrderItemCount: 1, deliveredOrderItemCount: 4, csCancelCount: 3, csExchangeCount: 0, csReturnCount: 1 } },
+        { endpoint: "statistics/summary-by-period", params: {}, fromPage: true, status: 200, data: { today: month, yesterday: stats(ZERO_STATS), thisMonth: month, lastMonth: stats(ZERO_STATS) } }
+      ]
+    };
+    await salesSync(admin, payload, lines);
+    const official = await api<Official & { recentOurs: { total: number; cancelled: number; csLines: number; rule: string; byStatus: Array<{ status: string; lines: number }> } }>(admin, "/api/baljuora/admin/sales/official");
+    expect(official.data.recentOurs).toMatchObject({ total: 5, cancelled: 1, csLines: 4, rule: "cs" });
+    expect(Object.fromEntries(official.data.recentOurs.byStatus.map((item) => [item.status, item.lines]))).toMatchObject({ pending: 0, accepted: 0, purchased: 0, preparing: 0, shipping: 1, delivered: 4 });
+    // 주문 동기화 때 발주오라 숫자로 고른 규칙(줄 상태 그대로면 주문대기 1 · 주문접수 2 · 배송완료 2 · 전체 6으로 달라짐)
+    const basisRow = (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = 'sales_basis'")).rows[0] as { value: string };
+    expect(JSON.parse(basisRow.value)).toMatchObject({ v: 3, recentRule: "cs", recentScore: 7, recentTotal: 7 });
+
+    // 최근 주문 목록 팝업도 같은 규칙(배송완료 탭에 주문을 따라간 취소 줄 · 취소 탭에 주문 전체 취소)
+    const from = addDays(today, -6);
+    type List = { counts: Record<string, number>; items: Array<{ id: string; statusLabel: string; csQuantity: number }> };
+    const list = (query: string) => api<List>(admin, `/api/baljuora/admin/sales/orders?from=${from}&to=${today}&${query}`);
+    const all = await list("status=all");
+    expect(all.data.counts).toMatchObject({ all: 5, pending: 0, accepted: 0, shipping: 1, delivered: 4, cancelled: 1, cs: 4 });
+    const delivered = await list("status=delivered");
+    expect(delivered.data.items.map((item) => [item.id, item.statusLabel, item.csQuantity])).toEqual([["q-6", "배송완료", 1], ["q-4", "배송완료", 2], ["q-2", "배송완료", 1], ["q-1", "배송완료", 0]]);
+    expect((await list("status=cancelled")).data.items.map((item) => [item.id, item.statusLabel])).toEqual([["q-3", "취소"]]);
+    // 검색으로 한 상품만 골라도 같은 주문의 다른 상품을 따라 셉니다
+    const searched = await list("status=all&q=" + encodeURIComponent("천마"));
+    expect(searched.data.counts.delivered).toBe(4);
+  });
+
+  it("migration 039 전 DB(운영 DB를 같이 쓰는 미리보기)에서도 새 책갈피 판매 줄을 저장하고 예전 규칙으로 계산합니다", async () => {
+    const admin = await adminToken();
+    const { resetSalesCsColumnsForTest } = await import("../services/sales-line-columns");
+    const columns = ["orderStatus", "csJson", "csSalesAmount", "csSalesShipping", "csPurchaseAmount", "csPurchaseShipping"];
+    for (const column of columns) await executeSql(`ALTER TABLE baljuora_sales_lines DROP COLUMN ${column}`);
+    resetSalesCsColumnsForTest();
+    try {
+      const lines = [
+        line("y-1", { orderId: "o-y1", quantity: 2, netQuantity: 2, salesShippingFee: 3000, purchaseShippingFee: 3000, orderStatus: "delivered", cs: [] }),
+        line("y-2", { orderId: "o-y2", status: "accepted", supplyPrice: 7000, purchaseCost: 6000, netQuantity: 0, salesShippingFee: 3000, purchaseShippingFee: 2500, orderStatus: "cancelled", cs: [cancelCs(1, 7000, 6000, 1330, 1000)] })
+      ];
+      await salesSync(admin, realDashboard({ month: { count: 2, cs: 1, gross: 27000, shipping: 6000, csAmount: 8330, purchaseGross: 24000, purchaseShipping: 5500, purchaseCs: 7000 }, sellers: [], products: [] }), lines);
+      expect(((await executeSql("SELECT count(*) AS n FROM baljuora_sales_lines WHERE id LIKE 'y-%'")).rows[0] as unknown as { n: number }).n).toBe(2);
+      const official = await api<Official>(admin, "/api/baljuora/admin/sales/official");
+      expect(official.status).toBe(200);
+      // 요청 금액이 없어 예전 규칙(공급가 × 취소·반품 수량) — 화면은 '다음 주문 동기화 때 발주오라 금액으로' 안내
+      expect(official.data.ours.periods.find((row) => row.key === "thisMonth")!.ours.csAmount).toBe(7000);
+      const summary = await api<SalesSummaryView>(admin, `/api/baljuora/admin/sales/summary?from=${firstDay}&to=${today}`);
+      expect(summary.status).toBe(200);
+      const invoice = await api<{ totals: { shippingFee: number } }>(admin, `/api/baljuora/admin/settlements/invoice?kind=daily&period=${firstDay}&supplier=${encodeURIComponent("지리산마천농협")}`);
+      expect(invoice.status).toBe(200);
+      expect((await api(admin, `/api/baljuora/admin/sales/orders?from=${addDays(today, -6)}&to=${today}&status=all`)).status).toBe(200);
+    } finally {
+      for (const column of columns) await executeSql(`ALTER TABLE baljuora_sales_lines ADD COLUMN ${column} ${column === "orderStatus" || column === "csJson" ? "TEXT" : "INTEGER"}`);
+      resetSalesCsColumnsForTest();
+    }
   });
 });
 

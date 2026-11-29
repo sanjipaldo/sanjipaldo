@@ -66,7 +66,8 @@
 .bod-stmt { display: grid; }
 .bod-stmt-group { display: grid; gap: 1px; margin: 0; padding: 6px 0; border-top: 1px solid #eef2eb; }
 .bod-stmt-group:first-child { padding-top: 0; border-top: 0; }
-.bod-stmt-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 10px; min-height: 28px; }
+/* 이름은 한 줄(부호와 같이), 자리가 모자라면 숫자 옆 DB센터 표시가 아래 줄로(휴대폰 360px) */
+.bod-stmt-row { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); align-items: center; gap: 2px 10px; min-height: 28px; }
 .bod-stmt-row dt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; min-width: 0; color: #4b5448; font-size: 13px; font-weight: 750; }
 .bod-stmt-row dt i { display: inline-block; width: 10px; color: #8a918a; font-style: normal; font-weight: 800; }
 .bod-stmt-row dt small { color: #8a918a; font-size: 11px; font-weight: 700; }
@@ -94,6 +95,8 @@
 .bod-num.is-amount { justify-content: flex-end; margin-left: auto; }
 .bod-num.is-amount b { color: #151a12; font-size: 14px; }
 
+.bod-cs-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 10px; border-radius: 10px; color: #8a4b00; background: #fff6e5; font-size: 12px; font-weight: 700; line-height: 1.5; }
+.bod-cs-note svg { flex: 0 0 auto; margin-top: 2px; }
 .bod-warn { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 10px 12px; border-radius: 12px; color: #8a4b00; background: #fff6e5; font-size: 12.5px; font-weight: 700; line-height: 1.55; }
 .bod-basis summary { color: #8a918a; font-size: 12px; font-weight: 700; cursor: pointer; }
 .bod-basis-text { margin: 6px 0 0; color: #8a918a; font-size: 12px; font-weight: 650; line-height: 1.55; }

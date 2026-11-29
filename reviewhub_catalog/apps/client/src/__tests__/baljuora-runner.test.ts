@@ -1794,8 +1794,29 @@ describe("판매·매출처 읽기(1.7.0)", () => {
 
   it("주문 상품 줄 정리: 취소·반품 처리 수량을 뺀 수량, 받는 사람 이름·연락처는 넣지 않습니다", () => {
     const line = internals.normalizeOrderItem({ id: "i-9", orderId: "o-9", createdAt: "2026-11-01T00:00:00Z", status: "DELIVERED", productId: "bj-a", productName: " 사과  5kg ", quantity: 5, csProcessedQuantity: 2, supplyPrice: "1,000", purchaseCost: 700, sellerName: "그린마켓", recipientName: "홍길동", recipientPhone: "010" });
-    expect(line).toEqual({ id: "i-9", orderId: "o-9", orderedAt: "2026-11-01T00:00:00Z", status: "delivered", productId: "bj-a", productCode: null, productName: "사과 5kg", supplierId: null, supplierName: null, sellerId: null, sellerName: "그린마켓", quantity: 5, netQuantity: 3, supplyPrice: 1000, purchaseCost: 700, salesShippingFee: 0, purchaseShippingFee: 0 });
+    expect(line).toEqual({ id: "i-9", orderId: "o-9", orderedAt: "2026-11-01T00:00:00Z", status: "delivered", productId: "bj-a", productCode: null, productName: "사과 5kg", supplierId: null, supplierName: null, sellerId: null, sellerName: "그린마켓", quantity: 5, netQuantity: 3, supplyPrice: 1000, purchaseCost: 700, salesShippingFee: 0, purchaseShippingFee: 0, orderStatus: null, cs: null });
     expect(internals.normalizeOrderItem({ id: "i-10", createdAt: "2026-11-01", quantity: 2, effectiveQuantity: 5, supplyPrice: 10 }).netQuantity).toBe(2);
+  });
+
+  it("취소·반품·교환 요청과 주문 상태(1.13.0): 발주오라 주문 관리 화면이 CS 줄을 만드는 칸 그대로 — 사유·메모·받는 사람은 보내지 않음", () => {
+    const line = internals.normalizeOrderItem({
+      id: "i-11", orderId: "o-11", createdAt: "2026-11-20T01:00:00Z", status: "accepted", quantity: 1, csProcessedQuantity: 1, effectiveQuantity: 0, supplyPrice: 7000, purchaseCost: 6000, salesShippingFee: 3000, purchaseShippingFee: 2500,
+      recipientName: "홍길동", recipientPhone: "010-1111-2222",
+      order: { id: "o-11", status: "DELIVERED", ordererName: "주문자", recipientAddress: "서울" },
+      csRequests: [
+        { id: "cs-1", csType: "cancel", status: "confirmed", csQuantity: 1, createdAt: "2026-11-20T03:00:00Z", returnTotalSupplyPrice: 7000, returnTotalPurchaseCost: 6000, returnSalesShippingFee: 1330, collectionSalesShippingFee: null, returnPurchaseShippingFee: 1000, collectionPurchaseShippingFee: null, reason: "단순 변심", memo: "메모", images: ["https://x/1.jpg"] },
+        { id: "cs-2", csType: "return", status: "received", csQuantity: "1", createdAt: "2026-11-21T03:00:00Z", returnSalesShippingFee: "3,000", collectionSalesShippingFee: 3000 }
+      ]
+    });
+    expect(line.orderStatus).toBe("delivered");
+    expect(line.netQuantity).toBe(0);
+    expect(line.cs).toEqual([
+      { type: "cancel", status: "confirmed", quantity: 1, at: "2026-11-20T03:00:00Z", supply: 7000, purchase: 6000, salesShip: 1330, salesCollect: null, purchaseShip: 1000, purchaseCollect: null },
+      { type: "return", status: "received", quantity: 1, at: "2026-11-21T03:00:00Z", supply: null, purchase: null, salesShip: 3000, salesCollect: 3000, purchaseShip: null, purchaseCollect: null }
+    ]);
+    expect(JSON.stringify(line)).not.toMatch(/홍길동|010-1111|주문자|서울|단순 변심|메모|jpg/);
+    // 요청 칸이 아예 없으면 null(예전 응답 — DB센터는 예전 계산), 빈 목록이면 []
+    expect(internals.normalizeOrderItem({ id: "i-12", createdAt: "2026-11-20", quantity: 1, supplyPrice: 1, csRequests: [] }).cs).toEqual([]);
   });
 
   it("매출처(상세로 빈 칸 채움) → 주문 상품 줄(커서로 끝까지) → 모르는 상품만 과세 여부 → DB센터로 보내고 끝냅니다(발주오라는 읽기만)", async () => {
@@ -1832,6 +1853,9 @@ describe("판매·매출처 읽기(1.7.0)", () => {
     expect(last).toMatchObject({ final: true, salesDone: { complete: true, error: null } });
     expect(last.diagnostics.structure.orderItem.supplyPrice).toBe("number");
     expect(last.diagnostics.structure.sellerList.companyName).toBe("string");
+    // 1.13.0 진단: 취소·반품 요청이 있는 줄 수·최근 8일 '줄 상태 > 주문 상태' 짝(값 없음)
+    expect(last.diagnostics.extra.sales).toMatchObject({ csLines: 0 });
+    expect(lines.every((line: any) => Array.isArray(line.cs))).toBe(true);
   });
 
   it("발주오라가 rangeType을 받지 않으면 빼고 다시 읽습니다", async () => {
@@ -2621,7 +2645,7 @@ describe("책갈피 시험(1.12.1)", () => {
     document.body.innerHTML = "";
     const { win, seen } = doogoWindow({ listen: true });
     await internals.main(win);
-    expect(seen).toEqual([{ version: expect.stringMatching(/^1\.12\.\d+$/) }]);
+    expect(seen).toEqual([{ version: expect.stringMatching(/^1\.1[2-9]\.\d+$/) }]);
     expect(win.alert).not.toHaveBeenCalled();
     expect(document.getElementById("doogo-sync-fab")).toBeNull();
     expect(win.__doogoSyncResident).toBeUndefined();
