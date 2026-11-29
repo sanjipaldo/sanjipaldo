@@ -32,10 +32,12 @@ import {
   resetBaljuoraRunnerForTest,
   runnerOpenMessage,
   setOpenInFirefox,
+  setSyncSetupHidden,
+  syncDeviceReady,
   userscriptVersion,
   whenBookmarkletTested
 } from "@/lib/baljuora-window";
-import { BaljuoraRunnerHint, BaljuoraWindowLink, MobileBookmarkletGuide, baljuoraOpenMode } from "@/pages/admin/baljuora-window-ui";
+import { BaljuoraRunnerHint, BaljuoraWindowLink, HomeSyncSetupCard, MobileBookmarkletGuide, baljuoraOpenMode } from "@/pages/admin/baljuora-window-ui";
 import { OpsSyncButtons, OpsSyncPanel, useOpsSync, type OpsStatus } from "@/pages/admin/OpsSync";
 
 const CONSOLE = "https://console.baljuora.com";
@@ -612,5 +614,124 @@ describe("자동 동기화 스크립트(public/doogo-sync.user.js)", () => {
     expect(other.appended).toHaveLength(0);
     const framed = runUserscript(`${CONSOLE}/doogobiz24/dashboard`, { framed: true });
     expect(framed.appended).toHaveLength(0);
+  });
+});
+
+describe("운영 홈 '이 기기에서 동기화 준비' 칸(2026-11-29, 동기화가 된 기기에서는 숨김)", () => {
+  const ORIGIN = "https://doogofood.site";
+  const renderCard = () => render(<MemoryRouter><HomeSyncSetupCard origin={ORIGIN} /></MemoryRouter>);
+  const heading = (name: string) => screen.queryByRole("heading", { name });
+  const bookmarkletTested = () => window.dispatchEvent(new CustomEvent("doogo-bookmarklet-test", { detail: { version: "1.12.2" }, cancelable: true }));
+
+  it("이 기기가 준비됐는지: 없으면 null → 숨기기·책갈피 시험·발주오라 창 알림(기억)·자동 동기화 스크립트·파이어폭스", () => {
+    expect(syncDeviceReady()).toBeNull();
+    setSyncSetupHidden(true);
+    expect(syncDeviceReady()).toBe("manual");
+    expect(JSON.parse(window.localStorage.getItem("doogo:sync-device-ready") ?? "null")).toMatchObject({ how: "manual", at: expect.any(Number) });
+    setSyncSetupHidden(false);
+    expect(syncDeviceReady()).toBeNull();
+    listenBaljuoraRunner();
+    bookmarkletTested();
+    expect(syncDeviceReady()).toBe("bookmarklet");
+    resetBaljuoraRunnerForTest();
+    expect(syncDeviceReady()).toBeNull();
+    // 다른 사이트의 알림은 받지 않음
+    beat({ state: "ready" }, "https://evil.example");
+    expect(syncDeviceReady()).toBeNull();
+    // 발주오라 창(책갈피·자동 동기화 스크립트)의 알림을 받으면 이 기기에 기억 — 창을 닫아 알림이 사라져도 그대로
+    beat({ state: "ready" });
+    expect(syncDeviceReady()).toBe("runner");
+    expect(JSON.parse(window.localStorage.getItem("doogo:sync-device-ready") ?? "null")).toMatchObject({ how: "runner" });
+    beat({ state: "gone" });
+    expect(baljuoraRunner()).toBeNull();
+    expect(syncDeviceReady()).toBe("runner");
+    setSyncSetupHidden(true);
+    expect(syncDeviceReady()).toBe("runner");
+    resetBaljuoraRunnerForTest();
+    document.documentElement.setAttribute("data-doogo-userscript", "1.0.0");
+    expect(syncDeviceReady()).toBe("userscript");
+    document.documentElement.removeAttribute("data-doogo-userscript");
+    setOpenInFirefox(true);
+    expect(syncDeviceReady()).toBe("firefox");
+  });
+
+  it("휴대폰(삼성 인터넷): 책갈피 주소(코드) 칸 · 복사하면 북마크에 넣는 순서가 펼쳐짐 · 파이어폭스 안내 · 숨기기", async () => {
+    setUserAgent(UA.samsung);
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
+    Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: { writeText } });
+    renderCard();
+    expect(heading("이 휴대폰에서 동기화 준비")).toBeTruthy();
+    expect((screen.getByLabelText("책갈피 주소(코드)") as HTMLInputElement).value).toBe(bookmarkletHref(ORIGIN));
+    expect(screen.queryByRole("tabpanel")).toBeNull();
+    expect(document.querySelector(".bjw-home-drag-link")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /책갈피 주소 복사/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(bookmarkletHref(ORIGIN)));
+    expect(screen.getByRole("button", { name: /복사했어요/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /북마크에 넣는 방법/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("tab", { name: "삼성 인터넷" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel").textContent).toContain("현재 페이지 추가");
+    expect(screen.getByRole("link", { name: /파이어폭스 자동 동기화/ }).getAttribute("href")).toBe("/admin/sync#bookmarklet-mobile");
+    fireEvent.click(screen.getByRole("button", { name: "이 기기에서 이 칸 숨기기" }));
+    expect(heading("이 휴대폰에서 동기화 준비")).toBeNull();
+    expect(syncDeviceReady()).toBe("manual");
+    expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("숨겼어요"));
+    delete (window.navigator as unknown as Record<string, unknown>).clipboard;
+  });
+
+  it("복사가 막히면 주소 칸을 골라 두고 안내하며, 책갈피 시험이 성공하거나 발주오라 창에서 동기화가 돌면 칸이 저절로 사라집니다", async () => {
+    setUserAgent(UA.samsung);
+    Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(async () => { throw new Error("blocked"); }) } });
+    listenBaljuoraRunner();
+    renderCard();
+    fireEvent.click(screen.getByRole("button", { name: /책갈피 주소 복사/ }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("주소 칸을 길게 눌러")));
+    expect(document.activeElement).toBe(screen.getByLabelText("책갈피 주소(코드)"));
+    act(() => { bookmarkletTested(); });
+    expect(heading("이 휴대폰에서 동기화 준비")).toBeNull();
+    cleanup();
+    resetBaljuoraRunnerForTest();
+    renderCard();
+    expect(heading("이 휴대폰에서 동기화 준비")).toBeTruthy();
+    act(() => { beat({ state: "running" }); });
+    expect(heading("이 휴대폰에서 동기화 준비")).toBeNull();
+    cleanup();
+    // 다음에 열어도 안 보임(알림을 받은 기기로 기억)
+    renderCard();
+    expect(heading("이 휴대폰에서 동기화 준비")).toBeNull();
+    delete (window.navigator as unknown as Record<string, unknown>).clipboard;
+  });
+
+  it("자동 동기화 스크립트가 있는 브라우저 · '파이어폭스로 자동 동기화'를 켠 휴대폰에서는 처음부터 보이지 않습니다", () => {
+    setUserAgent(UA.samsung);
+    document.documentElement.setAttribute("data-doogo-userscript", "1.0.0");
+    const first = renderCard();
+    expect(first.container.innerHTML).toBe("");
+    first.unmount();
+    document.documentElement.removeAttribute("data-doogo-userscript");
+    setOpenInFirefox(true);
+    const second = renderCard();
+    expect(second.container.innerHTML).toBe("");
+    act(() => { setOpenInFirefox(false); });
+    expect(heading("이 휴대폰에서 동기화 준비")).toBeTruthy();
+  });
+
+  it("PC: 즐겨찾기 막대로 끌어다 놓는 '두고푸드 동기화'(책갈피 주소) · 아이폰은 아이폰 순서부터 · 파이어폭스 안내 없음", () => {
+    setUserAgent(UA.windowsChrome);
+    const pc = renderCard();
+    expect(heading("이 컴퓨터에서 동기화 준비")).toBeTruthy();
+    const drag = document.querySelector(".bjw-home-drag-link") as HTMLAnchorElement;
+    expect(drag.getAttribute("href")).toBe(bookmarkletHref(ORIGIN));
+    expect(drag.getAttribute("draggable")).toBe("true");
+    fireEvent.click(drag);
+    expect(toastMock.info).toHaveBeenCalledWith(expect.stringContaining("끌어다 놓는"));
+    expect(screen.queryByRole("button", { name: /북마크에 넣는 방법/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /파이어폭스/ })).toBeNull();
+    pc.unmount();
+    setUserAgent(UA.iphone);
+    renderCard();
+    expect(heading("이 아이폰에서 동기화 준비")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /북마크에 넣는 방법/ }));
+    expect(screen.getByRole("tab", { name: "아이폰" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("link", { name: /파이어폭스/ })).toBeNull();
   });
 });

@@ -20,6 +20,7 @@ import {
   salesRangeFor, type SalesSummary
 } from "./sales-widgets";
 import { OpsSyncButtons, OpsSyncPanel, useOpsSync } from "./OpsSync";
+import { HomeSyncSetupCard } from "./baljuora-window-ui";
 import { BaljuoraOfficialPanel } from "./BaljuoraOfficialPanel";
 import "./sales-admin.css";
 import "./admin-home-board.css";
@@ -483,6 +484,9 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
           </div>
         </div>
       </div>
+
+      {/* 2026-11-29 관리자 요청 "메인 홈에서도 책갈피를 복사하고 코드를 넣을 수 있게 — 동기화가 완벽하게 된 휴대폰에서는 안 보이게" */}
+      <HomeSyncSetupCard origin={typeof window === "undefined" ? "" : window.location.origin} />
 
       <OpsSyncPanel state={ops} />
 

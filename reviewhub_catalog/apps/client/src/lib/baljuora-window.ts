@@ -79,6 +79,7 @@ export function handleRunnerMessage(event: Pick<MessageEvent, "origin" | "data">
   const beat = cleanBeat({ ...data, at: Date.now() });
   if (!beat) return false;
   setBeat(beat);
+  markRunnerSeen();
   return true;
 }
 
@@ -324,12 +325,88 @@ export function useOpenInFirefox() {
   return useSyncExternalStore(subscribePreference, openInFirefoxPreferred, () => false);
 }
 
+// ─── 이 기기 동기화 준비(운영 홈 '이 기기에서 동기화 준비' 칸, 2026-11-29) ─────────────────
+// 관리자 요청 "메인 홈에서도 책갈피를 복사하고 코드를 넣을 수 있게 — 그 휴대폰에 동기화가 완벽하게 되어 있으면 그 칸은 안 보이게".
+// 이 기기가 준비됐다고 보는 때(하나라도): ① 이 브라우저에 자동 동기화 스크립트가 있음 ② '이 휴대폰은 파이어폭스로 자동 동기화'를 켬
+// ③ 이 기기에서 연 발주오라 창에서 동기화 스크립트가 실제로 돌았음(그 창의 알림을 받음 — 이 기기에 기억, 12시간 안 알림도)
+// ④ 이 기기에서 책갈피 시험이 성공함 ⑤ 칸의 '숨기기'를 누름. 값은 이 기기 브라우저에만 있고 서버에는 보내지 않습니다.
+const SYNC_READY_KEY = "doogo:sync-device-ready";
+export type SyncReadyReason = "userscript" | "firefox" | "runner" | "bookmarklet" | "manual";
+type SyncReadyFlag = { how: "runner" | "manual"; at: number };
+let readyFlag: SyncReadyFlag | null | undefined;
+const readySubscribers = new Set<() => void>();
+
+function readReadyFlag(): SyncReadyFlag | null {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(SYNC_READY_KEY) ?? "null");
+    return parsed && (parsed.how === "runner" || parsed.how === "manual") && typeof parsed.at === "number" ? { how: parsed.how, at: parsed.at } : null;
+  } catch {
+    return null;
+  }
+}
+
+function storedReadyFlag(): SyncReadyFlag | null {
+  if (readyFlag === undefined) readyFlag = typeof window === "undefined" ? null : readReadyFlag();
+  return readyFlag;
+}
+
+function writeReadyFlag(flag: SyncReadyFlag | null) {
+  readyFlag = flag;
+  try {
+    if (flag) window.localStorage.setItem(SYNC_READY_KEY, JSON.stringify(flag));
+    else window.localStorage.removeItem(SYNC_READY_KEY);
+  } catch {
+    // 저장이 막힌 브라우저: 이 화면에서만 기억합니다.
+  }
+  readySubscribers.forEach((notify) => notify());
+}
+
+// 발주오라 창(책갈피·자동 동기화 스크립트)의 알림을 받은 기기 = 동기화가 실제로 도는 기기
+function markRunnerSeen() {
+  if (storedReadyFlag()?.how === "runner") return;
+  writeReadyFlag({ how: "runner", at: Date.now() });
+}
+
+// 운영 홈 칸의 '숨기기'(이 기기만). false면 기억을 지워 다시 보이게(다른 조건이 맞으면 그대로 숨김).
+export function setSyncSetupHidden(hidden: boolean) {
+  if (hidden) {
+    if (!storedReadyFlag()) writeReadyFlag({ how: "manual", at: Date.now() });
+  } else {
+    writeReadyFlag(null);
+  }
+}
+
+// 이 기기가 동기화 준비됐으면 그 이유, 아니면 null
+export function syncDeviceReady(): SyncReadyReason | null {
+  if (userscriptVersion()) return "userscript";
+  if (openInFirefoxPreferred()) return "firefox";
+  const flag = storedReadyFlag();
+  if (flag?.how === "runner" || baljuoraRunner()) return "runner";
+  if (bookmarkletCheck()) return "bookmarklet";
+  return flag?.how === "manual" ? "manual" : null;
+}
+
+function subscribeReady(notify: () => void) {
+  const offs = [subscribe(notify), subscribeCheck(notify), subscribePreference(notify), subscribeUserscript(notify)];
+  readySubscribers.add(notify);
+  return () => {
+    offs.forEach((off) => off());
+    readySubscribers.delete(notify);
+  };
+}
+
+export function useSyncDeviceReady() {
+  return useSyncExternalStore(subscribeReady, syncDeviceReady, () => null);
+}
+
 // 테스트용: 기억한 창 정보·책갈피 시험 기록을 지웁니다.
 export function resetBaljuoraRunnerForTest() {
   current = undefined;
   lastCheck = undefined;
+  readyFlag = undefined;
   try {
     window.sessionStorage.removeItem(STORE_KEY);
+    window.localStorage.removeItem(SYNC_READY_KEY);
     window.localStorage.removeItem(BOOKMARKLET_OK_KEY);
     window.localStorage.removeItem(OPEN_GUIDE_HIDDEN_KEY);
     window.localStorage.removeItem(OPEN_IN_KEY);

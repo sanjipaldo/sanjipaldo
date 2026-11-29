@@ -13,6 +13,7 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/api", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }));
 
 import { AdminHomeBoard, DEFAULT_HOME_LAYOUT, normalizeHomeLayout } from "@/pages/admin/AdminHomeBoard";
+import { resetBaljuoraRunnerForTest, setSyncSetupHidden } from "@/lib/baljuora-window";
 import type { AdminHomeData } from "@/pages/catalog/types";
 
 function json(body: unknown, status = 200) {
@@ -153,6 +154,24 @@ describe("운영 홈", () => {
     const today = container.querySelector<HTMLElement>('[data-widget="sales-today"]')!;
     expect(today.querySelector('img.sa-thumb')?.getAttribute("src")).toBe("https://img.test/doraji.jpg");
     expect(today.querySelectorAll(".sa-thumb.is-empty").length).toBe(1);
+  });
+
+  it("기간 줄 바로 아래(동기화 진행 칸 위)에 '이 기기에서 동기화 준비'(책갈피 주소 복사·코드 칸)가 있고, 동기화가 된 기기에서는 보이지 않습니다", async () => {
+    resetBaljuoraRunnerForTest();
+    const view = renderBoard();
+    await screen.findByText("9,921,066원");
+    const card = view.container.querySelector<HTMLElement>(".bjw-home")!;
+    expect(card).toBeTruthy();
+    expect(view.container.querySelector(".ahb-heading")?.nextElementSibling).toBe(card);
+    expect(within(card).getByRole("button", { name: /책갈피 주소 복사/ })).toBeTruthy();
+    expect((within(card).getByLabelText("책갈피 주소(코드)") as HTMLInputElement).value.startsWith("javascript:")).toBe(true);
+    view.unmount();
+    // 이 기기에서 숨겼거나 책갈피 시험 성공·발주오라 창 알림을 받은 기기(= 준비된 기기)
+    setSyncSetupHidden(true);
+    const again = renderBoard();
+    await screen.findByText("9,921,066원");
+    expect(again.container.querySelector(".bjw-home")).toBeNull();
+    resetBaljuoraRunnerForTest();
   });
 
   it("날짜별 판매 막대에 마우스를 올리면 그날 판매 금액을 원 단위로 보여 줍니다", async () => {

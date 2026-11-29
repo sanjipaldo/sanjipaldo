@@ -83,3 +83,41 @@
 .bjw-firefox-button:hover { background: #effaf3; }
 .bjw-open-alt { min-height: 44px; padding: 0 14px; border: 1.5px solid #c9d3c3; border-radius: 999px; background: #fff; color: #26301f; font-size: 13.5px; font-weight: 700; cursor: pointer; }
 .bjw-link-button { padding: 0; border: 0; background: none; color: #0f7a52; font: inherit; font-weight: 800; text-decoration: underline; cursor: pointer; }
+
+/* 운영 홈 '이 기기에서 동기화 준비'(2026-11-29) — 준비된 기기에서는 그리지 않음 */
+.bjw-home { display: grid; gap: 12px; min-width: 0; padding: 16px 18px; border: 1px solid #cfe3c4; border-radius: 16px; background: #fbfdf8; box-shadow: 0 1px 2px rgba(22, 51, 0, .05); }
+.bjw-home-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.bjw-home-icon { flex: 0 0 auto; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #163300; color: #9fe870; }
+.bjw-home-title { flex: 1 1 auto; min-width: 0; }
+.bjw-home-title h2 { margin: 0; color: #163300; font-size: 16px; font-weight: 800; line-height: 1.35; }
+.bjw-home-title p { margin: 3px 0 0; color: #4f5d4c; font-size: 13px; line-height: 1.55; }
+.bjw-home-hide { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 11px; border: 1px solid #d9e4d3; border-radius: 999px; background: #fff; color: #5d6a5b; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.bjw-home-hide:hover { background: #f2f6ef; }
+.bjw-home-code { display: flex; gap: 8px; min-width: 0; }
+.bjw-home-code input { flex: 1 1 auto; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #cfd8c8; border-radius: 10px; background: #fff; color: #3d4a3b; font: 12px/1 ui-monospace, Menlo, Consolas, monospace; }
+.bjw-home-code input:focus { outline: 2px solid #9fe870; outline-offset: 1px; }
+.bjw-home-code .primary-action { flex: 0 0 auto; min-height: 44px; font-size: 13.5px; white-space: nowrap; }
+.bjw-home-drag { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.bjw-home-drag-link { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border: 2px dashed #159565; border-radius: 12px; color: #0f5f42; background: #e7f8f1; font-size: 14px; font-weight: 900; text-decoration: none; cursor: grab; white-space: nowrap; }
+.bjw-home-drag-link:active { cursor: grabbing; }
+.bjw-home-drag small { color: #6b7a69; font-size: 12px; line-height: 1.5; }
+.bjw-home-toggle { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid #cfd8c8; border-radius: 999px; background: #fff; color: #163300; font-size: 13.5px; font-weight: 800; cursor: pointer; }
+.bjw-home-toggle svg { transition: transform .2s; }
+.bjw-home-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.bjw-home-steps { display: grid; gap: 10px; min-width: 0; }
+.bjw-home-note { margin: 0; padding: 9px 12px; border-radius: 10px; background: #fff8e6; color: #6a4b00; font-size: 12.5px; line-height: 1.55; }
+.bjw-home-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.bjw-home-firefox { display: inline-flex; align-items: center; gap: 4px; color: #0f7a52; font-size: 13px; font-weight: 800; text-decoration: none; }
+.bjw-home-foot small { color: #7a8796; font-size: 12px; line-height: 1.5; }
+
+@media (max-width: 720px) {
+  .bjw-home { padding: 14px; border-radius: 14px; }
+  .bjw-home-title h2 { font-size: 15.5px; }
+  .bjw-home-code { flex-direction: column; }
+  .bjw-home-code .primary-action { width: 100%; }
+  .bjw-home-toggle { justify-self: stretch; justify-content: center; }
+}
+@media (max-width: 380px) {
+  .bjw-home-hide span { display: none; }
+  .bjw-home-hide { width: 36px; padding: 0; justify-content: center; }
+}

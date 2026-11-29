@@ -9,10 +9,10 @@
 // (public/doogo-sync.user.js)로 확실하게 — '파이어폭스(자동)' 안내 탭, 안내 창의 '파이어폭스에서 열기', 설치된 브라우저는 안내 없이 바로.
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { CheckCircle2, Copy, ExternalLink, RefreshCw, Smartphone, Zap } from "lucide-react";
+import { Bookmark, CheckCircle2, ChevronDown, Copy, ExternalLink, RefreshCw, Smartphone, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { BALJUORA_CONSOLE_ORIGIN } from "@repo/shared/baljuora-sync";
-import { detectInstallPlatform } from "@/lib/app-install";
+import { detectInstallPlatform, isStandaloneDisplay } from "@/lib/app-install";
 import {
   BALJUORA_WINDOW_NAME,
   FIREFOX_STORE_URL,
@@ -26,10 +26,12 @@ import {
   openInFirefoxPreferred,
   setOpenGuideHidden,
   setOpenInFirefox,
+  setSyncSetupHidden,
   useBaljuoraRunner,
   useBookmarkletCheck,
   useOpenInFirefox,
   userscriptVersion,
+  useSyncDeviceReady,
   useUserscriptVersion
 } from "@/lib/baljuora-window";
 import { AdminSheetModal } from "./admin-sheet-modal";
@@ -385,5 +387,96 @@ export function MobileBookmarkletGuide({ origin, open, consoleHome = `${BALJUORA
         <p className="bjw-mobile-note">홈 화면의 두고푸드 앱으로 열면 발주오라 창이 앱 안의 작은 창으로 열려 북마크를 쓸 수 없어요. 그 창 메뉴의 <b>브라우저에서 열기</b>를 누르거나 삼성 인터넷·크롬에서 DB센터를 열어 주세요.</p>
       </div>
     </details>
+  );
+}
+
+// 운영 홈 '이 기기에서 동기화 준비' 칸(2026-11-29 관리자 요청 "메인 홈에서도 책갈피를 복사하고 코드를 넣을 수 있게 — 그 휴대폰에
+// 동기화가 완벽하게 되어 있으면 그 칸은 안 보이게"): 책갈피 주소(코드) 칸 + 복사 + 북마크에 넣는 순서(휴대폰은 브라우저별, PC는 끌어다 놓기).
+// 이 기기가 준비됐으면(useSyncDeviceReady: 자동 동기화 스크립트·파이어폭스 켬·발주오라 창 알림·책갈피 시험 성공·숨기기) 그리지 않습니다.
+export function HomeSyncSetupCard({ origin }: { origin: string }) {
+  const ready = useSyncDeviceReady();
+  const platform = detectInstallPlatform();
+  const mobile = platform.mobile;
+  const [tab, setTab] = useState<GuideTab>(defaultGuideTab);
+  const [stepsOpen, setStepsOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const dragRef = useRef<HTMLAnchorElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+  const href = bookmarkletHref(origin);
+  // React는 javascript: 주소를 막아서 끌어다 놓는 버튼의 주소는 직접 넣습니다(동기화 화면 BookmarkletLink와 같음).
+  useEffect(() => {
+    dragRef.current?.setAttribute("href", href);
+  }, [href, ready, mobile]);
+  if (ready) return null;
+  const standalone = typeof window !== "undefined" && isStandaloneDisplay(window);
+  const place = !mobile ? "컴퓨터" : platform.os === "ios" ? "아이폰" : "휴대폰";
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(href);
+      setCopied(true);
+      setStepsOpen(true);
+      toast.success(mobile ? "책갈피 주소를 복사했어요. 아래 순서대로 북마크 주소(URL)에 붙여 넣으세요." : "책갈피 주소를 복사했어요. 북마크를 하나 만들고 주소(URL)에 붙여 넣으세요.");
+    } catch {
+      setStepsOpen(true);
+      codeRef.current?.focus();
+      codeRef.current?.select();
+      toast.error("자동으로 복사하지 못했어요. 주소 칸을 길게 눌러 모두 선택한 뒤 복사해 주세요.");
+    }
+  };
+  const hide = () => {
+    setSyncSetupHidden(true);
+    toast.success("이 기기에서는 이 칸을 숨겼어요. 책갈피 안내는 발주오라 동기화 화면에 늘 있어요.");
+  };
+  return (
+    <section className="bjw-home" aria-labelledby="bjw-home-title">
+      <div className="bjw-home-head">
+        <span className="bjw-home-icon" aria-hidden="true">{mobile ? <Smartphone size={18} /> : <Bookmark size={18} />}</span>
+        <div className="bjw-home-title">
+          <h2 id="bjw-home-title">이 {place}에서 동기화 준비</h2>
+          <p>
+            {mobile
+              ? <>책갈피를 한 번 만들어 두면 발주오라 창에서 바로 동기화돼요. 아래 <b>책갈피 주소 복사</b> → 북마크 주소(URL)에 붙여 넣기.</>
+              : <>아래 <b>두고푸드 동기화</b>를 즐겨찾기(북마크) 막대로 끌어다 놓거나, 주소를 복사해 북마크 주소(URL)에 붙여 넣으세요.</>}
+          </p>
+        </div>
+        <button type="button" className="bjw-home-hide" onClick={hide} aria-label="이 기기에서 이 칸 숨기기"><X size={15} aria-hidden="true" /><span>숨기기</span></button>
+      </div>
+      <div className="bjw-home-code">
+        <input ref={codeRef} readOnly value={href} aria-label="책갈피 주소(코드)" spellCheck={false} onFocus={(event) => event.currentTarget.select()} />
+        <button type="button" className="primary-action" onClick={() => void copy()}><Copy size={15} aria-hidden="true" /> {copied ? "복사했어요" : "책갈피 주소 복사"}</button>
+      </div>
+      {!mobile && (
+        <div className="bjw-home-drag">
+          <a ref={dragRef} className="bjw-home-drag-link" draggable onClick={(event) => { event.preventDefault(); toast.info("이 버튼은 누르는 게 아니라 즐겨찾기(북마크) 막대로 끌어다 놓는 버튼이에요."); }}>
+            <Bookmark size={15} aria-hidden="true" /> 두고푸드 동기화
+          </a>
+          <small>← 즐겨찾기 막대로 끌어다 놓기 · 막대가 안 보이면 Ctrl+Shift+B(맥은 ⌘+Shift+B)</small>
+        </div>
+      )}
+      {mobile && (
+        <button type="button" className="bjw-home-toggle" aria-expanded={stepsOpen} onClick={() => setStepsOpen((value) => !value)}>
+          북마크에 넣는 방법 <ChevronDown size={16} aria-hidden="true" />
+        </button>
+      )}
+      {mobile && stepsOpen && (
+        <div className="bjw-home-steps">
+          <div className="bjw-mobile-tabs" role="tablist" aria-label="브라우저 고르기">
+            {GUIDE_TABS.map((item) => (
+              <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? "is-active" : ""} onClick={() => setTab(item.id)}>{item.label}</button>
+            ))}
+          </div>
+          <ol className="bjw-mobile-steps" role="tabpanel" aria-label={`${GUIDE_TABS.find((item) => item.id === tab)?.label} 순서`}>
+            {GUIDE_STEPS[tab].map((step, index) => <li key={`${tab}-${index}`}>{step}</li>)}
+          </ol>
+        </div>
+      )}
+      {standalone && <p className="bjw-home-note">두고푸드 앱(홈 화면 아이콘)으로 열면 발주오라 창이 앱 안의 작은 창이라 북마크를 쓸 수 없어요. 삼성 인터넷·크롬에서 DB센터를 열어 주세요.</p>}
+      <div className="bjw-home-foot">
+        {platform.os === "android" && platform.browser !== "firefox" && (
+          <Link className="bjw-home-firefox" to="/admin/sync#bookmarklet-mobile"><Zap size={14} aria-hidden="true" /> 책갈피가 안 되면 파이어폭스 자동 동기화 ›</Link>
+        )}
+        <small>이 기기에서 책갈피가 한 번 실행되면(책갈피 시험 성공 · 발주오라 창에서 동기화 시작) 이 칸은 저절로 사라져요.</small>
+      </div>
+    </section>
   );
 }
