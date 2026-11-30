@@ -304,10 +304,12 @@ function isEtcCategory(name: string) {
 type CategoryChip = { key: string; name: string; ids: string[] };
 // 카테고리 버튼: 같은 이름은 하나로 묶고(국내·해외 "기타"가 둘이어도 버튼 하나), "기타"는 항상 마지막.
 // alsoRoots: 1차 배송유형이 달라도 그 배송유형 상품이 함께 넣은 카테고리로 들어 있는 1차(예: 브랜드별에 든 해외배송 상품) — migration 040
+// 버튼 순서 = 카테고리 순서(sortOrder) — 국내·해외 1차가 섞여도 발주오라 카테고리 순서 그대로(2026-11-30, 예: 🚚 국내 건강식품 → ✈️ 해외 건강식품 → 🌍 브랜드별 → 🛒 해외직구)
 function buildCategoryChips(categories: CatalogData["categories"], shippingType: "all" | ShippingType, alsoRoots?: Set<string>): CategoryChip[] {
   const chips: CategoryChip[] = [];
   const etcIds: string[] = [];
-  for (const category of categories) {
+  const ordered = categories.map((category, index) => ({ category, index })).sort((first, second) => (first.category.sortOrder ?? 0) - (second.category.sortOrder ?? 0) || first.index - second.index).map(({ category }) => category);
+  for (const category of ordered) {
     if (shippingType !== "all" && category.shippingType !== shippingType && !alsoRoots?.has(category.id)) continue;
     if (isEtcCategory(category.name)) {
       etcIds.push(category.id);

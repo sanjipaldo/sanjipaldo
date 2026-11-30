@@ -133,8 +133,9 @@ export async function getCategoryCleanup() {
     baljuoraOnly: context.plan.creates.map((create) => context.baljuoraCategories.find((category) => category.id === create.baljuoraId)?.path ?? create.name),
     renames: context.plan.renames.map((rename) => ({ from: rename.from, to: rename.to })),
     moves: context.plan.moves.map((move) => ({ name: move.name, from: move.fromPath, to: move.toPath })),
+    reorders: context.plan.reorders.map((reorder) => ({ name: reorder.name, depth: reorder.depth })),
     productDiffs,
-    same: sets.compared && doogoOnlyList.length === 0 && context.plan.creates.length === 0 && context.plan.renames.length === 0 && context.plan.moves.length === 0 && productDiffs === 0
+    same: sets.compared && doogoOnlyList.length === 0 && context.plan.creates.length === 0 && context.plan.renames.length === 0 && context.plan.moves.length === 0 && context.plan.reorders.length === 0 && productDiffs === 0
   };
   return {
     ready,

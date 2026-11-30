@@ -265,6 +265,7 @@ export async function getCategoryAlignPreview() {
         creates: context.plan.creates.map((create) => ({ path: pathOf(create), depth: create.depth, shippingType: create.depth === 1 ? newShipping.get(create.ref) ?? "domestic" : null })),
         renames: context.plan.renames.map((rename) => ({ from: rename.from, to: rename.to, depth: rename.depth })),
         moves: context.plan.moves.map((move) => ({ name: move.name, fromPath: move.fromPath, toPath: move.toPath })),
+        reorders: context.plan.reorders.map((reorder) => ({ name: reorder.name, depth: reorder.depth, from: reorder.from, to: reorder.to })),
         doogoOnly: context.plan.doogoOnly.map((item) => item.path),
         notes: context.plan.notes
       },
@@ -288,7 +289,7 @@ export async function getCategoryAlignPreview() {
           primaryTo: plan.primaryMove ? nodeLabel(context, plan.primaryTo) : null
         }))
       },
-      pending: context.plan.creates.length + context.plan.renames.length + context.plan.moves.length + plans.filter((plan) => plan.linksChange || plan.primaryMove || plan.baselineStale).length,
+      pending: context.plan.creates.length + context.plan.renames.length + context.plan.moves.length + context.plan.reorders.length + plans.filter((plan) => plan.linksChange || plan.primaryMove || plan.baselineStale).length,
       run: store.run ? { startedAt: store.run.startedAt, by: store.run.by, totals: store.run.totals, treeDone: store.run.treeDone, busy: lockActive(store.run) } : null,
       last: store.last
     };
@@ -353,8 +354,19 @@ async function applyTree(context: AlignContext, run: AlignRun, newShipping: Map<
       pushFailure(run, { kind: "category", id: move.baljuoraId, name: move.name, error: error instanceof Error ? error.message : "옮기지 못했습니다." });
     }
   }
+  // 순서: 발주오라 순서 그대로(1차 (순서 + 1) × 10 · 2차·3차 같은 위 칸 아래 순서) — 2026-11-30 "발주오라 최종 카테고리 순서"
+  let reordered = 0;
+  for (const reorder of context.plan.reorders) {
+    try {
+      if (reorder.depth === 1) await db.update(categories).set({ sortOrder: reorder.to, updatedAt: nowIso() }).where(eq(categories.id, reorder.doogoId));
+      else await db.update(subcategories).set({ sortOrder: reorder.to, updatedAt: nowIso() }).where(eq(subcategories.id, reorder.doogoId));
+      reordered += 1;
+    } catch (error) {
+      pushFailure(run, { kind: "category", id: reorder.baljuoraId, name: reorder.name, error: error instanceof Error ? error.message : "순서를 바꾸지 못했습니다." });
+    }
+  }
   await saveBaljuoraSettings({ categoryMap, subcategoryMap });
-  logLine("tree", { created: run.totals.createdCategories, renamed: run.totals.renamed, moved: run.totals.moved, failed: run.totals.failed });
+  logLine("tree", { created: run.totals.createdCategories, renamed: run.totals.renamed, moved: run.totals.moved, reordered, failed: run.totals.failed });
 }
 
 // ② 상품: 대표 카테고리 옮기기(드묾, 상품 저장 규칙 그대로) → 함께 넣은 카테고리 한꺼번에 → 연결 기준 새로 적기

@@ -194,12 +194,16 @@ export type MirrorCreate = {
 };
 export type MirrorRename = { doogoId: string; depth: number; from: string; to: string; baljuoraId: string };
 export type MirrorMove = { doogoId: string; name: string; fromPath: string; toPath: string; baljuoraId: string; parent: string };
+// 순서(2026-11-30 관리자 요청 "발주오라 최종 카테고리 순서 참고 — DB센터도 똑같이"): 1차는 (발주오라 1차 순서 + 1) × 10(국내·해외 섞여도 한 줄),
+// 2차·3차는 같은 위 칸 아래 발주오라 순서(0부터). 새로 만드는 칸도 같은 규칙.
+export type MirrorReorder = { doogoId: string; depth: number; name: string; from: number; to: number; baljuoraId: string };
 export type MirrorPlan = {
   // 발주오라 카테고리 id → DB센터 칸 id(이미 있음) 또는 ref("new:<발주오라 id>", 새로 만듦)
   nodeFor: Record<string, string>;
   creates: MirrorCreate[];
   renames: MirrorRename[];
   moves: MirrorMove[];
+  reorders: MirrorReorder[];
   // 새로 적을 연결(DB센터 id → 발주오라 id): 이름으로 찾은 칸. 새로 만든 칸은 만든 뒤 적습니다.
   links: { categoryMap: Record<string, string>; subcategoryMap: Record<string, string> };
   // DB센터에만 있는 칸(지우지 않음)
@@ -224,7 +228,7 @@ export function planCategoryMirror(input: {
   categoryMap: Record<string, string>;
   subcategoryMap: Record<string, string>;
 }): MirrorPlan {
-  const plan: MirrorPlan = { nodeFor: {}, creates: [], renames: [], moves: [], links: { categoryMap: {}, subcategoryMap: {} }, doogoOnly: [], notes: [] };
+  const plan: MirrorPlan = { nodeFor: {}, creates: [], renames: [], moves: [], reorders: [], links: { categoryMap: {}, subcategoryMap: {} }, doogoOnly: [], notes: [] };
   const list = input.baljuoraCategories;
   const known = new Set(list.map((category) => category.id));
   const roots = input.roots.filter((root) => root.isActive && !isReservedCategoryName(root.name));
@@ -262,8 +266,8 @@ export function planCategoryMirror(input: {
   for (const [doogoId, baljuoraId] of Object.entries(input.subcategoryMap)) {
     if (subById.has(doogoId)) reverseSub.set(baljuoraId, [...(reverseSub.get(baljuoraId) ?? []), doogoId]);
   }
-  // 새 1차 카테고리 순서: 지금 1차 중 가장 큰 순서 뒤(기타 제외)
-  let rootOrder = Math.max(0, ...roots.map((root) => root.sortOrder)) + 10;
+  // 1차 순서 = (발주오라 1차 순서 + 1) × 10 — 국내·해외 1차가 섞여도 발주오라 순서 그대로(공개 단가표 버튼·상품 카테고리 화면)
+  const rootOrderOf = (baljuoraId: string) => ((siblingIndex.get(baljuoraId) ?? 0) + 1) * 10;
 
   for (const category of ordered) {
     const depth = depthOf.get(category.id) ?? 1;
@@ -281,12 +285,12 @@ export function planCategoryMirror(input: {
         plan.nodeFor[category.id] = root.id;
         pathOf.set(category.id, name);
         if (root.name.trim() !== name) plan.renames.push({ doogoId: root.id, depth: 1, from: root.name, to: name, baljuoraId: category.id });
+        if (root.sortOrder !== rootOrderOf(category.id)) plan.reorders.push({ doogoId: root.id, depth: 1, name, from: root.sortOrder, to: rootOrderOf(category.id), baljuoraId: category.id });
       } else {
         const ref = mirrorRef(category.id);
         plan.nodeFor[category.id] = ref;
         pathOf.set(category.id, name);
-        plan.creates.push({ ref, baljuoraId: category.id, depth: 1, name, parent: null, sortOrder: rootOrder });
-        rootOrder += 10;
+        plan.creates.push({ ref, baljuoraId: category.id, depth: 1, name, parent: null, sortOrder: rootOrderOf(category.id) });
       }
       continue;
     }
@@ -319,6 +323,7 @@ export function planCategoryMirror(input: {
         plan.moves.push({ doogoId: sub.id, name: sub.name, fromPath: doogoPath.get(sub.id) ?? sub.name, toPath: path, baljuoraId: category.id, parent: parentNode });
       }
       if (sub.name.trim() !== name) plan.renames.push({ doogoId: sub.id, depth, from: sub.name, to: name, baljuoraId: category.id });
+      if (sub.sortOrder !== sortOrder) plan.reorders.push({ doogoId: sub.id, depth, name: path, from: sub.sortOrder, to: sortOrder, baljuoraId: category.id });
     } else {
       const ref = mirrorRef(category.id);
       plan.nodeFor[category.id] = ref;

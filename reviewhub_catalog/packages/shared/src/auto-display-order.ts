@@ -1,7 +1,7 @@
 // 잘 팔리는 순 자동 진열(2026-11-30 관리자 요청 "DB센터에서 노출될 때 잘 판매되는 데이터를 가져올 수 있으니 잘 판매되는 순으로 진열 ·
 // 농수산물을 우선으로 · 관리자 메인 상품 진열에서도 잘 나가는 순으로 자동 진열 버튼을 (분류) 순으로").
 // 공개 단가표·카테고리 화면은 상품 진열순서(products.displayOrder) 그대로 보여 주므로, 진열순서를 다음 순서로 다시 매깁니다.
-//   ① 분류(대표 카테고리) 순서 — 기본은 농산 → 수산(농수산물 먼저) → 나머지 카테고리 순서(국내 → 해외) → 📦 기타
+//   ① 분류(대표 카테고리) 순서 — 기본은 농산 → 수산(농수산물 먼저) → 나머지는 카테고리 순서(sortOrder) → 📦 기타
 //   ② 분류 안: (켜면) 판매중 먼저 · 품절·시즌종료는 뒤 → 기간 안 판매(주문 건수·판매 수량·판매 금액 중 고른 기준)가 많은 순
 //      → 판매가 없는 상품은 지금 진열순서 그대로
 //   ③ 옵션 묶음(저장한 묶음 + 자동 묶음)은 공개 단가표에서 카드 하나라 묶음 상품의 판매를 더해 한 덩어리로 줄 세움
@@ -55,7 +55,7 @@ function produceRank(name: string) {
   return index < 0 ? PRODUCE_FIRST_NAMES.length : index;
 }
 
-/** 기본 분류 순서: 농산 → 수산 → (국내 → 해외, 카테고리 순서) → 📦 기타·미분류 */
+/** 기본 분류 순서: 농산 → 수산(농수산물 먼저) → 카테고리 순서(sortOrder, 국내·해외 섞임 = 발주오라 순서) → 📦 기타·미분류 */
 export function defaultCategoryOrder(categories: AutoOrderCategory[]): string[] {
   return categories
     .filter((category) => category.isActive !== false)
@@ -65,7 +65,6 @@ export function defaultCategoryOrder(categories: AutoOrderCategory[]): string[] 
       const b = second.category;
       return Number(isReservedCategoryName(a.name)) - Number(isReservedCategoryName(b.name))
         || produceRank(a.name) - produceRank(b.name)
-        || (a.shippingType === b.shippingType ? 0 : a.shippingType === "domestic" ? -1 : b.shippingType === "domestic" ? 1 : a.shippingType.localeCompare(b.shippingType))
         || a.sortOrder - b.sortOrder
         || first.index - second.index;
     })

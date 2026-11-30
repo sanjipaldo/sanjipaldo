@@ -20,6 +20,7 @@ export type CategoryAlignPreview = {
     creates: Array<{ path: string; depth: number; shippingType: string | null }>;
     renames: Array<{ from: string; to: string; depth: number }>;
     moves: Array<{ name: string; fromPath: string; toPath: string }>;
+    reorders?: Array<{ name: string; depth: number; from: number; to: number }>;
     doogoOnly: string[];
     notes: Array<{ path: string; reason: string }>;
   };
@@ -159,12 +160,12 @@ export function BaljuoraCategoryAlignCard({ onDone, compact = false, disabled = 
       ) : (
         <ul className="bca-stats">
           <li><strong>{tree.creates.length.toLocaleString("ko-KR")}</strong><span>새로 만들 카테고리</span></li>
-          <li><strong>{(tree.renames.length + tree.moves.length).toLocaleString("ko-KR")}</strong><span>이름·자리 맞출 카테고리</span></li>
+          <li><strong>{(tree.renames.length + tree.moves.length + (tree.reorders?.length ?? 0)).toLocaleString("ko-KR")}</strong><span>이름·자리·순서 맞출 카테고리</span></li>
           <li><strong>{products.change.toLocaleString("ko-KR")}</strong><span>카테고리가 바뀔 상품</span><small>대표 카테고리 바뀜 {products.primaryMove.toLocaleString("ko-KR")}</small></li>
           <li><strong>{products.multi.toLocaleString("ko-KR")}</strong><span>여러 카테고리 상품</span><small>예: 국내 건강식품 + 브랜드별</small></li>
         </ul>
       )}
-      {(tree.creates.length > 0 || tree.renames.length > 0 || tree.moves.length > 0 || products.samples.length > 0 || tree.doogoOnly.length > 0) && (
+      {(tree.creates.length > 0 || tree.renames.length > 0 || tree.moves.length > 0 || (tree.reorders?.length ?? 0) > 0 || products.samples.length > 0 || tree.doogoOnly.length > 0) && (
         <details className="bca-details">
           <summary>무엇이 바뀌는지 자세히 보기</summary>
           {tree.creates.length > 0 && (
@@ -172,6 +173,9 @@ export function BaljuoraCategoryAlignCard({ onDone, compact = false, disabled = 
           )}
           {tree.renames.length > 0 && (
             <div className="bca-block"><h3>발주오라 이름으로 바꿀 카테고리 {tree.renames.length}개</h3><ul>{tree.renames.map((item) => <li key={`${item.from}-${item.to}`}>{item.from} → <b>{item.to}</b></li>)}</ul></div>
+          )}
+          {(tree.reorders?.length ?? 0) > 0 && (
+            <div className="bca-block"><h3>발주오라 순서로 맞출 카테고리 {tree.reorders!.length}개</h3><ul>{tree.reorders!.map((item) => <li key={`${item.name}-${item.to}`}>{item.name}</li>)}</ul></div>
           )}
           {tree.moves.length > 0 && (
             <div className="bca-block"><h3>발주오라 자리로 옮길 카테고리 {tree.moves.length}개</h3><ul>{tree.moves.map((item) => <li key={item.fromPath}>{item.fromPath} → <b>{item.toPath}</b></li>)}</ul></div>

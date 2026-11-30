@@ -32,9 +32,9 @@ const item = (id: string, categoryId: string, displayOrder: number, extra: Parti
 const stat = (orders: number, quantity = orders, amount = orders * 1000) => ({ orders, quantity, amount, sellers: 1 });
 
 describe("잘 팔리는 순 자동 진열 공용 규칙", () => {
-  it("기본 분류 순서는 농산 → 수산 → 국내 카테고리 순서 → 해외 → 📦 기타, 저장한 순서가 있으면 먼저(없는 카테고리는 무시)", () => {
-    expect(defaultCategoryOrder(CATS)).toEqual(["farm", "sea", "food", "health", "ovs", "etc"]);
-    expect(resolveCategoryOrder(CATS, ["health", "gone", "sea"])).toEqual(["health", "sea", "farm", "food", "ovs", "etc"]);
+  it("기본 분류 순서는 농산 → 수산(농수산물 먼저) → 카테고리 순서(국내·해외 섞임 = 발주오라 순서) → 📦 기타, 저장한 순서가 있으면 먼저(없는 카테고리는 무시)", () => {
+    expect(defaultCategoryOrder(CATS)).toEqual(["farm", "sea", "ovs", "food", "health", "etc"]);
+    expect(resolveCategoryOrder(CATS, ["health", "gone", "sea"])).toEqual(["health", "sea", "farm", "ovs", "food", "etc"]);
     expect(normalizeAutoOrderSettings({ periodDays: 15, metric: "best", categoryOrder: ["a", "a", 3, " b "], unavailableLast: false })).toEqual({ periodDays: 30, metric: "orders", categoryOrder: ["a", "b"], unavailableLast: false, autoAfterSync: false });
     expect(normalizeAutoOrderSettings({ periodDays: 90, metric: "amount", autoAfterSync: true }).periodDays).toBe(90);
   });
@@ -381,5 +381,146 @@ describe("DB센터에만 있는 카테고리 정리 · 발주오라와 같은지
     expect(blocked.data.blocked.map((item) => item.reason)).toEqual(["상품 1개가 아직 이 카테고리에 있어요.", "발주오라 카테고리를 아직 읽지 않아 📦 기타만 지울 수 있어요."]);
     expect((await api(admin, "/api/catalog/admin/categories/cleanup/move", "POST", { moves: [] })).status).toBe(400);
     expect((await api(null, "/api/catalog/admin/categories/cleanup")).status).toBe(401);
+  });
+});
+
+
+// ─── 운영 배포 때 1회: 📦 기타·💊 국내 건강식품 지우기 · 💊 건강식품 → 🚚 국내 건강식품 · 발주오라 최종 순서 ───
+const { runCategoryCleanupTask } = await import("../services/category-deploy-task");
+const { runOnce } = await import("../services/deploy-tasks");
+
+// 발주오라 최종 트리(관리자 화면 캡처 순서): 식자재 → 농산 → 수산 → 축산 → 선물세트 → 식품 → 김치류 → 🚚 국내 건강식품 → ✈️ 해외 건강식품 → 🌍 브랜드별 → 🛒 해외직구
+const FINAL_TREE = [
+  { id: "bj-ing", name: "🥦 식자재", children: [] },
+  { id: "bj-farm", name: "🥕 농산", children: [{ id: "bj-fruit", name: "과일류", children: [] }] },
+  { id: "bj-sea", name: "🐟 수산", children: [] },
+  { id: "bj-meat", name: "🥩 축산", children: [] },
+  { id: "bj-gift", name: "🎁 선물세트", children: [] },
+  { id: "bj-food", name: "🥫 식품", children: [] },
+  { id: "bj-kim", name: "🥬 김치류", children: [] },
+  { id: "bj-health", name: "🚚 국내 건강식품", children: [] },
+  { id: "bj-ovs", name: "✈️ 해외 건강식품", children: [] },
+  { id: "bj-brand", name: "🌍 브랜드별", children: [{ id: "bj-brand-kr", name: "국내 건강식품", children: [{ id: "bj-kd", name: "광동365", children: [] }] }] },
+  { id: "bj-direct", name: "🛒 해외직구", children: [] }
+];
+
+describe("운영 배포 때 1회: 기타·국내 건강식품 지우기 · 이름 바꾸기 · 발주오라 순서(카테고리 정리)", () => {
+  async function seedProductionLike(admin: string) {
+    // 운영 공개 자료(2026-11-30)와 같은 1차 카테고리·순서
+    for (const [id, name, shippingType, sortOrder] of [
+      ["c-farm", "🥕 농산", "domestic", 10], ["c-sea", "🐟 수산", "domestic", 20], ["c-meat", "🥩 축산", "domestic", 30], ["c-gift", "🎁 선물세트", "domestic", 40],
+      ["c-food", "🥫 식품", "domestic", 50], ["c-kr", "💊 국내 건강식품", "domestic", 60], ["c-ing", "🥦 식자재", "domestic", 80], ["c-kim", "🥬 김치류", "domestic", 90],
+      ["c-health", "💊 건강식품", "domestic", 110], ["c-brand", "🌍 브랜드별", "domestic", 120], ["c-etc-d", "📦 기타", "domestic", 99999],
+      ["c-ovs", "✈️ 해외 건강식품", "overseas", 70], ["c-direct", "🛒 해외직구", "overseas", 100], ["c-etc-o", "📦 기타", "overseas", 99999]
+    ] as const) await addCategory(id, name, shippingType, sortOrder);
+    await executeSql("INSERT INTO subcategories (id, categoryId, parentId, name, sortOrder, isActive) VALUES ('s-fruit', 'c-farm', NULL, '과일류', 0, 1), ('s-brand-kr', 'c-brand', NULL, '국내 건강식품', 0, 1), ('s-kd', 'c-brand', 's-brand-kr', '광동365', 0, 1)");
+    await addProduct({ id: "k-hongsam", name: "홍삼진액고 500g 2병", categoryId: "c-kr" });
+    await executeSql("INSERT INTO product_categories (productId, categoryId, subcategoryId, sortOrder, source) VALUES ('k-hongsam', 'c-kr', '', 0, 'admin')");
+    await addProduct({ id: "e-gift", name: "(본) 대봉 곶감 선물세트 (24개입) 1.8kg 내외", categoryId: "c-etc-d", alwaysOnSale: false });
+    await addProduct({ id: "e-brand", code: "E-BRAND", name: "광동365 녹차 카테킨 60정", categoryId: "c-etc-d" });
+    await addProduct({ id: "e-season", name: "청도 반시 2kg", categoryId: "c-etc-d", alwaysOnSale: false });
+    await addProduct({ id: "a-season", name: "청도 반시 5kg", categoryId: "c-farm" });
+    await addProduct({ id: "e-hidden", name: "처음 보는 상품", categoryId: "c-etc-d", visible: false });
+    await addProduct({ id: "o-vita", name: "처음 보는 해외 영양제", categoryId: "c-etc-o", shippingType: "overseas", visible: false });
+    // 예전 맞추기에서 발주오라 건강식품과 연결된 1차(관리자가 발주오라 이름을 🚚 국내 건강식품으로 바꿈)
+    expect((await api(admin, "/api/baljuora/admin/settings", "PUT", { categoryMap: { "c-health": "bj-health" } })).ok).toBe(true);
+    const created = await api<{ code: string }>(admin, "/api/baljuora/admin/jobs", "POST", { type: "compare", sales: false });
+    await runner(created.data.code);
+    expect((await runner(created.data.code, "/results", { final: true, categories: FINAL_TREE, snapshots: [snapshot({ id: "bj-p-brand", code: "E-BRAND", name: "광동365 녹차 카테킨 60정", categoryIds: ["bj-kd"] })] })).status).toBe(200);
+  }
+
+  it("💊 건강식품 → 🚚 국내 건강식품, 💊 국내 건강식품·📦 기타(국내·해외)의 상품을 옮기고 지움, 1차 순서 = 발주오라, 다시 돌지 않음", async () => {
+    const admin = await adminToken();
+    await seedProductionLike(admin);
+    const before = await api<CleanupView & { compare: { reorders: Array<{ name: string }>; renames: Array<{ from: string; to: string }> } }>(admin, "/api/catalog/admin/categories/cleanup");
+    // 비교: 발주오라와 순서·이름이 다르고 DB센터에만 있는 카테고리(📦 기타 둘 + 건강식품 1차 하나)가 있음.
+    // (발주오라 이름이 '🚚 국내 건강식품'이라 비교 때 이름으로 '💊 국내 건강식품'도 이어질 수 있음 — 정리 작업이 그 1차를 지우면 사라짐)
+    expect(before.data.compare.same).toBe(false);
+    expect(before.data.compare.reorders.length).toBeGreaterThan(5);
+    expect(before.data.compare.doogoOnly.filter((item) => item.reserved)).toHaveLength(2);
+    expect(before.data.compare.doogoOnly).toHaveLength(3);
+
+    const first = await runOnce("test-category-cleanup", () => runCategoryCleanupTask("test"));
+    expect(first.result).toContain("done:");
+    const result = JSON.parse(String(first.result).replace(/^done: /, ""));
+    expect(result).toMatchObject({ renamed: true, merged: 1, failed: [], blocked: [] });
+    expect(result.etcMoved).toEqual({ "🎁 선물세트": 1, "🌍 브랜드별": 1, "🥕 농산": 1, "🥫 식품": 1, "✈️ 해외 건강식품": 1 });
+    expect(result.deleted).toEqual(["💊 국내 건강식품", "📦 기타(국내)", "📦 기타(해외)"]);
+    const categoryRows = (await executeSql("SELECT id, name, sortOrder FROM categories ORDER BY sortOrder")).rows.map((row) => [row.id, row.name, Number(row.sortOrder)]);
+    expect(categoryRows).toEqual([
+      ["c-ing", "🥦 식자재", 10], ["c-farm", "🥕 농산", 20], ["c-sea", "🐟 수산", 30], ["c-meat", "🥩 축산", 40], ["c-gift", "🎁 선물세트", 50], ["c-food", "🥫 식품", 60],
+      ["c-kim", "🥬 김치류", 70], ["c-health", "🚚 국내 건강식품", 80], ["c-ovs", "✈️ 해외 건강식품", 90], ["c-brand", "🌍 브랜드별", 100], ["c-direct", "🛒 해외직구", 110]
+    ]);
+    const placed = Object.fromEntries((await executeSql("SELECT id, categoryId, isAlwaysOnSale FROM products")).rows.map((row) => [row.id, [row.categoryId, Number(row.isAlwaysOnSale)]]));
+    expect(placed).toEqual({
+      "k-hongsam": ["c-health", 1], "e-gift": ["c-gift", 1], "e-brand": ["c-brand", 1], "e-season": ["c-farm", 1], "a-season": ["c-farm", 1], "e-hidden": ["c-food", 1], "o-vita": ["c-ovs", 1]
+    });
+    // 홍삼진액고를 넣어 두었던 💊 국내 건강식품 자리는 🚚 국내 건강식품으로
+    expect((await executeSql("SELECT categoryId, subcategoryId FROM product_categories WHERE productId = 'k-hongsam'")).rows.map((row) => [row.categoryId, row.subcategoryId])).toEqual([["c-health", ""]]);
+    // 가격변동 기록 없음 · 다시 부르면 돌지 않음
+    expect(Number((await executeSql("SELECT count(*) AS c FROM price_histories")).rows[0].c)).toBe(0);
+    expect(await runOnce("test-category-cleanup", () => runCategoryCleanupTask("test"))).toEqual({ task: "test-category-cleanup", skipped: "already done" });
+
+    // 남은 차이는 상품 카테고리(광동365 브랜드) → 맞추기 뒤 발주오라와 똑같음(순서까지)
+    for (let round = 0; round < 10; round += 1) {
+      const step = await api<{ done: boolean }>(admin, "/api/baljuora/admin/categories/align/run", "POST", {});
+      if (step.data.done) break;
+    }
+    const after = await api<CleanupView & { compare: { reorders: unknown[]; renames: unknown[] } }>(admin, "/api/catalog/admin/categories/cleanup");
+    expect(after.data.compare).toMatchObject({ same: true, doogoOnly: [], renames: [], reorders: [], productDiffs: 0 });
+  });
+
+  it("발주오라에서 순서를 바꾸면 '발주오라와 똑같이 맞추기'가 DB센터 순서도 바꿈(1차 (순서 + 1) × 10 · 2차 같은 위 칸 아래 순서)", async () => {
+    const admin = await adminToken();
+    await addCategory("c-farm", "🥕 농산", "domestic", 10);
+    await addCategory("c-sea", "🐟 수산", "domestic", 20);
+    await addCategory("c-ovs", "✈️ 해외 건강식품", "overseas", 30);
+    await executeSql("INSERT INTO subcategories (id, categoryId, parentId, name, sortOrder, isActive) VALUES ('s-a', 'c-farm', NULL, '과일류', 0, 1), ('s-b', 'c-farm', NULL, '채소류', 1, 1)");
+    const tree = [
+      { id: "b-ovs", name: "✈️ 해외 건강식품", children: [] },
+      { id: "b-farm", name: "🥕 농산", children: [{ id: "b-veg", name: "채소류", children: [] }, { id: "b-fruit", name: "과일류", children: [] }] },
+      { id: "b-sea", name: "🐟 수산", children: [] }
+    ];
+    const created = await api<{ code: string }>(admin, "/api/baljuora/admin/jobs", "POST", { type: "compare", sales: false });
+    await runner(created.data.code);
+    await runner(created.data.code, "/results", { final: true, categories: tree, snapshots: [] });
+    const preview = await api<{ tree: { reorders: Array<{ name: string; from: number; to: number }> } }>(admin, "/api/baljuora/admin/categories/align");
+    expect(preview.data.tree.reorders.map((item) => [item.name, item.from, item.to])).toEqual([["✈️ 해외 건강식품", 30, 10], ["🥕 농산", 10, 20], ["🥕 농산 > 채소류", 1, 0], ["🥕 농산 > 과일류", 0, 1], ["🐟 수산", 20, 30]]);
+    for (let round = 0; round < 5; round += 1) {
+      const step = await api<{ done: boolean }>(admin, "/api/baljuora/admin/categories/align/run", "POST", {});
+      if (step.data.done) break;
+    }
+    expect((await executeSql("SELECT id FROM categories ORDER BY sortOrder")).rows.map((row) => row.id)).toEqual(["c-ovs", "c-farm", "c-sea"]);
+    expect((await executeSql("SELECT id FROM subcategories ORDER BY sortOrder")).rows.map((row) => row.id)).toEqual(["s-b", "s-a"]);
+  });
+
+  it("배포 전에 맞추기로 💊 국내 건강식품 이름이 먼저 🚚 국내 건강식품이 됐어도 💊 건강식품 칸을 남겨 합침(아래 칸·넣은 카테고리 그대로) · 다시 돌려도 그대로", async () => {
+    await addCategory("c-kr", "🚚 국내 건강식품", "domestic", 60);
+    await addCategory("c-health", "💊 건강식품", "domestic", 110);
+    await addCategory("c-food", "🥫 식품", "domestic", 50);
+    await executeSql("INSERT INTO subcategories (id, categoryId, parentId, name, sortOrder, isActive) VALUES ('s-red', 'c-kr', NULL, '홍삼', 0, 1)");
+    await addProduct({ id: "k-hongsam", name: "홍삼진액고 500g 2병", categoryId: "c-kr" });
+    // 대표 카테고리는 다른 1차인데 그 아래 칸에도 넣어 둔 상품
+    await addProduct({ id: "f-honey", name: "아카시아꿀 1kg", categoryId: "c-food" });
+    await executeSql("INSERT INTO product_categories (productId, categoryId, subcategoryId, sortOrder, source) VALUES ('k-hongsam', 'c-kr', 's-red', 0, 'admin'), ('f-honey', 'c-food', '', 0, 'admin'), ('f-honey', 'c-kr', 's-red', 1, 'admin')");
+    await addProduct({ id: "h-vita", name: "비타민C 1000 120정", categoryId: "c-health" });
+    await addProduct({ id: "h-omega", name: "rTG 오메가3 60캡슐", categoryId: "c-health" });
+
+    const revision = async () => (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = 'catalog_revision'")).rows[0]?.value ?? null;
+    expect(await revision()).toBeNull();
+    const result = await runCategoryCleanupTask("test");
+    expect(result).toMatchObject({ renamed: true, merged: 1, deleted: ["🚚 국내 건강식품"], failed: [], blocked: [] });
+    // 공개 단가표가 바뀐 카테고리를 바로 다시 받게 바뀜 표시를 올림
+    const bumped = await revision();
+    expect(bumped).not.toBeNull();
+    expect((await executeSql("SELECT id, name, sortOrder FROM categories ORDER BY sortOrder")).rows.map((row) => [row.id, row.name, Number(row.sortOrder)])).toEqual([["c-food", "🥫 식품", 60], ["c-health", "🚚 국내 건강식품", 80]]);
+    expect(Object.fromEntries((await executeSql("SELECT id, categoryId FROM products")).rows.map((row) => [row.id, row.categoryId]))).toEqual({ "k-hongsam": "c-health", "f-honey": "c-food", "h-vita": "c-health", "h-omega": "c-health" });
+    expect((await executeSql("SELECT categoryId FROM subcategories WHERE id = 's-red'")).rows[0].categoryId).toBe("c-health");
+    const links = (await executeSql("SELECT productId, categoryId, subcategoryId FROM product_categories ORDER BY productId, sortOrder")).rows.map((row) => [row.productId, row.categoryId, row.subcategoryId]);
+    expect(links).toEqual([["f-honey", "c-food", ""], ["f-honey", "c-health", "s-red"], ["k-hongsam", "c-health", "s-red"]]);
+
+    const again = await runCategoryCleanupTask("test");
+    expect(again).toMatchObject({ renamed: false, merged: 0, deleted: [], reordered: 0, etcMoved: {} });
+    expect(await revision()).toBe(bumped);
   });
 });

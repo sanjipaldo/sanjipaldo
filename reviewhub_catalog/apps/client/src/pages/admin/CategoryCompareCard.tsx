@@ -21,6 +21,7 @@ export type CategoryCleanupView = {
     baljuoraOnly: string[];
     renames: Array<{ from: string; to: string }>;
     moves: Array<{ name: string; from: string; to: string }>;
+    reorders?: Array<{ name: string; depth: number }>;
     productDiffs: number;
     same: boolean;
   };
@@ -189,7 +190,8 @@ export function CategoryCompareCard({ onDone }: { onDone?: () => void | Promise<
   }
 
   const { compare } = view;
-  const diffCount = compare.doogoOnly.length + compare.baljuoraOnly.length + compare.renames.length + compare.moves.length + (compare.productDiffs > 0 ? 1 : 0);
+  const reorders = compare.reorders ?? [];
+  const diffCount = compare.doogoOnly.length + compare.baljuoraOnly.length + compare.renames.length + compare.moves.length + reorders.length + (compare.productDiffs > 0 ? 1 : 0);
   const selectedCount = roots.size + subs.size;
 
   return (
@@ -208,7 +210,7 @@ export function CategoryCompareCard({ onDone }: { onDone?: () => void | Promise<
         ? <p className="ccc-ok"><CheckCircle2 size={17} /> DB센터와 발주오라 카테고리가 똑같아요 · 1차 {compare.doogo.level1} · 2차 {compare.doogo.level2} · 3차 {compare.doogo.level3}</p>
         : compare.compared && <p className="ccc-diff">다른 곳 {diffCount.toLocaleString("ko-KR")}곳 · DB센터 1차 {compare.doogo.level1} · 2차 {compare.doogo.level2} · 3차 {compare.doogo.level3} / 발주오라 카테고리 {compare.baljuoraCategoryCount}개</p>}
 
-      {(compare.doogoOnly.length > 0 || compare.baljuoraOnly.length > 0 || compare.renames.length > 0 || compare.moves.length > 0 || compare.productDiffs > 0) && (
+      {(compare.doogoOnly.length > 0 || compare.baljuoraOnly.length > 0 || compare.renames.length > 0 || compare.moves.length > 0 || reorders.length > 0 || compare.productDiffs > 0) && (
         <ul className="ccc-diffs">
           {compare.doogoOnly.length > 0 && (
             <li>
@@ -219,6 +221,7 @@ export function CategoryCompareCard({ onDone }: { onDone?: () => void | Promise<
           {compare.baljuoraOnly.length > 0 && <li><strong>발주오라에만 있어요 {compare.baljuoraOnly.length}</strong><span>{compare.baljuoraOnly.slice(0, 20).map((path) => <em key={path}>{path}</em>)}</span><small>위 '발주오라와 똑같이 맞추기'로 DB센터에 만들어요.</small></li>}
           {compare.renames.length > 0 && <li><strong>이름이 달라요 {compare.renames.length}</strong><span>{compare.renames.slice(0, 20).map((item) => <em key={`${item.from}-${item.to}`}>{item.from} → {item.to}</em>)}</span><small>위 '발주오라와 똑같이 맞추기'로 맞춰요.</small></li>}
           {compare.moves.length > 0 && <li><strong>자리가 달라요 {compare.moves.length}</strong><span>{compare.moves.slice(0, 20).map((item) => <em key={item.name + item.to}>{item.from} → {item.to}</em>)}</span><small>위 '발주오라와 똑같이 맞추기'로 맞춰요.</small></li>}
+          {reorders.length > 0 && <li><strong>순서가 달라요 {reorders.length}</strong><span>{reorders.slice(0, 20).map((item) => <em key={item.name}>{item.name}</em>)}</span><small>위 '발주오라와 똑같이 맞추기'로 발주오라 순서에 맞춰요.</small></li>}
           {compare.productDiffs > 0 && <li><strong>상품 카테고리가 달라요</strong><span><em>상품 {compare.productDiffs.toLocaleString("ko-KR")}개</em></span><small>위 '발주오라와 똑같이 맞추기'로 맞춰요.</small></li>}
         </ul>
       )}
