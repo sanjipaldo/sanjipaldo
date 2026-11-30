@@ -66,6 +66,7 @@ const MarginCalculatorModal = lazy(() => loadMarginCalculator().then((module) =>
 import { NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, selectNewProducts, seoulDayKey, shortDayLabel } from "@/lib/new-products";
 import { catalogCategoryTree, childChips, linkedRootsByShipping, productInCategory } from "@/lib/category-filter";
 import { hidesSeasonSection } from "@/lib/season-section";
+import "./notice-board.css";
 
 
 // 메인 홈 "이번 달 제철 백과사전" 미리보기(품목 데이터는 따로 불러와 단가표 첫 화면을 무겁게 하지 않습니다)
@@ -2019,84 +2020,125 @@ export function GuidePage() {
   const visibleFaq = matchedFaq.slice((faqPage - 1) * faqPageSize, faqPage * faqPageSize);
   // 운영 공지는 날짜(표시하는 수정일) 기준 최신순, 가장 최근 공지는 "★ 최신"으로 강조합니다.
   const { pinnedNotice, generalNotices, latestNoticeId } = splitNotices(notices);
-  const noticePageSize = 3;
+  // 공지사항 화면(2026-11-30 관리자 요청 "공지사항스러운 느낌이 안 나고 정리정돈이 안 된 느낌 — 들어왔을 때 정리정돈 잘 되어 있고 가독성 좋게,
+  // 내용은 그대로"): 게시판처럼 구분 · 제목(한 줄 미리보기) · 등록일 줄, 필독 공지는 맨 위 고정, 셀러 가이드는 같은 모양의 카드로.
+  const noticePageSize = 6;
   const noticePageCount = Math.max(1, Math.ceil(generalNotices.length / noticePageSize));
   const visibleGeneralNotices = generalNotices.slice((noticePage - 1) * noticePageSize, noticePage * noticePageSize);
+  const noticeTotal = generalNotices.length + (pinnedNotice ? 1 : 0);
+  const orderIcons = [Clock3, Truck, WalletCards];
+  const noticeRow = (notice: Notice, kind: "pinned" | "latest" | "normal") => (
+    <li key={notice.id}>
+      <button className={`nb-row is-${kind}`} type="button" onClick={() => setSelectedNotice(notice)}>
+        <span className={`nb-tag is-${kind}`}>{kind === "pinned" ? <><Bell size={12} aria-hidden="true" /> 필독</> : kind === "latest" ? <><Star size={12} aria-hidden="true" /> 최신</> : "공지"}</span>
+        <span className="nb-title">
+          <strong>{notice.title}</strong>
+          {notice.content && <small>{notice.content}</small>}
+        </span>
+        <time className="nb-date" dateTime={notice.updatedAt}>{formatDate(notice.updatedAt)}</time>
+        <ChevronRight className="nb-go" size={17} aria-hidden="true" />
+      </button>
+    </li>
+  );
   return (
     <PageFrame>
-      <main className="content-page">
-        <div className="content-hero"><span className="section-kicker">NOTICE & SELLER GUIDE</span><h1>공지사항</h1><p>두고푸드 운영 공지와 판매 전 반드시 확인해야 할 발주·배송·CS 기준을 한곳에서 확인하세요.</p></div>
-        {pinnedNotice && (
-          <button className="must-read-banner page" type="button" onClick={() => setSelectedNotice(pinnedNotice)}>
-            <span><Bell size={17} /><b>필독 공지</b></span>
-            <div><strong>{pinnedNotice.title}</strong><small>중요 공지 내용을 팝업으로 확인합니다.</small></div>
-            <ChevronRight size={18} />
-          </button>
-        )}
-        {generalNotices.length > 0 && (
-          <section className="notice-list general-notices guide-notice-list">
-            <div className="section-heading"><div><span className="section-kicker">NOTICE</span><h2>운영 공지</h2><p>공지 제목을 누르면 이미지와 영상이 포함된 전체 내용을 확인할 수 있습니다.</p></div></div>
-            {visibleGeneralNotices.map((notice, index) => (
-              <button className={`notice-row-button notice-accent-${(index % 3) + 1}${notice.id === latestNoticeId ? " is-latest" : ""}`} type="button" key={notice.id} onClick={() => setSelectedNotice(notice)}>
-                <span>{notice.id === latestNoticeId && <em className="notice-latest-badge"><Star size={12} aria-hidden="true" /> 최신</em>}{formatDate(notice.updatedAt)}</span>
-                {/* 내용은 두 줄까지만(…) 보여 주고, 전체 내용은 눌러서 팝업으로 봅니다(2026-11-14). */}
-                <div><h2>{notice.title}</h2><p>{notice.content}</p><span className="notice-read-more" aria-hidden="true">더읽기 <ChevronRight size={14} /></span></div>
-                <ChevronRight size={18} />
-              </button>
-            ))}
-            {noticePageCount > 1 && <nav className="notice-pagination" aria-label="운영 공지 페이지">{Array.from({ length: noticePageCount }, (_, index) => index + 1).map((value) => <button type="button" key={value} className={noticePage === value ? "active" : ""} onClick={() => setNoticePage(value)} aria-current={noticePage === value ? "page" : undefined}>{value}</button>)}</nav>}
+      <main className="content-page nb-page">
+        <header className="nb-hero">
+          <span className="section-kicker">NOTICE & SELLER GUIDE</span>
+          <h1>공지사항</h1>
+          <p>두고푸드 운영 공지와 판매 전 반드시 확인해야 할 발주·배송·CS 기준을 한곳에서 확인하세요.</p>
+          <nav className="nb-jump" aria-label="공지사항 바로가기">
+            <a href="#nb-notices"><Megaphone size={15} aria-hidden="true" /> 운영 공지{noticeTotal > 0 && <b>{noticeTotal}</b>}</a>
+            <a href="#nb-must"><ShieldCheck size={15} aria-hidden="true" /> 셀러 필독사항</a>
+            <a href="#nb-order"><PackageSearch size={15} aria-hidden="true" /> 발주·배송</a>
+            <a href="#nb-cs"><CircleHelp size={15} aria-hidden="true" /> CS 요청</a>
+            <a href="#nb-etc"><Info size={15} aria-hidden="true" /> 기타 안내</a>
+            <a href="#nb-faq"><Search size={15} aria-hidden="true" /> 자주 묻는 질문</a>
+          </nav>
+        </header>
+
+        {(pinnedNotice || generalNotices.length > 0) && (
+          <section className="nb-card nb-board" id="nb-notices" aria-labelledby="nb-notices-title">
+            <div className="nb-head">
+              <span className="nb-head-icon" aria-hidden="true"><Megaphone size={19} /></span>
+              <div><span className="nb-kicker">NOTICE</span><h2 id="nb-notices-title">운영 공지</h2></div>
+              <p>제목을 누르면 이미지·영상이 포함된 전체 내용을 볼 수 있어요.</p>
+            </div>
+            <div className="nb-table-head" aria-hidden="true"><span>구분</span><span>제목</span><span>등록일</span></div>
+            <ul className="nb-list">
+              {pinnedNotice && noticeRow(pinnedNotice, "pinned")}
+              {visibleGeneralNotices.map((notice) => noticeRow(notice, notice.id === latestNoticeId ? "latest" : "normal"))}
+            </ul>
+            {noticePageCount > 1 && <nav className="nb-pagination" aria-label="운영 공지 페이지">{Array.from({ length: noticePageCount }, (_, index) => index + 1).map((value) => <button type="button" key={value} className={noticePage === value ? "active" : ""} onClick={() => setNoticePage(value)} aria-current={noticePage === value ? "page" : undefined}>{value}</button>)}</nav>}
           </section>
         )}
-        <section className="guide-dashboard">
-          <article className="guide-highlight-card">
-            <div className="guide-icon"><ShieldCheck size={24} /></div>
-            <div><span className="section-kicker">MUST READ</span><h2>셀러 필독사항</h2>{guide.highlights.map((line) => <p key={line}>{line}</p>)}</div>
-          </article>
-          <div className="guide-info-grid">
+
+        <section className="nb-card nb-must" id="nb-must" aria-labelledby="nb-must-title">
+          <div className="nb-head">
+            <span className="nb-head-icon" aria-hidden="true"><ShieldCheck size={19} /></span>
+            <div><span className="nb-kicker">MUST READ</span><h2 id="nb-must-title">셀러 필독사항</h2></div>
+            <p>주문하기 전에 꼭 확인해 주세요.</p>
+          </div>
+          <ul className="nb-checklist">{guide.highlights.map((line) => <li key={line}><Check size={16} aria-hidden="true" /><span>{line}</span></li>)}</ul>
+          <dl className="nb-facts" id="nb-order">
             {guide.orderInfo.map((item, index) => {
-              const Icon = index === 0 ? Clock3 : index === 1 ? Truck : WalletCards;
-              return <article key={`${item.label}-${index}`}><Icon size={21} /><span>{item.label}</span><strong>{item.value}</strong></article>;
+              const Icon = orderIcons[index] ?? Info;
+              return <div key={`${item.label}-${index}`}><dt><Icon size={17} aria-hidden="true" />{item.label}</dt><dd>{item.value}</dd></div>;
+            })}
+          </dl>
+        </section>
+
+        <div className="nb-columns">
+          <section className="nb-card" aria-labelledby="nb-method-title">
+            <div className="nb-head">
+              <span className="nb-head-icon" aria-hidden="true"><PackageSearch size={19} /></span>
+              <div><span className="nb-kicker">ORDER</span><h2 id="nb-method-title">발주 방법</h2></div>
+            </div>
+            <ol className="nb-steps">{guide.orderMethod.map((item, index) => <li key={item}><span aria-hidden="true">{index + 1}</span><p>{item}</p></li>)}</ol>
+          </section>
+          <section className="nb-card" id="nb-cs" aria-labelledby="nb-cs-title">
+            <div className="nb-head">
+              <span className="nb-head-icon" aria-hidden="true"><CircleHelp size={19} /></span>
+              <div><span className="nb-kicker">CS GUIDE</span><h2 id="nb-cs-title">CS 요청 안내</h2></div>
+            </div>
+            <p className="nb-lead">{guide.csSummary}</p>
+            <p className="nb-text">{guide.csHow}</p>
+            <ul className="nb-bullets">{guide.csRules.map((rule) => <li key={rule}>{rule}</li>)}</ul>
+          </section>
+        </div>
+
+        <section className="nb-card" id="nb-etc" aria-labelledby="nb-etc-title">
+          <div className="nb-head">
+            <span className="nb-head-icon" aria-hidden="true"><Info size={19} /></span>
+            <div><span className="nb-kicker">INFORMATION</span><h2 id="nb-etc-title">기타 안내</h2></div>
+          </div>
+          <dl className="nb-etc">{guide.etc.map((item) => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>
+        </section>
+
+        <section className="nb-card nb-faq" id="nb-faq" aria-labelledby="nb-faq-title">
+          <div className="nb-head">
+            <span className="nb-head-icon" aria-hidden="true"><CircleHelp size={19} /></span>
+            <div><span className="nb-kicker">FAQ</span><h2 id="nb-faq-title">자주 묻는 질문</h2></div>
+            <div className="search-field faq-search nb-faq-search"><Search size={16} /><input type="search" value={faqQuery} onChange={(event) => { setFaqQuery(event.target.value); setFaqPage(1); setOpenFaq(null); }} placeholder="궁금한 내용 검색 (예: 세금계산서, 반품)" aria-label="자주 묻는 질문 검색" />{faqQuery && <button type="button" className="search-clear" onClick={() => { setFaqQuery(""); setFaqPage(1); }} aria-label="검색어 지우기"><X size={15} /></button>}</div>
+          </div>
+          {normalizedFaqQuery && <p className="faq-search-result">“{faqQuery.trim()}” 검색 결과 {matchedFaq.length}개</p>}
+          <div className="nb-faq-list">
+            {visibleFaq.map((item, index) => {
+              const absoluteIndex = (faqPage - 1) * faqPageSize + index;
+              const open = openFaq === absoluteIndex;
+              return (
+                <article key={`${item.q}-${absoluteIndex}`} className={open ? "is-open" : ""}>
+                  <button type="button" onClick={() => setOpenFaq(open ? null : absoluteIndex)} aria-expanded={open}>
+                    <b aria-hidden="true">Q</b><span>{item.q}</span>{open ? <ChevronUp size={18} aria-hidden="true" /> : <ChevronDown size={18} aria-hidden="true" />}
+                  </button>
+                  {open && <div className="nb-faq-answer"><b aria-hidden="true">A</b><p>{item.a}</p></div>}
+                </article>
+              );
             })}
           </div>
-          <div className="guide-two-column">
-            <section className="guide-section-card guide-tone-order">
-              <div className="card-title"><PackageSearch size={20} /><div><span>ORDER</span><h2>발주 방법</h2></div></div>
-              <ol>{guide.orderMethod.map((item) => <li key={item}>{item}</li>)}</ol>
-            </section>
-            <section className="guide-section-card guide-tone-cs">
-              <div className="card-title"><CircleHelp size={20} /><div><span>CS GUIDE</span><h2>CS 요청 안내</h2></div></div>
-              <strong className="cs-summary">{guide.csSummary}</strong>
-              <p>{guide.csHow}</p>
-              <ul>{guide.csRules.map((rule) => <li key={rule}>{rule}</li>)}</ul>
-            </section>
-          </div>
-          <section className="guide-section-card guide-tone-info">
-            <div className="card-title"><Info size={20} /><div><span>INFORMATION</span><h2>기타 안내</h2></div></div>
-            <div className="guide-etc-grid">{guide.etc.map((item) => <div key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div>
-          </section>
-          <section className="guide-section-card faq-section">
-            <div className="card-title faq-title"><CircleHelp size={20} /><div><span>FAQ</span><h2>자주 묻는 질문</h2></div>
-              <div className="search-field faq-search"><Search size={16} /><input type="search" value={faqQuery} onChange={(event) => { setFaqQuery(event.target.value); setFaqPage(1); setOpenFaq(null); }} placeholder="궁금한 내용 검색 (예: 세금계산서, 반품)" aria-label="자주 묻는 질문 검색" />{faqQuery && <button type="button" className="search-clear" onClick={() => { setFaqQuery(""); setFaqPage(1); }} aria-label="검색어 지우기"><X size={15} /></button>}</div>
-            </div>
-            {normalizedFaqQuery && <p className="faq-search-result">“{faqQuery.trim()}” 검색 결과 {matchedFaq.length}개</p>}
-            <div className="faq-list">
-              {visibleFaq.map((item, index) => {
-                const absoluteIndex = (faqPage - 1) * faqPageSize + index;
-                const open = openFaq === absoluteIndex;
-                return (
-                  <article key={`${item.q}-${absoluteIndex}`}>
-                    <button onClick={() => setOpenFaq(open ? null : absoluteIndex)} aria-expanded={open}>
-                      <span><b>Q.</b>{item.q}</span>{open ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-                    </button>
-                    {open && <div className="faq-answer"><b>A.</b><p>{item.a}</p></div>}
-                  </article>
-                );
-              })}
-            </div>
-            {settings && normalizedFaqQuery && matchedFaq.length === 0 && <div className="faq-empty"><Search size={20} /><strong>“{faqQuery.trim()}”에 맞는 질문이 없습니다.</strong><span>다른 단어로 찾거나 1:1 상담으로 문의해 주세요.</span></div>}
-            {!settings && <div className="faq-loading"><div className="spinner" /><span>최신 FAQ를 불러오는 중입니다.</span></div>}
-            {faqPageCount > 1 && <nav className="faq-pagination" aria-label="FAQ 페이지">{Array.from({ length: faqPageCount }, (_, index) => index + 1).map((value) => <button type="button" key={value} className={faqPage === value ? "active" : ""} onClick={() => { setFaqPage(value); setOpenFaq(null); }} aria-current={faqPage === value ? "page" : undefined}>{value}</button>)}</nav>}
-          </section>
+          {settings && normalizedFaqQuery && matchedFaq.length === 0 && <div className="faq-empty"><Search size={20} /><strong>“{faqQuery.trim()}”에 맞는 질문이 없습니다.</strong><span>다른 단어로 찾거나 1:1 상담으로 문의해 주세요.</span></div>}
+          {!settings && <div className="faq-loading"><div className="spinner" /><span>최신 FAQ를 불러오는 중입니다.</span></div>}
+          {faqPageCount > 1 && <nav className="nb-pagination" aria-label="FAQ 페이지">{Array.from({ length: faqPageCount }, (_, index) => index + 1).map((value) => <button type="button" key={value} className={faqPage === value ? "active" : ""} onClick={() => { setFaqPage(value); setOpenFaq(null); }} aria-current={faqPage === value ? "page" : undefined}>{value}</button>)}</nav>}
         </section>
       </main>
       {selectedNotice && <NoticeModal notice={selectedNotice} onClose={() => setSelectedNotice(null)} />}

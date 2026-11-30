@@ -53,7 +53,8 @@ import {
   Users,
   Receipt,
   HandCoins,
-  UserCog
+  UserCog,
+  BadgePercent
 } from "lucide-react";
 import { toast } from "sonner";
 import { PageSizeInput, readStoredPageSize } from "@/components/PageSizeInput";
@@ -81,6 +82,7 @@ import { SELLER_GUIDE_SETTING_KEY, SELLER_VIDEO_GROUPS, hasSellerDemo, parseSell
 import { baljuoraNumbers, sortByBaljuoraOrder } from "@/lib/baljuora-number";
 import { catalogCategoryTree, categoryTreeOptions, extraCategoryPaths, linkedRootsByShipping, productInCategory } from "@/lib/category-filter";
 import { editorCategoryChips, linksFromEditorChips } from "@repo/shared/category-tree";
+import { DEFAULT_MARKUP, costMarkupPrice, isValidMarkupPercent, markupPercentOf } from "@repo/shared/price-markup";
 import { ProductCategoryLinksField } from "./product-category-links";
 import { AutoDisplayOrderCard } from "./AutoDisplayOrderCard";
 import { listenBaljuoraRunner, whenBookmarkletTested } from "@/lib/baljuora-window";
@@ -281,11 +283,17 @@ function ProductImagePreview({ url, onClear }: { url: string; onClear: () => voi
   );
 }
 
-type BulkField = "isVisible" | "isSoldOut" | "categoryId" | "shippingPolicyId" | "courier" | "supplierName" | "season" | "imageUrl" | "notes" | "packaging";
+type BulkField = "pricing" | "isVisible" | "isSoldOut" | "categoryId" | "shippingPolicyId" | "courier" | "supplierName" | "season" | "imageUrl" | "notes" | "packaging";
+type BulkPricingProduct = Pick<Product, "id" | "name" | "costPrice" | "aPrice" | "generalPrice">;
 
 // 선택한 상품 일괄 변경(발주오라 "상품 일괄 변경"과 같은 방식: 체크한 항목만 바뀝니다).
-function BulkEditModal({ ids, categories, shippingPolicies, suppliers, preset, onClose, onDone }: { ids: string[]; categories: Category[]; shippingPolicies: ShippingPolicy[]; suppliers: Supplier[]; preset?: "seasonInfo"; onClose: () => void; onDone: () => void }) {
-  const [enabled, setEnabled] = useState<Record<BulkField, boolean>>({ isVisible: false, isSoldOut: false, categoryId: false, shippingPolicyId: false, courier: false, supplierName: false, season: preset === "seasonInfo", imageUrl: false, notes: preset === "seasonInfo", packaging: false });
+function BulkEditModal({ ids, products = [], categories, shippingPolicies, suppliers, preset, onClose, onDone }: { ids: string[]; products?: BulkPricingProduct[]; categories: Category[]; shippingPolicies: ShippingPolicy[]; suppliers: Supplier[]; preset?: "seasonInfo" | "pricing"; onClose: () => void; onDone: () => void }) {
+  const [enabled, setEnabled] = useState<Record<BulkField, boolean>>({ pricing: preset === "pricing", isVisible: false, isSoldOut: false, categoryId: false, shippingPolicyId: false, courier: false, supplierName: false, season: preset === "seasonInfo", imageUrl: false, notes: preset === "seasonInfo", packaging: false });
+  // 원가 기준 가격(2026-11-30 관리자 요청 "상품 일괄 변경도 원가 기준 10%(수강생 단가) · 20%(일반공급가)를 버튼으로 빠르게"): 10원 단위 올림
+  const [markupA, setMarkupA] = useState(String(DEFAULT_MARKUP.aPrice));
+  const [markupGeneral, setMarkupGeneral] = useState(String(DEFAULT_MARKUP.generalPrice));
+  const [applyA, setApplyA] = useState(true);
+  const [applyGeneral, setApplyGeneral] = useState(true);
   const [isVisible, setIsVisible] = useState(true);
   // 판매 상태: 판매중 / 품절 / 시즌종료(관리자 지정)
   const [saleStatus, setSaleStatus] = useState<SupplyStatus>("on_sale");
@@ -305,6 +313,11 @@ function BulkEditModal({ ids, categories, shippingPolicies, suppliers, preset, o
   const imageRef = useRef<HTMLInputElement>(null);
   const toggle = (field: BulkField) => setEnabled((current) => ({ ...current, [field]: !current[field] }));
   const selectedCount = Object.values(enabled).filter(Boolean).length;
+  const aPercent = applyA ? Number(markupA) : null;
+  const generalPercent = applyGeneral ? Number(markupGeneral) : null;
+  const pricingValid = (aPercent !== null || generalPercent !== null) && (aPercent === null || isValidMarkupPercent(aPercent)) && (generalPercent === null || isValidMarkupPercent(generalPercent));
+  const pricingWithCost = products.filter((product) => (product.costPrice ?? 0) > 0);
+  const pricingNoCost = products.length - pricingWithCost.length;
 
   const upload = async (file: File) => {
     if (!["image/jpeg", "image/png"].includes(file.type) || file.size >= 5 * 1024 * 1024) {
@@ -330,6 +343,13 @@ function BulkEditModal({ ids, categories, shippingPolicies, suppliers, preset, o
     event.preventDefault();
     if (selectedCount === 0 || busy) return;
     const changes: Record<string, unknown> = {};
+    if (enabled.pricing) {
+      if (!pricingValid) {
+        toast.error("원가 기준 가격: 수강생 단가나 일반공급가 중 하나 이상 고르고, %는 0보다 크고 300 이하로 넣어 주세요.");
+        return;
+      }
+      changes.pricing = { aPercent, generalPercent };
+    }
     if (enabled.isVisible) changes.isVisible = isVisible;
     if (enabled.isSoldOut) {
       changes.isSoldOut = saleStatus === "sold_out";
@@ -343,14 +363,20 @@ function BulkEditModal({ ids, categories, shippingPolicies, suppliers, preset, o
     if (enabled.imageUrl) changes.imageUrl = imageUrl.trim() || null;
     if (enabled.notes) changes.notes = notes.trim() || null;
     if (enabled.packaging) changes.packaging = packaging.trim() || null;
-    if (!window.confirm(`선택한 ${ids.length.toLocaleString("ko-KR")}개 상품의 ${selectedCount}개 항목을 변경할까요?`)) return;
+    const pricingText = enabled.pricing ? `\n원가 기준 가격: ${[aPercent ? `수강생 단가 = 원가 +${aPercent}%` : null, generalPercent ? `일반공급가 = 원가 +${generalPercent}%` : null].filter(Boolean).join(" · ")}(10원 단위 올림)${pricingNoCost > 0 ? `\n원가가 없는 상품 ${pricingNoCost.toLocaleString("ko-KR")}개는 가격을 바꾸지 않아요.` : ""}` : "";
+    if (!window.confirm(`선택한 ${ids.length.toLocaleString("ko-KR")}개 상품의 ${selectedCount}개 항목을 변경할까요?${pricingText}`)) return;
     setBusy(true);
     try {
       // 서버 시간 제한을 넘지 않도록 100개씩 나눠 저장합니다.
+      let skipped = 0;
+      let updated = 0;
       for (let index = 0; index < ids.length; index += 100) {
-        await readData(await apiFetch("/catalog/admin/products/bulk-update", { method: "POST", silent: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: ids.slice(index, index + 100), changes }) }));
+        const result = await readData<{ updated: number; pricing?: { changed: number; skipped: number } }>(await apiFetch("/catalog/admin/products/bulk-update", { method: "POST", silent: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: ids.slice(index, index + 100), changes }) }));
+        updated += result?.updated ?? 0;
+        skipped += result?.pricing?.skipped ?? 0;
       }
-      toast.success(`${ids.length.toLocaleString("ko-KR")}개 상품을 일괄 변경했습니다.`);
+      if (enabled.pricing && skipped > 0) toast.success(`${updated.toLocaleString("ko-KR")}개 상품을 일괄 변경했습니다. 원가가 없는 ${skipped.toLocaleString("ko-KR")}개는 가격을 바꾸지 않았어요.`);
+      else toast.success(`${ids.length.toLocaleString("ko-KR")}개 상품을 일괄 변경했습니다.`);
       onDone();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "일괄 변경에 실패했습니다.");
@@ -389,11 +415,48 @@ function BulkEditModal({ ids, categories, shippingPolicies, suppliers, preset, o
     </div>
   );
 
+  const pricingControl = (
+    <div className="bulk-pricing">
+      <div className="bulk-pricing-lines">
+        <div className="bulk-pricing-line">
+          <label className="bulk-edit-inline"><input type="checkbox" checked={applyA} onChange={(event) => setApplyA(event.target.checked)} /> 수강생 단가</label>
+          <span>= 원가 +</span>
+          <input type="number" min="0.1" max="300" step="0.1" inputMode="decimal" value={markupA} disabled={!applyA} onChange={(event) => setMarkupA(event.target.value)} aria-label="수강생 단가: 원가에 더할 %" />
+          <span>%</span>
+        </div>
+        <div className="bulk-pricing-line">
+          <label className="bulk-edit-inline"><input type="checkbox" checked={applyGeneral} onChange={(event) => setApplyGeneral(event.target.checked)} /> 일반공급가</label>
+          <span>= 원가 +</span>
+          <input type="number" min="0.1" max="300" step="0.1" inputMode="decimal" value={markupGeneral} disabled={!applyGeneral} onChange={(event) => setMarkupGeneral(event.target.value)} aria-label="일반공급가: 원가에 더할 %" />
+          <span>%</span>
+        </div>
+        <button type="button" className="bulk-pricing-reset" onClick={() => { setMarkupA(String(DEFAULT_MARKUP.aPrice)); setMarkupGeneral(String(DEFAULT_MARKUP.generalPrice)); setApplyA(true); setApplyGeneral(true); }}>기본값 · 수강생 +{DEFAULT_MARKUP.aPrice}% · 일반 +{DEFAULT_MARKUP.generalPrice}%</button>
+      </div>
+      <p className="bulk-pricing-note">원가 기준 · 10원 단위 올림 · 바뀐 가격은 가격변동 이력에 남아요{pricingNoCost > 0 ? <b> · 원가가 없는(0원) 상품 {pricingNoCost.toLocaleString("ko-KR")}개는 가격을 바꾸지 않아요</b> : null}</p>
+      {pricingValid && pricingWithCost.length > 0 && (
+        <ul className="bulk-pricing-preview" aria-label="바뀔 가격 예시">
+          {pricingWithCost.slice(0, 3).map((product) => {
+            const nextA = aPercent ? costMarkupPrice(product.costPrice, aPercent) : null;
+            const nextGeneral = generalPercent ? costMarkupPrice(product.costPrice, generalPercent) : null;
+            return (
+              <li key={product.id}>
+                <strong>{product.name}</strong>
+                <span>원가 {formatPrice(product.costPrice ?? 0)}{nextA !== null ? <> · 수강생 {formatPrice(product.aPrice)} → <b>{formatPrice(nextA)}</b></> : null}{nextGeneral !== null ? <> · 일반 {formatPrice(product.generalPrice)} → <b>{formatPrice(nextGeneral)}</b></> : null}</span>
+              </li>
+            );
+          })}
+          {pricingWithCost.length > 3 && <li className="is-more">외 {(pricingWithCost.length - 3).toLocaleString("ko-KR")}개</li>}
+        </ul>
+      )}
+    </div>
+  );
+
   return (
     <div className="editor-overlay" role="presentation">
       <form className="editor-panel bulk-edit-panel" onSubmit={submit}>
         <div className="editor-header"><div><span>BULK EDIT</span><h2>상품 일괄 변경</h2><p className="bulk-edit-sub">선택한 상품 {ids.length.toLocaleString("ko-KR")}개 · 체크한 항목만 바뀝니다.</p></div><button type="button" onClick={onClose} aria-label="닫기"><X size={20} /></button></div>
         <div className="bulk-edit-body">
+          {row("pricing", "원가 기준 가격", pricingControl)}
           {row("season", "제철 월(판매기간)", seasonControl)}
           {row("notes", "상품 안내", <textarea rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="관리용 메모 (공개 단가표에는 보이지 않아요 · 비우면 삭제)" />)}
           {row("packaging", "포장 안내", <input value={packaging} onChange={(event) => setPackaging(event.target.value)} placeholder="예: 전용박스, 선물박스 + 외피박스 (비우면 삭제)" />)}
@@ -1036,7 +1099,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
   const [pageSize, setPageSize] = useState(() => readStoredPageSize("admin-products", 10));
   const [page, setPage] = useState(1);
   const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(() => new Set());
-  const [bulkEditOpen, setBulkEditOpen] = useState<false | "all" | "seasonInfo">(false);
+  const [bulkEditOpen, setBulkEditOpen] = useState<false | "all" | "seasonInfo" | "pricing">(false);
   // 옵션 묶음(migration 033): 상품마다 들어 있는 묶음, "옵션 묶기" 창, 상품 등록 창의 묶음 선택
   const groupTools = useGroupMemberships();
   const [groupSelectionOpen, setGroupSelectionOpen] = useState(false);
@@ -1841,16 +1904,25 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
           <label className="bulk-select-all"><input type="checkbox" checked={allFilteredSelected} ref={(element) => { if (element) element.indeterminate = !allFilteredSelected && filteredProductIds.some((id) => selectedProductIds.has(id)); }} onChange={toggleAllFiltered} disabled={filteredProductIds.length === 0} /> 검색 결과 전체 선택 <b>{filteredProductIds.length.toLocaleString("ko-KR")}개</b></label>
         </div>
         {selectedProductIds.size > 0 && !bulkEditOpen && <div className="bulk-selection-bar" role="region" aria-label="선택한 상품 일괄 작업">
-          <strong>{selectedProductIds.size.toLocaleString("ko-KR")}개 선택됨</strong>
-          <div className="bulk-quick-actions" aria-label="빠른 변경">
-            <button type="button" disabled={quickBusy} onClick={() => void quickBulkUpdate({ isSoldOut: false, isSeasonEnded: false }, "판매중")}>판매중</button>
-            <button type="button" disabled={quickBusy} onClick={() => void quickBulkUpdate({ isSoldOut: true, isSeasonEnded: false }, "품절")}>품절</button>
-            <button type="button" disabled={quickBusy} onClick={() => void quickBulkUpdate({ isSoldOut: false, isSeasonEnded: true }, "시즌종료")}>시즌종료</button>
-            <button type="button" disabled={quickBusy} onClick={() => void quickBulkUpdate({ isVisible: true }, "노출")}>노출</button>
-            <button type="button" disabled={quickBusy} onClick={() => void quickBulkUpdate({ isVisible: false }, "숨김")}>숨김</button>
-            <button type="button" className="bulk-season-quick" disabled={quickBusy} onClick={() => setBulkEditOpen("seasonInfo")}><CalendarDays size={15} /> 제철 월·상품 안내</button>
+          <div className="bulk-bar-head">
+            <strong className="bulk-bar-count"><b>{selectedProductIds.size.toLocaleString("ko-KR")}</b>개 선택됨</strong>
+            <button type="button" className="bulk-bar-clear" onClick={() => setSelectedProductIds(new Set())} disabled={quickBusy}>선택 해제</button>
+            <div className="bulk-main-actions">{groupTools.ready && <button type="button" className="bulk-group-action" onClick={() => setGroupSelectionOpen(true)} disabled={quickBusy} title="고른 상품을 공개 단가표에서 카드 하나의 옵션으로 묶습니다"><Layers size={15} /> 옵션 묶기</button>}<button type="button" className="bulk-delete" onClick={() => void bulkDelete()} disabled={quickBusy}><Trash2 size={15} /> 선택 삭제</button><button type="button" className="primary-action" onClick={() => setBulkEditOpen("all")} disabled={quickBusy}><Pencil size={15} /> 상세 일괄 변경</button></div>
           </div>
-          <div className="bulk-main-actions">{groupTools.ready && <button type="button" className="bulk-group-action" onClick={() => setGroupSelectionOpen(true)} disabled={quickBusy} title="고른 상품을 공개 단가표에서 카드 하나의 옵션으로 묶습니다"><Layers size={15} /> 옵션 묶기</button>}<button type="button" className="bulk-delete" onClick={() => void bulkDelete()} disabled={quickBusy}><Trash2 size={15} /> 선택 삭제</button><button type="button" className="primary-action" onClick={() => setBulkEditOpen("all")} disabled={quickBusy}><Pencil size={15} /> 상세 일괄 변경</button><button type="button" onClick={() => setSelectedProductIds(new Set())} disabled={quickBusy}>선택 해제</button></div>
+          <div className="bulk-quick-actions" role="group" aria-label="빠른 변경">
+            <span className="bulk-quick-label">빠른 변경</span>
+            <div className="bulk-quick-group is-status">
+              <button type="button" disabled={quickBusy} onClick={() => void quickBulkUpdate({ isSoldOut: false, isSeasonEnded: false }, "판매중")}>판매중</button>
+              <button type="button" disabled={quickBusy} onClick={() => void quickBulkUpdate({ isSoldOut: true, isSeasonEnded: false }, "품절")}>품절</button>
+              <button type="button" disabled={quickBusy} onClick={() => void quickBulkUpdate({ isSoldOut: false, isSeasonEnded: true }, "시즌종료")}>시즌종료</button>
+              <button type="button" disabled={quickBusy} onClick={() => void quickBulkUpdate({ isVisible: true }, "노출")}>노출</button>
+              <button type="button" disabled={quickBusy} onClick={() => void quickBulkUpdate({ isVisible: false }, "숨김")}>숨김</button>
+            </div>
+            <div className="bulk-quick-group is-more">
+              <button type="button" className="bulk-season-quick" disabled={quickBusy} onClick={() => setBulkEditOpen("seasonInfo")}><CalendarDays size={15} /> 제철 월·상품 안내</button>
+              <button type="button" className="bulk-price-quick" disabled={quickBusy} onClick={() => setBulkEditOpen("pricing")} title="원가 기준: 수강생 단가 = 원가 +10% · 일반공급가 = 원가 +20% (10원 단위 올림)"><BadgePercent size={15} /> 원가 기준 가격</button>
+            </div>
+          </div>
         </div>}
         <div className="admin-table-wrap product-admin-table-wrap" id="admin-product-list"><table className="admin-table product-admin-table"><thead><tr><th className="product-select-column">{baljuoraSorted && <span className="product-no-head" title="발주오라 번호: 발주오라 상품 리스트 줄 앞 숫자와 같아요(지금 목록에서 최근 등록한 상품이 가장 큰 번호)">No.</span>}<label className="product-select-control"><input type="checkbox" ref={(element) => { if (element) element.indeterminate = selectedOnCurrentPage > 0 && !allCurrentPageSelected; }} checked={allCurrentPageSelected} onChange={toggleCurrentPageSelection} aria-label="현재 페이지 상품 전체 선택" /><span>선택</span></label></th><th>상품정보</th><th>노출순서</th><th>배송/카테고리</th><th>판매기간</th><th>매입처</th><th>원가</th><th>수강생 단가</th><th>일반공급가</th><th>판매가</th><th>마진(1개)</th><th>상태</th><th>관리</th></tr></thead><tbody>
           {pagedProducts.map((product) => {
@@ -1982,6 +2054,17 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
           // 가격 칸(2026-11-23 관리자 요청): 원가 → 수강생 단가 → 일반공급가를 위에서 아래로 두고,
           // 수강생 단가·일반공급가 모두 원가 기준 마진(%·개당 금액)을 바로 옆에 보여 줍니다.
           const setPrice = (key: "costPrice" | "aPrice" | "generalPrice", value: number) => setEditing({ ...editing, ...(key === "costPrice" ? { costPrice: value } : key === "aPrice" ? { aPrice: value } : { generalPrice: value }) });
+          // 원가 기준 자동 가격(2026-11-30 관리자 요청 "10%·20% 버튼 — 원가 기준 10% = 수강생 단가, 20% = 일반공급가"): 10원 단위 올림
+          const canMarkup = editing.costPrice > 0;
+          const applyMarkup = (key: "aPrice" | "generalPrice") => {
+            const price = costMarkupPrice(editing.costPrice, DEFAULT_MARKUP[key]);
+            if (price !== null) setPrice(key, price);
+          };
+          const applyBothMarkups = () => {
+            const aPrice = costMarkupPrice(editing.costPrice, DEFAULT_MARKUP.aPrice);
+            const generalPrice = costMarkupPrice(editing.costPrice, DEFAULT_MARKUP.generalPrice);
+            if (aPrice !== null && generalPrice !== null) setEditing({ ...editing, aPrice, generalPrice });
+          };
           const rows = [
             { key: "costPrice", label: "원가", value: editing.costPrice },
             { key: "aPrice", label: "수강생 단가", value: editing.aPrice },
@@ -1995,18 +2078,25 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
           const statusText = { same: "같음", diff: "다름", unknown: "못 읽음", none: "" } as const;
           return (
             <div className={`full editor-price-block${cells ? " has-baljuora" : ""}`} role="group" aria-labelledby="editor-price-title">
-              <div className="editor-price-head"><strong id="editor-price-title">가격</strong><small>원가를 기준으로 수강생 단가·일반공급가 마진이 자동 계산됩니다.</small>{cells && baljuora && <span className="editor-price-bj-head" title="발주오라 값은 서버가 발주오라를 다시 읽지 않고, 마지막 ‘발주오라와 비교’·동기화 때 읽은 값입니다.">발주오라 값 · {baljuora.syncedAt ? `${formatDateTime(baljuora.syncedAt)} 비교·동기화 기준` : "마지막 비교 기준"}</span>}</div>
+              <div className="editor-price-head"><strong id="editor-price-title">가격</strong><small>원가를 기준으로 수강생 단가·일반공급가 마진이 자동 계산됩니다.</small><button type="button" className="editor-price-auto" onClick={applyBothMarkups} disabled={!canMarkup} title={canMarkup ? "원가 기준: 수강생 단가 = 원가 +10% · 일반공급가 = 원가 +20% (10원 단위 올림)" : "원가를 먼저 넣어 주세요"}>원가 기준 한 번에 · 수강생 +{DEFAULT_MARKUP.aPrice}% · 일반 +{DEFAULT_MARKUP.generalPrice}%</button>{cells && baljuora && <span className="editor-price-bj-head" title="발주오라 값은 서버가 발주오라를 다시 읽지 않고, 마지막 ‘발주오라와 비교’·동기화 때 읽은 값입니다.">발주오라 값 · {baljuora.syncedAt ? `${formatDateTime(baljuora.syncedAt)} 비교·동기화 기준` : "마지막 비교 기준"}</span>}</div>
               {rows.map((row) => {
                 const amount = row.key === "costPrice" ? null : marginAmount(row.value, editing.costPrice);
                 // 원가보다 낮게 받으면 마이너스 마진을 그대로(빨간색) 보여 줍니다.
                 const rate = amount === null ? null : (amount / row.value) * 100;
+                const markup = row.key === "costPrice" ? null : markupPercentOf(row.value, editing.costPrice);
+                const inputId = `editor-price-${row.key}`;
                 return (
-                  <label key={row.key} className={`editor-price-row is-${row.key}`}>
-                    <span className="editor-price-label">{row.label}</span>
-                    <span className="editor-price-input"><input type="number" min="0" inputMode="numeric" value={row.value} onChange={(event) => setPrice(row.key, Number(event.target.value))} required /><em>원</em></span>
+                  <div key={row.key} className={`editor-price-row is-${row.key}`}>
+                    <label className="editor-price-label" htmlFor={inputId}>{row.label}</label>
+                    <span className="editor-price-field">
+                      <span className="editor-price-input"><input id={inputId} type="number" min="0" inputMode="numeric" value={row.value} onChange={(event) => setPrice(row.key, Number(event.target.value))} required /><em>원</em></span>
+                      {row.key !== "costPrice" && (
+                        <button type="button" className="editor-price-quick" onClick={() => applyMarkup(row.key)} disabled={!canMarkup} title={canMarkup ? `원가 ${formatPrice(editing.costPrice)} +${DEFAULT_MARKUP[row.key]}% = ${formatPrice(costMarkupPrice(editing.costPrice, DEFAULT_MARKUP[row.key]) ?? 0)}(10원 단위 올림)` : "원가를 먼저 넣어 주세요"} aria-label={`${row.label}를 원가 +${DEFAULT_MARKUP[row.key]}%로`}>원가 +{DEFAULT_MARKUP[row.key]}%</button>
+                      )}
+                    </span>
                     {row.key === "costPrice"
                       ? <span className="editor-price-margin is-base">마진 계산 기준</span>
-                      : <span className={`editor-price-margin${amount !== null && amount < 0 ? " is-negative" : ""}${amount === null ? " is-empty" : ""}`}>{amount === null || rate === null ? "원가를 넣으면 마진이 보여요" : <><b>{rate.toFixed(1)}%</b> 마진 · 개당 {formatSignedPrice(amount)}</>}</span>}
+                      : <span className={`editor-price-margin${amount !== null && amount < 0 ? " is-negative" : ""}${amount === null ? " is-empty" : ""}`}>{amount === null || rate === null ? "원가를 넣으면 마진이 보여요" : <><b>{rate.toFixed(1)}%</b> 마진{markup !== null ? <> · 원가 {markup >= 0 ? "+" : ""}{markup.toFixed(1)}%</> : null} · 개당 {formatSignedPrice(amount)}</>}</span>}
                     {cells && (() => {
                       const cell = cells[row.key];
                       return (
@@ -2017,7 +2107,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
                         </span>
                       );
                     })()}
-                  </label>
+                  </div>
                 );
               })}
               {baljuora && !baljuora.linked && <p className="editor-price-bj-foot is-muted">발주오라와 아직 연결되지 않은 상품이에요. <b>발주오라 동기화</b> 메뉴에서 ‘발주오라와 비교’를 하면 상품코드로 연결되고, 여기에 발주오라 가격이 보여요.</p>}
@@ -2070,7 +2160,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
           />
         </Suspense>
       )}
-      {bulkEditOpen && <BulkEditModal ids={Array.from(selectedProductIds)} categories={data.categories} shippingPolicies={shippingPolicies} suppliers={suppliers} preset={bulkEditOpen === "seasonInfo" ? "seasonInfo" : undefined} onClose={() => setBulkEditOpen(false)} onDone={() => { setBulkEditOpen(false); setSelectedProductIds(new Set()); void refresh(true); }} />}
+      {bulkEditOpen && <BulkEditModal ids={Array.from(selectedProductIds)} products={data.products.filter((product) => selectedProductIds.has(product.id))} categories={data.categories} shippingPolicies={shippingPolicies} suppliers={suppliers} preset={bulkEditOpen === "seasonInfo" || bulkEditOpen === "pricing" ? bulkEditOpen : undefined} onClose={() => setBulkEditOpen(false)} onDone={() => { setBulkEditOpen(false); setSelectedProductIds(new Set()); void refresh(true); }} />}
       {bulkPreview && <div className="editor-overlay"><section className="excel-preview-panel"><div className="editor-header"><div><span>EXCEL PREVIEW</span><h2>상품 일괄변경 미리보기</h2></div><button type="button" onClick={() => { setBulkPreview(null); setBulkFile(null); }} aria-label="닫기"><X size={21} /></button></div>
         <div className="excel-preview-summary"><article><span>읽은 행</span><strong>{bulkPreview.totalRows}</strong></article><article><span>매칭 행</span><strong>{bulkPreview.matchedRows}</strong></article><article><span>변경 상품</span><strong>{bulkPreview.affectedProducts}</strong></article><article><span>변경 항목</span><strong>{bulkPreview.changes.length}</strong></article>{bulkPreview.newProducts ? <article><span>신규 상품</span><strong>{bulkPreview.newProducts}</strong></article> : null}{bulkPreview.restoredProducts ? <article><span>복원 상품</span><strong>{bulkPreview.restoredProducts}</strong></article> : null}</div>
         {bulkPreview.format === "contract" && <ContractMarginControls value={contractOptions} disabled={excelBusy} onChange={updateContractOptions} />}

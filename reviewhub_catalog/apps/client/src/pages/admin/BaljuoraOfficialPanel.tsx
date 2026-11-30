@@ -230,7 +230,7 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
           )}
         </div>
       )}
-      <div className={`bod-grid${compact ? " is-compact" : ""}`}>
+      <div className={`bod-grid is-n${[selected, view.topSellers, view.topProducts].filter(Boolean).length}${compact ? " is-compact" : ""}`}>
         {selected && (
           <div className="bod-block bod-periods">
             <div className="bod-section-head">

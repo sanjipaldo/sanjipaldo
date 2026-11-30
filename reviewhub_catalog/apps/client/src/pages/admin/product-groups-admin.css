@@ -13,9 +13,6 @@
 
 .bulk-selection-bar .bulk-main-actions button.bulk-group-action { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid #3c8a24; color: #163300; background: #e2f6d5; }
 .bulk-selection-bar .bulk-main-actions button.bulk-group-action:hover:not(:disabled) { background: #9fe870; }
-@media (max-width: 720px) {
-  .bulk-selection-bar .bulk-main-actions button.bulk-group-action { grid-column: 1 / -1; }
-}
 
 .product-group-field select { width: 100%; }
 .product-group-status { margin-top: 6px; color: #3d5a2a; font-size: 12px; font-weight: 700; line-height: 1.5; }

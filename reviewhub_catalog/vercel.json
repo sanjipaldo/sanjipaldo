@@ -18,6 +18,10 @@
     {
       "path": "/api/backup/cron",
       "schedule": "0 18 * * *"
+    },
+    {
+      "path": "/api/settlement-mail/cron",
+      "schedule": "0 23 * * *"
     }
   ]
 }

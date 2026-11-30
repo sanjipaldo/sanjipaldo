@@ -127,3 +127,19 @@
   .bod-stmt-row dt { font-size: 12.5px; }
   .bod-period-tab { font-size: 12.5px; }
 }
+
+/* 칸이 하나 · 둘뿐이면(매출처 TOP · 상품별 매출을 아직 못 읽은 때) 빈 자리 없이 폭을 채워요 (2026-12-01 관리자 요청 "뻥 뚫린 곳 없이 깔끔하게")
+ * 하나뿐이면 기간별 매출을 전체 폭으로 펴고, 넓을 때는 주문 · 매출 · 매입을 세 칸으로 나란히, 마진은 아래 한 줄 */
+.bod-grid.is-n2 { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.bod-grid.is-n1 { grid-template-columns: minmax(0, 1fr); }
+.bod-grid.is-n1 .bod-periods, .bod-grid.is-n2 .bod-periods { grid-row: auto; }
+@container bod (min-width: 761px) {
+  .bod-grid.is-n1 .bod-period-tabs { width: min(100%, 560px); }
+  .bod-grid.is-n1 .bod-stmt { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+  .bod-grid.is-n1 .bod-stmt-group { padding: 0 22px; border-top: 0; border-left: 1px solid #e3e9df; }
+  .bod-grid.is-n1 .bod-stmt-group:first-child { padding-left: 0; border-left: 0; }
+  .bod-grid.is-n1 .bod-stmt-group:last-child { grid-column: 1 / -1; margin-top: 12px; padding: 0; border-left: 0; }
+}
+@container bod (max-width: 640px) {
+  .bod-grid.is-n2 { grid-template-columns: minmax(0, 1fr); }
+}

@@ -45,8 +45,8 @@ describe("공지사항 화면 ?notice= 바로 열기", () => {
   });
 });
 
-describe("공지사항 운영 공지 목록", () => {
-  it("내용은 미리보기(두 줄) + 더읽기, 누르면 팝업에서 전체 내용", async () => {
+describe("공지사항 운영 공지 목록(게시판형, 2026-11-30)", () => {
+  it("필독 공지는 맨 위 고정 · 구분(필독/최신/공지) · 제목 + 한 줄 미리보기 · 등록일, 누르면 팝업에서 전체 내용", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/catalog/notices")) return json({ notices });
@@ -58,10 +58,19 @@ describe("공지사항 운영 공지 목록", () => {
         <Routes><Route path="/guide" element={<GuidePage />} /></Routes>
       </MemoryRouter>
     );
-    const row = (await screen.findByText("[긴급공지] 카드결제 중단 안내")).closest("button") as HTMLButtonElement;
-    expect(row.querySelector(".notice-read-more")?.textContent).toContain("더읽기");
-    expect(document.querySelectorAll(".guide-notice-list .notice-read-more")).toHaveLength(2);
-    fireEvent.click(row);
+    const board = (await screen.findByRole("heading", { level: 2, name: "운영 공지" })).closest("section") as HTMLElement;
+    const rows = Array.from(board.querySelectorAll<HTMLButtonElement>(".nb-row"));
+    expect(rows.map((row) => row.querySelector(".nb-title strong")?.textContent)).toEqual(["발주 마감시간 안내", "[긴급공지] 카드결제 중단 안내", "[결제 안내] 신용카드 결제 가능"]);
+    expect(rows.map((row) => row.querySelector(".nb-tag")?.textContent?.trim())).toEqual(["필독", "최신", "공지"]);
+    expect(rows[1].querySelector(".nb-title small")?.textContent).toBe("빠른 정상화를 위해 최선을 다하겠습니다!");
+    expect(rows[1].querySelector("time")?.textContent).toMatch(/2026\.11\.10/);
+    // 위 바로가기: 운영 공지 수 · 섹션 이동
+    const jump = screen.getByRole("navigation", { name: "공지사항 바로가기" });
+    expect(within(jump).getByRole("link", { name: /운영 공지/ }).getAttribute("href")).toBe("#nb-notices");
+    expect(within(jump).getByRole("link", { name: /운영 공지/ }).textContent).toContain("3");
+    expect(within(jump).getByRole("link", { name: /자주 묻는 질문/ }).getAttribute("href")).toBe("#nb-faq");
+    for (const id of ["nb-notices", "nb-must", "nb-order", "nb-cs", "nb-etc", "nb-faq"]) expect(document.getElementById(id)).toBeTruthy();
+    fireEvent.click(rows[1]);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/빠른 정상화를 위해 최선을 다하겠습니다/)).toBeTruthy();
   });

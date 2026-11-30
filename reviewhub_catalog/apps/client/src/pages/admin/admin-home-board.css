@@ -24,6 +24,12 @@
 .ahb-widget .admin-home-stat-grid, .ahb-widget .sales-kpi-grid { margin: 0 !important; }
 .ahb-widget .sa-notice { margin-top: 10px; }
 
+/* 칸 구분선(2026-12-01 관리자 요청 "그림자가 너무 약해 구분선이 안 보임 — 검정색이든 두고푸드에 어울리게 정확하게"):
+ * 운영 홈의 모든 칸을 같은 또렷한 테두리(먹색 26%) 안에 — 테두리 없이 떠 있던 카드 묶음 칸(판매 요약·매출처·공급사·상품 현황)도 칸으로 감싸고 제목 줄 아래 구분선 */
+.ahb-widget > .admin-card, .ahb-widget > .ahb-block { border: 1px solid rgba(14, 15, 12, .26) !important; border-radius: 24px !important; background: var(--w-canvas, #fff); box-shadow: 0 1px 2px rgba(14, 15, 12, .05) !important; }
+.ahb-widget > .ahb-block { padding: 18px 20px 20px; }
+.ahb-widget > .ahb-block > .ahb-block-head { margin: 0 -2px; padding: 0 2px 12px; border-bottom: 1px solid rgba(14, 15, 12, .12); }
+
 /* 칸 도구: 마우스를 올리면(PC) 오른쪽 위에, "화면 편집" 중에는 늘 보입니다. */
 .ahb-tools { position: absolute; top: -15px; right: 16px; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; background: #fff; box-shadow: 0 6px 18px rgba(14, 15, 12, .13); opacity: 0; pointer-events: none; transform: translateY(4px); transition: opacity .15s, transform .15s; }
 .ahb-tools button, .ahb-handle { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 999px; color: var(--w-ink, #0e0f0c); background: transparent; cursor: pointer; }
@@ -121,4 +127,8 @@
   .ahb-tools { right: 10px; }
   .ahb-member-card { padding: 16px; }
   .ahb-member-card > strong { font-size: 28px; }
+}
+@media (max-width: 720px) {
+  .ahb-widget > .ahb-block { padding: 14px 14px 16px; border-radius: 20px !important; }
+  .ahb-widget > .admin-card { border-radius: 20px !important; }
 }

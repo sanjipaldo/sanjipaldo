@@ -1,0 +1,86 @@
+/* 정산일 아침 8시 공급사 자동 메일(2026-11-30) — 공급사 정산 '오늘 지급할 것' 아래 한 줄 + 자세히 창 */
+.smail-strip { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; margin: 0; padding: 8px 10px 8px 12px; border: 1px solid #e3e8df; border-radius: 14px; color: var(--w-body, #454745); background: #fff; font-size: 13px; line-height: 1.45; text-align: left; cursor: pointer; }
+.smail-strip:hover { border-color: #c9d6bf; background: #fbfdf9; }
+.smail-strip:focus-visible { outline: 3px solid #9fe870; outline-offset: 2px; }
+.smail-strip-icon { display: grid; flex: 0 0 auto; place-items: center; width: 30px; height: 30px; border-radius: 10px; color: #163300; background: #e2f6d5; }
+.smail-strip.is-warn .smail-strip-icon { color: #8a4b00; background: #fff1dc; }
+.smail-strip.is-off .smail-strip-icon { color: #6a6c6a; background: #eef0ec; }
+.smail-strip-text { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.smail-strip-text b { color: var(--w-ink, #0e0f0c); font-size: 13.5px; font-weight: 800; }
+.smail-strip-text > span { color: var(--w-mute, #868685); font-size: 12px; font-weight: 600; }
+.smail-strip-text em { color: #163300; font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
+.smail-strip.is-warn .smail-strip-text em { color: #8a4b00; }
+.smail-strip.is-off .smail-strip-text em, .smail-strip.is-idle .smail-strip-text em { color: var(--w-body, #454745); font-weight: 600; }
+.smail-strip-go { flex: 0 0 auto; min-height: 30px; padding: 5px 12px; border: 1px solid #d5dfcd; border-radius: 999px; color: #163300; background: #fff; font-size: 12.5px; font-weight: 800; white-space: nowrap; }
+
+.smail-body { display: grid; gap: 18px; }
+.smail-setting { display: grid; gap: 10px; padding: 14px; border: 1px solid #e3e8df; border-radius: 16px; background: #fbfcfa; }
+.smail-switch { display: inline-flex; align-items: center; gap: 10px; width: fit-content; min-height: 36px; cursor: pointer; }
+.smail-switch input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.smail-switch > span { position: relative; flex: 0 0 auto; width: 44px; height: 26px; border-radius: 999px; background: #cfd6ca; transition: background .15s ease; }
+.smail-switch > span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); transition: transform .15s ease; }
+.smail-switch input:checked + span { background: #2ead4b; }
+.smail-switch input:checked + span::after { transform: translateX(18px); }
+.smail-switch input:focus-visible + span { outline: 3px solid #9fe870; outline-offset: 2px; }
+.smail-switch input:disabled + span { opacity: .6; }
+.smail-switch b { color: var(--w-ink, #0e0f0c); font-size: 14.5px; font-weight: 800; }
+.smail-sender { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.smail-sender b { color: var(--w-ink, #0e0f0c); font-weight: 700; }
+.smail-sender.is-missing { gap: 6px; color: #8a4b00; }
+.smail-sender.is-missing svg { flex: 0 0 auto; margin-top: 2px; }
+
+.smail-today, .smail-runs { display: grid; gap: 10px; }
+.smail-today h3, .smail-runs h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 0; color: var(--w-ink, #0e0f0c); font-size: 15px; font-weight: 800; }
+.smail-today h3 b { color: #163300; }
+.smail-note { margin: -4px 0 0; color: var(--w-mute, #6a6c6a); font-size: 12.5px; line-height: 1.5; }
+.smail-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.smail-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 14px; border: 1px solid #e3e8df; border-radius: 16px; background: #fff; }
+.smail-card.is-failed { border-color: #f1d5bd; background: #fffaf5; }
+.smail-card.is-no-email { border-color: #efe2c4; background: #fffdf7; }
+.smail-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.smail-card-head strong { min-width: 0; color: var(--w-ink, #0e0f0c); font-size: 15px; font-weight: 800; overflow-wrap: anywhere; }
+.smail-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 800; white-space: nowrap; }
+.smail-chip.is-sent { color: #165a23; background: #e2f6d5; }
+.smail-chip.is-pending { color: #163300; background: #eef1ea; }
+.smail-chip.is-failed { color: #a3400a; background: #ffe7d6; }
+.smail-chip.is-no-email { color: #8a4b00; background: #fff1dc; }
+.smail-items { display: grid; gap: 4px; margin: 0; padding: 8px 10px; border-radius: 12px; background: #f4f8f0; list-style: none; }
+.smail-items li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; color: var(--w-body, #454745); font-size: 12.5px; }
+.smail-items b { color: #0d2200; font-size: 14.5px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.smail-to { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.smail-to svg { flex: 0 0 auto; margin-top: 2px; color: #3d5a2a; }
+.smail-to.is-missing { color: #8a4b00; }
+.smail-to.is-missing svg { color: inherit; }
+.smail-to a { color: #163300; font-weight: 800; white-space: nowrap; }
+.smail-error { margin: 0; color: #a3400a; font-size: 12.5px; font-weight: 650; }
+.smail-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.smail-actions .outline-button, .smail-actions .primary-action { display: inline-flex; flex: 1 1 110px; align-items: center; justify-content: center; gap: 5px; min-height: 38px !important; }
+.smail-empty { display: grid; justify-items: center; gap: 6px; padding: 22px 12px; border: 1px dashed #d8e2d0; border-radius: 16px; color: var(--w-body, #454745); text-align: center; }
+.smail-empty svg { color: #2ead4b; }
+.smail-empty p { margin: 0 0 6px; font-size: 13px; }
+.smail-empty .outline-button { display: inline-flex; align-items: center; gap: 5px; }
+.smail-runs ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.smail-runs li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; padding: 8px 10px; border-radius: 10px; background: #f7f9f5; color: var(--w-body, #454745); font-size: 12.5px; }
+.smail-runs em { color: var(--w-ink, #0e0f0c); font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.smail-preview { display: grid; gap: 12px; }
+.smail-preview dl { display: grid; gap: 4px; margin: 0; padding: 12px 14px; border-radius: 14px; background: #f7f9f5; }
+.smail-preview dl div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; font-size: 13px; line-height: 1.5; }
+.smail-preview dt { color: var(--w-mute, #6a6c6a); font-weight: 700; }
+.smail-preview dd { margin: 0; color: var(--w-ink, #0e0f0c); overflow-wrap: anywhere; }
+.smail-preview iframe { width: 100%; height: min(640px, 62vh); border: 1px solid #e3e8df; border-radius: 14px; background: #f2f4f1; }
+
+.smail-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.smail-foot > span { color: var(--w-body, #454745); font-size: 13.5px; }
+.smail-foot b { color: #163300; font-size: 15px; }
+.smail-foot > div { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.smail-foot .outline-button, .smail-foot .primary-action { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 42px; }
+
+@media (max-width: 720px) {
+  .smail-strip { flex-wrap: wrap; }
+  .smail-strip-text { flex-basis: calc(100% - 120px); }
+  .smail-list { grid-template-columns: minmax(0, 1fr); }
+  .smail-foot > div { width: 100%; }
+  .smail-foot > div > button { flex: 1 1 auto; }
+  .smail-preview iframe { height: 58vh; }
+}

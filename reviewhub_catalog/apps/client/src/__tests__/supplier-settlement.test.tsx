@@ -378,7 +378,8 @@ describe("관리자: 공급사 정산(주 정산 지급 · 월 정산 지급 · 
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:test", revokeObjectURL: () => undefined }));
     render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
     expect(await screen.findByText("263,000원")).toBeTruthy();
-    expect(calls[0].url).toContain("kind=weekly&period=2026-11-16");
+    // 첫 정산 목록 요청(맨 위 정산일 자동 메일 줄이 먼저 물을 수 있어 순서 대신 주소로 찾음)
+    expect(calls.find((call) => call.url.includes("/baljuora/admin/settlements?"))?.url).toContain("kind=weekly&period=2026-11-16");
     expect(screen.getByText("11.16 ~ 11.22 판매분")).toBeTruthy();
     expect(screen.getByText("수수료 10%")).toBeTruthy();
     expect(screen.getByText("도매(매입)")).toBeTruthy();

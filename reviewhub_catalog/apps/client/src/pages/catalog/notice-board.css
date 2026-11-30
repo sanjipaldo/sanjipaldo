@@ -1,0 +1,125 @@
+/* 공지사항 화면(2026-11-30 관리자 요청 "공지사항스러운 느낌이 안 나고 정리정돈이 안 된 느낌 — 들어왔을 때 정리정돈 잘 되어 있고
+   가독성 좋게, 내용은 그대로"): 위 바로가기 · 게시판형 운영 공지(구분 · 제목 + 한 줄 미리보기 · 등록일, 필독은 맨 위 고정) ·
+   같은 모양의 흰 카드(머리 아래 진한 초록 선) · 체크 목록 · 번호 단계 · 항목/내용 표 · FAQ 줄. 색은 두고푸드 초록만 조금. */
+.nb-page { display: grid; gap: 18px; }
+.nb-page > * { min-width: 0; }
+.nb-hero { display: grid; gap: 8px; padding: 30px 2px 6px; }
+.nb-hero h1 { margin: 2px 0 0; color: #0e0f0c; font-size: 36px; font-weight: 800; letter-spacing: -.03em; }
+.nb-hero > p { max-width: 720px; margin: 0; color: #5b6359; font-size: 15px; line-height: 1.7; word-break: keep-all; }
+.nb-jump { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.nb-jump a { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid #dfe6da; border-radius: 999px; color: #2d3a2a; background: #fff; font-size: 14px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.nb-jump a:hover { border-color: #163300; color: #163300; }
+.nb-jump a:focus-visible { outline: 3px solid #9fe870; outline-offset: 2px; }
+.nb-jump a svg { color: #4b9a2f; }
+.nb-jump a b { min-width: 20px; padding: 0 6px; border-radius: 999px; color: #163300; background: #e2f6d5; font-size: 12px; text-align: center; }
+
+.nb-card { min-width: 0; padding: 22px 24px 24px; border: 1px solid #e1e7dc; border-radius: 20px; background: #fff; box-shadow: 0 1px 2px rgba(14, 15, 12, .04); scroll-margin-top: 90px; }
+.nb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 4px; padding-bottom: 14px; border-bottom: 2px solid #163300; }
+.nb-head-icon { display: grid; flex: 0 0 auto; place-items: center; width: 38px; height: 38px; border-radius: 12px; color: #163300; background: #e2f6d5; }
+.nb-head > div { display: grid; gap: 1px; }
+.nb-kicker { color: #4b9a2f; font-size: 11px; font-weight: 900; letter-spacing: .08em; }
+.nb-head h2 { margin: 0; color: #0e0f0c; font-size: 20px; font-weight: 800; letter-spacing: -.02em; }
+.nb-head > p { margin: 0 0 0 auto; color: #6a6c6a; font-size: 13px; }
+
+/* 운영 공지 게시판 */
+.nb-table-head, .nb-row { display: grid; grid-template-columns: 76px minmax(0, 1fr) 132px 18px; align-items: center; gap: 16px; }
+.nb-table-head { padding: 10px 12px; border-bottom: 1px solid #e4e8e1; background: #f7f9f5; color: #6a6c6a; font-size: 12.5px; font-weight: 800; }
+.nb-table-head span:nth-child(3) { text-align: right; }
+.nb-list { margin: 0; padding: 0; list-style: none; }
+.nb-row { width: 100%; padding: 14px 12px; border: 0; border-bottom: 1px solid #edf0ea; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.nb-list li:last-child .nb-row { border-bottom: 0; }
+.nb-row:hover { background: #f7faf4; }
+.nb-row:focus-visible { outline: 3px solid #9fe870; outline-offset: -3px; }
+.nb-row.is-pinned { background: #fff9ef; }
+.nb-row.is-pinned:hover { background: #fff3df; }
+.nb-tag { display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: fit-content; min-width: 54px; padding: 4px 9px; border-radius: 8px; color: #4a5446; background: #eff2ec; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.nb-tag.is-pinned { color: #fff; background: #d9480f; }
+.nb-tag.is-latest { color: #163300; background: #9fe870; }
+.nb-title { display: grid; gap: 3px; min-width: 0; }
+.nb-title strong { overflow: hidden; color: #0e0f0c; font-size: 15.5px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+.nb-row.is-pinned .nb-title strong { color: #8a2c00; }
+.nb-title small { overflow: hidden; color: #6a6c6a; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.nb-date { color: #6a6c6a; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.nb-go { color: #a3aba0; }
+.nb-row:hover .nb-go { color: #163300; }
+.nb-pagination { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding-top: 16px; }
+.nb-pagination button { min-width: 36px; height: 36px; padding: 0 8px; border: 1px solid #dfe6da; border-radius: 10px; color: #2d3a2a; background: #fff; font-size: 14px; font-weight: 800; cursor: pointer; }
+.nb-pagination button:hover { border-color: #163300; }
+.nb-pagination button.active { border-color: #163300; color: #fff; background: #163300; }
+
+/* 셀러 필독사항 · 발주·배송 기준 */
+.nb-checklist { display: grid; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; }
+.nb-checklist li { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; background: #f6faf3; color: #1f2a1c; font-size: 15px; font-weight: 650; line-height: 1.55; word-break: keep-all; }
+.nb-checklist svg { flex: 0 0 auto; margin-top: 3px; color: #2ead4b; }
+.nb-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0 0; scroll-margin-top: 90px; }
+.nb-facts > div { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 14px 16px; border: 1px solid #e4e8e1; border-radius: 14px; }
+.nb-facts dt { display: flex; align-items: center; gap: 6px; color: #163300; font-size: 13px; font-weight: 800; }
+.nb-facts dt svg { color: #4b9a2f; }
+.nb-facts dd { margin: 0; color: #0e0f0c; font-size: 15px; font-weight: 700; line-height: 1.55; word-break: keep-all; }
+
+/* 발주 방법 · CS 요청 안내 */
+.nb-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
+.nb-steps { display: grid; gap: 12px; margin: 16px 0 0; padding: 0; list-style: none; }
+.nb-steps li { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: start; gap: 12px; }
+.nb-steps li > span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #fff; background: #163300; font-size: 13.5px; font-weight: 900; }
+.nb-steps p { margin: 4px 0 0; color: #1f2a1c; font-size: 15px; line-height: 1.6; word-break: keep-all; }
+.nb-lead { margin: 16px 0 6px; color: #0e0f0c; font-size: 15.5px; font-weight: 800; line-height: 1.55; word-break: keep-all; }
+.nb-text { margin: 0 0 12px; color: #454745; font-size: 14.5px; line-height: 1.65; word-break: keep-all; }
+.nb-bullets { display: grid; gap: 7px; margin: 0; padding: 12px 14px; border-radius: 12px; background: #f7f9f5; list-style: none; }
+.nb-bullets li { position: relative; padding-left: 16px; color: #3d453a; font-size: 14px; line-height: 1.6; word-break: keep-all; }
+.nb-bullets li::before { content: ""; position: absolute; top: .62em; left: 3px; width: 6px; height: 6px; border-radius: 50%; background: #4b9a2f; }
+
+/* 기타 안내: 항목 | 내용 */
+.nb-etc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; margin: 4px 0 0; }
+.nb-etc > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; padding: 13px 4px; border-bottom: 1px solid #edf0ea; }
+.nb-etc dt { color: #163300; font-size: 14px; font-weight: 800; }
+.nb-etc dd { margin: 0; color: #1f2a1c; font-size: 14.5px; line-height: 1.6; word-break: keep-all; }
+
+/* 자주 묻는 질문 */
+.nb-faq .nb-head .nb-faq-search { display: flex; flex-direction: row; align-items: center; gap: 8px; width: min(360px, 100%); height: 42px; margin-left: auto; padding: 0 12px; }
+.nb-faq .nb-head .nb-faq-search input { flex: 1 1 auto; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 14px; }
+.nb-faq .nb-head .nb-faq-search input::-webkit-search-cancel-button { display: none; }
+.nb-faq .nb-head .nb-faq-search .search-clear { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; color: #6a6c6a; background: #eef1ec; cursor: pointer; }
+.nb-faq .faq-search-result { margin: 12px 0 0; }
+.nb-faq-list { display: grid; margin-top: 4px; }
+.nb-faq-list article { border-bottom: 1px solid #edf0ea; }
+.nb-faq-list button { display: grid; grid-template-columns: 28px minmax(0, 1fr) 20px; align-items: center; gap: 10px; width: 100%; padding: 15px 6px; border: 0; color: #0e0f0c; background: transparent; font: inherit; font-size: 15px; font-weight: 750; line-height: 1.5; text-align: left; cursor: pointer; }
+.nb-faq-list button:hover { color: #163300; }
+.nb-faq-list button:focus-visible { outline: 3px solid #9fe870; outline-offset: -3px; }
+.nb-faq-list button > b, .nb-faq-answer > b { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: #163300; background: #e2f6d5; font-size: 13px; font-weight: 900; }
+.nb-faq-list article.is-open { background: #fbfdf9; }
+.nb-faq-list article.is-open button { color: #163300; }
+.nb-faq-list button svg { color: #8a9387; }
+.nb-faq-answer { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 0 6px 16px; }
+.nb-faq-answer > b { color: #fff; background: #4b9a2f; }
+.nb-faq-answer p { margin: 3px 0 0; color: #454745; font-size: 14.5px; line-height: 1.7; white-space: pre-line; word-break: keep-all; }
+.nb-faq .faq-empty { margin-top: 12px; }
+
+@media (max-width: 900px) {
+  .nb-columns, .nb-facts, .nb-etc { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .nb-page { gap: 14px; }
+  .nb-hero { padding-top: 16px; }
+  .nb-hero h1 { font-size: 30px; }
+  .nb-hero > p { font-size: 14px; }
+  .nb-jump { flex-wrap: nowrap; margin: 6px -12px 0; padding: 0 12px 4px; overflow-x: auto; scrollbar-width: none; }
+  .nb-jump::-webkit-scrollbar { display: none; }
+  .nb-jump a { min-height: 38px; padding: 0 12px; font-size: 13.5px; }
+  .nb-card { padding: 18px 16px 20px; border-radius: 18px; }
+  .nb-head { padding-bottom: 12px; }
+  .nb-head h2 { font-size: 18px; }
+  .nb-head > p { flex-basis: 100%; margin-left: 0; font-size: 12.5px; }
+  .nb-table-head { display: none; }
+  .nb-row { grid-template-columns: auto minmax(0, 1fr) 16px; grid-template-areas: "tag date go" "title title go"; gap: 6px 8px; padding: 13px 4px; }
+  .nb-row .nb-tag { grid-area: tag; }
+  .nb-row .nb-date { grid-area: date; font-size: 12.5px; text-align: left; }
+  .nb-row .nb-title { grid-area: title; }
+  .nb-row .nb-go { grid-area: go; }
+  .nb-title strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+  .nb-checklist li, .nb-steps p, .nb-facts dd { font-size: 14.5px; }
+  .nb-etc > div { grid-template-columns: 90px minmax(0, 1fr); gap: 10px; }
+  .nb-faq .nb-head .nb-faq-search { flex-basis: 100%; width: 100%; margin-left: 0; }
+  .nb-faq-list button { font-size: 14.5px; padding: 14px 2px; }
+  .nb-faq-answer { padding: 0 2px 14px; }
+}

@@ -47,6 +47,15 @@ export function isMailConfigured() {
   return mailTransport() !== "none";
 }
 
+/** 보내는 주소(메일 주소만 — 관리자 화면 안내용). 설정이 없으면 null */
+export function mailSenderAddress(): string | null {
+  const transport = mailTransport();
+  if (transport === "none") return null;
+  const from = fromAddress(transport);
+  const address = (from.match(/<([^>]+)>/)?.[1] ?? from).trim();
+  return address || null;
+}
+
 function fromAddress(transport: MailTransport) {
   const configured = process.env.MAIL_FROM?.trim();
   if (configured) return configured;
@@ -103,6 +112,12 @@ async function sendMail(message: MailMessage): Promise<MailResult> {
     console.error("[mail] send failed", transport, error instanceof Error ? error.message : error);
     return "failed";
   }
+}
+
+/** 다른 자동 메일(정산일 아침 공급사 안내 — settlement-mail.ts)이 같은 발송 설정으로 보낼 때 */
+export type ServiceMailMessage = MailMessage;
+export async function sendServiceMail(message: ServiceMailMessage): Promise<MailResult> {
+  return sendMail(message);
 }
 
 const GUIDE_URL = "https://doogofood.site/how-to/supplier";

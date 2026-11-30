@@ -45,6 +45,7 @@ import { DuePayoutsBanner, DuePayoutsSheet, dueLabel, type DuePayoutItem, type D
 import { SupplierTransferModal, type SupplierTransferTarget } from "./supplier-transfer-modal";
 import { GoodsInvoiceChip, GoodsInvoiceConfirmModal, type GoodsInvoiceConfirmTarget, type GoodsInvoiceConfirmValue } from "./supplier-goods-invoice-admin";
 import { dayTitle, periodTitle, shortDay } from "./settlement-labels";
+import { SettlementMailStrip } from "./settlement-mail-admin";
 import "./sales-admin.css";
 
 type Row = {
@@ -547,6 +548,7 @@ export function SupplierSettlementsAdmin() {
         </div>
       </div>
       <DuePayoutsBanner data={due} failed={dueFailed} onOpen={() => setDueOpen(true)} onRetry={() => void loadDue()} />
+      <SettlementMailStrip />
       <div className="sa-period ssa-tabs" role="tablist" aria-label="정산 종류">
         {KIND_TABS.map((tab) => {
           const Icon = tab.icon;

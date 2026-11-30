@@ -39,7 +39,8 @@ const summary = {
       { key: "p2", productId: null, name: "발주오라에만 있는 김", supplierName: null, categoryName: "DB센터 미연결 상품", amount: 58_410, quantity: 3, orders: 1, imageUrl: null }
     ]
   },
-  daily: [{ date: monthStart, amount: 1_234_500, orders: 21, quantity: 40 }, { date: today, amount: 673_663, orders: 18, quantity: 30 }],
+  // 매달 1일에는 이달 첫날 = 오늘이라 같은 날짜 막대가 둘이 되지 않게(2026-12-01 테스트가 1일에만 실패하던 것)
+  daily: [{ date: monthStart, amount: 1_234_500, orders: 21, quantity: 40 }, ...(today === monthStart ? [] : [{ date: today, amount: 673_663, orders: 18, quantity: 30 }])],
   topProducts: [{ key: "p1", productId: "p1", name: "지리산 도라지 진액 30포", supplierName: "대현에덴", categoryName: "건강식품", amount: 862_500, quantity: 69, orders: 21, imageUrl: "https://img.test/doraji.jpg" }],
   topSuppliers: [{ name: "대현에덴", amount: 5_510_000, quantity: 432, products: 50 }],
   categories: [{ categoryId: "cat-health", categoryName: "건강식품", amount: 5_870_000, quantity: 465 }],

@@ -4,6 +4,7 @@ import { createProduct, getAdminCatalog, getDeletedProductsForRestore, getShippi
 import { createCategoryFallback } from "./category-fallback";
 import { loadProductExtrasMap } from "./product-extras";
 import { shippingUnitLabel } from "@repo/shared/product-extras";
+import { costMarkupPrice } from "@repo/shared/price-markup";
 
 const LIST_HEADERS = [
   "등록일", "노출여부", "품절여부", "상품코드", "관리코드", "상품명", "발주상품명",
@@ -1143,6 +1144,12 @@ export type BulkProductChanges = {
   packaging?: string | null;
   imageUrl?: string | null;
   season?: { isAlwaysOnSale: boolean; saleStartMonth: number | null; saleEndMonth: number | null };
+  /**
+   * 원가 기준 가격(2026-11-30 관리자 요청 "상품 일괄 변경도 원가 기준 10%(수강생 단가) · 20%(일반공급가) 버튼으로 빠르게"):
+   * 수강생 단가 = 원가 + aPercent% · 일반공급가 = 원가 + generalPercent%(10원 단위 올림, @repo/shared/price-markup).
+   * 원가가 없거나 0원인 상품은 가격을 바꾸지 않고 건너뜁니다(다른 체크 항목은 그대로 반영).
+   */
+  pricing?: { aPercent?: number | null; generalPercent?: number | null };
 };
 
 export async function bulkUpdateProducts(ids: string[], changes: BulkProductChanges, changedBy: string) {
@@ -1159,6 +1166,8 @@ export async function bulkUpdateProducts(ids: string[], changes: BulkProductChan
 
   // 1단계: 모든 상품에 변경을 적용해 보고 검사 → 하나라도 문제가 있으면 아무것도 저장하지 않습니다.
   const drafts: ProductDraft[] = [];
+  const pricingSkipped: Array<{ id: string; name: string }> = [];
+  let pricingChanged = 0;
   for (const id of ids) {
     const source = byId.get(id)!;
     const product: ProductDraft = { ...source, options: source.options.map((option) => ({ ...option })) };
@@ -1188,9 +1197,25 @@ export async function bulkUpdateProducts(ids: string[], changes: BulkProductChan
       product.saleStartMonth = changes.season.isAlwaysOnSale ? null : changes.season.saleStartMonth;
       product.saleEndMonth = changes.season.isAlwaysOnSale ? null : changes.season.saleEndMonth;
     }
+    if (changes.pricing) {
+      const aPrice = changes.pricing.aPercent ? costMarkupPrice(product.costPrice, changes.pricing.aPercent) : null;
+      const generalPrice = changes.pricing.generalPercent ? costMarkupPrice(product.costPrice, changes.pricing.generalPercent) : null;
+      if (aPrice === null && generalPrice === null) pricingSkipped.push({ id: product.id, name: product.name });
+      else {
+        if (aPrice !== null) product.aPrice = aPrice;
+        if (generalPrice !== null) product.generalPrice = generalPrice;
+        if (product.aPrice !== source.aPrice || product.generalPrice !== source.generalPrice) pricingChanged += 1;
+      }
+    }
     drafts.push(product);
   }
-  // 2단계: 저장
-  for (const product of drafts) await updateProduct(product.id, asProductInput(product), changedBy);
-  return { updated: drafts.length };
+  // 2단계: 저장(가격만 바꾸는데 원가가 없어 건너뛴 상품은 저장하지 않음 — 100개씩 나눠 부르는 화면이 묶음마다 결과를 모음)
+  const onlyPricing = Object.keys(changes).every((key) => key === "pricing");
+  const skippedIds = new Set(pricingSkipped.map((item) => item.id));
+  const toSave = onlyPricing ? drafts.filter((product) => !skippedIds.has(product.id)) : drafts;
+  for (const product of toSave) await updateProduct(product.id, asProductInput(product), changedBy);
+  return {
+    updated: toSave.length,
+    ...(changes.pricing ? { pricing: { changed: pricingChanged, skipped: pricingSkipped.length, skippedNames: pricingSkipped.slice(0, 10).map((item) => item.name) } } : {})
+  };
 }

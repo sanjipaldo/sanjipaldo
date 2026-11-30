@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { isValidMarkupPercent } from "@repo/shared/price-markup";
 import { z } from "zod";
 import { apiFailure, apiSuccess } from "@repo/shared/http";
 import { DatabaseError } from "../_core/db";
@@ -1271,7 +1272,12 @@ const BulkUpdateSchema = z.object({
       isAlwaysOnSale: z.boolean(),
       saleStartMonth: z.coerce.number().int().min(1).max(12).nullable(),
       saleEndMonth: z.coerce.number().int().min(1).max(12).nullable()
-    }).refine((value) => value.isAlwaysOnSale || (value.saleStartMonth != null && value.saleEndMonth != null), { message: "판매 시작월과 종료월을 함께 선택해 주세요." }).optional()
+    }).refine((value) => value.isAlwaysOnSale || (value.saleStartMonth != null && value.saleEndMonth != null), { message: "판매 시작월과 종료월을 함께 선택해 주세요." }).optional(),
+    // 원가 기준 가격(수강생 단가 = 원가 + %, 일반공급가 = 원가 + %, 10원 단위 올림)
+    pricing: z.object({
+      aPercent: z.number().refine(isValidMarkupPercent, { message: "수강생 단가 %는 0보다 크고 300 이하(소수 첫째 자리까지)로 넣어 주세요." }).nullable().optional(),
+      generalPercent: z.number().refine(isValidMarkupPercent, { message: "일반공급가 %는 0보다 크고 300 이하(소수 첫째 자리까지)로 넣어 주세요." }).nullable().optional()
+    }).refine((value) => Boolean(value.aPercent || value.generalPercent), { message: "원가 기준 가격은 수강생 단가나 일반공급가 중 하나 이상 골라 주세요." }).optional()
   }).refine((value) => Object.keys(value).length > 0, { message: "변경할 항목을 하나 이상 선택해 주세요." })
 });
 
