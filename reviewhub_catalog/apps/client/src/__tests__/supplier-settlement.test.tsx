@@ -30,6 +30,9 @@ function json(data: unknown, status = 200) {
   return new Response(JSON.stringify({ ok: status < 400, data }), { status, headers: { "Content-Type": "application/json" } });
 }
 
+// 맨 위 '오늘 지급할 것'(GET /baljuora/admin/settlements/due): 다른 테스트는 지급할 것이 없는 응답으로
+const NO_DUE = { today: "2026-11-30", items: [], totals: { today: { count: 0, amount: 0, suggested: 0 }, overdue: { count: 0, amount: 0, suggested: 0 } } };
+
 function stubApi(handler: (url: string, method: string, body: unknown) => Response | undefined) {
   const calls: Call[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -258,7 +261,9 @@ describe("공급사 대시보드: 두고푸드가 적은 실제 입금액", () =
     expect((await screen.findByRole("heading", { name: /입금했어요/ })).textContent).toBe("11.23 ~ 11.29 판매분은 1,431,500원 입금했어요.");
     const stat = screen.getByText("이번 정산 입금").closest("a") as HTMLElement;
     expect(within(stat).getByText("1,431,500원")).toBeTruthy();
-    expect(stat.querySelector(".sup-pay-status")?.textContent).toBe("입금 완료 · 11.30 · 국민 11/30 입금");
+    // 메모는 두고푸드 마스터만(예전 서버가 보내도 공급사 화면에는 그리지 않음)
+    expect(stat.querySelector(".sup-pay-status")?.textContent).toBe("입금 완료 · 11.30");
+    expect(container.textContent).not.toContain("국민 11/30 입금");
     const settle = container.querySelector(".sup-settle-panel") as HTMLElement;
     const row = (label: RegExp) => within(settle).getByText(label).closest("div") as HTMLElement;
     expect(within(row(/입금 합계 \(계산\)/)).getByText("1,446,000원")).toBeTruthy();
@@ -365,6 +370,7 @@ describe("관리자: 공급사 정산(주 정산 지급 · 월 정산 지급 · 
       if (url.includes("/settlements/fee-invoice-file")) return new Response(new Blob(["xlsx"]), { status: 200, headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "X-Doogo-Invoice-Suppliers": encodeURIComponent(JSON.stringify(["다미"])) } });
       if (url.includes("/settlements/fee-invoices") && method === "POST") return json({ updated: 1, states: [{ issued: true }] });
       if (url.includes("/settlements/bulk") && method === "PUT") return json({ updated: 2, states: [] });
+      if (url.includes("/settlements/due")) return json(NO_DUE);
       if (url.includes("/baljuora/admin/settlements") && method === "GET") return json(url.includes("kind=fee") ? fee : weekly);
       if (url.includes("/baljuora/admin/settlements") && method === "PUT") return json({ state: { status: "paid" } });
       return undefined;
@@ -412,6 +418,7 @@ describe("관리자: 공급사 정산(주 정산 지급 · 월 정산 지급 · 
     });
     const weekly = { kind: "weekly", period: "2026-11-16", start: "2026-11-16", end: "2026-11-22", payoutFrom: "2026-11-23", payoutTo: "2026-11-23", closed: true, rows: [], totals: { netAmount: 0, goodsAmount: 0, shippingFee: 0, payoutAmount: 0, commission: 0, doogoProfit: 0, done: 0, paid: 0, pending: 0 }, otherCycle: { suppliers: 0, payoutAmount: 0 }, sync: null };
     const calls = stubApi((url, method) => {
+      if (url.includes("/settlements/due")) return json(NO_DUE);
       if (url.includes("/baljuora/admin/settlements") && method === "GET") {
         const period = new URL(url, "http://localhost").searchParams.get("period") ?? "";
         return json(url.includes("kind=daily") ? daily(period) : weekly);
@@ -470,6 +477,7 @@ describe("관리자: 지급 완료 때 실제로 보낸 금액(입금 기록, 20
     ];
     const view = { kind: "weekly", period: "2026-11-23", start: "2026-11-23", end: "2026-11-29", payoutFrom: "2026-11-30", payoutTo: "2026-11-30", closed: true, rows, totals: { netAmount: 1404180, goodsAmount: 1404180, shippingFee: 154500, payoutAmount: 1558680, commission: 0, doogoProfit: 0, done: 0, paid: 1, pending: 2, paidAmount: 100800, paidDiff: 5320 }, otherCycle: { suppliers: 0, payoutAmount: 0 }, sync: null };
     const calls = stubApi((url, method) => {
+      if (url.includes("/settlements/due")) return json(NO_DUE);
       if (url.includes("/baljuora/admin/settlements") && method === "GET") return json(view);
       if (url.includes("/baljuora/admin/settlements") && method === "PUT") return json({ state: { status: "paid" } });
       return undefined;
@@ -500,7 +508,7 @@ describe("관리자: 지급 완료 때 실제로 보낸 금액(입금 기록, 20
     await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "지급 완료로 기록" })); });
     expect(calls.find((call) => call.method === "PUT")?.body).toEqual({ supplierName: "주식회사 대현에벤에셀", kind: "weekly", period: "2026-11-23", status: "paid", memo: "1,431,500원_11월 30일 (월) 입금", paidAmount: 1431500, paidOn: "2026-11-30" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(toastMock.success).toHaveBeenCalledWith("주식회사 대현에벤에셀: 1,431,500원 입금 기록 · 계산보다 14,500원 덜 보냄");
+    expect(toastMock.success).toHaveBeenCalledWith("주식회사 대현에벤에셀: 1,431,500원 입금 기록 · 계산보다 14,500원 덜 보냄 · 세금계산서 발행 대기");
 
     // 마고: 지난 정산 차이를 함께 정리하면 17,200 + 14,500 = 31,700원
     await act(async () => { fireEvent.click(within(await rowOf("주식회사 마고")).getByRole("button", { name: "지급 완료로" })); });

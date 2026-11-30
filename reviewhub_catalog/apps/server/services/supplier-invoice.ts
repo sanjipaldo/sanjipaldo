@@ -77,6 +77,17 @@ export async function getSupplierBankAccount(supplierId: string): Promise<Suppli
   return bankOf((await readBankStore())[supplierId]);
 }
 
+/** 모든 공급사 입금 계좌(공급사 id → 계좌) — 관리자 '오늘 지급할 것'·송금 창(관리자만) */
+export async function readSupplierBankAccounts(): Promise<Map<string, SupplierBankAccount>> {
+  const stored = await readBankStore();
+  const result = new Map<string, SupplierBankAccount>();
+  for (const [supplierId, value] of Object.entries(stored)) {
+    const bank = bankOf(value);
+    if (bank) result.set(supplierId, bank);
+  }
+  return result;
+}
+
 /** 공급사 입금 계좌 저장(세 칸을 모두 비우면 지움). 공급사 관리에 등록된 공급사만. */
 export async function saveSupplierBankAccount(supplierId: string, input: unknown, updatedBy: string | null) {
   const supplier = (await getDb().select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, supplierId)).limit(1))[0];

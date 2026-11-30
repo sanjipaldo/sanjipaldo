@@ -527,15 +527,49 @@ export async function getPublicPriceChangeNoticeData(dayKeys: string[], now = Da
   };
 }
 
+// 첫 화면 빠른 응답(/catalog/initial)에 넣을 카드 수와 상품 수 한도(2026-11-30 관리자 신고 "처음 홈에 들어가면 3초 정도 모든 화면이 사과로 보인다").
+// 예전에는 진열순서 앞 10개 상품만 묶음 없이 보내, 잘 팔리는 순 자동 진열로 맨 앞에 온 '부사 사과' 옵션 10개가 사과 카드 10장으로 보였다가
+// 전체 목록이 오면 묶음 카드로 바뀌었습니다. 이제 전체 응답과 같은 묶음 규칙으로 첫 쪽(기본 12장) 카드를 정하고, 묶음은 옵션을 모두 보냅니다.
+export const INITIAL_CATALOG_CARDS = 12;
+export const INITIAL_CATALOG_MAX_PRODUCTS = 240;
+
+/** 진열 순서대로 카드(묶음은 처음 나온 자리에 한 번)를 세워 앞 cardLimit장에 든 상품 id — 화면 buildCatalogCards와 같은 규칙 */
+export function initialCatalogProductIds(orderedIds: string[], groups: Array<{ productIds: string[] }>, cardLimit = INITIAL_CATALOG_CARDS, productLimit = INITIAL_CATALOG_MAX_PRODUCTS) {
+  const visible = new Set(orderedIds);
+  const groupOf = new Map<string, string[]>();
+  for (const group of groups) {
+    const members = group.productIds.filter((id) => visible.has(id));
+    for (const id of members) if (!groupOf.has(id)) groupOf.set(id, members);
+  }
+  const picked: string[] = [];
+  const taken = new Set<string>();
+  let cards = 0;
+  for (const id of orderedIds) {
+    if (cards >= cardLimit) break;
+    if (taken.has(id)) continue;
+    const members = groupOf.get(id) ?? [id];
+    if (cards > 0 && picked.length + members.length > productLimit) break;
+    for (const member of members) {
+      if (taken.has(member)) continue;
+      taken.add(member);
+      picked.push(member);
+    }
+    cards += 1;
+  }
+  return picked;
+}
+
 export async function getPublicCatalogInitial() {
   const db = getDb();
   const soldOutSince = new Date(Date.now() - (7 * 24 * 60 * 60 * 1000)).toISOString();
-  const [categoryRows, productRows, noticeRows, historyRows, soldOutRows, settingsRows, totalProductRows, policyRows, groupRows] = await Promise.all([
+  const visibleWhere = and(eq(products.isVisible, true), sql`${products.deletedAt} IS NULL`);
+  const [categoryRows, orderRows, noticeRows, historyRows, soldOutRows, settingsRows, totalProductRows, policyRows, groupRows] = await Promise.all([
     db.select().from(categories).where(eq(categories.isActive, true)).orderBy(asc(categories.shippingType), asc(categories.sortOrder)),
-    db.select().from(products)
-      .where(and(eq(products.isVisible, true), sql`${products.deletedAt} IS NULL`))
-      .orderBy(asc(products.displayOrder), desc(products.updatedAt))
-      .limit(10),
+    // 묶음을 정하는 데 필요한 칸만 공개 상품 전체에서(가벼움) — 자동 묶음은 전체 응답과 같은 규칙이라 카드·묶음 id가 같음
+    db.select({ id: products.id, name: products.name, categoryId: products.categoryId, shippingType: products.shippingType, generalPrice: products.generalPrice })
+      .from(products)
+      .where(visibleWhere)
+      .orderBy(asc(products.displayOrder), desc(products.updatedAt)),
     db.select().from(notices).where(eq(notices.isActive, true)).orderBy(desc(notices.isPinned), desc(notices.updatedAt)).limit(3),
     db.select().from(priceHistories).orderBy(desc(priceHistories.changedAt)).limit(30),
     db.select().from(catalogActivityLogs)
@@ -547,7 +581,23 @@ export async function getPublicCatalogInitial() {
     publicShippingPolicyRows(),
     loadPublicGroupRows()
   ]);
+  const allVisibleIds = new Set(orderRows.map((row) => row.id));
+  const allGroups = [
+    ...summarizePublicGroups(groupRows, allVisibleIds),
+    ...autoGroupSummaries(
+      orderRows,
+      new Set(groupRows.map((row) => row.productId)),
+      new Set(parseGroupExclusions(settingsRows.find((row) => row.key === PRODUCT_GROUP_EXCLUSIONS_KEY)?.value))
+    )
+  ];
+  const pickedIds = initialCatalogProductIds(orderRows.map((row) => row.id), allGroups);
+  const position = new Map(pickedIds.map((id, index) => [id, index]));
+  const productRows = pickedIds.length > 0
+    ? (await db.select().from(products).where(and(visibleWhere, inArray(products.id, pickedIds))))
+      .sort((first, second) => (position.get(first.id) ?? 0) - (position.get(second.id) ?? 0))
+    : [];
   const visibleProductIds = productRows.map((product) => product.id);
+  const sentIds = new Set(visibleProductIds);
   const optionRows = visibleProductIds.length > 0
     ? await db.select().from(productOptions).where(inArray(productOptions.productId, visibleProductIds)).orderBy(asc(productOptions.productId), asc(productOptions.sortOrder))
     : [];
@@ -559,7 +609,10 @@ export async function getPublicCatalogInitial() {
     subcategories: publicSubcategories(subcategoryRows),
     shippingPolicies: policyRows,
     products: attachCategoryLinks(publicProductView(productRows, optionRows), categoryLinks),
-    groups: summarizePublicGroups(groupRows, new Set(visibleProductIds)),
+    // 보낸 상품이 든 묶음만(묶음 옵션은 모두 보냈으므로 전체 응답과 같은 카드) — 저장한 묶음 + 자동 묶음
+    groups: allGroups
+      .filter((group) => group.productIds.some((id) => sentIds.has(id)))
+      .map((group) => ({ ...group, productIds: group.productIds.filter((id) => sentIds.has(id)) })),
     notices: noticeRows,
     priceHistory: enrichPriceHistory(recentHistory, productRows),
     recentSoldOutIssues,
@@ -567,7 +620,7 @@ export async function getPublicCatalogInitial() {
     isPartial: true,
     catalogTotals: {
       productCount: Number(totalProductRows[0]?.count ?? productRows.length),
-      visibleProductCount: productRows.length
+      visibleProductCount: orderRows.length
     }
   };
 }

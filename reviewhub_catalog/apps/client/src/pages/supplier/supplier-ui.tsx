@@ -31,7 +31,7 @@ export function SettlementStatus({ state, detail = false }: { state: SupplierSet
   return (
     <span className={`sup-settle-status is-${status} ${detail ? "is-detail" : ""}`}>
       <b>{SUPPLIER_SETTLEMENT_STATUS_LABELS[status]}{when ? ` · ${when}` : ""}</b>
-      {detail && <small>{SUPPLIER_SETTLEMENT_STATUS_HINTS[status]}{state?.memo ? ` · 메모: ${state.memo}` : ""}</small>}
+      {detail && <small>{SUPPLIER_SETTLEMENT_STATUS_HINTS[status]}</small>}
     </span>
   );
 }

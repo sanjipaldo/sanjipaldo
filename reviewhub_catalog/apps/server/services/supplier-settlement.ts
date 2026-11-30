@@ -10,19 +10,23 @@
 // - 실제로 보낸 금액(2026-11-30 관리자 요청 "우리가 입금한 금액과 DB센터 지급 합계가 다르다 — 재무 회계를 맞춰 주면 지급 완료를 누르겠다"):
 //   지급 완료 때 관리자가 적은 입금액·입금일을 마이그레이션 없이 baljuora_sync_store "supplier_paid:<기록 열쇠>|<공급사 이름>"에 둡니다
 //   (그때 계산한 지급 합계·기간 첫날도 함께 — 차이와 지난 정산까지 쌓인 차이를 셈). 지급 대기로 되돌리면 지웁니다.
-import { and, eq, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { SALES_EXCLUDED_STATUSES } from "@repo/shared/baljuora-sales";
 import type { SettlementShippingMode } from "@repo/shared/baljuora-dashboard";
 import {
   DEFAULT_SETTLEMENT_SETTINGS,
   DEFAULT_SUPPLIER_COMMISSION_RATE,
   SUPPLIER_PAID_KEY_PREFIX,
+  SUPPLIER_GOODS_INVOICE_KEY_PREFIX,
+  type GoodsInvoiceView,
   SUPPLIER_SETTLEMENT_STATUSES,
   cleanSettlementSettings,
   emptyLedger,
   settlementCycleOf,
+  settlementPeriodFor,
   settlementRecordKey,
   type SettlementLedger,
+  type SettlementPeriod,
   type SettlementRecordKind,
   type SupplierSettlementCycle,
   type SupplierSettlementSettings,
@@ -543,6 +547,113 @@ export function payoutState(row: SettlementRecord | undefined, paid?: SupplierPa
   if (!state) return state;
   if (state.status === "pending" || !paid) return { ...state, paidAmount: null, paidOn: null };
   return { ...state, paidAmount: paid.amount, paidOn: paid.paidOn || null };
+}
+
+// ── 물품 대금 세금계산서(공급사 → 두고푸드) 발행 상태(2026-11-30) ─────────────────────────────
+export type GoodsInvoiceInfo = {
+  status: "reported" | "confirmed";
+  approvalNo: string | null;
+  issuedOn: string | null;
+  reportedAt: string | null;
+  reportedBy: string | null;
+  confirmedAt: string | null;
+  confirmedBy: string | null;
+};
+
+function goodsInvoiceStoreKey(recordKey: string, supplierName: string) {
+  return `${SUPPLIER_GOODS_INVOICE_KEY_PREFIX}${recordKey}|${supplierName}`;
+}
+
+function parseGoodsInvoice(value: string | null | undefined): GoodsInvoiceInfo | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<GoodsInvoiceInfo>;
+    if (parsed.status !== "reported" && parsed.status !== "confirmed") return null;
+    const text = (item: unknown) => (typeof item === "string" && item ? item : null);
+    return {
+      status: parsed.status,
+      approvalNo: text(parsed.approvalNo),
+      issuedOn: text(parsed.issuedOn),
+      reportedAt: text(parsed.reportedAt),
+      reportedBy: text(parsed.reportedBy),
+      confirmedAt: text(parsed.confirmedAt),
+      confirmedBy: text(parsed.confirmedBy)
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 기록 열쇠들의 세금계산서 상태 → Map(`${공급사}|${기록 열쇠}`) */
+export async function readGoodsInvoices(recordKeys: string[]) {
+  const result = new Map<string, GoodsInvoiceInfo>();
+  const wanted = [...new Set(recordKeys.filter(Boolean))];
+  if (wanted.length === 0) return result;
+  const prefix = (recordKey: string) => `${SUPPLIER_GOODS_INVOICE_KEY_PREFIX}${recordKey.replace(/[%_]/g, "")}|%`;
+  const rows = await getDb().select({ key: baljuoraSyncStore.key, value: baljuoraSyncStore.value }).from(baljuoraSyncStore)
+    .where(or(...wanted.map((recordKey) => like(baljuoraSyncStore.key, prefix(recordKey)))));
+  for (const row of rows) {
+    const rest = row.key.slice(SUPPLIER_GOODS_INVOICE_KEY_PREFIX.length);
+    const cut = rest.indexOf("|");
+    const info = parseGoodsInvoice(row.value);
+    if (cut < 0 || !info) continue;
+    const recordKey = rest.slice(0, cut);
+    if (!wanted.includes(recordKey)) continue;
+    result.set(`${rest.slice(cut + 1)}|${recordKey}`, info);
+  }
+  return result;
+}
+
+/** 세금계산서 상태 쓰기(null이면 지움 = 발행 대기) */
+export async function writeGoodsInvoice(recordKey: string, supplierName: string, info: GoodsInvoiceInfo | null) {
+  const db = getDb();
+  const key = goodsInvoiceStoreKey(recordKey, supplierName);
+  if (!info) {
+    await db.delete(baljuoraSyncStore).where(eq(baljuoraSyncStore.key, key));
+    return;
+  }
+  const value = JSON.stringify(info);
+  const updatedAt = new Date().toISOString();
+  await db.insert(baljuoraSyncStore).values({ key, value, updatedAt }).onConflictDoUpdate({ target: baljuoraSyncStore.key, set: { value, updatedAt } });
+}
+
+/** 지급 완료(입금)한 기간만 세금계산서 상태가 있습니다: 기록 없음 = 발행 대기. 금액 = 실제로 입금한 금액(적지 않았으면 지급 합계) */
+export function goodsInvoiceView(state: Pick<SupplierSettlementState, "status" | "payoutAmount" | "paidAmount"> | null | undefined, info: GoodsInvoiceInfo | null | undefined): GoodsInvoiceView | null {
+  if (!state || state.status === "pending") return null;
+  const amount = typeof state.paidAmount === "number" ? state.paidAmount : state.payoutAmount;
+  return {
+    status: info?.status ?? "waiting",
+    amount,
+    approvalNo: info?.approvalNo ?? null,
+    issuedOn: info?.issuedOn ?? null,
+    reportedAt: info?.reportedAt ?? null,
+    confirmedAt: info?.confirmedAt ?? null
+  };
+}
+
+/** 정산 기록 열쇠 → 지급 기간(주 "w:월요일" · 매일 "d:판매일" · 월 "YYYY-MM"). 판매 수수료·세금계산서 기록 열쇠는 null */
+export function payoutPeriodOfKey(key: string): SettlementPeriod | null {
+  if (/^w:\d{4}-\d{2}-\d{2}$/.test(key)) return settlementPeriodFor(key.slice(2), "weekly");
+  if (/^d:\d{4}-\d{2}-\d{2}$/.test(key)) return settlementPeriodFor(key.slice(2), "daily");
+  if (/^\d{4}-\d{2}$/.test(key)) return settlementPeriodFor(`${key}-01`, "monthly");
+  return null;
+}
+
+/** 한 공급사의 지급 완료(입금) 기록 중 판매 기간 첫날이 since 이후인 것(공급사 센터 '세금계산서 발행할 것') */
+export async function paidPayoutRecords(supplierName: string, since: string) {
+  try {
+    const rows = await getDb().select().from(supplierSettlements)
+      .where(and(eq(supplierSettlements.supplierName, supplierName), ne(supplierSettlements.status, "pending")));
+    const result: Array<{ row: SettlementRecord; period: SettlementPeriod }> = [];
+    for (const row of rows) {
+      const period = payoutPeriodOfKey(row.month);
+      if (period && period.start >= since) result.push({ row, period });
+    }
+    return result;
+  } catch (error) {
+    if (!isMissingTable(error, "supplier_settlements")) throw error;
+    return [];
+  }
 }
 
 /** 판매 수수료 상태: 수수료 기록이 없고 예전 월 정산 기록이 "정산 완료"면 수수료도 확인된 것으로 봅니다. */

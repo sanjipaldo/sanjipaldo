@@ -537,3 +537,140 @@
   .ssa-pay-foot > * { flex: 1 1 0; }
   .ssa-pay-carry .outline-button { width: 100%; }
 }
+
+/* 정산 메모는 두고푸드 마스터만(2026-11-30) — 공급사 센터 응답에서 뺌 */
+.ssa-memo-private { margin-left: 4px; padding: 1px 6px; border-radius: 999px; color: #5b6656; background: #eef1ea; font-size: 11px; font-weight: 700; white-space: nowrap; }
+
+/* ── 공급사 정산 자동화(2026-11-30): 맨 위 '오늘 지급할 것' · 송금 진행 · 물품 대금 세금계산서 ── */
+/* 정산 팝업(화면 밖 portal)에서도 버튼 모양이 같게 */
+.asm-dialog[class*="ssa-"] .outline-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 16px; border: 1px solid var(--w-ink, #0e0f0c); border-radius: 999px; color: var(--w-ink, #0e0f0c); background: #fff; font-size: 13.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.asm-dialog[class*="ssa-"] .outline-button:hover:not(:disabled) { background: var(--w-soft-2, #f2f4f1); }
+.asm-dialog[class*="ssa-"] .primary-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 16px; font-size: 13.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.asm-dialog[class*="ssa-"] .outline-button:disabled, .asm-dialog[class*="ssa-"] .primary-action:disabled { opacity: .45; cursor: default; }
+
+.ssa-due { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0; padding: 11px 16px; border: 1px solid #e3e8df; border-radius: 16px; color: var(--w-body, #454745); background: #fbfcfa; font-size: 13.5px; line-height: 1.5; text-align: left; }
+.ssa-due > svg { flex: 0 0 auto; }
+.ssa-due.is-loading { color: var(--w-mute, #868685); }
+.ssa-due.is-failed { color: #8a2a12; border-color: #f4d3c4; background: #fff6f1; }
+.ssa-due-retry { margin-left: auto; min-height: 34px; padding: 0 12px; border: 1px solid currentColor; border-radius: 999px; color: inherit; background: #fff; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.ssa-due.is-clear { color: #1f4d12; border-color: #cfe9bf; background: #eef8e6; }
+.ssa-due.is-clear svg { color: #2ead4b; }
+.ssa-due.is-clear b { color: #163300; }
+.ssa-due.is-todo { gap: 14px; padding: 14px 16px; border: 0; color: #fff; background: #163300; cursor: pointer; box-shadow: 0 8px 22px rgba(22, 51, 0, .16); }
+.ssa-due.is-todo:hover { background: #1d4200; }
+.ssa-due.is-todo:focus-visible { outline: 3px solid #9fe870; outline-offset: 2px; }
+.ssa-due-icon { display: grid; flex: 0 0 auto; place-items: center; width: 44px; height: 44px; border-radius: 14px; color: #163300; background: #9fe870; }
+.ssa-due-main { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
+.ssa-due-main small { color: #cfe6bd; font-size: 12px; font-weight: 600; }
+.ssa-due-main strong { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; color: #fff; font-size: 17px; font-weight: 800; letter-spacing: -.01em; }
+.ssa-due-main strong b { color: #9fe870; }
+.ssa-due-main strong em { color: #fff; font-size: 17px; font-style: normal; font-variant-numeric: tabular-nums; }
+.ssa-due-overdue { display: inline-flex; align-items: center; gap: 5px; color: #ffcf8a; font-size: 13px; font-weight: 700; }
+.ssa-due-go { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; min-height: 38px; padding: 0 14px; border-radius: 999px; color: #163300; background: #9fe870; font-size: 13px; font-weight: 800; white-space: nowrap; }
+
+.ssa-due-section { display: grid; gap: 10px; }
+.ssa-due-section + .ssa-due-section { margin-top: 18px; }
+.ssa-due-section h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--w-ink, #0e0f0c); font-size: 15px; font-weight: 800; }
+.ssa-due-section h3 b { color: #163300; }
+.ssa-due-section h3 span { margin-left: auto; color: var(--w-body, #454745); font-variant-numeric: tabular-nums; }
+.ssa-due-section.is-overdue h3, .ssa-due-section.is-overdue h3 b { color: #a3400a; }
+.ssa-due-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.ssa-due-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 14px; border: 1px solid #e3e8df; border-radius: 16px; background: #fff; }
+.ssa-due-card.is-overdue { border-color: #f1d5bd; background: #fffaf5; }
+.ssa-due-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.ssa-due-card-head strong { min-width: 0; color: var(--w-ink, #0e0f0c); font-size: 15.5px; font-weight: 800; overflow-wrap: anywhere; }
+.ssa-due-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.ssa-due-cycle { display: inline-flex; padding: 1px 8px; border-radius: 999px; color: #3b4436; background: #eef1ea; font-size: 11px; font-weight: 800; white-space: nowrap; }
+.ssa-due-cycle.is-daily { color: #7a3a06; background: #ffefdf; }
+.ssa-due-period { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; margin: 0; color: var(--w-body, #454745); font-size: 12.5px; }
+.ssa-due-period b { color: #163300; font-weight: 800; }
+.ssa-due-period b.is-late { color: #a3400a; }
+.ssa-due-money { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: #f4f8f0; }
+.ssa-due-money > span { color: var(--w-body, #454745); font-size: 12px; font-weight: 700; }
+.ssa-due-money strong { color: #0d2200; font-size: 22px; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.ssa-due-money small { display: block; color: var(--w-mute, #6a6c6a); font-size: 11.5px; line-height: 1.5; font-variant-numeric: tabular-nums; word-break: keep-all; }
+.ssa-due-calc span { white-space: nowrap; }
+.ssa-due-cost, .ssa-cost-hint { color: #6b4b00 !important; font-weight: 650; }
+.ssa-cost-hint a { color: #163300; font-weight: 800; white-space: nowrap; }
+.ssa-due-account { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.ssa-due-account svg { flex: 0 0 auto; margin-top: 2px; color: #3d5a2a; }
+.ssa-due-account b { color: var(--w-ink, #0e0f0c); font-variant-numeric: tabular-nums; }
+.ssa-due-account.is-missing { color: #a3400a; }
+.ssa-due-account.is-missing svg { color: inherit; }
+.ssa-due-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ssa-due-actions .primary-action, .ssa-due-actions .outline-button { flex: 1 1 120px; min-height: 40px !important; }
+.ssa-due-link { display: inline-flex; flex: 1 1 100%; align-items: center; justify-content: center; gap: 2px; min-height: 32px; padding: 0; border: 0; color: var(--w-body, #454745); background: transparent; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.ssa-due-link:hover { color: var(--w-ink, #0e0f0c); text-decoration: underline; }
+.ssa-due-empty { display: grid; justify-items: center; gap: 6px; padding: 24px 12px; color: var(--w-body, #454745); text-align: center; }
+.ssa-due-empty svg { color: #2ead4b; }
+.ssa-due-empty p { margin: 0; font-size: 13px; }
+.ssa-due-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.ssa-due-foot > span { color: var(--w-body, #454745); font-size: 13.5px; }
+.ssa-due-foot b { color: #163300; font-size: 16px; font-variant-numeric: tabular-nums; }
+
+/* 송금 진행 */
+.ssa-transfer-open { display: inline-flex; align-items: center; gap: 4px; min-height: 34px !important; padding: 0 11px !important; font-size: 12.5px !important; white-space: nowrap; }
+.ssa-transfer { display: grid; gap: 14px; }
+.ssa-transfer-amount { display: grid; gap: 6px; padding: 14px; border-radius: 16px; background: #f4f8f0; }
+.ssa-transfer-amount > span { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; color: var(--w-body, #454745); font-size: 13px; font-weight: 800; }
+.ssa-transfer-amount > span small { color: #163300; font-size: 12.5px; font-weight: 800; }
+.ssa-transfer-amount > strong { color: #0d2200; font-size: 30px; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.15; }
+.ssa-transfer-amount .ssa-pay-calc { margin-top: 4px; background: #fff; }
+.ssa-transfer-carry dt, .ssa-transfer-carry dd { font-weight: 800; }
+.ssa-transfer-carry.is-less dt, .ssa-transfer-carry.is-less dd { color: #a3400a; }
+.ssa-transfer-carry.is-more dt, .ssa-transfer-carry.is-more dd { color: #1f5fa8; }
+.ssa-copy { display: inline-flex; align-items: center; justify-content: center; gap: 5px; justify-self: start; min-height: 36px; padding: 0 13px; border: 1px solid #c9d8bd; border-radius: 999px; color: #163300; background: #fff; font-size: 12.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.ssa-copy:hover { background: #eef8e6; }
+.ssa-transfer-account { display: grid; gap: 6px; padding: 14px; border: 1px solid #e3e8df; border-radius: 16px; background: #fff; }
+.ssa-transfer-bank { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--w-body, #454745); font-size: 13px; }
+.ssa-transfer-bank svg { color: #3d5a2a; }
+.ssa-transfer-bank b { color: var(--w-ink, #0e0f0c); font-size: 15px; }
+.ssa-transfer-number { margin: 0; color: var(--w-ink, #0e0f0c); font-size: 20px; font-weight: 800; letter-spacing: .02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ssa-transfer-copies { display: flex; flex-wrap: wrap; gap: 6px; }
+.ssa-transfer-account.is-missing { border-color: #f1d5bd; background: #fffaf5; }
+.ssa-transfer-account.is-missing p { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: #7a3a06; font-size: 13px; line-height: 1.55; }
+.ssa-transfer-account.is-missing p svg { flex: 0 0 auto; margin-top: 2px; }
+.ssa-transfer-account.is-missing .outline-button { justify-self: start; }
+.ssa-transfer-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: ssa-transfer; }
+.ssa-transfer-steps li { position: relative; padding-left: 30px; color: var(--w-body, #454745); font-size: 13px; line-height: 1.55; counter-increment: ssa-transfer; }
+.ssa-transfer-steps li::before { content: counter(ssa-transfer); position: absolute; top: 0; left: 0; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 999px; color: #163300; background: #9fe870; font-size: 12px; font-weight: 900; }
+.ssa-transfer-steps b { margin-right: 4px; color: var(--w-ink, #0e0f0c); }
+.ssa-transfer-auto { padding: 10px 12px; border-radius: 12px; background: #f3f5f1; font-size: 12.5px; line-height: 1.6; }
+.ssa-transfer-auto summary { display: flex; align-items: center; gap: 6px; color: var(--w-ink, #0e0f0c); font-weight: 800; cursor: pointer; }
+.ssa-transfer-auto p { margin: 8px 0 0; color: var(--w-body, #454745); }
+.ssa-transfer-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--w-mute, #6a6c6a); font-size: 12px; line-height: 1.5; }
+.ssa-transfer-note svg { flex: 0 0 auto; margin-top: 2px; }
+
+/* 물품 대금 세금계산서 상태 칩(지급 완료한 줄) */
+.ssa-gi { display: grid; justify-items: start; gap: 3px; max-width: 100%; margin-top: 6px; padding: 6px 9px; border-radius: 10px; font-size: 12px; line-height: 1.4; }
+.ssa-gi-label { display: flex; align-items: flex-start; gap: 4px; font-weight: 800; word-break: keep-all; }
+.ssa-gi-label > svg { flex: 0 0 auto; margin-top: 2px; }
+.ssa-gi-label .ssa-invoice-undo { flex: 0 0 auto; margin: -1px 0 0 0; }
+.ssa-gi small { margin: 0 !important; color: inherit !important; font-size: 11.5px !important; font-weight: 600; opacity: .85; word-break: keep-all; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ssa-gi.is-waiting { color: #6b4b00; background: #fff4d6; }
+.ssa-gi.is-reported { color: #12457e; background: #e3efff; }
+.ssa-gi.is-confirmed { color: #054d28; background: #e2f6d5; }
+.ssa-gi-confirm { min-height: 30px; margin-top: 2px; padding: 0 12px; border: 0; border-radius: 999px; color: #fff; background: #163300; font-size: 12px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+/* 지급 대기 줄: '송금 진행'과 '지급 완료로'가 좁으면 위아래로(표가 화면보다 넓어지지 않게) */
+.ssa-table .sa-settle-actions { flex-wrap: wrap; }
+.ssa-gi.is-reported .ssa-gi-confirm { background: #1f5fa8; }
+.ssa-gi-confirm:disabled { opacity: .45; cursor: default; }
+.ssa-gi-notice { color: #12457e !important; background: #e9f2ff !important; }
+.ssa-gi-notice svg { flex: 0 0 auto; margin-top: 2px; }
+.ssa-gi-note { margin: 0; color: var(--w-mute, #6a6c6a); font-size: 12px; line-height: 1.55; }
+
+@media (max-width: 720px) {
+  .ssa-due.is-todo { flex-wrap: wrap; gap: 10px 12px; padding: 14px; }
+  .ssa-due-icon { width: 40px; height: 40px; border-radius: 12px; }
+  .ssa-due-main { flex: 1 1 calc(100% - 56px); }
+  .ssa-due-main strong, .ssa-due-main strong em { font-size: 16px; }
+  .ssa-due-go { flex: 1 1 100%; justify-content: center; min-height: 42px; }
+  .ssa-due-list { grid-template-columns: minmax(0, 1fr); }
+  .ssa-due-foot > span { flex: 1 1 100%; text-align: center; }
+  .ssa-due-foot .outline-button { flex: 1 1 100%; }
+  .ssa-transfer-amount > strong { font-size: 26px; }
+  .ssa-transfer-copies .ssa-copy { flex: 1 1 0; }
+  .ssa-transfer-account.is-missing .outline-button { justify-self: stretch; }
+}
+/* 공급사 정산: 칸(그리드 항목)이 표 폭만큼 넓어지지 않게 — 노트북(1180px 등)에서 표는 카드 안에서 가로로 밀어 봐요(2026-11-30) */
+.ssa-page > * { min-width: 0; }

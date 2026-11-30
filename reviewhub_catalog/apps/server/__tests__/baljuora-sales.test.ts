@@ -355,7 +355,9 @@ describe("발주오라 판매·매출처 → 판매 현황·매출처·홈택스
     expect(supplierSales.data.hasAnySales).toBe(true);
     expect(supplierSales.data).toMatchObject({ type: "commission", cycle: "monthly" });
     expect(supplierSales.data.totals).toMatchObject({ saleAmount: 166000, returnAmount: 64000, netAmount: 102000, commission: 10200 });
-    expect(supplierSales.data.settlements[0].state).toMatchObject({ status: "done", memo: "12/1 국민 입금" });
+    // 정산 메모는 두고푸드 마스터만(2026-11-30) — 공급사 센터에는 상태만 오고 메모는 빠짐
+    expect(supplierSales.data.settlements[0].state).toMatchObject({ status: "done", memo: null });
+    expect(JSON.stringify(supplierSales.data)).not.toContain("12/1 국민 입금");
     expect(supplierSales.data.fees.find((fee: any) => fee.month === month)).toMatchObject({ commission: 10200, state: { status: "done" } });
   });
 

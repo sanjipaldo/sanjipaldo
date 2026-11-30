@@ -39,7 +39,9 @@ import {
   getOfficialDashboard,
   getSalesDashboard,
   listBuyers,
+  listDuePayouts,
   listSupplierSettlements,
+  updateGoodsInvoice,
   markFeeInvoices,
   saveHometaxSettings,
   updateBuyer,
@@ -690,6 +692,35 @@ baljuoraRouter.put("/admin/settlements/bank-account", adminRoute, async (c) => {
     const user = c.var.currentUser;
     const { supplierId, ...account } = parsed.data;
     return c.json(apiSuccess({ bank: await saveSupplierBankAccount(supplierId, account, user?.username || user?.email || null) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 오늘 지급할 것(2026-11-30): 매일·주·월 정산을 오늘 날짜 기준으로 — 오늘 지급할 것 · 밀린 지급, 공급사마다 금액·지난 정산 차이·입금 계좌
+baljuoraRouter.get("/admin/settlements/due", adminRoute, async (c) => {
+  try {
+    c.header("Cache-Control", "no-store");
+    return c.json(apiSuccess(await listDuePayouts()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 물품 대금 세금계산서(공급사 → 두고푸드) 확인: status confirmed = 발행 완료, waiting = 발행 대기로 되돌림(지급 완료한 기간만)
+baljuoraRouter.put("/admin/settlements/goods-invoice", adminRoute, async (c) => {
+  const parsed = z.object({
+    supplierName: z.string().trim().min(1).max(120),
+    kind: z.enum(["weekly", "monthly", "daily"]),
+    period: z.string().trim().max(10),
+    status: z.enum(["confirmed", "waiting"]),
+    approvalNo: z.string().trim().max(40).nullable().optional(),
+    issuedOn: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "세금계산서 확인 내용을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess({ goodsInvoice: await updateGoodsInvoice(parsed.data, user?.username || user?.email || null) }));
   } catch (error) {
     return errorResponse(c, error);
   }

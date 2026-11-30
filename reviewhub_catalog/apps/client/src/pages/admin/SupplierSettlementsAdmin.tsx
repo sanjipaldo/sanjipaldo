@@ -12,9 +12,13 @@
 //   PDF·엑셀 내려받기, 공급사 입금 계좌 넣기(supplier-invoice-modal.tsx).
 // - 입금 기록(2026-11-30): 지급 탭의 '지급 완료로'는 실제로 보낸 금액·입금일·메모를 적는 창(supplier-payout-modal.tsx)을 열고,
 //   지급 완료 줄에 입금액·입금일·계산과의 차이, 다음 정산 줄에 지난 정산 차이를 보여 줘요('입금액 고치기'로 다시 적기).
+// - 오늘 지급할 것(2026-11-30): 맨 위 띠(supplier-due-payouts.tsx)가 매일·주·월 정산을 오늘 날짜로 모아 '오늘 지급할 것 N건 · 밀린 지급'을
+//   보여 주고, 누르면 공급사마다 보낼 금액·입금 계좌·송금 진행·지급 완료 목록을 열어요.
+// - 송금 진행(2026-11-30): 지급 대기 줄의 '송금 진행'(supplier-transfer-modal.tsx) — 보낼 금액·계좌를 복사해 은행에서 보내고 '보냈어요'로 입금 기록.
+// - 물품 대금 세금계산서(2026-11-30): 지급 완료 줄의 상태 칸에 발행 대기 → 공급사 발행 알림 → 발행 완료(supplier-goods-invoice-admin.tsx).
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, BadgePercent, CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, HandCoins, PencilLine, Receipt, Send, Truck, Undo2, Wallet } from "lucide-react";
+import { AlertTriangle, BadgePercent, BellRing, CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, HandCoins, PencilLine, Receipt, Send, Truck, Undo2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import {
   COMMISSION_INVOICE_ITEM,
@@ -26,16 +30,21 @@ import {
   nextMonthKey,
   seoulDateKey,
   weekStartOf,
-  weekdayOf,
+  type GoodsInvoiceView,
   type SettlementRecordKind,
   type SupplierSettlementCycle,
   type SupplierSettlementStatus,
   type SupplierSettlementType
 } from "@repo/shared/supplier-portal";
+import type { SupplierBankAccount } from "@repo/shared/supplier-invoice";
 import { apiFetch } from "@/lib/api";
 import { SalesSyncCard, formatDateTime, jsonInit, monthLabel, readData, saveResponseFile, won, type SalesSyncState } from "./sales-admin-shared";
 import { SupplierInvoiceModal } from "./supplier-invoice-modal";
 import { SupplierPayoutModal, type SupplierPayoutTarget, type SupplierPayoutValue } from "./supplier-payout-modal";
+import { DuePayoutsBanner, DuePayoutsSheet, dueLabel, type DuePayoutItem, type DuePayoutsData } from "./supplier-due-payouts";
+import { SupplierTransferModal, type SupplierTransferTarget } from "./supplier-transfer-modal";
+import { GoodsInvoiceChip, GoodsInvoiceConfirmModal, type GoodsInvoiceConfirmTarget, type GoodsInvoiceConfirmValue } from "./supplier-goods-invoice-admin";
+import { dayTitle, periodTitle, shortDay } from "./settlement-labels";
 import "./sales-admin.css";
 
 type Row = {
@@ -76,6 +85,10 @@ type Row = {
   invoice?: { issued: boolean; issuedAt: string | null; amount: number | null } | null;
   invoiceAmounts?: { supply: number; tax: number; total: number } | null;
   taxProblems?: string[];
+  /** 지급 탭: 물품 대금 세금계산서(공급사 → 두고푸드) — 지급 완료한 기간만(발행 대기 · 공급사 발행 알림 · 발행 완료) */
+  goodsInvoice?: GoodsInvoiceView | null;
+  /** 지급 탭: 공급사 입금 계좌('송금 진행') */
+  account?: SupplierBankAccount | null;
 };
 type InvoiceInfo = {
   vatIncluded: boolean;
@@ -102,6 +115,9 @@ type Data = {
   pendingDays?: Array<{ date: string; suppliers: number; payoutAmount: number }>;
   sync: SalesSyncState;
 };
+
+/** 지급 탭의 한 공급사 · 한 기간(거래명세서·세금계산서 확인 창) */
+type InvoiceTarget = { supplierName: string; kind: "weekly" | "monthly" | "daily"; period: string };
 
 const KIND_TABS: Array<{ kind: SettlementRecordKind; label: string; icon: typeof Wallet }> = [
   { kind: "weekly", label: "주 정산 지급", icon: Wallet },
@@ -132,25 +148,6 @@ function defaultPeriod(kind: SettlementRecordKind, today = seoulDateKey()) {
   // 주 정산은 지난주 판매분(이번 주 월요일 지급), 월 정산·수수료는 지난달 판매분(이번 달 1~3일), 매일 정산은 오늘 판매분을 먼저 보여 줍니다.
   if (kind === "daily") return today;
   return kind === "weekly" ? weekStartOf(addDays(today, -7)) : nextMonthKey(today.slice(0, 7), -1);
-}
-
-function shortDay(date: string) {
-  const [, month, day] = date.split("-").map(Number);
-  return `${month}.${day}`;
-}
-
-const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
-
-/** "11월 26일(목)" */
-function dayTitle(date: string) {
-  const [, month, day] = date.split("-").map(Number);
-  return `${month}월 ${day}일(${WEEKDAYS[weekdayOf(date)]})`;
-}
-
-function periodTitle(kind: SettlementRecordKind, period: string) {
-  if (kind === "daily") return `${dayTitle(period)} 판매분`;
-  if (kind === "weekly") return `${shortDay(period)} ~ ${shortDay(addDays(period, 6))} 판매분`;
-  return `${monthLabel(period)} 판매분`;
 }
 
 /** 지금 진행 중인 기간 이름(빈 화면의 "진행 중인 ○○ 판매분 보기") */
@@ -211,8 +208,17 @@ export function SupplierSettlementsAdmin() {
   const [data, setData] = useState<Data | null>(null);
   const [busy, setBusy] = useState("");
   const [memoDraft, setMemoDraft] = useState<Record<string, string>>({});
-  const [invoiceFor, setInvoiceFor] = useState<string | null>(null);
+  const [invoiceFor, setInvoiceFor] = useState<InvoiceTarget | null>(null);
   const [payFor, setPayFor] = useState<SupplierPayoutTarget | null>(null);
+  // 맨 위 '오늘 지급할 것'(매일·주·월 정산을 오늘 날짜로 모음) · 목록에서 송금·지급 창을 열었다가 닫으면 목록으로 돌아감
+  const [due, setDue] = useState<DuePayoutsData | null>(null);
+  const [dueFailed, setDueFailed] = useState(false);
+  const [dueOpen, setDueOpen] = useState(false);
+  const [dueReturn, setDueReturn] = useState(false);
+  // '송금 진행' 창(보낼 금액·계좌) → 보낸 뒤 열 입금 기록 창 · 계좌가 없으면 거래명세서 창
+  const [transferFor, setTransferFor] = useState<{ view: SupplierTransferTarget; payout: SupplierPayoutTarget; invoice: InvoiceTarget } | null>(null);
+  // 물품 대금 세금계산서 '발행 확인' 창
+  const [giFor, setGiFor] = useState<(GoodsInvoiceConfirmTarget & InvoiceTarget) | null>(null);
   const today = seoulDateKey();
 
   const load = useCallback(async () => {
@@ -224,6 +230,27 @@ export function SupplierSettlementsAdmin() {
   }, [kind, period]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const loadDue = useCallback(async () => {
+    try {
+      const result = await readData<DuePayoutsData>(await apiFetch("/baljuora/admin/settlements/due", { silent: true }));
+      // 예전 서버(배포 전 미리보기 등)가 다른 모양을 주면 띠만 '불러오지 못했어요'로(화면은 그대로)
+      if (!result || !Array.isArray(result.items) || !result.totals?.today || !result.totals?.overdue) throw new Error("오늘 지급할 것 응답 모양이 달라요.");
+      setDue(result);
+      setDueFailed(false);
+    } catch {
+      setDueFailed(true);
+    }
+  }, []);
+
+  useEffect(() => { void loadDue(); }, [loadDue]);
+
+  /** 목록에서 연 창을 닫으면 '오늘 지급할 것' 목록으로 돌아가요. */
+  const backToDue = () => {
+    if (!dueReturn) return;
+    setDueReturn(false);
+    setDueOpen(true);
+  };
 
   const switchKind = (next: SettlementRecordKind) => {
     if (next === kind) return;
@@ -253,7 +280,7 @@ export function SupplierSettlementsAdmin() {
   };
 
   // 지급 탭 '지급 완료로'·'입금액 고치기': 실제로 보낸 금액·입금일·메모를 적는 창
-  const openPayout = (row: Row) => setPayFor({
+  const payoutTargetFor = (row: Row): SupplierPayoutTarget => ({
     supplierName: row.supplierName,
     periodLabel: periodTitle(kind, period),
     goodsAmount: row.goodsAmount,
@@ -261,23 +288,135 @@ export function SupplierSettlementsAdmin() {
     payoutAmount: row.payoutAmount,
     carryBefore: row.carryBefore ?? 0,
     paid: row.status !== "pending" && row.paid ? { amount: row.paid.amount, paidOn: row.paid.paidOn, recordedPayout: row.paid.recordedPayout } : null,
-    memo: memoDraft[row.supplierName] ?? row.memo ?? ""
+    memo: memoDraft[row.supplierName] ?? row.memo ?? "",
+    kind,
+    period
   });
+  const openPayout = (row: Row) => setPayFor(payoutTargetFor(row));
+
+  // '오늘 지급할 것' 한 건 → 입금 기록 창(그 건의 정산 종류·기간, 처음 금액 = 보낼 금액)
+  const duePayoutTarget = (item: DuePayoutItem, amount?: number): SupplierPayoutTarget => ({
+    supplierName: item.supplierName,
+    periodLabel: periodTitle(item.kind, item.period),
+    goodsAmount: item.goodsAmount,
+    shippingFee: item.shippingFee,
+    payoutAmount: item.payoutAmount,
+    carryBefore: item.carry,
+    paid: null,
+    memo: "",
+    memoUnknown: true,
+    kind: item.kind,
+    period: item.period,
+    initialAmount: amount ?? item.suggested
+  });
+
+  // 지급 대기 줄의 '송금 진행': 보낼 금액 = 지급 합계 − 지난 정산 차이
+  const openTransfer = (row: Row) => {
+    const carry = row.carryBefore ?? 0;
+    setTransferFor({
+      view: {
+        supplierName: row.supplierName,
+        periodLabel: periodTitle(kind, period),
+        dueLabel: `${formatPayoutLabel({ payoutStart: view?.payoutFrom ?? period, payoutEnd: view?.payoutTo ?? period })} 지급`,
+        goodsAmount: row.goodsAmount,
+        shippingFee: row.shippingFee,
+        payoutAmount: row.payoutAmount,
+        carry,
+        suggested: Math.max(0, row.payoutAmount - carry),
+        account: row.account ?? null
+      },
+      payout: payoutTargetFor(row),
+      invoice: { supplierName: row.supplierName, kind: kind as InvoiceTarget["kind"], period }
+    });
+  };
+
+  const openDueTransfer = (item: DuePayoutItem) => {
+    setDueOpen(false);
+    setDueReturn(true);
+    setTransferFor({
+      view: {
+        supplierName: item.supplierName,
+        periodLabel: periodTitle(item.kind, item.period),
+        dueLabel: dueLabel(item, due?.today ?? today),
+        goodsAmount: item.goodsAmount,
+        shippingFee: item.shippingFee,
+        payoutAmount: item.payoutAmount,
+        carry: item.carry,
+        suggested: item.suggested,
+        account: item.account
+      },
+      payout: duePayoutTarget(item),
+      invoice: { supplierName: item.supplierName, kind: item.kind, period: item.period }
+    });
+  };
+
+  const openDuePaid = (item: DuePayoutItem) => {
+    setDueOpen(false);
+    setDueReturn(true);
+    setPayFor(duePayoutTarget(item));
+  };
+
+  // '정산 표에서 보기': 그 건의 탭·기간으로
+  const showDueItem = (item: DuePayoutItem) => {
+    setDueOpen(false);
+    setDueReturn(false);
+    if (item.kind === kind && item.period === period) return;
+    setData(null);
+    setMemoDraft({});
+    setKind(item.kind);
+    setPeriod(item.period);
+  };
 
   const submitPayout = async (target: SupplierPayoutTarget, value: SupplierPayoutValue) => {
     setBusy(target.supplierName);
     try {
-      await readData(await apiFetch("/baljuora/admin/settlements", jsonInit("PUT", { supplierName: target.supplierName, kind, period, status: "paid", memo: value.memo, paidAmount: value.paidAmount, paidOn: value.paidOn })));
+      const body = {
+        supplierName: target.supplierName,
+        kind: target.kind ?? kind,
+        period: target.period ?? period,
+        status: "paid",
+        paidAmount: value.paidAmount,
+        paidOn: value.paidOn,
+        // 저장된 메모를 모르는 건(오늘 지급할 것)은 메모를 비워 두면 그대로 둠
+        ...(target.memoUnknown && !value.memo ? {} : { memo: value.memo })
+      };
+      await readData(await apiFetch("/baljuora/admin/settlements", jsonInit("PUT", body)));
       const diff = value.paidAmount - (target.paid ? target.paid.recordedPayout : target.payoutAmount);
-      toast.success(`${target.supplierName}: ${won(value.paidAmount)} 입금 기록${diff === 0 ? "" : ` · 계산보다 ${won(Math.abs(diff))} ${diff < 0 ? "덜" : "더"} 보냄`}`);
+      toast.success(`${target.supplierName}: ${won(value.paidAmount)} 입금 기록${diff === 0 ? "" : ` · 계산보다 ${won(Math.abs(diff))} ${diff < 0 ? "덜" : "더"} 보냄`}${target.paid ? "" : " · 세금계산서 발행 대기"}`);
       setMemoDraft((current) => { const next = { ...current }; delete next[target.supplierName]; return next; });
       setPayFor(null);
-      await load();
+      await Promise.all([load(), loadDue()]);
+      backToDue();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "입금 기록을 저장하지 못했습니다.");
     } finally {
       setBusy("");
     }
+  };
+
+  // 물품 대금 세금계산서: 발행 확인(발행 완료) · 되돌리기(발행 대기)
+  const openGoodsInvoice = (row: Row) => {
+    if (!row.goodsInvoice) return;
+    setGiFor({ supplierName: row.supplierName, periodLabel: periodTitle(kind, period), info: row.goodsInvoice, kind: kind as InvoiceTarget["kind"], period });
+  };
+
+  const saveGoodsInvoice = async (target: InvoiceTarget, status: "confirmed" | "waiting", value?: GoodsInvoiceConfirmValue) => {
+    setBusy(target.supplierName);
+    try {
+      await readData(await apiFetch("/baljuora/admin/settlements/goods-invoice", jsonInit("PUT", { ...target, status, ...(value ? { approvalNo: value.approvalNo, issuedOn: value.issuedOn } : {}) })));
+      toast.success(status === "confirmed" ? `${target.supplierName}: 세금계산서 발행 완료로 표시했어요.` : `${target.supplierName}: 세금계산서를 발행 대기로 되돌렸어요.`);
+      setGiFor(null);
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "세금계산서 상태를 바꾸지 못했습니다.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const undoGoodsInvoice = (row: Row) => {
+    if (!window.confirm(`${row.supplierName} ${periodTitle(kind, period)} 세금계산서 발행 완료 표시를 되돌릴까요?\n'발행 대기'로 바뀌고 적어 둔 승인번호·발행일은 지워져요.`)) return;
+    void saveGoodsInvoice({ supplierName: row.supplierName, kind: kind as InvoiceTarget["kind"], period }, "waiting");
   };
 
   const change = async (row: Row, status: SupplierSettlementStatus) => {
@@ -293,7 +432,7 @@ export function SupplierSettlementsAdmin() {
       await send(row, status, memoDraft[row.supplierName]);
       toast.success(`${row.supplierName}: ${statusLabel(kind, status)}`);
       setMemoDraft((current) => { const next = { ...current }; delete next[row.supplierName]; return next; });
-      await load();
+      await Promise.all([load(), kind === "fee" ? Promise.resolve() : loadDue()]);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "정산 상태를 바꾸지 못했습니다.");
     } finally {
@@ -317,6 +456,15 @@ export function SupplierSettlementsAdmin() {
 
   const isFee = kind === "fee";
   const view = data && data.kind === kind && data.period === period ? data : null;
+  // 지급 탭: 물품 대금 세금계산서 — 지급 완료한 곳 · 발행 완료 · 공급사가 발행했다고 알린 곳
+  const invoiceCounts = (() => {
+    const rows = !isFee && view ? view.rows.filter((row) => row.goodsInvoice) : [];
+    return {
+      paid: rows.length,
+      confirmed: rows.filter((row) => row.goodsInvoice?.status === "confirmed").length,
+      reported: rows.filter((row) => row.goodsInvoice?.status === "reported").map((row) => row.supplierName)
+    };
+  })();
   const billable = isFee && view ? view.rows.filter((row) => row.status === "pending" && row.commission > 0) : [];
   const [downloaded, setDownloaded] = useState<string[]>([]);
   useEffect(() => { setDownloaded([]); }, [kind, period]);
@@ -398,6 +546,7 @@ export function SupplierSettlementsAdmin() {
           {kind === "daily" && period !== currentPeriod && <button type="button" className="ssa-today" onClick={showCurrent}>오늘</button>}
         </div>
       </div>
+      <DuePayoutsBanner data={due} failed={dueFailed} onOpen={() => setDueOpen(true)} onRetry={() => void loadDue()} />
       <div className="sa-period ssa-tabs" role="tablist" aria-label="정산 종류">
         {KIND_TABS.map((tab) => {
           const Icon = tab.icon;
@@ -421,7 +570,7 @@ export function SupplierSettlementsAdmin() {
               <article className="is-profit"><span>지급 합계</span><strong>{won(view.totals.payoutAmount)}</strong><small>{formatPayoutLabel({ payoutStart: view.payoutFrom, payoutEnd: view.payoutTo })} 지급 · 두고푸드 → 공급사</small></article>
               <article><span>물품 대금</span><strong>{won(view.totals.goodsAmount)}</strong><small>판매수수료 = 판매 금액 · 도매 = 원가 × 수량</small></article>
               <article><span>배송비(100% 지급)</span><strong>{won(view.totals.shippingFee)}</strong><small>공급사 매입 배송비</small></article>
-              <article className={view.totals.pending ? "is-warning" : ""}><span>지급 대기</span><strong>{view.totals.pending.toLocaleString("ko-KR")}곳</strong><small>지급 완료 {(view.totals.paid + view.totals.done).toLocaleString("ko-KR")}곳{view.totals.paidAmount ? ` · 입금 ${won(view.totals.paidAmount)}` : ""}{view.totals.paidDiff ? ` (계산과 ${view.totals.paidDiff > 0 ? "+" : "−"}${won(Math.abs(view.totals.paidDiff))})` : ""}</small></article>
+              <article className={view.totals.pending ? "is-warning" : ""}><span>지급 대기</span><strong>{view.totals.pending.toLocaleString("ko-KR")}곳</strong><small>지급 완료 {(view.totals.paid + view.totals.done).toLocaleString("ko-KR")}곳{view.totals.paidAmount ? ` · 입금 ${won(view.totals.paidAmount)}` : ""}{view.totals.paidDiff ? ` (계산과 ${view.totals.paidDiff > 0 ? "+" : "−"}${won(Math.abs(view.totals.paidDiff))})` : ""}{invoiceCounts.paid > 0 ? ` · 세금계산서 완료 ${invoiceCounts.confirmed}/${invoiceCounts.paid}곳` : ""}</small></article>
             </section>
           )}
           {kind === "daily" && (view.pendingDays?.length ?? 0) > 0 && (
@@ -441,6 +590,12 @@ export function SupplierSettlementsAdmin() {
               <button type="button" className="primary-action" onClick={() => void billAll()} disabled={busy !== ""}><Send size={15} aria-hidden="true" /> 한 번에 청구하기</button>
             </div>
           )}
+          {!isFee && invoiceCounts.reported.length > 0 && (
+            <p className="sa-notice ssa-info ssa-gi-notice" role="status">
+              <BellRing size={15} aria-hidden="true" />
+              <span>공급사가 물품 대금 세금계산서를 발행했다고 알렸어요: <b>{invoiceCounts.reported.slice(0, 4).join(", ")}{invoiceCounts.reported.length > 4 ? ` 외 ${invoiceCounts.reported.length - 4}곳` : ""}</b> — 홈택스 매입 목록에서 금액을 확인하고 상태 칸의 '발행 확인'을 눌러 주세요.</span>
+            </p>
+          )}
           {!isFee && view.otherCycle && view.otherCycle.suppliers > 0 && (
             <p className="sa-notice ssa-info ssa-other-cycle">
               <span>다른 지급 주기 공급사(이 기간 판매분)는 각 탭에서 봐요:</span>
@@ -459,8 +614,8 @@ export function SupplierSettlementsAdmin() {
                 <table className="admin-table stackable-table sa-table sa-settle-table ssa-table">
                   <thead>
                     {isFee
-                      ? <tr><th>공급사</th><th>판매 대금</th><th>수수료</th><th>상태</th><th>메모</th><th>바꾸기</th></tr>
-                      : <tr><th>공급사</th><th>판매 금액</th><th>물품 대금</th><th>배송비</th><th>지급 합계</th><th>상태</th><th>메모</th><th>바꾸기</th></tr>}
+                      ? <tr><th>공급사</th><th>판매 대금</th><th>수수료</th><th>상태</th><th>메모 <small className="ssa-memo-private">마스터만</small></th><th>바꾸기</th></tr>
+                      : <tr><th>공급사</th><th>판매 금액</th><th>물품 대금</th><th>배송비</th><th>지급 합계</th><th>상태</th><th>메모 <small className="ssa-memo-private">마스터만</small></th><th>바꾸기</th></tr>}
                   </thead>
                   <tbody>
                     {view.rows.map((row) => {
@@ -474,7 +629,7 @@ export function SupplierSettlementsAdmin() {
                             <strong>{row.supplierName}</strong>
                             <small><TypeBadge row={row} /> {SUPPLIER_CYCLE_LABELS[row.cycle]}{row.registered ? (row.explicit ? "" : " · 기본값") : " · 공급사 목록에 없음"}{row.hasAccount ? " · 공급사 센터 계정" : ""}</small>
                             {!isFee && row.supplierName !== UNNAMED_SUPPLIER && (
-                              <button type="button" className="ssa-invoice-open" onClick={() => setInvoiceFor(row.supplierName)} aria-label={`${row.supplierName} 거래명세서 보기`} title="판매 줄별 거래명세서 · PDF·엑셀 받기">
+                              <button type="button" className="ssa-invoice-open" onClick={() => setInvoiceFor({ supplierName: row.supplierName, kind: kind as InvoiceTarget["kind"], period })} aria-label={`${row.supplierName} 거래명세서 보기`} title="판매 줄별 거래명세서 · PDF·엑셀 받기">
                                 <FileText size={14} aria-hidden="true" /> 거래명세서
                               </button>
                             )}
@@ -487,7 +642,7 @@ export function SupplierSettlementsAdmin() {
                           ) : (
                             <>
                               <td data-label="판매 금액">{won(row.netAmount)}<small>{row.orders.toLocaleString("ko-KR")}건 · {row.quantity.toLocaleString("ko-KR")}개{row.returnAmount ? ` · 반품 -${won(row.returnAmount)}` : ""}</small></td>
-                              <td data-label="물품 대금"><b>{won(row.goodsAmount)}</b><small>{row.type === "commission" ? "판매 금액 100%" : `원가 × 수량 · 마진 ${won(row.doogoProfit)}`}{row.costMissing ? ` · 원가 모르는 ${row.costMissing}줄` : ""}</small></td>
+                              <td data-label="물품 대금"><b>{won(row.goodsAmount)}</b><small>{row.type === "commission" ? "판매 금액 100%" : `원가 × 수량 · 마진 ${won(row.doogoProfit)}`}{row.costMissing ? ` · 원가 모르는 ${row.costMissing}줄` : ""}</small>{row.type === "commission" && row.costAmount > 0 && row.costAmount < row.goodsAmount && <small className="ssa-cost-hint" title="판매수수료 방식은 판매 금액 100%를 보내요. 원가(매입원가)로 보내기로 한 거래면 공급사 관리에서 정산 방식을 '일반 도매(매입)'로 바꿔 주세요.">매입원가 합계 {won(row.costAmount)} · <Link to={row.supplierId ? `/admin/suppliers?supplier=${encodeURIComponent(row.supplierId)}` : "/admin/suppliers"}>정산 방식 확인 ›</Link></small>}</td>
                               <td data-label="배송비"><span className="ssa-ship"><Truck size={13} aria-hidden="true" /> {won(row.shippingFee)}</span></td>
                               <td data-label="지급 합계"><b className="ssa-total">{won(row.payoutAmount)}</b>{row.type === "commission" && row.commission > 0 && <small>수수료 {won(row.commission)} · 다음 달 1~3일 청구</small>}{row.status === "pending" && (row.carryBefore ?? 0) !== 0 && <small className={`ssa-carry ${(row.carryBefore ?? 0) < 0 ? "is-less" : "is-more"}`}>지난 정산 {(row.carryBefore ?? 0) < 0 ? "덜" : "더"} 보냄 {won(Math.abs(row.carryBefore ?? 0))}</small>}</td>
                             </>
@@ -502,6 +657,7 @@ export function SupplierSettlementsAdmin() {
                                 {row.paid.diff !== 0 && <small className={`ssa-paid-diff ${row.paid.diff < 0 ? "is-less" : "is-more"}`}>계산 {won(row.paid.recordedPayout)}보다 {won(Math.abs(row.paid.diff))} {row.paid.diff < 0 ? "덜" : "더"} 보냄</small>}
                               </span>
                             )}
+                            {!isFee && row.goodsInvoice && <GoodsInvoiceChip info={row.goodsInvoice} busy={busy === row.supplierName} supplierName={row.supplierName} onConfirm={() => openGoodsInvoice(row)} onUndo={() => undoGoodsInvoice(row)} />}
                             {isFee && row.commission > 0 && (
                               <span className={`ssa-invoice${row.invoice?.issued ? " is-issued" : ""}`}>
                                 <Receipt size={12} aria-hidden="true" /> {row.invoice?.issued ? `세금계산서 발행${row.invoice.issuedAt ? ` · ${formatDateTime(row.invoice.issuedAt)}` : ""}` : "세금계산서 발행 전"}
@@ -511,7 +667,7 @@ export function SupplierSettlementsAdmin() {
                             {isFee && row.commission > 0 && (row.taxProblems?.length ?? 0) > 0 && <small className="sa-warn-text"><AlertTriangle size={12} aria-hidden="true" /><span>세금계산서 정보 부족: {row.taxProblems?.join(", ")} — <Link to={row.supplierId ? `/admin/suppliers?supplier=${encodeURIComponent(row.supplierId)}` : "/admin/suppliers"}>{row.supplierId ? "공급사 관리에서 채우기" : "공급사 관리에 등록하기"}</Link></span></small>}
                             {row.changedAfterRecord && row.recorded && <small className="sa-warn-text"><AlertTriangle size={12} aria-hidden="true" /> 상태를 바꾼 뒤 금액이 바뀜(그때 {won(isFee ? row.recorded.commission : row.recorded.payoutAmount)} → 지금 {won(isFee ? row.commission : row.payoutAmount)})</small>}
                           </td>
-                          <td data-label="메모" className="sa-wide-mobile">
+                          <td data-label="메모 · 마스터만" className="sa-wide-mobile">
                             <div className="sa-memo-edit">
                               <input value={memo} onChange={(event) => setMemoDraft({ ...memoDraft, [row.supplierName]: event.target.value })} placeholder={isFee ? "예: 12/2 계산서 발행" : "예: 11/23 국민 입금"} maxLength={500} aria-label={`${row.supplierName} 메모`} />
                               {memoDraft[row.supplierName] !== undefined && <button type="button" className="outline-button" onClick={() => void saveMemo(row)} disabled={busy === row.supplierName}>저장</button>}
@@ -519,6 +675,7 @@ export function SupplierSettlementsAdmin() {
                           </td>
                           <td data-label="바꾸기" className="sa-wide-mobile">
                             <div className="sa-settle-actions">
+                              {!isFee && row.status === "pending" && owed && <button type="button" className="outline-button ssa-transfer-open" onClick={() => openTransfer(row)} disabled={busy === row.supplierName} aria-label={`${row.supplierName} 송금 진행`}><Send size={14} aria-hidden="true" /> 송금 진행</button>}
                               {next && <button type="button" className="primary-action" onClick={() => void change(row, next)} disabled={busy === row.supplierName || (!owed && row.status === "pending") || (isFee && row.status === "pending" && !view.closed)} title={isFee && row.status === "pending" && !view.closed ? "달이 끝난 뒤(다음 달 1일부터) 청구할 수 있어요" : undefined}>{NEXT_LABEL[kind][row.status]}</button>}
                               {!isFee && row.status !== "pending" && <button type="button" className="outline-button ssa-pay-edit" onClick={() => openPayout(row)} disabled={busy === row.supplierName} aria-label={`${row.supplierName} 입금액 고치기`}><PencilLine size={14} aria-hidden="true" /> 입금액</button>}
                               {previous && <button type="button" className="sa-icon-button" onClick={() => void change(row, previous)} disabled={busy === row.supplierName} aria-label={`${row.supplierName} ${statusLabel(kind, previous)}로 되돌리기`} title="되돌리기"><Undo2 size={15} /></button>}
@@ -550,8 +707,18 @@ export function SupplierSettlementsAdmin() {
           )}
         </>
       )}
-      {invoiceFor && kind !== "fee" && <SupplierInvoiceModal kind={kind} period={period} supplierName={invoiceFor} onClose={() => setInvoiceFor(null)} />}
-      {payFor && kind !== "fee" && <SupplierPayoutModal target={payFor} busy={busy === payFor.supplierName} onClose={() => setPayFor(null)} onSubmit={(value) => void submitPayout(payFor, value)} />}
+      {invoiceFor && <SupplierInvoiceModal kind={invoiceFor.kind} period={invoiceFor.period} supplierName={invoiceFor.supplierName} onClose={() => { setInvoiceFor(null); void Promise.all([load(), loadDue()]); backToDue(); }} />}
+      {payFor && <SupplierPayoutModal target={payFor} busy={busy === payFor.supplierName} onClose={() => { setPayFor(null); backToDue(); }} onSubmit={(value) => void submitPayout(payFor, value)} />}
+      {dueOpen && due && <DuePayoutsSheet data={due} busyName={busy} onClose={() => setDueOpen(false)} onTransfer={openDueTransfer} onPaid={openDuePaid} onShow={showDueItem} />}
+      {transferFor && (
+        <SupplierTransferModal
+          target={transferFor.view}
+          onClose={() => { setTransferFor(null); backToDue(); }}
+          onSent={(amount) => { setPayFor({ ...transferFor.payout, initialAmount: amount }); setTransferFor(null); }}
+          onAddAccount={() => { setInvoiceFor(transferFor.invoice); setTransferFor(null); }}
+        />
+      )}
+      {giFor && <GoodsInvoiceConfirmModal target={giFor} busy={busy === giFor.supplierName} onClose={() => setGiFor(null)} onSubmit={(value) => void saveGoodsInvoice({ supplierName: giFor.supplierName, kind: giFor.kind, period: giFor.period }, "confirmed", value)} />}
     </div>
   );
 }

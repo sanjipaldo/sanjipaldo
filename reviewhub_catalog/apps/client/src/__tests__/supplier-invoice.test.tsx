@@ -128,6 +128,7 @@ describe("관리자 공급사 정산: 거래명세서 팝업", () => {
         bank = { bankName: value.bankName, accountNumber: value.accountNumber, accountHolder: value.accountHolder };
         return json({ bank });
       }
+      if (url.includes("/settlements/due")) return json({ today: "2026-11-30", items: [], totals: { today: { count: 0, amount: 0, suggested: 0 }, overdue: { count: 0, amount: 0, suggested: 0 } } });
       if (url.includes("/baljuora/admin/settlements") && method === "GET") return json(url.includes("kind=fee") ? { ...weekly, kind: "fee", period: "2026-10", rows: [{ ...weekly.rows[0], invoice: { issued: false, issuedAt: null, amount: null }, taxProblems: [] }], invoice: null } : weekly);
       return undefined;
     });

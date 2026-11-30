@@ -13,10 +13,12 @@ import {
   SUPPLIER_UPDATE_FIELDS,
   SUPPLIER_USERNAME_PATTERN,
   addDays,
+  cleanApprovalNo,
   commissionInvoiceAmounts,
   feeDueRange,
   feeInvoiceKey,
   monthRange,
+  isDateKey,
   nextMonthKey,
   seoulDateKey,
   settlementAmounts,
@@ -25,6 +27,7 @@ import {
   settlementRecordKey,
   supplierFacingAmounts,
   upcomingSettlement,
+  type GoodsInvoiceView,
   type SettlementPeriod,
   type SupplierChangeField,
   type SupplierProductChanges,
@@ -61,10 +64,14 @@ import {
   effectiveSettlementFor,
   emptyLedgerRow,
   feeState,
+  goodsInvoiceView,
   invoiceState,
   ledgerBetween,
+  paidPayoutRecords,
   payoutState,
+  readGoodsInvoices,
   readPaidInfos,
+  writeGoodsInvoice,
   settlementRecords,
   supplierDayLines,
   supplierLedgerByDay,
@@ -905,8 +912,9 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
     const vatIncluded = feeMonths.length > 0 ? (await getHometaxSettings()).commissionVatIncluded : true;
     const recordOf = (key: string) => records.get(`${supplierName}|${key}`);
     // 지급 완료 때 두고푸드가 적은 실제 입금액(2026-11-30) — 입금 완료 기간은 그 금액을 보여 줍니다.
-    const paidInfos = await readPaidInfos([...periods.map(payoutRecordKey), ...payoutPeriods.map(payoutRecordKey)]);
-    const payoutStateOf = (key: string) => payoutState(recordOf(key), paidInfos.get(`${supplierName}|${key}`) ?? null);
+    const payoutKeys = [...periods.map(payoutRecordKey), ...payoutPeriods.map(payoutRecordKey)];
+    const [paidInfos, goodsInvoices] = await Promise.all([readPaidInfos(payoutKeys), readGoodsInvoices(payoutKeys)]);
+    const payoutStateOf = (key: string) => forSupplier(payoutState(recordOf(key), paidInfos.get(`${supplierName}|${key}`) ?? null));
     // 매일 정산: 판매(취소·반품 포함)나 지급 기록이 있는 날만 정산·입금 일정에 남깁니다(빈 날 30줄이 생기지 않게).
     const activePeriod = (period: SettlementPeriod) => cycle !== "daily"
       || ledgerBetween(byDay, period.start, period.end).quantity > 0
@@ -925,7 +933,7 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
         commissionRate: rate,
         ...feeDueRange(feeMonth),
         closed: range.end < today,
-        state: feeState(recordOf(settlementRecordKey("fee", feeMonth)), recordOf(feeMonth)),
+        state: forSupplier(feeState(recordOf(settlementRecordKey("fee", feeMonth)), recordOf(feeMonth))),
         // 입금할 금액(부가세 포함/별도 반영)과 두고푸드 세금계산서 발행 상태
         vatIncluded,
         amounts: commissionInvoiceAmounts(amounts.commission, vatIncluded),
@@ -946,7 +954,11 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
       totals,
       days,
       ranking,
-      settlements: shownPeriods.map((period) => ({ ...periodSummary(period, byDay, settings), state: payoutStateOf(payoutRecordKey(period)) })),
+      settlements: shownPeriods.map((period) => {
+        const state = payoutStateOf(payoutRecordKey(period));
+        // 물품 대금 세금계산서(공급사 → 두고푸드): 입금 완료한 기간만 — 발행 대기 · 발행 알림 보냄 · 확인 완료
+        return { ...periodSummary(period, byDay, settings), state, goodsInvoice: goodsInvoiceView(state, goodsInvoices.get(`${supplierName}|${payoutRecordKey(period)}`) ?? null) };
+      }),
       payoutDays: shownPayoutPeriods.map((period) => {
         const summary = periodSummary(period, byDay, settings);
         const state = payoutStateOf(payoutRecordKey(period));
@@ -956,6 +968,50 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
       }),
       fees
     };
+  });
+}
+
+/**
+ * 공급사에게 보내는 정산 상태(2026-11-30 관리자 요청 "메모장은 공급사가 안 보이게, 우리 마스터만"):
+ * 지급·수수료 기록의 메모는 두고푸드 내부 메모라 공급사 센터 응답에서 뺍니다(금액·상태·입금일은 그대로).
+ */
+function forSupplier<T extends { memo?: string | null } | null>(state: T): T {
+  return state ? { ...state, memo: null } : state;
+}
+
+/**
+ * 공급사가 '세금계산서 발행했어요'(2026-11-30): 입금 완료한 정산 기간(판매 기간 첫날 start)에 발행 알림을 남깁니다.
+ * 승인번호·발행일은 선택. 두고푸드가 이미 확인(발행 완료)한 기간은 그대로 둡니다. 입금 전 기간은 409.
+ */
+export async function reportSupplierGoodsInvoice(context: SupplierContext, input: { start: string; cycle?: SupplierSettlementCycle | null; approvalNo?: string | null; issuedOn?: string | null }): Promise<GoodsInvoiceView | null> {
+  return guarded(async () => {
+    if (!isDateKey(input.start)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 기간을 확인해 주세요.", 400);
+    const approval = cleanApprovalNo(input.approvalNo);
+    if (approval.error) throw new DatabaseError("DATABASE_QUERY_FAILED", approval.error, 400);
+    if (input.issuedOn && !isDateKey(input.issuedOn)) throw new DatabaseError("DATABASE_QUERY_FAILED", "발행일을 확인해 주세요.", 400);
+    // 지급 주기: 화면이 보낸 기간의 주기(정산 방식을 바꾸기 전 기간도) → 없으면 지금 주기
+    const cycle = input.cycle ?? (await supplierSettlementSettings(context)).cycle;
+    const period = settlementPeriodFor(input.start, cycle);
+    if (period.start !== input.start) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 기간을 확인해 주세요.", 400);
+    const supplierName = context.supplier.name;
+    const key = payoutRecordKey(period);
+    const [records, paidInfos, invoices] = await Promise.all([settlementRecords([key], supplierName), readPaidInfos([key]), readGoodsInvoices([key])]);
+    const state = payoutState(records.get(`${supplierName}|${key}`), paidInfos.get(`${supplierName}|${key}`) ?? null);
+    if (!state || state.status === "pending") throw new DatabaseError("DATABASE_QUERY_FAILED", "두고푸드가 입금한 뒤에 세금계산서 발행을 알려 주세요.", 409);
+    const existing = invoices.get(`${supplierName}|${key}`) ?? null;
+    if (existing?.status === "confirmed") return goodsInvoiceView(state, existing);
+    const info = {
+      status: "reported" as const,
+      approvalNo: approval.value,
+      issuedOn: input.issuedOn || seoulDateKey(),
+      reportedAt: new Date().toISOString(),
+      reportedBy: "supplier",
+      confirmedAt: null,
+      confirmedBy: null
+    };
+    await writeGoodsInvoice(key, supplierName, info);
+    console.info(`[supplier-portal] ${period.cycle} ${period.start} goods invoice reported`);
+    return goodsInvoiceView(forSupplier(state), info);
   });
 }
 
@@ -989,6 +1045,34 @@ export async function getSupplierSalesDay(context: SupplierContext, date: string
   });
 }
 
+/**
+ * 대시보드 '세금계산서 발행할 것'(2026-11-30): 최근 3달(판매 기간 첫날 기준) 입금 완료 기간 중 물품 대금 세금계산서가
+ * 발행 대기·발행 알림(두고푸드 확인 중)인 것 — 최근 기간부터 10개. 금액 = 두고푸드가 실제로 보낸 금액.
+ */
+async function supplierGoodsInvoiceTodo(supplierName: string, today: string) {
+  const since = `${nextMonthKey(today.slice(0, 7), -3)}-01`;
+  const paid = await paidPayoutRecords(supplierName, since);
+  if (paid.length === 0) return [];
+  const keys = paid.map((entry) => entry.row.month);
+  const [paidInfos, invoices] = await Promise.all([readPaidInfos(keys), readGoodsInvoices(keys)]);
+  return paid
+    .map(({ row, period }) => {
+      const state = payoutState(row, paidInfos.get(`${supplierName}|${row.month}`) ?? null);
+      return {
+        cycle: period.cycle,
+        start: period.start,
+        end: period.end,
+        payoutStart: period.payoutStart,
+        payoutEnd: period.payoutEnd,
+        paidOn: state?.paidOn ?? null,
+        goodsInvoice: goodsInvoiceView(state, invoices.get(`${supplierName}|${row.month}`) ?? null)
+      };
+    })
+    .filter((item) => item.goodsInvoice !== null && item.goodsInvoice.status !== "confirmed")
+    .sort((first, second) => second.start.localeCompare(first.start))
+    .slice(0, 10);
+}
+
 export async function getSupplierDashboard(context: SupplierContext, today = seoulDateKey()) {
   return guarded(async () => {
     const db = getDb();
@@ -998,8 +1082,9 @@ export async function getSupplierDashboard(context: SupplierContext, today = seo
     const upcoming = upcomingSettlement(today, settings.cycle);
     const upcomingDays = await supplierLedgerByDay(context.supplier.name, upcoming.start, upcoming.end);
     const upcomingKey = payoutRecordKey(upcoming);
-    const [upcomingRecords, upcomingPaid] = await Promise.all([settlementRecords([upcomingKey], context.supplier.name), readPaidInfos([upcomingKey])]);
-    const upcomingSummary = { ...periodSummary(upcoming, upcomingDays, settings), state: payoutState(upcomingRecords.get(`${context.supplier.name}|${upcomingKey}`), upcomingPaid.get(`${context.supplier.name}|${upcomingKey}`) ?? null) };
+    const [upcomingRecords, upcomingPaid, upcomingInvoices] = await Promise.all([settlementRecords([upcomingKey], context.supplier.name), readPaidInfos([upcomingKey]), readGoodsInvoices([upcomingKey])]);
+    const upcomingState = forSupplier(payoutState(upcomingRecords.get(`${context.supplier.name}|${upcomingKey}`), upcomingPaid.get(`${context.supplier.name}|${upcomingKey}`) ?? null));
+    const upcomingSummary = { ...periodSummary(upcoming, upcomingDays, settings), state: upcomingState, goodsInvoice: goodsInvoiceView(upcomingState, upcomingInvoices.get(`${context.supplier.name}|${upcomingKey}`) ?? null) };
     const productRows = await db.select({ isVisible: products.isVisible, isSoldOut: products.isSoldOut })
       .from(products)
       .where(and(eq(products.supplierName, context.supplier.name), sql`${products.deletedAt} IS NULL`));
@@ -1009,6 +1094,7 @@ export async function getSupplierDashboard(context: SupplierContext, today = seo
       .limit(5);
     const pendingRows = await db.select({ count: sql<number>`count(*)` }).from(supplierRequests)
       .where(and(eq(supplierRequests.supplierId, context.supplier.id), eq(supplierRequests.status, "pending")));
+    const goodsInvoiceTodo = await supplierGoodsInvoiceTodo(context.supplier.name, today);
     return {
       ...supplierProfile(context),
       settlement: settings,
@@ -1016,6 +1102,8 @@ export async function getSupplierDashboard(context: SupplierContext, today = seo
       month,
       sales: { totals: sales.totals, ranking: sales.ranking.slice(0, 5), hasAnySales: sales.hasAnySales, days: sales.days, payoutDays: sales.payoutDays },
       upcomingSettlement: upcomingSummary,
+      // 입금 완료 · 물품 대금 세금계산서 발행 대기·확인 중(최근 3달)
+      goodsInvoiceTodo,
       fees: sales.fees,
       products: {
         total: productRows.length,

@@ -606,3 +606,41 @@
 @media (max-width: 340px) {
   .sup-payout-bank { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 물품 대금 세금계산서(공급사 → 두고푸드, 2026-11-30): 입금 완료 → 발행 대기 → 발행했어요(알림) → 두고푸드 확인 완료 */
+.sup-gi { display: grid; gap: 6px; margin-top: 8px; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.5; }
+.sup-gi.is-waiting { color: #5c4300; background: #fff6dc; }
+.sup-gi.is-reported { color: #12457e; background: #e9f2ff; }
+.sup-gi.is-confirmed { color: #054d28; background: #e9f7e0; }
+.sup-gi-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
+.sup-gi-head b { font-weight: 800; }
+.sup-gi-head span { margin-left: auto; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sup-gi > small { color: inherit; font-size: 12.5px; opacity: .9; word-break: keep-all; }
+.sup-gi-open { justify-self: start; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; color: #fff; background: #163300; font-size: 13.5px; font-weight: 800; cursor: pointer; }
+.sup-gi-open:hover { background: #1d4200; }
+.sup-gi-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sup-gi-form label { display: grid; gap: 4px; min-width: 0; color: var(--w-ink); font-size: 12.5px; font-weight: 800; }
+.sup-gi-form label small { color: var(--w-mute); font-weight: 600; }
+.sup-gi-form input { width: 100%; min-height: 42px; padding: 0 10px; border: 1px solid #d9dfd3; border-radius: 10px; background: #fff; font-size: 15px; }
+.sup-gi-form input:focus { border-color: #163300; outline: none; box-shadow: 0 0 0 3px rgba(159, 232, 112, .45); }
+.sup-gi-error { grid-column: 1 / -1; margin: 0; color: var(--w-negative, #d03238); font-size: 12px; font-weight: 700; }
+.sup-gi-actions { display: flex; grid-column: 1 / -1; justify-content: flex-end; gap: 6px; }
+.sup-gi-cancel, .sup-gi-send { min-height: 40px; padding: 0 14px; border-radius: 999px; font-size: 13px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.sup-gi-cancel { border: 1px solid #cfd6c9; color: var(--w-body); background: #fff; }
+.sup-gi-send { border: 0; color: #163300; background: #9fe870; }
+.sup-gi-send:disabled, .sup-gi-cancel:disabled { opacity: .5; cursor: default; }
+.sup-gi-todo { display: grid; gap: 10px; }
+.sup-gi-todo .card-heading { margin-bottom: 0; }
+.sup-gi-todo ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.sup-gi-todo li { display: grid; align-content: start; gap: 2px; min-width: 0; padding: 12px; border: 1px solid #edf0eb; border-radius: 14px; background: #fbfcfa; }
+.sup-gi-todo-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; }
+.sup-gi-todo-head strong { color: var(--w-ink); font-size: 14px; }
+.sup-gi-todo-head span { color: var(--w-body); font-size: 12.5px; font-weight: 700; }
+.sup-gi.is-compact { margin-top: 6px; }
+@media (max-width: 720px) {
+  .sup-gi-form { grid-template-columns: minmax(0, 1fr); }
+  .sup-gi-open { justify-self: stretch; }
+  .sup-gi-actions > .sup-gi-cancel { flex: 1 1 0; }
+  .sup-gi-actions > .sup-gi-send { flex: 2 1 0; }
+  .sup-gi-todo ul { grid-template-columns: minmax(0, 1fr); }
+}

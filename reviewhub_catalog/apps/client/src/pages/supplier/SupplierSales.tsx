@@ -3,6 +3,7 @@
 // 정산 입금 = 물품 대금 + 배송비(100%), 판매수수료 방식은 한 달 판매 대금의 수수료를 다음 달 1~3일에 두고푸드로 보냅니다.
 // 2026-11-26: 달력 옆에는 고른 날짜 내역·입금 일정만 두고, 정산 카드는 달력 아래 전체 너비로 옮겨 빈 공간을 줄였어요(판매 없는 기간은 한 칸에 모음).
 // 2026-11-26: 날짜 카드 아래 '세부내역 보기'(supplier-day-detail.tsx) — 상품별 단가(도매 = 공급가) × 수량 · 반품 · 배송비로 그날 합계를 펼쳐 보여 줘요.
+// 2026-11-30: 입금 완료한 정산 칸에 물품 대금 세금계산서 상태와 '세금계산서 발행했어요'(supplier-goods-invoice.tsx).
 import { useEffect, useMemo, useState } from "react";
 import { BadgePercent, Banknote, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, ShieldAlert, Trophy } from "lucide-react";
 import {
@@ -23,6 +24,7 @@ import "../admin/sales-admin.css";
 import { compactWon, count, dayLabel, monthLabel, supplierGet, won, type SalesMonth } from "./supplier-api";
 import { FeeList, FeeStatus, PayoutStatus, SettlementMoneyList, feeDueMap, feePayable } from "./supplier-dashboard";
 import { SupplierDayDetail } from "./supplier-day-detail";
+import { GoodsInvoiceBox } from "./supplier-goods-invoice";
 
 type PayoutDay = SalesMonth["payoutDays"][number];
 type PeriodSettlement = SalesMonth["settlements"][number];
@@ -258,6 +260,7 @@ export function SupplierSales() {
                   <div className="sup-settle-head"><span>{formatPeriodLabel(settlement)} 판매분</span><strong>{formatPayoutLabel(settlement)} 입금</strong></div>
                   <PayoutStatus state={settlement.state} done={settlement.payoutEnd < view.today} />
                   <SettlementMoneyList summary={settlement} settings={settings} />
+                  <GoodsInvoiceBox invoice={settlement.goodsInvoice} start={settlement.start} cycle={settlement.cycle} />
                 </article>
               ))}
               {emptySettlements.length > 0 && (

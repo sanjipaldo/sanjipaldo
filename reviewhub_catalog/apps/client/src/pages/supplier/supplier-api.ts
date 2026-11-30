@@ -3,6 +3,7 @@ import { apiFetch } from "@/lib/api";
 import { supplyStatus, type SupplyStatus } from "@/lib/supply-status";
 import {
   weekdayOf,
+  type GoodsInvoiceView,
   type SupplierChangeField,
   type SupplierProductChanges,
   type SupplierRequestKind,
@@ -143,6 +144,19 @@ export type SettlementSummary = {
   netIncome: number;
   // 두고푸드가 바꾼 월 정산 상태(정산 대기 → 판매 대금 입금 완료 → 정산 완료). 아직 없으면 null(정산 대기)
   state?: SupplierSettlementState | null;
+  /** 물품 대금 세금계산서(공급사 → 두고푸드, 2026-11-30): 입금 완료한 기간만 — 발행 대기 · 발행 알림 보냄 · 확인 완료 */
+  goodsInvoice?: GoodsInvoiceView | null;
+};
+
+/** 대시보드 '세금계산서 발행할 것'(최근 3달 입금 완료 기간 중 발행 대기·두고푸드 확인 중) */
+export type GoodsInvoiceTodoItem = {
+  cycle: SupplierSettlementCycle;
+  start: string;
+  end: string;
+  payoutStart: string;
+  payoutEnd: string;
+  paidOn: string | null;
+  goodsInvoice: GoodsInvoiceView | null;
 };
 
 /** 판매 수수료(판매수수료 방식만): 그 달 판매 대금 × 수수료율 → 다음 달 1~3일 공급사가 두고푸드에 입금 */
@@ -212,6 +226,7 @@ export type SupplierDashboard = SupplierProfile & {
   month: string;
   sales: { totals: SalesTotals; ranking: SalesRankItem[]; hasAnySales: boolean; days: SalesDay[]; payoutDays?: SalesMonth["payoutDays"] };
   upcomingSettlement: SettlementSummary;
+  goodsInvoiceTodo?: GoodsInvoiceTodoItem[];
   fees?: SupplierFee[];
   products: { total: number; soldOut: number; hidden: number };
   requests: { pending: number; recent: SupplierRequestItem[] };

@@ -295,3 +295,53 @@ describe("자동 묶음(2026-11-22: 저장하지 않아도 이름이 비슷한 �
     expect(memberships.data.excluded).toEqual([]);
   });
 });
+
+// 첫 화면 빠른 응답(2026-11-30 관리자 신고 "처음 홈에 들어가면 3초 정도 모든 화면이 사과로 보인다"):
+// 예전 /catalog/initial은 진열순서 앞 10개 상품만 묶음 없이 보내 같은 사과 옵션 10개가 사과 카드 10장으로 보였습니다.
+describe("첫 화면 빠른 응답(/catalog/initial): 첫 쪽 카드를 묶음째로", () => {
+  const APPLE = Array.from({ length: 14 }, (_, index) => `pg-apple-${index + 1}`);
+  type Payload = { products: Array<{ id: string; name: string }>; groups: Array<{ id: string; productIds: string[]; auto?: boolean }>; isPartial?: boolean; catalogTotals: { visibleProductCount: number } };
+  const get = async (path: string) => (await json<Payload>(await app.fetch(new Request(`http://localhost${path}`)))).data;
+
+  beforeEach(async () => {
+    await executeSql(`DELETE FROM products WHERE id LIKE 'pg-apple-%'`);
+    const insert = "INSERT INTO products (id, productCode, name, imageUrl, costPrice, aPrice, generalPrice, salePriceMode, shippingType, categoryId, isVisible, isSoldOut, isAlwaysOnSale, displayOrder, createdAt) VALUES (?, ?, ?, 'https://img.test/apple.jpg', ?, ?, ?, 'autonomous', 'domestic', ?, 1, 0, 1, ?, '2026-11-01 00:00:00')";
+    // 잘 팔리는 순 자동 진열처럼 같은 사과 옵션 14개가 맨 앞(진열순서 -200…)
+    for (const [index, id] of APPLE.entries()) {
+      await executeSql(insert, [id, `PG-APPLE-${index + 1}`, `[본] (★가정용) 부사 사과 (${10 + index}-${12 + index}과) ${index % 2 ? 5 : 2}kg`, 20000, 0, 30000 + index * 100, CATEGORY, -200 + index]);
+    }
+  });
+
+  it("같은 상품의 옵션이 맨 앞에 몰려 있어도 카드 하나(옵션 14개 모두)로 보내고, 묶음 id는 전체 응답과 같습니다", async () => {
+    const initial = await get("/api/catalog/initial");
+    const full = await get("/api/catalog");
+    expect(initial.isPartial).toBe(true);
+    // 사과 14개 모두 + 다음 카드들(여주 꿀고구마 묶음 4개 · 한라봉 1개 …)
+    const sent = initial.products.map((product) => product.id);
+    for (const id of APPLE) expect(sent).toContain(id);
+    expect(sent.slice(0, 14).sort()).toEqual([...APPLE].sort());
+    const appleGroup = initial.groups.find((group) => group.productIds.includes("pg-apple-1"))!;
+    expect(appleGroup).toMatchObject({ auto: true });
+    expect(appleGroup.productIds).toHaveLength(14);
+    const fullApple = full.groups.find((group) => group.productIds.includes("pg-apple-1"))!;
+    expect(appleGroup.id).toBe(fullApple.id);
+    expect(appleGroup.productIds).toEqual(fullApple.productIds);
+    // 꿀고구마 자동 묶음도 옵션 4개 모두 함께
+    const sweet = initial.groups.find((group) => group.productIds.includes("pg-1"))!;
+    expect(sweet.productIds).toEqual(["pg-1", "pg-2", "pg-3", "pg-4"]);
+    // 보낸 상품에 없는 상품 id는 묶음에 넣지 않음 · 공개 상품 수는 전체 기준
+    for (const group of initial.groups) for (const id of group.productIds) expect(sent).toContain(id);
+    expect(initial.catalogTotals.visibleProductCount).toBe(full.products.length);
+  });
+
+  it("카드 수·상품 수 한도: 첫 쪽 카드만, 큰 묶음 다음은 한도 안에서 멈춥니다", async () => {
+    const { initialCatalogProductIds } = await import("../services/catalog");
+    const ordered = ["a1", "b1", "a2", "c", "d1", "d2", "e"];
+    const groups = [{ productIds: ["a1", "a2"] }, { productIds: ["d1", "d2", "gone"] }];
+    expect(initialCatalogProductIds(ordered, groups, 2)).toEqual(["a1", "a2", "b1"]);
+    expect(initialCatalogProductIds(ordered, groups, 12)).toEqual(["a1", "a2", "b1", "c", "d1", "d2", "e"]);
+    // 상품 한도 4: 묶음 d(2개)를 넣으면 5개라 거기서 멈춤 — 첫 카드는 한도를 넘어도 넣음
+    expect(initialCatalogProductIds(ordered, groups, 12, 4)).toEqual(["a1", "a2", "b1", "c"]);
+    expect(initialCatalogProductIds(["a1", "a2"], [{ productIds: ["a1", "a2"] }], 12, 1)).toEqual(["a1", "a2"]);
+  });
+});

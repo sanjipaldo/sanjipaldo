@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { addDays, seoulDateKey } from "@repo/shared/supplier-portal";
+import { addDays, nextMonthKey, seoulDateKey, weekStartOf } from "@repo/shared/supplier-portal";
 
 // 상품 저장·승인은 기존 저장 함수(db.transaction)를 그대로 씁니다. :memory: DB는 트랜잭션이 새 연결을 열면
 // 내용이 사라지므로, 이 파일만 임시 파일 DB를 씁니다(운영 원격 DB에서는 트랜잭션이 정상 동작).
@@ -25,13 +25,13 @@ beforeEach(async () => {
   await executeSql("DELETE FROM supplier_sales");
   await executeSql("DELETE FROM baljuora_sales_lines");
   await executeSql("DELETE FROM supplier_settlements");
-  await executeSql("DELETE FROM baljuora_sync_store WHERE key = 'supplier_settlement_settings' OR key LIKE 'supplier_paid:%'");
+  await executeSql("DELETE FROM baljuora_sync_store WHERE key IN ('supplier_settlement_settings', 'supplier_bank_accounts') OR key LIKE 'supplier_paid:%' OR key LIKE 'supplier_goods_invoice:%'");
   await executeSql("DELETE FROM supplier_accounts");
   await executeSql("DELETE FROM price_histories WHERE productId IN ('p-a1', 'p-a2', 'p-b1')");
   await executeSql("DELETE FROM product_options WHERE productId IN ('p-a1', 'p-a2', 'p-b1')");
   await executeSql("DELETE FROM catalog_activity_logs WHERE productId IN ('p-a1', 'p-a2', 'p-b1')");
-  await executeSql("DELETE FROM products WHERE id IN ('p-a1', 'p-a2', 'p-b1') OR supplierName IN ('봄날농원(테스트)', '이웃농장(테스트)', '봄날농원 리뉴얼')");
-  await executeSql("DELETE FROM suppliers WHERE id IN ('sup-a', 'sup-b')");
+  await executeSql("DELETE FROM products WHERE id IN ('p-a1', 'p-a2', 'p-b1') OR supplierName IN ('봄날농원(테스트)', '이웃농장(테스트)', '봄날농원 리뉴얼', '가을농장(테스트)')");
+  await executeSql("DELETE FROM suppliers WHERE id IN ('sup-a', 'sup-b', 'sup-c')");
   await executeSql("INSERT INTO suppliers (id, name, isActive) VALUES ('sup-a', '봄날농원(테스트)', 1), ('sup-b', '이웃농장(테스트)', 1)");
   const insert = "INSERT INTO products (id, productCode, name, supplierName, costPrice, aPrice, generalPrice, salePrice, salePriceMode, shippingType, categoryId, isVisible, isSoldOut, isAlwaysOnSale, displayOrder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'domestic', ?, 1, 0, 1, ?)";
   await executeSql(insert, ["p-a1", "TST-A1", "봄날 사과 5kg", "봄날농원(테스트)", 20000, 24000, 26000, 39000, "fixed", CATEGORY, 1]);
@@ -484,6 +484,14 @@ describe("지급 완료 때 실제로 보낸 금액(2026-11-30 '입금한 금액
     );
     expect(sales.data.settlements.find((item) => item.start === "2026-11-23")).toMatchObject({ payoutAmount: 43500, state: { status: "paid", paidAmount: 43000 } });
     expect(sales.data.payoutDays.find((item) => item.date === "2026-11-30")).toMatchObject({ amount: 43000, payoutAmount: 43500 });
+    // 메모는 두고푸드 마스터만(2026-11-30): 관리자 목록에는 있고 공급사 센터 응답(판매·정산·대시보드)에는 없음
+    expect((await week("2026-11-23")).rows[0].memo).toBe("통장 확인");
+    const salesText = JSON.stringify(sales.data);
+    expect(salesText).not.toContain("통장 확인");
+    expect(salesText).not.toContain("40,000원 11/30 입금");
+    const dashboard = await fetchWithAuth(app, token, "/api/supplier/dashboard");
+    expect(dashboard.status).toBe(200);
+    expect(await dashboard.text()).not.toContain("통장 확인");
 
     // 지급 대기로 되돌리면 입금 기록도 지움
     await put({ status: "pending" });
@@ -492,6 +500,176 @@ describe("지급 완료 때 실제로 보낸 금액(2026-11-30 '입금한 금액
     // 입금액 없이 지급 완료(예전처럼)면 계산한 지급 합계를 보낸 것으로 봄
     await put({ status: "paid" });
     expect((await week("2026-11-23")).rows[0].paid).toMatchObject({ amount: 43500, diff: 0, entered: false });
+  });
+});
+
+describe("오늘 지급할 것 · 물품 대금 세금계산서(2026-11-30 '오늘 처리해야 할 지급 N건 · 송금하면 세금계산서 발행 대기 → 발행 완료')", () => {
+  const putSettlementState = (admin: string, body: Record<string, unknown>) =>
+    fetchWithAuth(app, admin, "/api/baljuora/admin/settlements", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  type DueItem = {
+    kind: string; period: string; start: string; end: string; payoutFrom: string; payoutTo: string; due: "today" | "overdue";
+    supplierName: string; supplierId: string | null; type: string; goodsAmount: number; shippingFee: number; payoutAmount: number; costAmount: number;
+    carry: number; suggested: number; account: { bankName: string; accountNumber: string; accountHolder: string } | null;
+  };
+  type Totals = { count: number; amount: number; suggested: number };
+  type DueBody = { today: string; items: DueItem[]; totals: { today: Totals; overdue: Totals } };
+  const dueList = async (admin: string) => (await json<DueBody>(await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements/due"))).data;
+
+  it("매일·주·월 정산을 오늘 날짜로 모아 오늘 지급할 것·밀린 지급·지난 차이·입금 계좌를 보여 주고, 지급 완료하면 빠집니다", async () => {
+    const admin = await adminToken();
+    await executeSql("INSERT INTO suppliers (id, name, isActive) VALUES ('sup-c', '가을농장(테스트)', 1)");
+    await putSettlement(admin, "sup-a", { type: "commission", commissionRate: 10, cycle: "daily" });
+    await putSettlement(admin, "sup-b", { type: "commission", commissionRate: 10, cycle: "weekly" });
+    await putSettlement(admin, "sup-c", { type: "wholesale", cycle: "monthly" });
+    const today = seoulDateKey();
+    const thisMonday = weekStartOf(today);
+    const lastMonth = nextMonthKey(today.slice(0, 7), -1);
+    // 매일 정산(봄날): 오늘 25,000 · 이틀 전 20,000 + 배송비 3,000 · 사흘 전 30,000(29,000만 보냄 → 지난 차이 −1,000) · 20일 전(14일 밖)
+    await saleLine("due-a1", { saleDate: today, productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 25000 });
+    await saleLine("due-a2", { saleDate: addDays(today, -2), productId: "p-a1", productName: "봄날 사과 5kg", quantity: 2, unitPrice: 10000, purchaseShippingFee: 3000 });
+    await saleLine("due-a3", { saleDate: addDays(today, -3), productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 30000 });
+    await saleLine("due-a4", { saleDate: addDays(today, -20), productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 9000 });
+    // 주 정산(이웃): 지난주 24,000 → 이번 주 월요일 지급 · 이번 주 판매분은 아직
+    await saleLine("due-b1", { saleDate: addDays(thisMonday, -5), supplierName: "이웃농장(테스트)", productId: "p-b1", productName: "이웃 감귤 3kg", quantity: 2, unitPrice: 12000 });
+    await saleLine("due-b2", { saleDate: today, supplierName: "이웃농장(테스트)", productId: "p-b1", productName: "이웃 감귤 3kg", quantity: 1, unitPrice: 12000 });
+    // 월 정산 · 일반 도매(가을): 지난달 원가 5,000 × 3 = 15,000 → 이번 달 1~3일 · 이번 달 판매분은 아직
+    await saleLine("due-c1", { saleDate: `${lastMonth}-15`, supplierName: "가을농장(테스트)", productName: "가을 고구마 5kg", quantity: 3, unitPrice: 6000, unitCost: 5000 });
+    await saleLine("due-c2", { saleDate: today, supplierName: "가을농장(테스트)", productName: "가을 고구마 5kg", quantity: 1, unitPrice: 6000, unitCost: 5000 });
+    expect((await putSettlementState(admin, { supplierName: "봄날농원(테스트)", kind: "daily", period: addDays(today, -3), status: "paid", paidAmount: 29000 })).status).toBe(200);
+    const bank = await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements/bank-account", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ supplierId: "sup-a", bankName: "하나은행", accountNumber: "123-456789-01234", accountHolder: "봄날농원" })
+    });
+    expect(bank.status).toBe(200);
+
+    const first = await dueList(admin);
+    expect(first.today).toBe(today);
+    const weekDue = thisMonday === today ? "today" : "overdue";
+    const monthDue = Number(today.slice(8, 10)) <= 3 ? "today" : "overdue";
+    // 지난 차이(−1,000)는 봄날의 가장 오래된 지급 건(이틀 전 판매분)에서 한 번만 정리
+    expect(first.items.map((item) => [item.supplierName, item.kind, item.period, item.due, item.payoutAmount, item.carry, item.suggested])).toEqual(expect.arrayContaining([
+      ["봄날농원(테스트)", "daily", today, "today", 25000, 0, 25000],
+      ["봄날농원(테스트)", "daily", addDays(today, -2), "overdue", 23000, -1000, 24000],
+      ["이웃농장(테스트)", "weekly", addDays(thisMonday, -7), weekDue, 24000, 0, 24000],
+      ["가을농장(테스트)", "monthly", lastMonth, monthDue, 15000, 0, 15000]
+    ]));
+    expect(first.items).toHaveLength(4);
+    // 오늘 지급할 것이 먼저, 그다음 밀린 지급
+    const dues = first.items.map((item) => item.due);
+    expect(dues).toEqual([...dues].sort((a, b) => (a === b ? 0 : a === "today" ? -1 : 1)));
+    const sum = (due: string) => first.items.filter((item) => item.due === due).reduce((total, item) => ({ count: total.count + 1, amount: total.amount + item.payoutAmount, suggested: total.suggested + item.suggested }), { count: 0, amount: 0, suggested: 0 });
+    expect(first.totals).toEqual({ today: sum("today"), overdue: sum("overdue") });
+    // 입금 계좌(관리자만) · 일반 도매는 원가 합계 · 지급 기간
+    const spring = first.items.find((item) => item.period === today)!;
+    expect(spring).toMatchObject({ supplierId: "sup-a", type: "commission", payoutFrom: today, payoutTo: today, account: { bankName: "하나은행", accountNumber: "123-456789-01234", accountHolder: "봄날농원" } });
+    expect(first.items.find((item) => item.kind === "weekly")).toMatchObject({ start: addDays(thisMonday, -7), end: addDays(thisMonday, -1), payoutFrom: thisMonday, account: null });
+    expect(first.items.find((item) => item.kind === "monthly")).toMatchObject({ type: "wholesale", goodsAmount: 15000, costAmount: 15000, payoutFrom: `${today.slice(0, 7)}-01`, payoutTo: `${today.slice(0, 7)}-03` });
+
+    // 지급 완료하면 목록에서 빠짐(입금액을 적어도, 적지 않아도) — 오늘 판매분에 1,000원 더 보내 지난 차이를 먼저 정리한 경우
+    expect((await putSettlementState(admin, { supplierName: "봄날농원(테스트)", kind: "daily", period: today, status: "paid", paidAmount: 26000 })).status).toBe(200);
+    expect((await putSettlementState(admin, { supplierName: "이웃농장(테스트)", kind: "weekly", period: addDays(thisMonday, -7), status: "paid" })).status).toBe(200);
+    const after = await dueList(admin);
+    expect(after.items.map((item) => [item.supplierName, item.period])).toEqual(expect.arrayContaining([["봄날농원(테스트)", addDays(today, -2)], ["가을농장(테스트)", lastMonth]]));
+    expect(after.items).toHaveLength(2);
+    // 사흘 전 −1,000 + 오늘 +1,000 = 0 → 이틀 전 판매분은 계산한 23,000원 그대로(두 번 정리하지 않음)
+    expect(after.items.find((item) => item.period === addDays(today, -2))).toMatchObject({ carry: 0, suggested: 23000 });
+
+    // 로그인 없으면 401
+    expect((await app.fetch(new Request("http://localhost/api/baljuora/admin/settlements/due"))).status).toBe(401);
+  });
+
+  it("지급 완료하면 '세금계산서 발행 대기' → 공급사가 '발행했어요' → 두고푸드가 확인하면 '발행 완료', 지급을 되돌리면 지웁니다", async () => {
+    const admin = await adminToken();
+    await createAccount(admin);
+    await fetchWithAuth(app, admin, "/api/catalog/admin/suppliers/sup-a/account", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settlementCycle: "weekly", commissionRate: 10 }) });
+    const token = (await signIn("sup", "sup")).token!;
+    await saleLine("gi1", { saleDate: "2026-11-24", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 2, unitPrice: 20000, purchaseShippingFee: 3500 });
+    type Invoice = { status: string; amount: number; approvalNo: string | null; issuedOn: string | null; reportedAt: string | null; confirmedAt: string | null } | null;
+    const adminRow = async () => (await json<{ rows: Array<{ supplierName: string; status: string; goodsInvoice: Invoice }> }>(await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements?kind=weekly&period=2026-11-23"))).data.rows[0];
+    const supplierView = async () => (await json<{ settlements: Array<{ start: string; goodsInvoice: Invoice }> }>(await fetchWithAuth(app, token, "/api/supplier/sales?month=2026-11"))).data.settlements.find((item) => item.start === "2026-11-23");
+    const confirm = (body: Record<string, unknown>) => fetchWithAuth(app, admin, "/api/baljuora/admin/settlements/goods-invoice", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ supplierName: "봄날농원(테스트)", kind: "weekly", period: "2026-11-23", ...body })
+    });
+    const report = (body: Record<string, unknown>) => postJson(token, "/api/supplier/settlements/goods-invoice", { start: "2026-11-23", ...body });
+
+    // 지급 대기 기간: 세금계산서 상태 없음, 확인·발행 알림은 409
+    expect((await adminRow()).goodsInvoice).toBeNull();
+    expect((await supplierView())?.goodsInvoice).toBeNull();
+    expect((await confirm({ status: "confirmed" })).status).toBe(409);
+    const early = await report({});
+    expect(early.status).toBe(409);
+    expect((await json<unknown>(early)).error?.message).toBe("두고푸드가 입금한 뒤에 세금계산서 발행을 알려 주세요.");
+
+    // 43,000원 입금 → 발행 대기(금액 = 실제로 보낸 금액)
+    expect((await putSettlementState(admin, { supplierName: "봄날농원(테스트)", kind: "weekly", period: "2026-11-23", status: "paid", paidAmount: 43000, paidOn: "2026-11-30" })).status).toBe(200);
+    expect((await adminRow()).goodsInvoice).toMatchObject({ status: "waiting", amount: 43000, approvalNo: null });
+    expect((await supplierView())?.goodsInvoice).toMatchObject({ status: "waiting", amount: 43000 });
+
+    // 공급사: 잘못된 승인번호·기간 첫날이 아닌 날짜는 400
+    expect((await report({ approvalNo: "abc" })).status).toBe(400);
+    expect((await postJson(token, "/api/supplier/settlements/goods-invoice", { start: "2026-11-24" })).status).toBe(400);
+    const reported = await json<{ goodsInvoice: Invoice }>(await report({ approvalNo: "20261130-41000012-34567890", issuedOn: "2026-11-30" }));
+    expect(reported.data.goodsInvoice).toMatchObject({ status: "reported", amount: 43000, approvalNo: "20261130-41000012-34567890", issuedOn: "2026-11-30" });
+    expect((await adminRow()).goodsInvoice).toMatchObject({ status: "reported", approvalNo: "20261130-41000012-34567890" });
+
+    // 두고푸드 확인 → 발행 완료(승인번호 그대로), 공급사가 다시 알려도 완료 그대로
+    expect((await confirm({ status: "confirmed", approvalNo: "12" })).status).toBe(400);
+    const confirmed = await json<{ goodsInvoice: Invoice }>(await confirm({ status: "confirmed" }));
+    expect(confirmed.data.goodsInvoice).toMatchObject({ status: "confirmed", approvalNo: "20261130-41000012-34567890", issuedOn: "2026-11-30" });
+    expect(confirmed.data.goodsInvoice?.confirmedAt).toBeTruthy();
+    expect((await json<{ goodsInvoice: Invoice }>(await report({}))).data.goodsInvoice?.status).toBe("confirmed");
+    expect((await supplierView())?.goodsInvoice).toMatchObject({ status: "confirmed", amount: 43000 });
+
+    // 되돌리기(발행 대기) → 다시 확인(공급사 알림 없이 두고푸드가 홈택스에서 보고 바로 확인)
+    expect((await json<{ goodsInvoice: Invoice }>(await confirm({ status: "waiting" }))).data.goodsInvoice).toMatchObject({ status: "waiting", approvalNo: null });
+    expect((await json<{ goodsInvoice: Invoice }>(await confirm({ status: "confirmed", issuedOn: "2026-12-01" }))).data.goodsInvoice).toMatchObject({ status: "confirmed", approvalNo: null, issuedOn: "2026-12-01" });
+
+    // 지급 대기로 되돌리면 세금계산서 상태도 지움 → 다시 지급하면 발행 대기부터
+    await putSettlementState(admin, { supplierName: "봄날농원(테스트)", kind: "weekly", period: "2026-11-23", status: "pending" });
+    expect((await adminRow()).goodsInvoice).toBeNull();
+    await putSettlementState(admin, { supplierName: "봄날농원(테스트)", kind: "weekly", period: "2026-11-23", status: "paid" });
+    expect((await adminRow()).goodsInvoice).toMatchObject({ status: "waiting", amount: 43500 });
+
+    // 판매 수수료 탭은 이 기능이 아님(400) · 로그인 없으면 401 · 공급사 계정은 관리자 확인 API를 못 씀(403)
+    expect((await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements/goods-invoice", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ supplierName: "봄날농원(테스트)", kind: "fee", period: "2026-11", status: "confirmed" }) })).status).toBe(400);
+    expect((await app.fetch(new Request("http://localhost/api/supplier/settlements/goods-invoice", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ start: "2026-11-23" }) }))).status).toBe(401);
+    expect((await fetchWithAuth(app, token, "/api/baljuora/admin/settlements/goods-invoice", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ supplierName: "봄날농원(테스트)", kind: "weekly", period: "2026-11-23", status: "confirmed" }) })).status).toBe(403);
+  });
+  it("공급사 대시보드에 최근 입금 완료 기간의 '세금계산서 발행할 것'이 보이고, 지급 주기를 바꾼 뒤에도 예전 기간을 알릴 수 있어요", async () => {
+    const admin = await adminToken();
+    await createAccount(admin);
+    await fetchWithAuth(app, admin, "/api/catalog/admin/suppliers/sup-a/account", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settlementCycle: "weekly", commissionRate: 10 }) });
+    const token = (await signIn("sup", "sup")).token!;
+    const today = seoulDateKey();
+    const lastWeek = addDays(weekStartOf(today), -7);
+    const oldMonth = nextMonthKey(today.slice(0, 7), -4);
+    await saleLine("todo1", { saleDate: addDays(lastWeek, 1), productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 20000 });
+    expect((await putSettlementState(admin, { supplierName: "봄날농원(테스트)", kind: "weekly", period: lastWeek, status: "paid", paidAmount: 20000 })).status).toBe(200);
+    // 4달 전 기간(최근 3달 밖)은 보이지 않음
+    expect((await putSettlementState(admin, { supplierName: "봄날농원(테스트)", kind: "monthly", period: oldMonth, status: "paid" })).status).toBe(200);
+    type Todo = Array<{ cycle: string; start: string; end: string; goodsInvoice: { status: string; amount: number } | null }>;
+    const todo = async () => (await json<{ goodsInvoiceTodo: Todo }>(await fetchWithAuth(app, token, "/api/supplier/dashboard"))).data.goodsInvoiceTodo;
+    expect(await todo()).toEqual([expect.objectContaining({ cycle: "weekly", start: lastWeek, end: addDays(lastWeek, 6), goodsInvoice: expect.objectContaining({ status: "waiting", amount: 20000 }) })]);
+
+    // 매일 정산으로 바꾼 뒤: 주기 없이 알리면 지금 주기(매일)의 그날 기록을 찾아 409, 그 기간의 주기(weekly)를 함께 보내면 알림
+    await putSettlement(admin, "sup-a", { type: "commission", commissionRate: 10, cycle: "daily" });
+    expect((await postJson(token, "/api/supplier/settlements/goods-invoice", { start: lastWeek })).status).toBe(409);
+    expect((await postJson(token, "/api/supplier/settlements/goods-invoice", { start: lastWeek, cycle: "yearly" })).status).toBe(400);
+    const reported = await json<{ goodsInvoice: { status: string } | null }>(await postJson(token, "/api/supplier/settlements/goods-invoice", { start: lastWeek, cycle: "weekly" }));
+    expect(reported.data.goodsInvoice?.status).toBe("reported");
+    expect((await todo())[0]?.goodsInvoice?.status).toBe("reported");
+
+    // 두고푸드가 확인하면 할 일에서 빠짐
+    const confirmed = await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements/goods-invoice", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ supplierName: "봄날농원(테스트)", kind: "weekly", period: lastWeek, status: "confirmed" })
+    });
+    expect(confirmed.status).toBe(200);
+    expect(await todo()).toEqual([]);
   });
 });
 

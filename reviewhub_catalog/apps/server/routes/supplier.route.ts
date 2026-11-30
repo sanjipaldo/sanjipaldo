@@ -21,7 +21,8 @@ import {
   supplierProfile,
   supplierSettlementSettings,
   touchSupplierLogin,
-  type SupplierContext
+  type SupplierContext,
+  reportSupplierGoodsInvoice
 } from "../services/supplier-portal";
 import { StorageError, storagePut } from "../services/s3_storage";
 import { saveSupplierPayoutProfile, supplierPayoutProfile } from "../services/supplier-profile";
@@ -195,6 +196,22 @@ supplierRouter.get("/sales/day", supplierAuth, async (c) => {
   if (!isDateKey(date)) return c.json(apiFailure("INVALID_INPUT", "날짜를 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await getSupplierSalesDay(c.var.supplierContext, date)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 물품 대금 세금계산서 '발행했어요'(2026-11-30): 입금 완료한 정산 기간(start = 판매 기간 첫날, cycle = 그 기간의 지급 주기 — 없으면 지금 주기) · 승인번호·발행일은 선택
+supplierRouter.post("/settlements/goods-invoice", supplierAuth, async (c) => {
+  const parsed = z.object({
+    start: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/),
+    cycle: z.enum(["weekly", "monthly", "daily"]).nullable().optional(),
+    approvalNo: z.string().trim().max(40).nullable().optional(),
+    issuedOn: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "세금계산서 발행 내용을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess({ goodsInvoice: await reportSupplierGoodsInvoice(c.var.supplierContext, parsed.data) }));
   } catch (error) {
     return errorResponse(c, error);
   }

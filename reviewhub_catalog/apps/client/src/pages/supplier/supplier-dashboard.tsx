@@ -4,6 +4,7 @@
 // 공급사에게 보이는 화면이라 주문 프로그램 이름(도매몰 시스템)은 쓰지 않습니다.
 // 2026-11-26: 맨 위에 '두고푸드 계약 조건'(supplier-contract.tsx: 정산 방식 · 판매 수수료 · 지급 주기)을 두고, 다음 정산 띠 위 작은 글씨는 공급사 이름만.
 // 2026-11-30: 두고푸드가 지급 완료 때 적은 실제 입금액·입금일(paidAmount·paidOn)이 있으면 그 금액을 '입금 완료'로 보여 줘요(계산과 다르면 차이도).
+// 2026-11-30: 다음 정산 띠 아래 '세금계산서 발행할 것'(supplier-goods-invoice.tsx) — 입금 완료 기간의 물품 대금 세금계산서 발행 대기·확인 중.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BadgePercent, Banknote, BookOpen, Boxes, CalendarDays, CircleAlert, ClipboardList, PackagePlus, ShieldAlert, Trophy } from "lucide-react";
@@ -43,6 +44,7 @@ import {
 import { RequestStatusPill } from "./supplier-ui";
 import { rememberSupplierReturn } from "./supplier-return";
 import { SupplierContractCard } from "./supplier-contract";
+import { GoodsInvoiceTodoCard } from "./supplier-goods-invoice";
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -84,7 +86,6 @@ export function PayoutStatus({ state, done }: { state: SupplierSettlementState |
   return (
     <span className={`sup-pay-status ${paid ? "is-paid" : done ? "is-late" : "is-pending"}`}>
       {SUPPLIER_PAYOUT_STATUS_LABELS[status]}{when ? ` · ${when}` : ""}
-      {state?.memo ? <small> · {state.memo}</small> : null}
     </span>
   );
 }
@@ -280,6 +281,8 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
         </div>
         <Link to="/supplier/sales" className="admin-home-live"><span className="live-dot" /> 정산 달력 보기</Link>
       </section>
+      {/* 입금 완료한 기간의 물품 대금 세금계산서(2026-11-30): 발행 대기·두고푸드 확인 중인 것만 */}
+      <GoodsInvoiceTodoCard items={data.goodsInvoiceTodo ?? []} />
       <section className="admin-home-stat-grid">
         <Link to="/supplier/sales" className="admin-home-stat featured"><span>{monthLabel(data.month)} {amountLabel}</span><strong>{won(sales.totals.netAmount)}</strong><small>{commission ? "판매" : "공급"} {won(sales.totals.saleAmount)} · 반품 {won(sales.totals.returnAmount)}</small></Link>
         <Link to="/supplier/sales" className="admin-home-stat"><span>{upcomingPaid !== null ? (daily ? "오늘 입금" : "이번 정산 입금") : daily ? "오늘 입금 예정" : "다음 정산 입금"}</span><strong>{won(upcomingPaid ?? upcoming.payoutAmount)}</strong><small>{formatPayoutLabel(upcoming)} · <PayoutStatus state={upcoming.state} /></small></Link>

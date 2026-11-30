@@ -331,6 +331,42 @@ export function paidAmountOf(state: Pick<SupplierSettlementState, "status" | "pa
   return typeof state.paidAmount === "number" ? state.paidAmount : state.payoutAmount;
 }
 
+// ── 물품 대금 세금계산서(공급사 → 두고푸드, 면세 상품은 계산서) 발행 상태(2026-11-30 관리자 요청) ─────────────
+// 지급 완료(입금) 뒤 '발행 대기' → 공급사가 공급사 센터에서 '발행했어요'(승인번호·발행일) → 두고푸드가 확인하면 '발행 완료'.
+// 두고푸드가 홈택스에서 직접 보고 바로 '발행 완료'로 바꿀 수도 있습니다. 금액은 실제로 입금한 금액(지급 합계)입니다.
+// 저장: baljuora_sync_store "supplier_goods_invoice:<기록 열쇠>|<공급사 이름>"(마이그레이션 없음), 없으면 발행 대기.
+export type GoodsInvoiceStatus = "waiting" | "reported" | "confirmed";
+export const SUPPLIER_GOODS_INVOICE_KEY_PREFIX = "supplier_goods_invoice:";
+export const GOODS_INVOICE_STATUS_LABELS: Record<GoodsInvoiceStatus, string> = {
+  waiting: "세금계산서 발행 대기",
+  reported: "공급사 발행 알림 · 확인 필요",
+  confirmed: "세금계산서 발행 완료"
+};
+/** 공급사 센터에 보이는 이름 */
+export const SUPPLIER_GOODS_INVOICE_LABELS: Record<GoodsInvoiceStatus, string> = {
+  waiting: "세금계산서 발행 대기",
+  reported: "발행 알림을 보냈어요 · 두고푸드 확인 중",
+  confirmed: "세금계산서 확인 완료"
+};
+export type GoodsInvoiceView = {
+  status: GoodsInvoiceStatus;
+  /** 발행할 금액 = 실제로 입금한 금액 */
+  amount: number;
+  approvalNo: string | null;
+  issuedOn: string | null;
+  reportedAt: string | null;
+  confirmedAt: string | null;
+};
+
+/** 국세청 승인번호: 숫자·하이픈만(예: 20261130-41000000-12345678), 비면 null. 숫자가 8자 미만이면 잘못된 값 */
+export function cleanApprovalNo(value: unknown): { value: string | null; error?: string } {
+  if (value === null || value === undefined) return { value: null };
+  const text = String(value).trim().replace(/\s+/g, "");
+  if (!text) return { value: null };
+  if (!/^[0-9-]{8,40}$/.test(text) || text.replace(/-/g, "").length < 8) return { value: null, error: "승인번호는 숫자(와 -)로 적어 주세요." };
+  return { value: text };
+}
+
 // ── 정산 방식(2026-11-25 관리자 요청 "정산 시스템 2가지: 판매수수료 / 일반 도매") ──────────────────────
 // - 판매수수료(commission, 기본·권장): 원가 = 수강생 단가 = 일반공급가를 같게 등록합니다. 물품 대금(판매 금액) 100%를
 //   정산일에 먼저 보내고, 판매 수수료(기본 10%)는 한 달 판매 대금 기준으로 다음 달 1~3일에 공급사가 두고푸드에 보냅니다
