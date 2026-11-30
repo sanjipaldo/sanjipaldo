@@ -10,9 +10,11 @@
 // 공급사 센터에서도 같은 상태(입금 예정·입금 완료, 수수료 상태)가 보여요.
 // - 거래명세서(2026-11-26): 지급 탭의 공급사 카드 오른쪽 위 '거래명세서' → 판매 줄별(판매일·주문자·상품·수량·단가·배송비) 인보이스 팝업,
 //   PDF·엑셀 내려받기, 공급사 입금 계좌 넣기(supplier-invoice-modal.tsx).
+// - 입금 기록(2026-11-30): 지급 탭의 '지급 완료로'는 실제로 보낸 금액·입금일·메모를 적는 창(supplier-payout-modal.tsx)을 열고,
+//   지급 완료 줄에 입금액·입금일·계산과의 차이, 다음 정산 줄에 지난 정산 차이를 보여 줘요('입금액 고치기'로 다시 적기).
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, BadgePercent, CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, HandCoins, Receipt, Send, Truck, Undo2, Wallet } from "lucide-react";
+import { AlertTriangle, BadgePercent, CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, HandCoins, PencilLine, Receipt, Send, Truck, Undo2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import {
   COMMISSION_INVOICE_ITEM,
@@ -33,6 +35,7 @@ import {
 import { apiFetch } from "@/lib/api";
 import { SalesSyncCard, formatDateTime, jsonInit, monthLabel, readData, saveResponseFile, won, type SalesSyncState } from "./sales-admin-shared";
 import { SupplierInvoiceModal } from "./supplier-invoice-modal";
+import { SupplierPayoutModal, type SupplierPayoutTarget, type SupplierPayoutValue } from "./supplier-payout-modal";
 import "./sales-admin.css";
 
 type Row = {
@@ -64,6 +67,10 @@ type Row = {
   updatedAt: string | null;
   updatedBy: string | null;
   recorded: { saleAmount: number; commission: number; payoutAmount: number } | null;
+  /** 지급 탭: 실제로 보낸 금액·입금일·그때 계산한 지급 합계·차이(+ 더 보냄 · − 덜 보냄)·직접 적었는지 */
+  paid?: { amount: number; paidOn: string | null; recordedPayout: number; diff: number; entered: boolean } | null;
+  /** 지급 탭: 지난 정산까지 계산보다 더(+)·덜(−) 보낸 금액의 합 */
+  carryBefore?: number;
   changedAfterRecord: boolean;
   /** 판매 수수료 탭: 세금계산서 발행 상태·금액(부가세 포함/별도)·공급받는자 정보 부족 */
   invoice?: { issued: boolean; issuedAt: string | null; amount: number | null } | null;
@@ -88,7 +95,7 @@ type Data = {
   payoutTo: string;
   closed: boolean;
   rows: Row[];
-  totals: { netAmount: number; goodsAmount: number; shippingFee: number; payoutAmount: number; commission: number; doogoProfit: number; done: number; paid: number; pending: number };
+  totals: { netAmount: number; goodsAmount: number; shippingFee: number; payoutAmount: number; commission: number; doogoProfit: number; done: number; paid: number; pending: number; paidAmount?: number; paidDiff?: number };
   otherCycle?: { suppliers: number; payoutAmount: number; byCycle?: Partial<Record<SupplierSettlementCycle, { suppliers: number; payoutAmount: number }>> };
   invoice?: InvoiceInfo | null;
   /** 매일 정산 탭: 최근 14일 중 지급 대기인 날 */
@@ -205,6 +212,7 @@ export function SupplierSettlementsAdmin() {
   const [busy, setBusy] = useState("");
   const [memoDraft, setMemoDraft] = useState<Record<string, string>>({});
   const [invoiceFor, setInvoiceFor] = useState<string | null>(null);
+  const [payFor, setPayFor] = useState<SupplierPayoutTarget | null>(null);
   const today = seoulDateKey();
 
   const load = useCallback(async () => {
@@ -244,8 +252,40 @@ export function SupplierSettlementsAdmin() {
     await readData(await apiFetch("/baljuora/admin/settlements", jsonInit("PUT", { supplierName: row.supplierName, kind, period, status, ...(memo !== undefined ? { memo } : {}) })));
   };
 
+  // 지급 탭 '지급 완료로'·'입금액 고치기': 실제로 보낸 금액·입금일·메모를 적는 창
+  const openPayout = (row: Row) => setPayFor({
+    supplierName: row.supplierName,
+    periodLabel: periodTitle(kind, period),
+    goodsAmount: row.goodsAmount,
+    shippingFee: row.shippingFee,
+    payoutAmount: row.payoutAmount,
+    carryBefore: row.carryBefore ?? 0,
+    paid: row.status !== "pending" && row.paid ? { amount: row.paid.amount, paidOn: row.paid.paidOn, recordedPayout: row.paid.recordedPayout } : null,
+    memo: memoDraft[row.supplierName] ?? row.memo ?? ""
+  });
+
+  const submitPayout = async (target: SupplierPayoutTarget, value: SupplierPayoutValue) => {
+    setBusy(target.supplierName);
+    try {
+      await readData(await apiFetch("/baljuora/admin/settlements", jsonInit("PUT", { supplierName: target.supplierName, kind, period, status: "paid", memo: value.memo, paidAmount: value.paidAmount, paidOn: value.paidOn })));
+      const diff = value.paidAmount - (target.paid ? target.paid.recordedPayout : target.payoutAmount);
+      toast.success(`${target.supplierName}: ${won(value.paidAmount)} 입금 기록${diff === 0 ? "" : ` · 계산보다 ${won(Math.abs(diff))} ${diff < 0 ? "덜" : "더"} 보냄`}`);
+      setMemoDraft((current) => { const next = { ...current }; delete next[target.supplierName]; return next; });
+      setPayFor(null);
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "입금 기록을 저장하지 못했습니다.");
+    } finally {
+      setBusy("");
+    }
+  };
+
   const change = async (row: Row, status: SupplierSettlementStatus) => {
-    if (kind !== "fee" && status === "paid" && !window.confirm(`${row.supplierName} ${periodTitle(kind, period)}을 지급 완료로 바꿀까요?\n물품 대금 ${won(row.goodsAmount)} + 배송비 ${won(row.shippingFee)} = ${won(row.payoutAmount)}\n공급사 센터에도 '입금 완료'로 보여요.`)) return;
+    if (kind !== "fee" && status === "paid") {
+      openPayout(row);
+      return;
+    }
+    if (kind !== "fee" && status === "pending" && !window.confirm(`${row.supplierName} ${periodTitle(kind, period)}을 지급 대기로 되돌릴까요?\n적어 둔 입금액${row.paid?.entered ? ` ${won(row.paid.amount)}` : ""}·입금일 기록도 지워져요.`)) return;
     if (kind === "fee" && status === "paid" && !window.confirm(`${row.supplierName}에 ${monthLabel(period)} 판매 수수료 ${won(payable(row))}을 청구할까요?\n공급사 센터 달력에 ${formatPayoutLabel({ payoutStart: view?.payoutFrom ?? "", payoutEnd: view?.payoutTo ?? "" })} 입금일과 금액이 보여요.`)) return;
     if (kind === "fee" && status === "done" && !window.confirm(`${row.supplierName} ${monthLabel(period)} 판매 수수료 ${won(payable(row))} 입금을 확인했나요?\n정산 완료로 바뀌고, 수수료 세금계산서 발행 대상이 돼요.`)) return;
     setBusy(row.supplierName);
@@ -381,7 +421,7 @@ export function SupplierSettlementsAdmin() {
               <article className="is-profit"><span>지급 합계</span><strong>{won(view.totals.payoutAmount)}</strong><small>{formatPayoutLabel({ payoutStart: view.payoutFrom, payoutEnd: view.payoutTo })} 지급 · 두고푸드 → 공급사</small></article>
               <article><span>물품 대금</span><strong>{won(view.totals.goodsAmount)}</strong><small>판매수수료 = 판매 금액 · 도매 = 원가 × 수량</small></article>
               <article><span>배송비(100% 지급)</span><strong>{won(view.totals.shippingFee)}</strong><small>공급사 매입 배송비</small></article>
-              <article className={view.totals.pending ? "is-warning" : ""}><span>지급 대기</span><strong>{view.totals.pending.toLocaleString("ko-KR")}곳</strong><small>지급 완료 {(view.totals.paid + view.totals.done).toLocaleString("ko-KR")}곳</small></article>
+              <article className={view.totals.pending ? "is-warning" : ""}><span>지급 대기</span><strong>{view.totals.pending.toLocaleString("ko-KR")}곳</strong><small>지급 완료 {(view.totals.paid + view.totals.done).toLocaleString("ko-KR")}곳{view.totals.paidAmount ? ` · 입금 ${won(view.totals.paidAmount)}` : ""}{view.totals.paidDiff ? ` (계산과 ${view.totals.paidDiff > 0 ? "+" : "−"}${won(Math.abs(view.totals.paidDiff))})` : ""}</small></article>
             </section>
           )}
           {kind === "daily" && (view.pendingDays?.length ?? 0) > 0 && (
@@ -449,12 +489,19 @@ export function SupplierSettlementsAdmin() {
                               <td data-label="판매 금액">{won(row.netAmount)}<small>{row.orders.toLocaleString("ko-KR")}건 · {row.quantity.toLocaleString("ko-KR")}개{row.returnAmount ? ` · 반품 -${won(row.returnAmount)}` : ""}</small></td>
                               <td data-label="물품 대금"><b>{won(row.goodsAmount)}</b><small>{row.type === "commission" ? "판매 금액 100%" : `원가 × 수량 · 마진 ${won(row.doogoProfit)}`}{row.costMissing ? ` · 원가 모르는 ${row.costMissing}줄` : ""}</small></td>
                               <td data-label="배송비"><span className="ssa-ship"><Truck size={13} aria-hidden="true" /> {won(row.shippingFee)}</span></td>
-                              <td data-label="지급 합계"><b className="ssa-total">{won(row.payoutAmount)}</b>{row.type === "commission" && row.commission > 0 && <small>수수료 {won(row.commission)} · 다음 달 1~3일 청구</small>}</td>
+                              <td data-label="지급 합계"><b className="ssa-total">{won(row.payoutAmount)}</b>{row.type === "commission" && row.commission > 0 && <small>수수료 {won(row.commission)} · 다음 달 1~3일 청구</small>}{row.status === "pending" && (row.carryBefore ?? 0) !== 0 && <small className={`ssa-carry ${(row.carryBefore ?? 0) < 0 ? "is-less" : "is-more"}`}>지난 정산 {(row.carryBefore ?? 0) < 0 ? "덜" : "더"} 보냄 {won(Math.abs(row.carryBefore ?? 0))}</small>}</td>
                             </>
                           )}
                           <td data-label="상태">
                             <span className={`sa-status is-${row.status}`}>{statusLabel(kind, row.status)}</span>
                             <small>{row.doneAt ? `확인 ${formatDateTime(row.doneAt)}` : row.paidAt ? `${isFee ? "청구" : "지급"} ${formatDateTime(row.paidAt)}` : ""}{row.updatedBy ? ` · ${row.updatedBy}` : ""}</small>
+                            {!isFee && row.status !== "pending" && row.paid && (
+                              <span className="ssa-paid">
+                                <b>{won(row.paid.amount)} 입금</b>
+                                {row.paid.paidOn ? <span className="ssa-paid-on">입금일 {shortDay(row.paid.paidOn)}</span> : null}
+                                {row.paid.diff !== 0 && <small className={`ssa-paid-diff ${row.paid.diff < 0 ? "is-less" : "is-more"}`}>계산 {won(row.paid.recordedPayout)}보다 {won(Math.abs(row.paid.diff))} {row.paid.diff < 0 ? "덜" : "더"} 보냄</small>}
+                              </span>
+                            )}
                             {isFee && row.commission > 0 && (
                               <span className={`ssa-invoice${row.invoice?.issued ? " is-issued" : ""}`}>
                                 <Receipt size={12} aria-hidden="true" /> {row.invoice?.issued ? `세금계산서 발행${row.invoice.issuedAt ? ` · ${formatDateTime(row.invoice.issuedAt)}` : ""}` : "세금계산서 발행 전"}
@@ -473,6 +520,7 @@ export function SupplierSettlementsAdmin() {
                           <td data-label="바꾸기" className="sa-wide-mobile">
                             <div className="sa-settle-actions">
                               {next && <button type="button" className="primary-action" onClick={() => void change(row, next)} disabled={busy === row.supplierName || (!owed && row.status === "pending") || (isFee && row.status === "pending" && !view.closed)} title={isFee && row.status === "pending" && !view.closed ? "달이 끝난 뒤(다음 달 1일부터) 청구할 수 있어요" : undefined}>{NEXT_LABEL[kind][row.status]}</button>}
+                              {!isFee && row.status !== "pending" && <button type="button" className="outline-button ssa-pay-edit" onClick={() => openPayout(row)} disabled={busy === row.supplierName} aria-label={`${row.supplierName} 입금액 고치기`}><PencilLine size={14} aria-hidden="true" /> 입금액</button>}
                               {previous && <button type="button" className="sa-icon-button" onClick={() => void change(row, previous)} disabled={busy === row.supplierName} aria-label={`${row.supplierName} ${statusLabel(kind, previous)}로 되돌리기`} title="되돌리기"><Undo2 size={15} /></button>}
                             </div>
                           </td>
@@ -485,7 +533,7 @@ export function SupplierSettlementsAdmin() {
               <p className="sa-foot">
                 {isFee
                   ? <>판매 수수료 = 판매수수료 방식 공급사의 한 달 판매 대금(배송비 제외) × 수수료율. 달이 끝나면 <b>청구하기</b>(공급사 센터 달력에 1~3일 입금일·금액) → 공급사가 보내면 <b>입금 확인</b>(정산 완료) → 아래에서 <b>{COMMISSION_INVOICE_ITEM}</b> 세금계산서를 발행해요.</>
-                  : <>지급 금액 = 물품 대금(판매수수료 = 판매 금액 100%, 일반 도매 = 원가 × 판매 수량) + 배송비(100%). {kind === "daily" ? "그날 판매분을 그날 보내고(공급사는 입금을 확인한 뒤 출고)" : kind === "weekly" ? "월~일 판매분을 다음 주 월요일에 보내고" : "1일~말일 판매분을 다음 달 1~3일에 보내고"} <b>지급 완료로</b> 바꿔요. 물품 대금 세금계산서(면세 상품은 계산서)는 공급사가 지급 금액으로 두고푸드에 발행해요. 판매수수료 방식의 수수료는 '판매 수수료 청구' 탭에서 {kind === "daily" ? "다음 달 1~3일에 한 달 판매 대금(배송비 제외) 기준으로 " : ""}따로 받아요.</>}
+                  : <>지급 금액 = 물품 대금(판매수수료 = 판매 금액 100%, 일반 도매 = 원가 × 판매 수량) + 배송비(100%). {kind === "daily" ? "그날 판매분을 그날 보내고(공급사는 입금을 확인한 뒤 출고)" : kind === "weekly" ? "월~일 판매분을 다음 주 월요일에 보내고" : "1일~말일 판매분을 다음 달 1~3일에 보내고"} <b>지급 완료로</b>에서 실제로 보낸 금액·입금일을 적어요(계산과 다르면 차이를 남기고 다음 정산에 알려 줘요). 물품 대금 세금계산서(면세 상품은 계산서)는 공급사가 지급 금액으로 두고푸드에 발행해요. 판매수수료 방식의 수수료는 '판매 수수료 청구' 탭에서 {kind === "daily" ? "다음 달 1~3일에 한 달 판매 대금(배송비 제외) 기준으로 " : ""}따로 받아요.</>}
               </p>
             </section>
           )}
@@ -503,6 +551,7 @@ export function SupplierSettlementsAdmin() {
         </>
       )}
       {invoiceFor && kind !== "fee" && <SupplierInvoiceModal kind={kind} period={period} supplierName={invoiceFor} onClose={() => setInvoiceFor(null)} />}
+      {payFor && kind !== "fee" && <SupplierPayoutModal target={payFor} busy={busy === payFor.supplierName} onClose={() => setPayFor(null)} onSubmit={(value) => void submitPayout(payFor, value)} />}
     </div>
   );
 }

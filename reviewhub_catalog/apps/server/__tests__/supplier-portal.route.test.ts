@@ -25,7 +25,7 @@ beforeEach(async () => {
   await executeSql("DELETE FROM supplier_sales");
   await executeSql("DELETE FROM baljuora_sales_lines");
   await executeSql("DELETE FROM supplier_settlements");
-  await executeSql("DELETE FROM baljuora_sync_store WHERE key = 'supplier_settlement_settings'");
+  await executeSql("DELETE FROM baljuora_sync_store WHERE key = 'supplier_settlement_settings' OR key LIKE 'supplier_paid:%'");
   await executeSql("DELETE FROM supplier_accounts");
   await executeSql("DELETE FROM price_histories WHERE productId IN ('p-a1', 'p-a2', 'p-b1')");
   await executeSql("DELETE FROM product_options WHERE productId IN ('p-a1', 'p-a2', 'p-b1')");
@@ -440,6 +440,60 @@ type DayDetailBody = {
   totals: { date: string; saleAmount: number; saleQuantity: number; returnAmount: number; returnQuantity: number; orderCount: number; netAmount: number; goodsAmount: number; shippingFee: number; payoutAmount: number; costMissing: number };
 };
 const lineRow = (line: DayDetailBody["lines"][number]) => [line.productName, line.unitPrice, line.quantity, line.returnQuantity, line.saleAmount, line.returnAmount, line.netAmount, line.shippingFee, line.costMissing];
+
+describe("지급 완료 때 실제로 보낸 금액(2026-11-30 '입금한 금액과 지급 합계가 달라 재무 회계를 맞춰 달라')", () => {
+  it("입금액·입금일을 적으면 계산과의 차이·다음 정산의 지난 차이·공급사 센터 입금 금액이 맞춰지고, 되돌리면 지웁니다", async () => {
+    const admin = await adminToken();
+    await createAccount(admin);
+    await fetchWithAuth(app, admin, "/api/catalog/admin/suppliers/sup-a/account", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settlementCycle: "weekly", commissionRate: 10 }) });
+    const token = (await signIn("sup", "sup")).token!;
+    // 11/23~11/29 판매분: 20,000 × 2 + 매입 배송비 3,500 = 43,500 · 다음 주 판매분 10,000
+    await saleLine("pw1", { saleDate: "2026-11-24", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 2, unitPrice: 20000, purchaseShippingFee: 3500 });
+    await saleLine("pw2", { saleDate: "2026-12-01", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 10000 });
+    type PaidRow = { supplierName: string; status: string; payoutAmount: number; memo: string | null; paid: { amount: number; paidOn: string | null; recordedPayout: number; diff: number; entered: boolean } | null; carryBefore: number };
+    type View = { rows: PaidRow[]; totals: { paidAmount: number; paidDiff: number } };
+    const week = async (period: string) => (await json<View>(await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements?kind=weekly&period=${period}`))).data;
+    const put = (body: Record<string, unknown>) => fetchWithAuth(app, admin, "/api/baljuora/admin/settlements", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ supplierName: "봄날농원(테스트)", kind: "weekly", period: "2026-11-23", ...body }) });
+
+    const before = (await week("2026-11-23")).rows[0];
+    expect(before).toMatchObject({ status: "pending", payoutAmount: 43500, paid: null, carryBefore: 0 });
+
+    // 잘못된 입금일·음수는 400
+    expect((await put({ status: "paid", paidAmount: 40000, paidOn: "2026-13-01" })).status).toBe(400);
+    expect((await put({ status: "paid", paidAmount: -1 })).status).toBe(400);
+
+    // 3,500원 덜 보냄
+    const saved = await json<{ state: { status: string; paidAmount: number | null; paidOn: string | null; payoutAmount: number } }>(await put({ status: "paid", paidAmount: 40000, paidOn: "2026-11-30", memo: "40,000원 11/30 입금" }));
+    expect(saved.data.state).toMatchObject({ status: "paid", paidAmount: 40000, paidOn: "2026-11-30", payoutAmount: 43500 });
+    const after = await week("2026-11-23");
+    expect(after.rows[0]).toMatchObject({ status: "paid", memo: "40,000원 11/30 입금", paid: { amount: 40000, paidOn: "2026-11-30", recordedPayout: 43500, diff: -3500, entered: true } });
+    expect(after.totals).toMatchObject({ paidAmount: 40000, paidDiff: -3500 });
+
+    // 메모만 고쳐도 입금 기록은 그대로, 입금액만 고치면 그때 계산(43,500)은 그대로
+    await put({ status: "paid", memo: "통장 확인" });
+    expect((await week("2026-11-23")).rows[0].paid).toMatchObject({ amount: 40000, diff: -3500 });
+    await put({ status: "paid", paidAmount: 43000 });
+    expect((await week("2026-11-23")).rows[0].paid).toMatchObject({ amount: 43000, paidOn: "2026-11-30", recordedPayout: 43500, diff: -500 });
+
+    // 다음 주 정산에 지난 차이(−500)가 보임
+    expect((await week("2026-11-30")).rows[0]).toMatchObject({ status: "pending", carryBefore: -500 });
+
+    // 공급사 센터: 입금 완료 기간은 실제로 보낸 금액
+    const sales = await json<{ settlements: Array<{ start: string; payoutAmount: number; state: { status: string; paidAmount: number | null } | null }>; payoutDays: Array<{ date: string; amount: number; payoutAmount: number }> }>(
+      await fetchWithAuth(app, token, "/api/supplier/sales?month=2026-11")
+    );
+    expect(sales.data.settlements.find((item) => item.start === "2026-11-23")).toMatchObject({ payoutAmount: 43500, state: { status: "paid", paidAmount: 43000 } });
+    expect(sales.data.payoutDays.find((item) => item.date === "2026-11-30")).toMatchObject({ amount: 43000, payoutAmount: 43500 });
+
+    // 지급 대기로 되돌리면 입금 기록도 지움
+    await put({ status: "pending" });
+    expect((await week("2026-11-23")).rows[0]).toMatchObject({ status: "pending", paid: null });
+    expect((await week("2026-11-30")).rows[0].carryBefore).toBe(0);
+    // 입금액 없이 지급 완료(예전처럼)면 계산한 지급 합계를 보낸 것으로 봄
+    await put({ status: "paid" });
+    expect((await week("2026-11-23")).rows[0].paid).toMatchObject({ amount: 43500, diff: 0, entered: false });
+  });
+});
 
 describe("공급사 판매·정산 날짜 세부내역", () => {
   it("일반 도매: 공급가(원가) × 수량·반품·배송비로 그날 합계를 나누어 보여 주고, 두고푸드 판매가는 보내지 않습니다", async () => {

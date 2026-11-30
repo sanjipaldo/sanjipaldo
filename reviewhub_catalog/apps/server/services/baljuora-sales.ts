@@ -95,12 +95,16 @@ import {
   ledgerBySupplier,
   ledgerBySupplierDay,
   loadSettlementDirectory,
+  paidCarryBefore,
   payoutState,
+  readPaidInfos,
   recordState,
   settlementRecords,
   supplierTaxProfiles,
+  writePaidInfo,
   type LedgerRow,
   type SettlementDirectory,
+  type SupplierPaidRow,
   type SupplierTaxProfile
 } from "./supplier-settlement";
 import { salesCsColumnsReady } from "./sales-line-columns";
@@ -1517,10 +1521,12 @@ function belongsTo(kind: SettlementRecordKind, settings: SupplierSettlementSetti
 async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
   const window = settlementWindow(kind, period);
   const key = settlementRecordKey(kind, period);
-  const [ledgers, directory, records] = await Promise.all([
+  const [ledgers, directory, records, paidInfos] = await Promise.all([
     ledgerBySupplier(window.start, window.end),
     loadSettlementDirectory(),
-    settlementRecords(kind === "fee" ? [key, period, feeInvoiceKey(period)] : [key])
+    settlementRecords(kind === "fee" ? [key, period, feeInvoiceKey(period)] : [key]),
+    // 지급 탭: 실제로 보낸 금액(이 기간) + 지난 정산까지 쌓인 차이(모든 입금 기록)
+    kind === "fee" ? Promise.resolve(new Map<string, SupplierPaidRow>()) : readPaidInfos()
   ]);
   const savedNames = [...records.values()].filter((row) => row.month === key).map((row) => row.supplierName);
   const names = new Set<string>([...savedNames]);
@@ -1545,8 +1551,15 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
     const settings = directory.resolve(supplierName);
     const amounts = settlementAmounts(ledger, settings);
     const row = records.get(`${supplierName}|${key}`);
-    const state = kind === "fee" ? feeState(row, records.get(`${supplierName}|${period}`)) : payoutState(row);
+    const paidInfo = kind === "fee" ? null : paidInfos.get(`${supplierName}|${key}`) ?? null;
+    const state = kind === "fee" ? feeState(row, records.get(`${supplierName}|${period}`)) : payoutState(row, paidInfo);
     const recorded = state && state.status !== "pending" ? { saleAmount: state.saleAmount, commission: state.commission, payoutAmount: state.payoutAmount } : null;
+    // 실제로 보낸 금액(지급 완료 때 적은 입금액, 적지 않은 예전 기록은 그때 계산한 지급 합계)과 그때 계산과의 차이(+ 더 보냄 · − 덜 보냄)
+    const paid = kind !== "fee" && state && state.status !== "pending"
+      ? { amount: paidInfo ? paidInfo.amount : state.payoutAmount, paidOn: paidInfo?.paidOn || null, recordedPayout: paidInfo ? paidInfo.payoutAmount : state.payoutAmount, diff: paidInfo ? paidInfo.amount - paidInfo.payoutAmount : 0, entered: Boolean(paidInfo) }
+      : null;
+    // 지난 정산까지 계산보다 더(+)·덜(−) 보낸 금액의 합(이번 정산에서 함께 정리할 수 있게 알려 줌)
+    const carryBefore = kind === "fee" ? 0 : paidCarryBefore(paidInfos.values(), supplierName, window.start);
     return {
       supplierName,
       supplierId: settings.supplierId,
@@ -1576,6 +1589,8 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       updatedAt: state?.updatedAt ?? null,
       updatedBy: row?.updatedBy ?? null,
       recorded,
+      paid,
+      carryBefore,
       changedAfterRecord: Boolean(recorded && (kind === "fee" ? recorded.commission !== amounts.commission : recorded.payoutAmount !== amounts.payoutAmount)),
       // 판매 수수료 세금계산서(두고푸드 → 공급사) 발행 기록 — 수수료 탭에서만
       invoice: kind === "fee" ? invoiceState(records.get(`${supplierName}|${feeInvoiceKey(period)}`)) : null
@@ -1640,8 +1655,11 @@ export async function listSupplierSettlements(input: SettlementListInput) {
       doogoProfit: sum.doogoProfit + row.doogoProfit,
       done: sum.done + (row.status === "done" ? 1 : 0),
       paid: sum.paid + (row.status === "paid" ? 1 : 0),
-      pending: sum.pending + (row.status === "pending" && owed(row) ? 1 : 0)
-    }), { netAmount: 0, goodsAmount: 0, shippingFee: 0, payoutAmount: 0, commission: 0, doogoProfit: 0, done: 0, paid: 0, pending: 0 });
+      pending: sum.pending + (row.status === "pending" && owed(row) ? 1 : 0),
+      // 지급 완료한 공급사에 실제로 보낸 금액 합계와 그때 계산과의 차이 합계
+      paidAmount: sum.paidAmount + (row.paid?.amount ?? 0),
+      paidDiff: sum.paidDiff + (row.paid?.diff ?? 0)
+    }), { netAmount: 0, goodsAmount: 0, shippingFee: 0, payoutAmount: 0, commission: 0, doogoProfit: 0, done: 0, paid: 0, pending: 0, paidAmount: 0, paidDiff: 0 });
     const invoice = hometax ? {
       vatIncluded: hometax.commissionVatIncluded,
       item: COMMISSION_INVOICE_ITEM,
@@ -1722,8 +1740,36 @@ async function writeSettlementRecord(
   return saved[0];
 }
 
+type PaidInput = { paidAmount?: number | null; paidOn?: string | null };
+
+/**
+ * 지급 탭(주·월·매일 정산)의 실제로 보낸 금액·입금일(2026-11-30). 지급 대기로 되돌리면 지우고, 금액·입금일을 주지 않으면(메모만 저장 등)
+ * 그대로 둡니다. "그때 계산한 지급 합계"는 처음 적을 때 값을 남겨 차이(+ 더 보냄 · − 덜 보냄)를 셉니다.
+ */
+async function savePaidFor(kind: SettlementRecordKind, period: string, key: string, supplierName: string, saved: typeof supplierSettlements.$inferSelect | undefined, input: PaidInput, updatedBy: string | null) {
+  const existing = (await readPaidInfos([key])).get(`${supplierName}|${key}`) ?? null;
+  if (!saved || saved.status === "pending") {
+    if (existing) await writePaidInfo(key, supplierName, null);
+    return null;
+  }
+  const amount = typeof input.paidAmount === "number" && Number.isFinite(input.paidAmount) ? Math.round(input.paidAmount) : null;
+  const paidOn = typeof input.paidOn === "string" && input.paidOn ? input.paidOn : null;
+  if (amount === null && paidOn === null) return existing;
+  const info = {
+    amount: amount ?? existing?.amount ?? saved.payoutAmount,
+    paidOn: paidOn ?? (existing?.paidOn || seoulDateKey()),
+    payoutAmount: existing?.payoutAmount ?? saved.payoutAmount,
+    periodStart: settlementWindow(kind, period).start,
+    by: updatedBy ? updatedBy.slice(0, 120) : null,
+    at: nowIso()
+  };
+  await writePaidInfo(key, supplierName, info);
+  console.info(`[supplier-settlement] ${kind} ${period} paid recorded diff=${info.amount - info.payoutAmount}`);
+  return info;
+}
+
 export async function updateSupplierSettlement(
-  input: { supplierName: string; kind?: string | null; period?: string | null; month?: string | null; status: SupplierSettlementStatus; memo?: string | null },
+  input: { supplierName: string; kind?: string | null; period?: string | null; month?: string | null; status: SupplierSettlementStatus; memo?: string | null } & PaidInput,
   updatedBy: string | null
 ) {
   return guarded(async () => {
@@ -1732,8 +1778,13 @@ export async function updateSupplierSettlement(
     const period = input.period ?? input.month ?? "";
     if (!supplierName || !isSettlementPeriod(kind, period)) throw new DatabaseError("DATABASE_QUERY_FAILED", "공급사와 정산 기간을 확인해 주세요.", 400);
     if (!PAYOUT_STATUSES[kind].includes(input.status)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 상태가 올바르지 않습니다.", 400);
+    if (input.paidOn && !isDateKey(input.paidOn)) throw new DatabaseError("DATABASE_QUERY_FAILED", "입금일을 YYYY-MM-DD 형식으로 적어 주세요.", 400);
+    if (typeof input.paidAmount === "number" && (!Number.isFinite(input.paidAmount) || input.paidAmount < 0)) throw new DatabaseError("DATABASE_QUERY_FAILED", "입금한 금액을 확인해 주세요.", 400);
     const context = await settlementContext(kind, period);
-    return recordState(await writeSettlementRecord(context, supplierName, settlementRecordKey(kind, period), input.status, input.memo, updatedBy));
+    const key = settlementRecordKey(kind, period);
+    const saved = await writeSettlementRecord(context, supplierName, key, input.status, input.memo, updatedBy);
+    if (kind === "fee") return recordState(saved);
+    return payoutState(saved, await savePaidFor(kind, period, key, supplierName, saved, input, updatedBy));
   });
 }
 
@@ -1752,7 +1803,12 @@ export async function updateSupplierSettlementsBulk(
     const context = await settlementContext(kind, period);
     const key = settlementRecordKey(kind, period);
     const states = [];
-    for (const name of names) states.push(recordState(await writeSettlementRecord(context, name, key, input.status, undefined, updatedBy)));
+    for (const name of names) {
+      const saved = await writeSettlementRecord(context, name, key, input.status, undefined, updatedBy);
+      // 지급 대기로 되돌리면 그 기간 입금 기록도 지웁니다(지급 완료로 바꿀 때는 계산한 지급 합계를 보낸 것으로 봄).
+      if (kind !== "fee" && input.status === "pending") await writePaidInfo(key, name, null);
+      states.push(recordState(saved));
+    }
     console.info(`[supplier-settlement] ${kind} ${period} → ${input.status} ×${states.length}`);
     return { updated: states.length, states };
   });

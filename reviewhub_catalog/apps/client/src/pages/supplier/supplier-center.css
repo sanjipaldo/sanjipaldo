@@ -500,6 +500,11 @@
 .sup-settle-money .is-fee dd { color: var(--w-negative); }
 .sup-settle-money .is-income dd { color: #163300; font-size: 16px; }
 .sup-settle-money .is-warn dt { color: #7a4b00; font-size: 12px; }
+/* 두고푸드가 적은 실제 입금액(2026-11-30): 계산과 다를 때만 '실제 입금' 줄 + 차이 안내 */
+.sup-settle-money .is-paid dt small { display: block; margin-top: 2px; color: var(--w-mute); font-size: 11.5px; font-weight: 600; }
+.sup-settle-money .is-paid dd { color: #163300; }
+.sup-settle-money .is-paid-diff dt { color: #7a4b00; font-size: 12px; line-height: 1.5; }
+.sup-settle-money .is-paid-diff dd { display: none; }
 .sup-fee-block { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #dfe5da; }
 .sup-fee-block h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--w-ink); font-size: 14px; font-weight: 800; }
 .sup-fee-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }

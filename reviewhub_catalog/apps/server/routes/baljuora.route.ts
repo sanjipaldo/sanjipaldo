@@ -716,7 +716,10 @@ baljuoraRouter.put("/admin/settlements", adminRoute, async (c) => {
     period: z.string().trim().max(10).optional(),
     month: MonthSchema.optional(),
     status: z.enum(SUPPLIER_SETTLEMENT_STATUSES as [string, ...string[]]),
-    memo: z.string().max(500).nullable().optional()
+    memo: z.string().max(500).nullable().optional(),
+    // 지급 완료 때 실제로 보낸 금액·입금일(2026-11-30, 지급 탭만 — 수수료 탭은 무시)
+    paidAmount: z.number().int().min(0).max(10_000_000_000).nullable().optional(),
+    paidOn: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
   }).refine((value) => Boolean(value.period || value.month)).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "정산 상태를 확인해 주세요."), 400);
   try {

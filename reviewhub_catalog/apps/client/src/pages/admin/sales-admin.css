@@ -496,3 +496,44 @@
 
 /* 판매 숫자 계산 기준(2026-11-27, 발주오라 대시보드와 같게: 배송비 포함 · 주문 상품 줄 수 …) */
 .sa-basis-note { margin: -4px 0 0; color: var(--w-mute, #868685); font-size: 12px; font-weight: 650; line-height: 1.5; }
+
+/* ── 공급사 정산 입금 기록(2026-11-30): 지급 완료 때 실제로 보낸 금액 · 계산과 차이 · 지난 정산 차이 ── */
+.ssa-paid { display: grid; gap: 2px; width: fit-content; margin-top: 6px; padding: 5px 9px; border-radius: 10px; color: #163300; background: #eef8e6; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ssa-paid b { color: #0d2200; font-weight: 800; white-space: nowrap; }
+.ssa-paid-on { color: #3d5a2a; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.ssa-paid-diff { display: block; font-size: 11.5px !important; font-weight: 700; line-height: 1.45; word-break: keep-all; }
+.ssa-paid-diff.is-less, .ssa-carry.is-less { color: #a3400a !important; }
+.ssa-paid-diff.is-more, .ssa-carry.is-more { color: #1f5fa8 !important; }
+.ssa-carry { display: block; margin-top: 3px; font-weight: 700; }
+.ssa-pay-edit { display: inline-flex; align-items: center; gap: 4px; min-height: 34px !important; padding: 0 10px !important; font-size: 12.5px !important; white-space: nowrap; }
+.ssa-pay-form { display: grid; gap: 14px; }
+.ssa-pay-calc { display: grid; gap: 6px; margin: 0; padding: 12px 14px; border: 1px solid #e6ebe2; border-radius: 14px; background: #fbfcfa; }
+.ssa-pay-calc > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }
+.ssa-pay-calc dt { display: inline-flex; align-items: center; gap: 5px; color: var(--w-body, #454745); }
+.ssa-pay-calc dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ssa-pay-calc .is-total { padding-top: 7px; border-top: 1px dashed #d9e0d3; font-weight: 800; }
+.ssa-pay-calc .is-total dt, .ssa-pay-calc .is-total dd { color: #163300; font-weight: 800; }
+.ssa-pay-carry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; }
+.ssa-pay-carry.is-less { color: #7a3a06; background: #fff4ea; }
+.ssa-pay-carry.is-more { color: #1b4f8a; background: #eef5ff; }
+.ssa-pay-carry .outline-button { min-height: 36px; font-variant-numeric: tabular-nums; }
+.ssa-pay-field { display: grid; gap: 6px; font-size: 13.5px; font-weight: 800; color: var(--w-ink, #0e0f0c); }
+.ssa-pay-field small { margin-left: 4px; color: var(--w-mute, #868685); font-weight: 500; }
+.ssa-pay-field input { min-height: 46px; padding: 0 12px; border: 1.5px solid #d9dfd3; border-radius: 12px; font-size: 16px; background: #fff; }
+.ssa-pay-field input:focus { border-color: #163300; outline: none; box-shadow: 0 0 0 3px rgba(159, 232, 112, .45); }
+.ssa-pay-amount { position: relative; display: flex; align-items: center; }
+.ssa-pay-amount input { width: 100%; padding-right: 36px; font-size: 20px; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
+.ssa-pay-amount em { position: absolute; right: 13px; color: var(--w-body, #454745); font-style: normal; font-weight: 700; }
+.ssa-pay-same { justify-self: end; min-height: 32px; padding: 0 10px; border: 0; border-radius: 999px; color: #163300; background: #eef8e6; font-size: 12.5px; font-weight: 800; cursor: pointer; }
+.ssa-pay-diff { margin: -4px 0 0; padding: 9px 12px; border-radius: 12px; font-size: 13px; font-weight: 700; line-height: 1.5; }
+.ssa-pay-diff.is-same { color: #163300; background: #eef8e6; }
+.ssa-pay-diff.is-less { color: #7a3a06; background: #fff4ea; }
+.ssa-pay-diff.is-more { color: #1b4f8a; background: #eef5ff; }
+.ssa-pay-diff.is-empty { color: var(--w-negative, #d03238); background: #fff1f1; }
+.ssa-pay-foot { display: flex; justify-content: flex-end; gap: 8px; width: 100%; }
+.ssa-pay-foot .primary-action { min-height: 46px; padding: 0 18px; }
+.ssa-pay-foot .outline-button { min-height: 46px; }
+@media (max-width: 720px) {
+  .ssa-pay-foot > * { flex: 1 1 0; }
+  .ssa-pay-carry .outline-button { width: 100%; }
+}

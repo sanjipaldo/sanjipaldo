@@ -64,6 +64,7 @@ import {
   invoiceState,
   ledgerBetween,
   payoutState,
+  readPaidInfos,
   settlementRecords,
   supplierDayLines,
   supplierLedgerByDay,
@@ -903,6 +904,9 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
     // 수수료에 부가세가 들어 있는지(두고푸드 세금계산서 설정, 기본 포함): 공급사가 보낼 금액 = 포함이면 수수료, 별도면 수수료 + 부가세
     const vatIncluded = feeMonths.length > 0 ? (await getHometaxSettings()).commissionVatIncluded : true;
     const recordOf = (key: string) => records.get(`${supplierName}|${key}`);
+    // 지급 완료 때 두고푸드가 적은 실제 입금액(2026-11-30) — 입금 완료 기간은 그 금액을 보여 줍니다.
+    const paidInfos = await readPaidInfos([...periods.map(payoutRecordKey), ...payoutPeriods.map(payoutRecordKey)]);
+    const payoutStateOf = (key: string) => payoutState(recordOf(key), paidInfos.get(`${supplierName}|${key}`) ?? null);
     // 매일 정산: 판매(취소·반품 포함)나 지급 기록이 있는 날만 정산·입금 일정에 남깁니다(빈 날 30줄이 생기지 않게).
     const activePeriod = (period: SettlementPeriod) => cycle !== "daily"
       || ledgerBetween(byDay, period.start, period.end).quantity > 0
@@ -942,10 +946,13 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
       totals,
       days,
       ranking,
-      settlements: shownPeriods.map((period) => ({ ...periodSummary(period, byDay, settings), state: payoutState(recordOf(payoutRecordKey(period))) })),
+      settlements: shownPeriods.map((period) => ({ ...periodSummary(period, byDay, settings), state: payoutStateOf(payoutRecordKey(period)) })),
       payoutDays: shownPayoutPeriods.map((period) => {
         const summary = periodSummary(period, byDay, settings);
-        return { date: period.payoutStart, endDate: period.payoutEnd, periodStart: period.start, periodEnd: period.end, amount: summary.payoutAmount, done: period.payoutEnd < today, state: payoutState(recordOf(payoutRecordKey(period))) };
+        const state = payoutStateOf(payoutRecordKey(period));
+        // 입금 완료면 실제로 보낸 금액(적지 않은 예전 기록은 계산한 지급 합계), 아니면 계산한 지급 합계
+        const paidAmount = state && state.status !== "pending" && typeof state.paidAmount === "number" ? state.paidAmount : null;
+        return { date: period.payoutStart, endDate: period.payoutEnd, periodStart: period.start, periodEnd: period.end, amount: paidAmount ?? summary.payoutAmount, payoutAmount: summary.payoutAmount, done: period.payoutEnd < today, state };
       }),
       fees
     };
@@ -990,8 +997,9 @@ export async function getSupplierDashboard(context: SupplierContext, today = seo
     const sales = await getSupplierSalesMonth(context, month, today, settings);
     const upcoming = upcomingSettlement(today, settings.cycle);
     const upcomingDays = await supplierLedgerByDay(context.supplier.name, upcoming.start, upcoming.end);
-    const upcomingRecords = await settlementRecords([payoutRecordKey(upcoming)], context.supplier.name);
-    const upcomingSummary = { ...periodSummary(upcoming, upcomingDays, settings), state: payoutState(upcomingRecords.get(`${context.supplier.name}|${payoutRecordKey(upcoming)}`)) };
+    const upcomingKey = payoutRecordKey(upcoming);
+    const [upcomingRecords, upcomingPaid] = await Promise.all([settlementRecords([upcomingKey], context.supplier.name), readPaidInfos([upcomingKey])]);
+    const upcomingSummary = { ...periodSummary(upcoming, upcomingDays, settings), state: payoutState(upcomingRecords.get(`${context.supplier.name}|${upcomingKey}`), upcomingPaid.get(`${context.supplier.name}|${upcomingKey}`) ?? null) };
     const productRows = await db.select({ isVisible: products.isVisible, isSoldOut: products.isSoldOut })
       .from(products)
       .where(and(eq(products.supplierName, context.supplier.name), sql`${products.deletedAt} IS NULL`));

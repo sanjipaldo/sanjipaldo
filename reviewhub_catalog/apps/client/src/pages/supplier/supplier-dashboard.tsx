@@ -3,6 +3,7 @@
 // 일반 도매 공급사에게는 두고푸드 판매가 대신 공급가(원가) 기준 금액만 옵니다(서버가 바꿔서 보냄).
 // 공급사에게 보이는 화면이라 주문 프로그램 이름(도매몰 시스템)은 쓰지 않습니다.
 // 2026-11-26: 맨 위에 '두고푸드 계약 조건'(supplier-contract.tsx: 정산 방식 · 판매 수수료 · 지급 주기)을 두고, 다음 정산 띠 위 작은 글씨는 공급사 이름만.
+// 2026-11-30: 두고푸드가 지급 완료 때 적은 실제 입금액·입금일(paidAmount·paidOn)이 있으면 그 금액을 '입금 완료'로 보여 줘요(계산과 다르면 차이도).
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BadgePercent, Banknote, BookOpen, Boxes, CalendarDays, CircleAlert, ClipboardList, PackagePlus, ShieldAlert, Trophy } from "lucide-react";
@@ -56,11 +57,30 @@ function shortDate(value: string | null | undefined) {
   return Number.isNaN(date.getTime()) ? "" : `${date.getMonth() + 1}.${date.getDate()}`;
 }
 
+/** "2026-11-30" → "11.30"(시간대와 상관없이 글자 그대로) */
+function shortDay(value: string | null | undefined) {
+  const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(value ?? "");
+  return match ? `${Number(match[1])}.${Number(match[2])}` : "";
+}
+
+/** 입금한 날: 두고푸드가 적은 입금일 → 없으면 지급 완료로 바꾼 때 */
+function paidDayOf(state: SupplierSettlementState | null | undefined) {
+  if (!state || state.status === "pending") return "";
+  return shortDay(state.paidOn) || shortDate(state.paidAt);
+}
+
+/** 실제로 입금한 금액: 두고푸드가 적은 입금액 → 없으면 계산한 입금 합계. 아직 입금 전이면 null */
+export function paidAmountFor(summary: Pick<SettlementSummary, "payoutAmount" | "state">) {
+  const state = summary.state;
+  if (!state || state.status === "pending") return null;
+  return typeof state.paidAmount === "number" ? state.paidAmount : summary.payoutAmount;
+}
+
 /** 정산 입금 상태(두고푸드 → 공급사) */
 export function PayoutStatus({ state, done }: { state: SupplierSettlementState | null | undefined; done?: boolean }) {
   const status = state?.status ?? "pending";
   const paid = status !== "pending";
-  const when = paid ? shortDate(state?.paidAt) : "";
+  const when = paidDayOf(state);
   return (
     <span className={`sup-pay-status ${paid ? "is-paid" : done ? "is-late" : "is-pending"}`}>
       {SUPPLIER_PAYOUT_STATUS_LABELS[status]}{when ? ` · ${when}` : ""}
@@ -80,11 +100,17 @@ export function SettlementMoneyList({ summary, settings }: { summary: Settlement
   const goods = summary.goodsAmount ?? summary.netAmount;
   const shipping = summary.shippingFee ?? 0;
   const commission = settings.type === "commission";
+  // 두고푸드가 적은 실제 입금액이 계산과 다르면 '실제 입금' 줄과 차이를 함께 보여 줘요(적지 않은 예전 기록은 계산 그대로).
+  const recorded = summary.state && summary.state.status !== "pending" && typeof summary.state.paidAmount === "number" ? summary.state.paidAmount : null;
+  const paidDiff = recorded === null ? 0 : recorded - summary.payoutAmount;
+  const paidDay = paidDayOf(summary.state);
   return (
     <dl className="sup-money-list sup-settle-money">
       <div><dt>{commission ? "물품 대금 (판매 금액 100%)" : "물품 대금 (공급가 × 판매 수량)"}</dt><dd>{won(goods)}</dd></div>
       <div><dt>배송비 (100%)</dt><dd>{won(shipping)}</dd></div>
-      <div className="is-total"><dt>입금 합계</dt><dd>{won(summary.payoutAmount)}</dd></div>
+      <div className="is-total"><dt>{paidDiff ? "입금 합계 (계산)" : "입금 합계"}</dt><dd>{won(summary.payoutAmount)}</dd></div>
+      {recorded !== null && paidDiff !== 0 && <div className="is-total is-paid"><dt>실제 입금{paidDay ? <small>{paidDay} 입금</small> : null}</dt><dd>{won(recorded)}</dd></div>}
+      {recorded !== null && paidDiff !== 0 && <div className="is-paid-diff"><dt>계산한 입금 합계보다 {won(Math.abs(paidDiff))} {paidDiff < 0 ? "적게" : "많이"} 입금됐어요. 궁금한 점은 두고푸드 담당자에게 문의해 주세요.</dt><dd /></div>}
       {commission && <div className="is-fee"><dt>판매 수수료 {settings.commissionRate}% <small>다음 달 1~3일에 한 달 치를 두고푸드로</small></dt><dd>{summary.commission ? `-${won(summary.commission)}` : "0원"}</dd></div>}
       {commission && <div className="is-total is-income"><dt>실 수령 예상</dt><dd>{won(summary.netIncome)}</dd></div>}
       {summary.costMissing ? <div className="is-warn"><dt>공급가를 확인 중인 판매 {count(summary.costMissing, "줄")}은 금액에서 빠져 있어요.</dt><dd /></div> : null}
@@ -222,6 +248,8 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
   const onSale = Math.max(0, products.total - products.soldOut);
   const goods = upcoming.goodsAmount ?? upcoming.netAmount;
   const shipping = upcoming.shippingFee ?? 0;
+  // 정산 입금일에 두고푸드가 이미 입금했으면(지급 완료) 계산 금액 대신 실제로 입금한 금액
+  const upcomingPaid = paidAmountFor(upcoming);
   // 매일 정산(입금이 확인돼야 출고): 오늘 판매분을 오늘 입금
   const daily = settings.cycle === "daily";
   const chart = {
@@ -241,7 +269,9 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
       <section className="admin-home-hero sup-hero sup-dash-hero">
         <div>
           <span className="sup-hero-kicker">{profile.supplier.name}</span>
-          {daily
+          {upcomingPaid !== null
+            ? <h2>{daily ? "오늘 판매분" : `${formatPeriodLabel(upcoming)} 판매분`}은 <mark>{won(upcomingPaid)}</mark> 입금했어요.</h2>
+            : daily
             ? upcoming.payoutAmount > 0
               ? <h2>오늘 판매분은 <mark>{formatPayoutLabel(upcoming)}</mark> {won(upcoming.payoutAmount)} 입금 예정이에요.</h2>
               : <h2>매일 정산이에요. 오늘(<mark>{formatPayoutLabel(upcoming)}</mark>) 판매가 들어오면 그날 입금해요.</h2>
@@ -252,7 +282,7 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
       </section>
       <section className="admin-home-stat-grid">
         <Link to="/supplier/sales" className="admin-home-stat featured"><span>{monthLabel(data.month)} {amountLabel}</span><strong>{won(sales.totals.netAmount)}</strong><small>{commission ? "판매" : "공급"} {won(sales.totals.saleAmount)} · 반품 {won(sales.totals.returnAmount)}</small></Link>
-        <Link to="/supplier/sales" className="admin-home-stat"><span>{daily ? "오늘 입금 예정" : "다음 정산 입금"}</span><strong>{won(upcoming.payoutAmount)}</strong><small>{formatPayoutLabel(upcoming)} · <PayoutStatus state={upcoming.state} /></small></Link>
+        <Link to="/supplier/sales" className="admin-home-stat"><span>{upcomingPaid !== null ? (daily ? "오늘 입금" : "이번 정산 입금") : daily ? "오늘 입금 예정" : "다음 정산 입금"}</span><strong>{won(upcomingPaid ?? upcoming.payoutAmount)}</strong><small>{formatPayoutLabel(upcoming)} · <PayoutStatus state={upcoming.state} /></small></Link>
         {commission ? (
           <Link to="/supplier/sales" className="admin-home-stat"><span>{monthLabel(data.month)} 판매 수수료</span><strong>{won(thisMonthFee?.commission ?? sales.totals.commission)}</strong><small>{settings.commissionRate}% · {nextMonthKey(data.month).slice(5).replace(/^0/, "")}월 1~3일 두고푸드로 · {COMMISSION_INVOICE_ITEM} 세금계산서</small></Link>
         ) : (

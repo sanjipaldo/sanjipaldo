@@ -7,12 +7,16 @@
 //   판매·반품(두고푸드 공급가), 원가(발주오라 매입원가, 없으면 DB센터 원가) × 수량, 매입 배송비(100% 공급사 지급), 매출처가 낸 배송비.
 // - 정산 기록(지급·수수료 상태)은 supplier_settlements에 기간 열쇠로 적습니다(주 정산 "w:<월요일>", 월 정산 "YYYY-MM", 매일 정산 "d:<판매일>",
 //   수수료 "fee:YYYY-MM").
-import { and, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
+// - 실제로 보낸 금액(2026-11-30 관리자 요청 "우리가 입금한 금액과 DB센터 지급 합계가 다르다 — 재무 회계를 맞춰 주면 지급 완료를 누르겠다"):
+//   지급 완료 때 관리자가 적은 입금액·입금일을 마이그레이션 없이 baljuora_sync_store "supplier_paid:<기록 열쇠>|<공급사 이름>"에 둡니다
+//   (그때 계산한 지급 합계·기간 첫날도 함께 — 차이와 지난 정산까지 쌓인 차이를 셈). 지급 대기로 되돌리면 지웁니다.
+import { and, eq, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
 import { SALES_EXCLUDED_STATUSES } from "@repo/shared/baljuora-sales";
 import type { SettlementShippingMode } from "@repo/shared/baljuora-dashboard";
 import {
   DEFAULT_SETTLEMENT_SETTINGS,
   DEFAULT_SUPPLIER_COMMISSION_RATE,
+  SUPPLIER_PAID_KEY_PREFIX,
   SUPPLIER_SETTLEMENT_STATUSES,
   cleanSettlementSettings,
   emptyLedger,
@@ -453,9 +457,92 @@ export async function supplierTaxProfiles() {
   return byId;
 }
 
-/** 지급 상태: 예전 월 정산 기록의 "정산 완료"도 지급 완료로 봅니다. */
-export function payoutState(row: SettlementRecord | undefined) {
-  return recordState(row);
+// ── 실제로 보낸 금액(지급 완료 때 적은 입금액) ────────────────────────────────────────
+
+export type SupplierPaidInfo = {
+  amount: number; // 실제로 보낸 금액
+  paidOn: string; // 입금일 YYYY-MM-DD
+  payoutAmount: number; // 그때 DB센터가 계산한 지급 합계
+  periodStart: string; // 판매 기간 첫날(지난 정산까지 쌓인 차이를 셀 때)
+  by: string | null;
+  at: string;
+};
+
+function paidStoreKey(recordKey: string, supplierName: string) {
+  return `${SUPPLIER_PAID_KEY_PREFIX}${recordKey}|${supplierName}`;
+}
+
+function parsePaid(value: string | null | undefined): SupplierPaidInfo | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<SupplierPaidInfo>;
+    if (typeof parsed.amount !== "number" || !Number.isFinite(parsed.amount)) return null;
+    return {
+      amount: Math.round(parsed.amount),
+      paidOn: typeof parsed.paidOn === "string" ? parsed.paidOn : "",
+      payoutAmount: typeof parsed.payoutAmount === "number" ? Math.round(parsed.payoutAmount) : Math.round(parsed.amount),
+      periodStart: typeof parsed.periodStart === "string" ? parsed.periodStart : "",
+      by: typeof parsed.by === "string" ? parsed.by : null,
+      at: typeof parsed.at === "string" ? parsed.at : ""
+    };
+  } catch {
+    return null;
+  }
+}
+
+function splitPaidKey(key: string) {
+  const rest = key.slice(SUPPLIER_PAID_KEY_PREFIX.length);
+  const cut = rest.indexOf("|");
+  return cut < 0 ? null : { recordKey: rest.slice(0, cut), supplierName: rest.slice(cut + 1) };
+}
+
+export type SupplierPaidRow = SupplierPaidInfo & { recordKey: string; supplierName: string };
+
+/** 기록 열쇠들의 입금 기록 → Map(`${공급사}|${기록 열쇠}`). 열쇠를 주지 않으면 모든 기록(지난 정산까지 쌓인 차이). */
+export async function readPaidInfos(recordKeys?: string[]) {
+  const result = new Map<string, SupplierPaidRow>();
+  const wanted = recordKeys ? [...new Set(recordKeys.filter(Boolean))] : null;
+  if (wanted && wanted.length === 0) return result;
+  const prefix = (recordKey: string) => `${SUPPLIER_PAID_KEY_PREFIX}${recordKey.replace(/[%_]/g, "")}|%`;
+  const where = wanted ? or(...wanted.map((recordKey) => like(baljuoraSyncStore.key, prefix(recordKey)))) : like(baljuoraSyncStore.key, `${SUPPLIER_PAID_KEY_PREFIX}%`);
+  const rows = await getDb().select({ key: baljuoraSyncStore.key, value: baljuoraSyncStore.value }).from(baljuoraSyncStore).where(where);
+  for (const row of rows) {
+    const parts = splitPaidKey(row.key);
+    const info = parsePaid(row.value);
+    if (!parts || !info || (wanted && !wanted.includes(parts.recordKey))) continue;
+    result.set(`${parts.supplierName}|${parts.recordKey}`, { ...info, ...parts });
+  }
+  return result;
+}
+
+/** 입금 기록 쓰기(null이면 지움) */
+export async function writePaidInfo(recordKey: string, supplierName: string, info: SupplierPaidInfo | null) {
+  const db = getDb();
+  const key = paidStoreKey(recordKey, supplierName);
+  if (!info) {
+    await db.delete(baljuoraSyncStore).where(eq(baljuoraSyncStore.key, key));
+    return;
+  }
+  const value = JSON.stringify(info);
+  const updatedAt = new Date().toISOString();
+  await db.insert(baljuoraSyncStore).values({ key, value, updatedAt }).onConflictDoUpdate({ target: baljuoraSyncStore.key, set: { value, updatedAt } });
+}
+
+/** 한 공급사가 이 기간보다 앞선 정산에서 계산보다 더(+)·덜(−) 받은 금액의 합 */
+export function paidCarryBefore(infos: Iterable<SupplierPaidInfo & { supplierName: string }>, supplierName: string, beforeStart: string) {
+  let total = 0;
+  for (const info of infos) {
+    if (info.supplierName === supplierName && info.periodStart && info.periodStart < beforeStart) total += info.amount - info.payoutAmount;
+  }
+  return total;
+}
+
+/** 지급 상태: 예전 월 정산 기록의 "정산 완료"도 지급 완료로 봅니다. 입금 기록이 있으면 실제로 보낸 금액·입금일을 붙입니다. */
+export function payoutState(row: SettlementRecord | undefined, paid?: SupplierPaidInfo | null) {
+  const state = recordState(row);
+  if (!state) return state;
+  if (state.status === "pending" || !paid) return { ...state, paidAmount: null, paidOn: null };
+  return { ...state, paidAmount: paid.amount, paidOn: paid.paidOn || null };
 }
 
 /** 판매 수수료 상태: 수수료 기록이 없고 예전 월 정산 기록이 "정산 완료"면 수수료도 확인된 것으로 봅니다. */

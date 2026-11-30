@@ -314,7 +314,22 @@ export type SupplierSettlementState = {
   doneAt: string | null;
   memo: string | null;
   updatedAt: string | null;
+  /**
+   * 실제로 보낸 금액·입금일(2026-11-30 관리자 요청 "입금한 금액과 DB센터 지급 합계가 다르다 — 재무 회계를 맞춰 달라"):
+   * 지급 완료 때 관리자가 적은 금액. 적지 않은 예전 기록은 null(= 그때 계산한 payoutAmount를 보낸 것으로 봄, paidAmountOf).
+   */
+  paidAmount?: number | null;
+  paidOn?: string | null;
 };
+
+/** 지급 기록 칸 이름(baljuora_sync_store, 마이그레이션 없음): "supplier_paid:<기록 열쇠>|<공급사 이름>" */
+export const SUPPLIER_PAID_KEY_PREFIX = "supplier_paid:";
+
+/** 실제로 보낸 금액: 지급 완료 때 적은 입금액 → 없으면 그때 계산한 지급 합계. 지급 대기면 null. */
+export function paidAmountOf(state: Pick<SupplierSettlementState, "status" | "payoutAmount" | "paidAmount"> | null | undefined): number | null {
+  if (!state || state.status === "pending") return null;
+  return typeof state.paidAmount === "number" ? state.paidAmount : state.payoutAmount;
+}
 
 // ── 정산 방식(2026-11-25 관리자 요청 "정산 시스템 2가지: 판매수수료 / 일반 도매") ──────────────────────
 // - 판매수수료(commission, 기본·권장): 원가 = 수강생 단가 = 일반공급가를 같게 등록합니다. 물품 대금(판매 금액) 100%를

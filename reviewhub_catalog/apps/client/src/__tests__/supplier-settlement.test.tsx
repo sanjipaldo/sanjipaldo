@@ -236,6 +236,56 @@ describe("공급사 대시보드: 두고푸드 계약 조건", () => {
   });
 });
 
+// 지급 완료 때 두고푸드가 적은 실제 입금액(2026-11-30 관리자 요청 "입금한 금액과 DB센터 지급 합계가 다르다 — 재무 회계를 맞춰 달라")
+describe("공급사 대시보드: 두고푸드가 적은 실제 입금액", () => {
+  function paidDashboard(paidAmount: number | undefined, memo: string | null = null) {
+    const base = dashboard("wholesale");
+    return {
+      ...base,
+      today: "2026-11-30",
+      upcomingSettlement: {
+        ...base.upcomingSettlement,
+        start: "2026-11-23", end: "2026-11-29", payoutStart: "2026-11-30", payoutEnd: "2026-11-30",
+        netAmount: 1404000, goodsAmount: 1404000, shippingFee: 42000, payoutAmount: 1446000, commission: 0, netIncome: 1446000,
+        state: { month: "w:2026-11-23", status: "paid", saleAmount: 1404000, commission: 0, payoutAmount: 1446000, commissionRate: 10, paidAt: "2026-11-30T09:00:00Z", doneAt: null, memo, updatedAt: null, paidAmount, paidOn: paidAmount === undefined ? undefined : "2026-11-30" }
+      }
+    };
+  }
+
+  it("계산(1,446,000원)과 다르게 입금(1,431,500원)했으면 첫 화면·정산 칸에 실제 입금액과 차이를 보여 줍니다", async () => {
+    stubApi((url) => (url.includes("/supplier/dashboard") ? json(paidDashboard(1431500, "국민 11/30 입금")) : undefined));
+    const { container } = render(<MemoryRouter><SupplierHome profile={profile} reloadKey={0} onCreate={() => undefined} /></MemoryRouter>);
+    expect((await screen.findByRole("heading", { name: /입금했어요/ })).textContent).toBe("11.23 ~ 11.29 판매분은 1,431,500원 입금했어요.");
+    const stat = screen.getByText("이번 정산 입금").closest("a") as HTMLElement;
+    expect(within(stat).getByText("1,431,500원")).toBeTruthy();
+    expect(stat.querySelector(".sup-pay-status")?.textContent).toBe("입금 완료 · 11.30 · 국민 11/30 입금");
+    const settle = container.querySelector(".sup-settle-panel") as HTMLElement;
+    const row = (label: RegExp) => within(settle).getByText(label).closest("div") as HTMLElement;
+    expect(within(row(/입금 합계 \(계산\)/)).getByText("1,446,000원")).toBeTruthy();
+    const paid = settle.querySelector(".sup-settle-money .is-paid") as HTMLElement;
+    expect(paid.querySelector("dt")?.textContent).toBe("실제 입금11.30 입금");
+    expect(paid.querySelector("dd")?.textContent).toBe("1,431,500원");
+    expect(within(settle).getByText("계산한 입금 합계보다 14,500원 적게 입금됐어요. 궁금한 점은 두고푸드 담당자에게 문의해 주세요.")).toBeTruthy();
+  });
+
+  it("계산과 같게 입금했거나 입금액을 적지 않은 예전 기록이면 계산 금액 그대로, 차이 줄 없음", async () => {
+    stubApi((url) => (url.includes("/supplier/dashboard") ? json(paidDashboard(1446000)) : undefined));
+    const same = render(<MemoryRouter><SupplierHome profile={profile} reloadKey={0} onCreate={() => undefined} /></MemoryRouter>);
+    expect((await screen.findByRole("heading", { name: /입금했어요/ })).textContent).toBe("11.23 ~ 11.29 판매분은 1,446,000원 입금했어요.");
+    expect(same.container.querySelector(".sup-settle-money .is-paid")).toBeNull();
+    expect(screen.queryByText(/계산한 입금 합계보다/)).toBeNull();
+    expect(screen.getByText("입금 합계")).toBeTruthy();
+    same.unmount();
+    vi.unstubAllGlobals();
+    stubApi((url) => (url.includes("/supplier/dashboard") ? json(paidDashboard(undefined)) : undefined));
+    const legacy = render(<MemoryRouter><SupplierHome profile={profile} reloadKey={0} onCreate={() => undefined} /></MemoryRouter>);
+    expect((await screen.findByRole("heading", { name: /입금했어요/ })).textContent).toBe("11.23 ~ 11.29 판매분은 1,446,000원 입금했어요.");
+    expect(legacy.container.querySelector(".sup-settle-money .is-paid")).toBeNull();
+    // 입금일을 적지 않은 예전 기록은 지급 완료로 바꾼 때(한국 시각 11.30)
+    expect(legacy.container.querySelector(".sup-settle-state .sup-pay-status")?.textContent).toBe("입금 완료 · 11.30");
+  });
+});
+
 describe("관리자: 공급사 정산 방식 고르기", () => {
   it("판매수수료(수수료율) · 일반 도매(매입)와 지급 주기를 골라 저장합니다", async () => {
     function Harness({ onDraft }: { onDraft: (draft: SettlementDraft) => void }) {
@@ -389,13 +439,82 @@ describe("관리자: 공급사 정산(주 정산 지급 · 월 정산 지급 · 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "오늘" })); });
     expect(await screen.findByText("11월 25일(수) 판매분")).toBeTruthy();
     expect((screen.getByRole("button", { name: "다음 날" }) as HTMLButtonElement).disabled).toBe(true);
-    // 지급 완료로
+    // 지급 완료로 → 입금 기록 창(기본 = 지급 합계 · 오늘) → 지급 완료로 기록
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "지급 완료로" })); });
+    const dialog = await screen.findByRole("dialog", { name: "새벽농장 입금 기록" });
+    expect((within(dialog).getByLabelText("입금한 금액") as HTMLInputElement).value).toBe("53,000");
+    expect(within(dialog).getByText("계산한 지급 합계와 같아요.")).toBeTruthy();
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "지급 완료로 기록" })); });
     const put = calls.find((call) => call.method === "PUT");
-    expect(put?.body).toMatchObject({ supplierName: "새벽농장", kind: "daily", period: "2026-11-25", status: "paid" });
+    expect(put?.body).toMatchObject({ supplierName: "새벽농장", kind: "daily", period: "2026-11-25", status: "paid", paidAmount: 53000, paidOn: "2026-11-25" });
     // 다른 지급 주기(주 정산) 공급사 → 그 탭으로
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /주 정산 1곳 · 20,000원/ })); });
     expect(await screen.findByText("11.16 ~ 11.22 판매분")).toBeTruthy();
     expect(screen.getByRole("tab", { name: /주 정산 지급/ }).getAttribute("aria-selected")).toBe("true");
+  });
+});
+
+describe("관리자: 지급 완료 때 실제로 보낸 금액(입금 기록, 2026-11-30)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-30T09:00:00.000Z"));
+  });
+
+  it("입금액을 적으면 계산과의 차이를 보여 주고, 지급 완료 줄에 입금액·차이, 지난 정산 차이를 함께 정리, 입금액 고치기", async () => {
+    vi.stubGlobal("confirm", () => true);
+    const base = { supplierId: null, registered: true, hasAccount: true, explicit: true, type: "commission", cycle: "weekly", commissionRate: 10, returnAmount: 0, costAmount: 0, costMissing: 0, commission: 0, netIncome: 0, doogoProfit: 0, paidAt: null, doneAt: null, memo: null, updatedAt: null, updatedBy: null, recorded: null, changedAfterRecord: false, carryBefore: 0, paid: null };
+    const rows = [
+      { ...base, supplierName: "주식회사 대현에벤에셀", saleAmount: 1295500, netAmount: 1295500, quantity: 103, orders: 45, goodsAmount: 1295500, shippingFee: 150500, payoutAmount: 1446000, status: "pending" },
+      { ...base, supplierName: "농업회사법인 다미 주식회사", saleAmount: 95480, netAmount: 95480, quantity: 5, orders: 3, goodsAmount: 95480, shippingFee: 0, payoutAmount: 95480, status: "paid", paidAt: "2026-11-30T08:00:00.000Z", memo: "100,800원 입금", recorded: { saleAmount: 95480, commission: 9548, payoutAmount: 95480 }, paid: { amount: 100800, paidOn: "2026-11-30", recordedPayout: 95480, diff: 5320, entered: true } },
+      { ...base, supplierName: "주식회사 마고", saleAmount: 13200, netAmount: 13200, quantity: 2, orders: 2, goodsAmount: 13200, shippingFee: 4000, payoutAmount: 17200, status: "pending", carryBefore: -14500 }
+    ];
+    const view = { kind: "weekly", period: "2026-11-23", start: "2026-11-23", end: "2026-11-29", payoutFrom: "2026-11-30", payoutTo: "2026-11-30", closed: true, rows, totals: { netAmount: 1404180, goodsAmount: 1404180, shippingFee: 154500, payoutAmount: 1558680, commission: 0, doogoProfit: 0, done: 0, paid: 1, pending: 2, paidAmount: 100800, paidDiff: 5320 }, otherCycle: { suppliers: 0, payoutAmount: 0 }, sync: null };
+    const calls = stubApi((url, method) => {
+      if (url.includes("/baljuora/admin/settlements") && method === "GET") return json(view);
+      if (url.includes("/baljuora/admin/settlements") && method === "PUT") return json({ state: { status: "paid" } });
+      return undefined;
+    });
+    render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
+    const rowOf = async (name: string) => (await screen.findByText(name)).closest("tr") as HTMLElement;
+
+    // 지급 완료한 다미: 입금액·입금일·계산과 차이, 위 카드에 입금 합계
+    const dami = await rowOf("농업회사법인 다미 주식회사");
+    expect(within(dami).getByText("100,800원 입금")).toBeTruthy();
+    expect(within(dami).getByText("계산 95,480원보다 5,320원 더 보냄")).toBeTruthy();
+    expect(screen.getByText(/지급 완료 1곳 · 입금 100,800원 \(계산과 \+5,320원\)/)).toBeTruthy();
+    // 마고: 지난 정산 차이
+    const mago = await rowOf("주식회사 마고");
+    expect(within(mago).getByText("지난 정산 덜 보냄 14,500원")).toBeTruthy();
+
+    // 대현: 지급 완료로 → 1,431,500원 · 11/30 → 14,500원 덜 보냄 안내 → 기록
+    const daehyun = await rowOf("주식회사 대현에벤에셀");
+    await act(async () => { fireEvent.click(within(daehyun).getByRole("button", { name: "지급 완료로" })); });
+    let dialog = await screen.findByRole("dialog", { name: "주식회사 대현에벤에셀 입금 기록" });
+    const amount = within(dialog).getByLabelText("입금한 금액") as HTMLInputElement;
+    expect(amount.value).toBe("1,446,000");
+    await act(async () => { fireEvent.change(amount, { target: { value: "1431500" } }); });
+    expect(amount.value).toBe("1,431,500");
+    expect(within(dialog).getByText(/계산보다 14,500원 덜 보냈어요/)).toBeTruthy();
+    expect((within(dialog).getByLabelText("입금일") as HTMLInputElement).value).toBe("2026-11-30");
+    await act(async () => { fireEvent.change(within(dialog).getByLabelText("메모"), { target: { value: "1,431,500원_11월 30일 (월) 입금" } }); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "지급 완료로 기록" })); });
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({ supplierName: "주식회사 대현에벤에셀", kind: "weekly", period: "2026-11-23", status: "paid", memo: "1,431,500원_11월 30일 (월) 입금", paidAmount: 1431500, paidOn: "2026-11-30" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toastMock.success).toHaveBeenCalledWith("주식회사 대현에벤에셀: 1,431,500원 입금 기록 · 계산보다 14,500원 덜 보냄");
+
+    // 마고: 지난 정산 차이를 함께 정리하면 17,200 + 14,500 = 31,700원
+    await act(async () => { fireEvent.click(within(await rowOf("주식회사 마고")).getByRole("button", { name: "지급 완료로" })); });
+    dialog = await screen.findByRole("dialog", { name: "주식회사 마고 입금 기록" });
+    expect(within(dialog).getByText(/지난 정산까지 계산보다/)).toBeTruthy();
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: /함께 정리 → 31,700원/ })); });
+    expect((within(dialog).getByLabelText("입금한 금액") as HTMLInputElement).value).toBe("31,700");
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "취소" })); });
+
+    // 다미: 입금액 고치기(지급 완료 그대로, 기록 때 계산 기준)
+    await act(async () => { fireEvent.click(within(await rowOf("농업회사법인 다미 주식회사")).getByRole("button", { name: "농업회사법인 다미 주식회사 입금액 고치기" })); });
+    dialog = await screen.findByRole("dialog", { name: "농업회사법인 다미 주식회사 입금 기록" });
+    expect((within(dialog).getByLabelText("입금한 금액") as HTMLInputElement).value).toBe("100,800");
+    expect(within(dialog).getByText(/계산보다 5,320원 더 보냈어요/)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "입금액 고치기" })).toBeTruthy();
   });
 });
