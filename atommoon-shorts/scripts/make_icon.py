@@ -8,9 +8,12 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageEnhance
 
 src, tm, cx, cy, side, out = sys.argv[1], float(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
+wh = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", src],
+                    capture_output=True, check=True, text=True).stdout.strip().split(",")
+fw, fh = int(wh[0]), int(wh[1])
 raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{tm}", "-i", src, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                      capture_output=True, check=True).stdout
-fr = Image.frombuffer("RGB", (1080, 1920), raw, "raw", "RGB", 0, 1)
+fr = Image.frombuffer("RGB", (fw, fh), raw, "raw", "RGB", 0, 1)
 N = 800
 ys, xs = np.mgrid[0:N, 0:N]
 r = np.hypot(xs - N / 2, ys - N / 2) / (N / 2)
