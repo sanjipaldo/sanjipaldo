@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { DatabaseError } from "../_core/db";
-import { createCategory, createProduct, getAdminCatalog, getDeletedProductsForRestore, getShippingPolicies, type ProductInput, restoreDeletedProduct, updateProduct } from "./catalog";
+import { createProduct, getAdminCatalog, getDeletedProductsForRestore, getShippingPolicies, type ProductInput, restoreDeletedProduct, updateProduct } from "./catalog";
+import { createCategoryFallback } from "./category-fallback";
 import { loadProductExtrasMap } from "./product-extras";
 import { shippingUnitLabel } from "@repo/shared/product-extras";
 
@@ -86,10 +87,7 @@ export type BulkWorkbookPreview = {
   needsCode?: Array<{ row: number; name: string }>;
 };
 
-// 신규 상품은 발주오라 파일에 카테고리 열이 없어 이 카테고리로 등록하고, 관리자가 나중에 지정합니다.
-// migration 027에서 '미분류' → '📦 기타'로 이름을 바꿨습니다(예전 이름도 함께 찾습니다).
-const UNCATEGORIZED_NAME = "📦 기타";
-const UNCATEGORIZED_NAMES = new Set([UNCATEGORIZED_NAME, "미분류"]);
+// 신규 상품은 발주오라 파일에 카테고리 열이 없어 비슷한 상품의 카테고리로 등록하고(category-fallback.ts, 2026-11-30부터 📦 기타를 만들지 않음), 관리자가 나중에 확인합니다.
 
 function styleWorksheet(worksheet: ExcelJS.Worksheet, widths: number[]) {
   worksheet.getRow(1).height = 34;
@@ -772,7 +770,7 @@ async function buildBaljuoraPreview(worksheet: ExcelJS.Worksheet, columns: Map<s
     newProducts: newProducts.length,
     warnings: [
       "발주오라 상품리스트 양식으로 읽었습니다. 매입원가(총 원가) → 원가(비공개), 공급가 → 수강생 단가·일반공급가로 반영되고 가격 변경은 가격변동 이력에 기록됩니다.",
-      ...(newProducts.length > 0 ? [`신규 상품 ${newProducts.length}개는 '${UNCATEGORIZED_NAME}' 카테고리로 등록됩니다. 등록 후 카테고리·이미지·제철 월을 지정해 주세요.`] : []),
+      ...(newProducts.length > 0 ? [`신규 상품 ${newProducts.length}개는 이름이 같은 상품이나 같은 공급사 상품이 있는 카테고리(없으면 그 배송유형의 첫 카테고리)로 등록됩니다. 등록 후 카테고리·이미지·제철 월을 확인해 주세요.`] : []),
       ...(missingCount > 0 ? [`파일에 없는 기존 상품 ${missingCount.toLocaleString("ko-KR")}개는 변경하지 않습니다(삭제·품절 처리 없음).`] : []),
       "제철(판매 월·연중판매), 노출순서, 카테고리, 이미지는 데이터센터 값이 유지됩니다.",
       ...rowNotices.slice(0, 20),
@@ -1073,7 +1071,7 @@ async function buildContractPreview(worksheet: ExcelJS.Worksheet, columns: Map<s
     warnings: [
       `공급사 단가표(계약 마진) 양식으로 읽었습니다. 반영 항목: ${ALL_PRICE_FIELDS.filter((field) => fields.has(field)).map((field) => fieldLabels[field]).join(", ") || "없음"}. 가격 변경은 가격변동 이력에 기록됩니다.`,
       `계산: 수강생 단가 = 원가 ÷ (1 − ${contract.aMargin}%), 일반공급가 = 원가 ÷ (1 − ${contract.generalMargin}%)를 끝자리 00원으로 올립니다(100원 단위로 올리면 마진이 ${CONTRACT_ROUNDING_TOLERANCE_PERCENT}%p 넘게 커지는 저가 상품만 50원 단위). 그래서 실제 마진은 입력값보다 조금 높을 수 있습니다. 예) 원가 ${example.toLocaleString("ko-KR")}원 → 수강생 단가 ${priceWithMargin(example, contract.aMargin).toLocaleString("ko-KR")}원 · 일반공급가 ${priceWithMargin(example, contract.generalMargin).toLocaleString("ko-KR")}원. "변경" 칸에 값이 있으면 변경 값을 씁니다.`,
-      ...(newProducts.length > 0 ? [`데이터센터에 없는 ${newProducts.length.toLocaleString("ko-KR")}개 상품은 신규 등록합니다(📦 기타 카테고리 · 숨김 상태 · 원가·수강생 단가·일반공급가 모두 입력). 카테고리·이미지·배송 정책을 채운 뒤 "일괄 변경"으로 노출해 주세요.`] : []),
+      ...(newProducts.length > 0 ? [`데이터센터에 없는 ${newProducts.length.toLocaleString("ko-KR")}개 상품은 신규 등록합니다(이름이 같은 상품·같은 공급사 상품이 있는 카테고리, 없으면 그 배송유형의 첫 카테고리 · 숨김 상태 · 원가·수강생 단가·일반공급가 모두 입력). 카테고리·이미지·배송 정책을 채운 뒤 "일괄 변경"으로 노출해 주세요.`] : []),
       ...(aPriceBased > 0 ? [`A급단가 칸에 값이 있는 ${aPriceBased.toLocaleString("ko-KR")}개 행은 A급단가를 원가로 썼습니다.`] : []),
       `기존 상품은 ${columns.has("상품코드") ? "상품코드" : "상품명(띄어쓰기 차이 무시)"}으로 찾아 가격만 바꿉니다. 판매가·품절·노출·카테고리 등 다른 값은 바꾸지 않습니다.${contract.createMissing ? "" : " 없는 상품은 신규 등록하지 않습니다."}`,
       ...(missing.length > 0 ? [`데이터센터에서 찾지 못한 ${missing.length.toLocaleString("ko-KR")}개 행은 건너뜁니다(신규 등록 꺼짐): ${list(missing)}`] : []),
@@ -1103,7 +1101,8 @@ export async function applyBulkProductWorkbook(bytes: Uint8Array, changedBy: str
   }
   if (newProducts.length > 0 || restores.length > 0) {
     const data = await getAdminCatalog();
-    const categoryIds = new Map<"domestic" | "overseas", string>();
+    // 카테고리: 이름이 같은 상품 → 같은 공급사 상품 → (남아 있으면) 📦 기타 → 그 배송유형의 첫 카테고리. 새 '📦 기타'는 만들지 않습니다(2026-11-30).
+    const pickCategory = createCategoryFallback(data.categories, data.products);
     // 새 상품·복원 상품은 매번 진열순서 맨 앞에 들어가므로, 엑셀 마지막 행부터 처리해야 목록이 엑셀 순서(첫 행이 맨 위)대로 놓입니다.
     const queue = [
       ...newProducts.map((draft) => ({ row: draft.row, draft, restore: null as RestoreDraft | null })),
@@ -1118,16 +1117,9 @@ export async function applyBulkProductWorkbook(bytes: Uint8Array, changedBy: str
         continue;
       }
       const draft = item.draft!;
-      const shippingType = draft.input.shippingType;
-      let categoryId = categoryIds.get(shippingType)
-        ?? data.categories.find((category) => UNCATEGORIZED_NAMES.has(category.name) && category.shippingType === shippingType)?.id;
-      if (!categoryId) {
-        const created = await createCategory({ name: UNCATEGORIZED_NAME, shippingType, sortOrder: 99999 });
-        if (!created) throw new DatabaseError("DATABASE_QUERY_FAILED", "기타 카테고리를 만들지 못했습니다.", 502);
-        categoryId = created.id;
-      }
-      categoryIds.set(shippingType, categoryId);
-      await createProduct({ ...draft.input, categoryId });
+      const picked = pickCategory({ name: draft.input.name, supplierName: draft.input.supplierName, shippingType: draft.input.shippingType });
+      if (!picked) throw new DatabaseError("DATABASE_QUERY_FAILED", "새 상품을 넣을 카테고리가 없습니다. 상품 카테고리를 먼저 만들어 주세요.", 409);
+      await createProduct({ ...draft.input, categoryId: picked.categoryId });
     }
   }
   return {

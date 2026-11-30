@@ -10,6 +10,7 @@ import { DEFAULT_CATEGORY_TREE_EXCLUDE, isExcludedCategoryName } from "@repo/sha
 import { apiFetch } from "@/lib/api";
 import type { AdminCatalogData, Category, ShippingType, Subcategory } from "../catalog/types";
 import { BaljuoraCategoryAlignCard } from "./BaljuoraCategoryAlignCard";
+import { CategoryCompareCard } from "./CategoryCompareCard";
 
 // 분류 전 상품 모음(📦 기타·미분류)은 DB센터 안에서만 쓰는 칸이라 발주오라 카테고리로 보내지 않습니다(서버와 같은 기준).
 const INTERNAL_CATEGORY_NAMES = new Set(["📦 기타", "미분류"]);
@@ -144,6 +145,7 @@ export function CategoriesAdmin({ data, refresh }: { data: AdminCatalogData; ref
     <>
       <div className="admin-page-heading"><div><span>CATEGORY</span><h1>상품 카테고리</h1><p>두고푸드 1차 카테고리(대표 카테고리)와 2차·3차 카테고리, 카테고리마다 상품 수를 관리합니다.</p></div></div>
       <BaljuoraCategoryAlignCard compact onDone={reloadAll} />
+      <CategoryCompareCard onDone={reloadAll} />
       <p className="category-tree-help">2차·3차 카테고리는 발주오라 상품 카테고리(1차 &gt; 2차 &gt; 3차)와 같은 트리입니다. 한 상품이 여러 카테고리(예: 💊 국내 건강식품 + 🌏 브랜드별 &gt; 광동365)에 있을 수 있고, 상품 수는 그 카테고리(아래 칸 포함)에 든 상품을 <b>상품마다 한 번</b> 셉니다. 카테고리를 추가하거나 이름을 바꾼 뒤 <b>발주오라 동기화</b>에서 보내면 발주오라도 똑같이 바뀝니다(브랜드별은 발주오라가 기준이라 보내지 않음).</p>
       <div className="category-admin-grid">
         {(["domestic", "overseas"] as const).map((type) => {

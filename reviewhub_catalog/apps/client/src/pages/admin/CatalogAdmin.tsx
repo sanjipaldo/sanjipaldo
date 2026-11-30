@@ -82,6 +82,7 @@ import { baljuoraNumbers, sortByBaljuoraOrder } from "@/lib/baljuora-number";
 import { catalogCategoryTree, categoryTreeOptions, extraCategoryPaths, linkedRootsByShipping, productInCategory } from "@/lib/category-filter";
 import { editorCategoryChips, linksFromEditorChips } from "@repo/shared/category-tree";
 import { ProductCategoryLinksField } from "./product-category-links";
+import { AutoDisplayOrderCard } from "./AutoDisplayOrderCard";
 import { listenBaljuoraRunner, whenBookmarkletTested } from "@/lib/baljuora-window";
 import { NEW_PRODUCT_DEFAULT_DAYS, NEW_PRODUCT_MAX_DAYS, NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, seoulDayKey, shortDayLabel } from "@/lib/new-products";
 import type { AdminCatalogData, AdminHomeData, Category, GuideContent, Notice, OperationsOverview, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
@@ -1792,6 +1793,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
     return (
       <>
         <div className="admin-page-heading"><div><span>DISPLAY ORDER</span><h1>상품 진열순서 설정</h1><p>⋮⋮ 손잡이를 끌거나 맨 위·↑·↓ 버튼으로 순서를 바꾼 뒤 저장하세요. 전체 단가표와 각 카테고리에 같은 순서로 적용됩니다.</p></div></div>
+        <AutoDisplayOrderCard onApplied={async () => { await refresh(); setSortNeedsInit(true); }} />
         <section className="admin-card display-order-page">
           {sortEditorBody}
           <div className="editor-footer"><button type="button" onClick={() => setSortNeedsInit(true)} disabled={sortSaving}>변경 취소</button><button className="primary-action" type="button" onClick={() => void saveDisplayOrder()} disabled={sortSaving}><Save size={16} /> {sortSaving ? "저장 중…" : "노출순서 저장"}</button></div>

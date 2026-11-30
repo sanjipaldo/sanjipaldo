@@ -7,7 +7,8 @@
 .product-card:hover { border-color: #b8c1b2; box-shadow: 0 12px 28px rgba(14, 15, 12, .08); }
 .product-card.is-sold_out, .product-card.is-season_ended { border-color: var(--w-unavailable-border, #f0d0d3); background: var(--w-unavailable-gradient, linear-gradient(135deg, #fff 0%, #fff4f5 100%)); }
 
-.product-card-media { position: relative; display: block; width: 100%; padding: 0; overflow: hidden; border: 0; background: var(--w-soft-2); aspect-ratio: 4 / 3; cursor: pointer; }
+/* 썸네일은 정사각형(2026-11-30 관리자 요청 "DB센터 앞에 보일 때 썸네일을 정사각형으로") — PC·태블릿·휴대폰 모두 1:1 */
+.product-card-media { position: relative; display: block; width: 100%; padding: 0; overflow: hidden; border: 0; background: var(--w-soft-2); aspect-ratio: 1 / 1; cursor: pointer; }
 .product-card-media:focus-visible { outline: 3px solid var(--w-ink-deep); outline-offset: -3px; }
 .product-card-image { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .25s ease; }
 .product-card:hover .product-card-image { transform: scale(1.03); }
@@ -62,7 +63,6 @@
 }
 @media (max-width: 600px) {
   .product-card-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .product-card-media { aspect-ratio: 16 / 11; }
   .product-card-title { font-size: 18px; }
 }
 @media (max-width: 360px) {

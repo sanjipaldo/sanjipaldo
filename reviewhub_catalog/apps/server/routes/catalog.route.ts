@@ -89,6 +89,8 @@ import { StorageError, storagePut } from "../services/s3_storage";
 import { allowSyncCreate, createEncyclopediaSave, getEncyclopediaSave, isMissingSyncTable, normalizeSyncCode, updateEncyclopediaSave } from "../services/encyclopedia-sync";
 import { NAVER_SEARCH_ENV, NaverSearchError, checkNaverSearch, missingNaverEnv, naverSearchConfig, readProduceSearchStats, refreshProduceSearch } from "../services/naver-search";
 import { catalogRevisionMiddleware, getCatalogVersion, publicCatalogBody } from "../services/catalog-version";
+import { applyAutoDisplayOrder, getAutoDisplayOrder, saveAutoDisplayOrderSettings } from "../services/auto-display-order";
+import { finishCategoryCleanup, getCategoryCleanup, moveCleanupProducts } from "../services/category-cleanup";
 import {
   approveSupplierRequest,
   createSupplierAccount,
@@ -655,6 +657,36 @@ catalogRouter.get("/admin", adminRoute, async (c) => c.json(apiSuccess(await get
 catalogRouter.get("/admin/products", adminRoute, async (c) => c.json(apiSuccess(await getAdminProductsCatalog({ preview: c.req.query("preview") === "1" }))));
 
 catalogRouter.get("/admin/categories/summary", adminRoute, async (c) => c.json(apiSuccess(await getAdminCategoriesSummary())));
+// DB센터에만 있는 카테고리 정리 · 발주오라와 같은지 확인(2026-11-30 '📦 기타' 지우기): 보기(바꾸지 않음) · 상품 옮기기(60개씩) · 빈 카테고리 지우기
+catalogRouter.get("/admin/categories/cleanup", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await getCategoryCleanup()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+catalogRouter.post("/admin/categories/cleanup/move", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null) as { moves?: Array<{ productId: string; categoryId: string }>; keepOnSale?: boolean } | null;
+  if (!body || !Array.isArray(body.moves)) return c.json(apiFailure("INVALID_INPUT", "옮길 상품을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await moveCleanupProducts({ moves: body.moves, keepOnSale: body.keepOnSale !== false }, user?.username || user?.email || "admin")));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+catalogRouter.post("/admin/categories/cleanup/finish", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null) as { categoryIds?: string[]; subcategoryIds?: string[] } | null;
+  if (!body || (!Array.isArray(body.categoryIds) && !Array.isArray(body.subcategoryIds))) return c.json(apiFailure("INVALID_INPUT", "지울 카테고리를 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await finishCategoryCleanup({ categoryIds: body.categoryIds ?? [], subcategoryIds: body.subcategoryIds ?? [] })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
 
 catalogRouter.get("/admin/groups", adminRoute, async (c) => c.json(apiSuccess(await getAdminProductGroups())));
 catalogRouter.get("/admin/groups/memberships", adminRoute, async (c) => c.json(apiSuccess(await getProductGroupMemberships())));
@@ -1115,6 +1147,41 @@ catalogRouter.post("/admin/groups/image-upload", adminRoute, async (c) => {
   } catch (error) {
     if (error instanceof StorageError) return c.json(apiFailure(error.code, error.message), error.status as 400 | 404 | 502 | 503);
     throw error;
+  }
+});
+
+// 잘 팔리는 순 자동 진열(2026-11-30): 미리보기(GET, 아무것도 바꾸지 않음) · 적용(POST, 진열순서 바꿈) · 설정만 저장(PUT, 공개 단가표 바뀜 표시 없음)
+catalogRouter.get("/admin/products/display-order/auto", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await getAutoDisplayOrder({
+      periodDays: c.req.query("periodDays"),
+      metric: c.req.query("metric"),
+      unavailableLast: c.req.query("unavailableLast"),
+      categoryOrder: c.req.query("categoryOrder")
+    })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+catalogRouter.post("/admin/products/display-order/auto", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json(apiFailure("INVALID_INPUT", "자동 진열 설정을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await applyAutoDisplayOrder(body, user?.username || user?.email || "admin", "admin")));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+catalogRouter.put("/admin/products/display-order/auto/settings", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json(apiFailure("INVALID_INPUT", "자동 진열 설정을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await saveAutoDisplayOrderSettings(body)));
+  } catch (error) {
+    return errorResponse(c, error);
   }
 });
 

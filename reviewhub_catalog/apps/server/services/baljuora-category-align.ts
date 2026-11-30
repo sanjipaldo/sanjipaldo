@@ -476,3 +476,23 @@ export async function cancelCategoryAlign() {
 }
 
 export { mirrorRef };
+
+// ─── 카테고리 정리·비교(category-cleanup.ts, 2026-11-30 '📦 기타' 지우기 · 발주오라와 같은지 확인)가 함께 씀 ─────────────
+export type CategoryCompareBase = { context: AlignContext; linked: LinkedProduct[] };
+
+export async function loadCategoryCompareBase(): Promise<CategoryCompareBase> {
+  const context = await loadAlignContext();
+  const linked = context.baljuoraCategories.length > 0 ? await loadLinkedProducts() : [];
+  return { context, linked };
+}
+
+/** 발주오라와 카테고리가 다른 상품 수(함께 넣은 카테고리 또는 대표 카테고리가 바뀔 상품) */
+export function categoryProductDiffCount(base: CategoryCompareBase, currentLinks: Map<string, string[]>) {
+  const newShipping = newRootShipping(base.context, base.linked);
+  return planProducts(base.context, base.linked, currentLinks, newShipping).plans.filter((plan) => plan.linksChange || plan.primaryMove).length;
+}
+
+/** 맞춘 뒤 칸의 1차(새로 만들 칸이면 "new:…") */
+export function alignRootOf(base: CategoryCompareBase, nodeId: string) {
+  return finalRootOf(base.context, nodeId);
+}

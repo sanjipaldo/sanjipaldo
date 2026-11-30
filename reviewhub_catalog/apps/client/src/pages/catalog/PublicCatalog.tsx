@@ -65,6 +65,7 @@ const loadMarginCalculator = () => import("./MarginCalculator");
 const MarginCalculatorModal = lazy(() => loadMarginCalculator().then((module) => ({ default: module.MarginCalculatorModal })));
 import { NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, selectNewProducts, seoulDayKey, shortDayLabel } from "@/lib/new-products";
 import { catalogCategoryTree, childChips, linkedRootsByShipping, productInCategory } from "@/lib/category-filter";
+import { hidesSeasonSection } from "@/lib/season-section";
 
 
 // 메인 홈 "이번 달 제철 백과사전" 미리보기(품목 데이터는 따로 불러와 단가표 첫 화면을 무겁게 하지 않습니다)
@@ -1775,17 +1776,20 @@ export function CatalogHome() {
   const subChips = useMemo(() => (selectedChip ? childChips(categoryTree, selectedChip.ids, chipProducts) : []), [categoryTree, chipProducts, selectedChip]);
   const leafChips = useMemo(() => (subCategoryIds ? childChips(categoryTree, subCategoryIds, chipProducts) : []), [categoryTree, chipProducts, subCategoryIds]);
   const narrowIds = leafCategoryIds ?? subCategoryIds ?? selectedChip?.ids ?? null;
+  // 건강식품·브랜드별·해외직구(농수산물이 아닌 카테고리)를 고르면 월별 제철상품 칸을 숨기고 고른 달로도 거르지 않음(2026-11-30)
+  const hideSeason = hidesSeasonSection({ categoryName: selectedChip?.name ?? null, shippingType, categories: data.categories });
+  const monthFilter = hideSeason ? "all" : saleMonth;
   const filteredProducts = useMemo(() => data.products.filter((product) => {
     const normalized = query.trim().toLowerCase();
     const category = data.categories.find((item) => item.id === product.categoryId)?.name ?? "";
     return (shippingType === "all" || product.shippingType === shippingType)
       && (!narrowIds || productInCategory(categoryTree, product, narrowIds))
-      && (saleMonth === "all" || (
+      && (monthFilter === "all" || (
         seasonApplies(product, category)
-        && (product.isAlwaysOnSale || isMonthInSeason(saleMonth, product.saleStartMonth, product.saleEndMonth))
+        && (product.isAlwaysOnSale || isMonthInSeason(monthFilter, product.saleStartMonth, product.saleEndMonth))
       ))
       && (!normalized || `${product.name} ${product.origin ?? ""} ${category}`.toLowerCase().includes(normalized));
-  }), [categoryTree, data.categories, data.products, narrowIds, query, saleMonth, shippingType]);
+  }), [categoryTree, data.categories, data.products, narrowIds, query, monthFilter, shippingType]);
   // 옵션 묶음으로 묶은 상품은 카드 하나로 보여 주므로, 쪽 나누기도 카드 기준입니다.
   const catalogCards = useMemo(() => buildCatalogCards(filteredProducts, data.products, data.groups), [data.groups, data.products, filteredProducts]);
   const totalPages = Math.max(1, Math.ceil(catalogCards.length / catalogPageSize));
@@ -1892,7 +1896,7 @@ export function CatalogHome() {
               {leafChips.map((chip) => <button key={chip.id} className={leafCategoryIds?.[0] === chip.ids[0] ? "active" : ""} onClick={() => setLeafCategoryIds(chip.ids)}>{chip.name} <small>{chip.count}</small></button>)}
             </div>
           )}
-          <SeasonMonthFilter products={data.products} categories={data.categories} saleMonth={saleMonth} onSaleMonth={setSaleMonth} currentMonth={currentMonth} query={query} onQuery={setQuery} />
+          {!hideSeason && <SeasonMonthFilter products={data.products} categories={data.categories} saleMonth={saleMonth} onSaleMonth={setSaleMonth} currentMonth={currentMonth} query={query} onQuery={setQuery} />}
           <OrderLegend />
           {fullLoadFailed && data.isPartial && (
             <div className="catalog-partial-warning" role="status">
@@ -2303,17 +2307,21 @@ export function NewProductsPage() {
   const normalizedQuery = searchKey(query);
   const categoryTree = useMemo(() => catalogCategoryTree(data.categories, data.subcategories), [data.categories, data.subcategories]);
   const linkedRoots = useMemo(() => linkedRootsByShipping(categoryTree, newProducts), [categoryTree, newProducts]);
-  const allChipIds = useMemo(() => new Map(buildCategoryChips(data.categories, "all").concat(buildCategoryChips(data.categories, "domestic", linkedRoots.domestic), buildCategoryChips(data.categories, "overseas", linkedRoots.overseas)).map((chip) => [chip.key, chip.ids] as const)), [data.categories, linkedRoots]);
+  const allChips = useMemo(() => buildCategoryChips(data.categories, "all").concat(buildCategoryChips(data.categories, "domestic", linkedRoots.domestic), buildCategoryChips(data.categories, "overseas", linkedRoots.overseas)), [data.categories, linkedRoots]);
+  const allChipIds = useMemo(() => new Map(allChips.map((chip) => [chip.key, chip.ids] as const)), [allChips]);
+  // 단가표와 같게: 건강식품·브랜드별·해외직구를 고르면 월별 제철상품 칸을 숨기고 고른 달로 거르지 않음(2026-11-30)
+  const hideSeason = hidesSeasonSection({ categoryName: categoryId === "all" ? null : allChips.find((chip) => chip.key === categoryId)?.name ?? categoryNameById.get(categoryId) ?? null, shippingType, categories: data.categories });
+  const monthFilter = hideSeason ? "all" : saleMonth;
   const searched = useMemo(() => newProducts.filter((product) => (
     (shippingType === "all" || product.shippingType === shippingType)
     && (categoryId === "all" || productInCategory(categoryTree, product, allChipIds.get(categoryId) ?? [categoryId]))
     // 월별 제철상품: 단가표와 같은 기준(제철 카테고리이면서 상시 판매이거나 고른 달이 판매기간 안)
-    && (saleMonth === "all" || (
+    && (monthFilter === "all" || (
       seasonApplies(product, categoryNameById.get(product.categoryId ?? ""))
-      && (product.isAlwaysOnSale || isMonthInSeason(saleMonth, product.saleStartMonth, product.saleEndMonth))
+      && (product.isAlwaysOnSale || isMonthInSeason(monthFilter, product.saleStartMonth, product.saleEndMonth))
     ))
     && (!normalizedQuery || [product.name, product.productCode, product.origin, categoryNameById.get(product.categoryId ?? "")].some((value) => searchKey(value).includes(normalizedQuery)))
-  )), [allChipIds, categoryId, categoryNameById, categoryTree, newProducts, normalizedQuery, saleMonth, shippingType]);
+  )), [allChipIds, categoryId, categoryNameById, categoryTree, newProducts, normalizedQuery, monthFilter, shippingType]);
   const dayCounts = useMemo(() => {
     const counts = new Map<string, number>();
     searched.forEach((product) => {
@@ -2406,7 +2414,7 @@ export function NewProductsPage() {
               {categoryChips.map((chip) => <button key={chip.key} className={categoryId === chip.key ? "active" : ""} onClick={() => setCategoryId(chip.key)}>{chip.name} <small>{chip.count}</small></button>)}
             </div>
           )}
-          <SeasonMonthFilter products={newProducts} categories={data.categories} saleMonth={saleMonth} onSaleMonth={setSaleMonth} currentMonth={currentMonth} query={query} onQuery={setQuery} />
+          {!hideSeason && <SeasonMonthFilter products={newProducts} categories={data.categories} saleMonth={saleMonth} onSaleMonth={setSaleMonth} currentMonth={currentMonth} query={query} onQuery={setQuery} />}
           <OrderLegend />
           <div className="catalog-table-wrap">
             <CatalogProductGrid

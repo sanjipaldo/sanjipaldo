@@ -102,6 +102,7 @@ import {
   type SupplierTaxProfile
 } from "./supplier-settlement";
 import { salesCsColumnsReady } from "./sales-line-columns";
+import { autoArrangeAfterSalesSync } from "./auto-display-order";
 import {
   baljuoraBuyers,
   baljuoraSalesLines,
@@ -792,6 +793,8 @@ export async function finalizeSalesSync(input: { jobId: string; start: string; e
       } catch (error) {
         console.error("[baljuora-sales] dashboard calibrate failed", error instanceof Error ? error.message : String(error));
       }
+      // 잘 팔리는 순 자동 진열(2026-11-30): 관리자가 '주문 동기화가 끝날 때마다 자동으로 다시 진열'을 켜 두었을 때만(끝까지 받은 판매로)
+      await autoArrangeAfterSalesSync();
     }
     return state;
   });

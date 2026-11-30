@@ -60,6 +60,7 @@ import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncJobs, baljuoraSyncStore, categories, externalProductLinks, products, shippingPolicies, type BaljuoraSyncJob } from "../db/schema";
 import { addSuppliersFromSalesLines, finalizeSalesSync, ingestBaljuoraDashboard, ingestBaljuoraSuppliers, ingestBuyers, ingestPriorCsLines, ingestProductTax, ingestSalesLines, isMissingSalesTable, knownTaxProductIds, orderSyncFacts, salesRangeFor } from "./baljuora-sales";
 import { asProductInput } from "./catalog-excel";
+import { createCategoryFallback } from "./category-fallback";
 import { createCategory, createProduct, createShippingPolicy, createSubcategory, getAdminCatalog, restoreDeletedProduct, updateProduct } from "./catalog";
 import { emptyProductExtras, type ProductExtras } from "@repo/shared/product-extras";
 import { EXTRAS_NOT_READY_MESSAGE, loadProductExtrasMap, saveProductExtras } from "./product-extras";
@@ -2876,8 +2877,8 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
     // 2) 발주오라에만 있는 상품: DB센터에 새 상품으로 만듭니다(공개 단가표에는 숨김으로 등록, 관리자가 확인 후 노출).
     const wanted = new Set((input.baljuoraIds ?? []).slice(0, 500));
     if (wanted.size > 0) {
-      const fallback = doogoCategories.find((category) => category.isActive && category.shippingType === "domestic" && UNCATEGORIZED_NAMES.has(category.name))
-        ?? doogoCategories.find((category) => category.isActive && category.shippingType === "domestic");
+      // 카테고리를 모르면: 이름이 같은 상품 → 같은 공급사 상품 → (남아 있으면) 📦 기타 → 국내 첫 카테고리(2026-11-30, 📦 기타를 지운 뒤에도 갈 곳이 있게)
+      const pickFallback = createCategoryFallback(catalog.categories, catalog.products);
       const picked = (Array.isArray(onlyList) ? onlyList : []).filter((item) => wanted.has(item.id));
       // 상품코드가 같은 DB센터 지운 상품(지운 상품도 상품코드를 계속 가져 같은 코드로 새로 만들 수 없음 → 되살려 가져옴)
       const deletedByCode = deletedByCodeMap(picked.some((item) => item.code) ? await loadDeletedProducts() : []);
@@ -2889,7 +2890,8 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
         try {
           const mirrored = mirror ? mirrorLinksFor(snapshot, mirror) : null;
           const mirroredPrimary = mirrored?.primary && doogoCategories.some((item) => item.id === mirrored.primary && item.isActive) ? mirrored.primary : null;
-          const categoryId = mirroredPrimary ?? reverseCategory(snapshot, settings, baljuoraCategories, doogoCategories) ?? fallback?.id;
+          const categoryId = mirroredPrimary ?? reverseCategory(snapshot, settings, baljuoraCategories, doogoCategories)
+            ?? pickFallback({ name: snapshot.name || snapshot.code || "", shippingType: snapshot.extra?.tradeType === "overseas" ? "overseas" : "domestic" })?.categoryId;
           const category = doogoCategories.find((item) => item.id === categoryId);
           if (!category) throw new Error("DB센터 카테고리를 찾지 못했습니다. 카테고리 연결을 먼저 해 주세요.");
           const supplyPrice = snapshot.supplyPrice ?? 0;

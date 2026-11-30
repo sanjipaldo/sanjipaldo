@@ -10,7 +10,8 @@ const products = [
 ];
 
 vi.mock("../services/catalog", () => ({
-  getAdminCatalog: vi.fn(async () => ({ products, categories: [] })),
+  // 2026-11-30부터 신규 상품은 📦 기타를 만들지 않고 비슷한 상품의 카테고리(없으면 그 배송유형의 첫 카테고리)로 등록합니다.
+  getAdminCatalog: vi.fn(async () => ({ products, categories: [{ id: "cat-farm", name: "🥕 농산", shippingType: "domestic", sortOrder: 10, isActive: true }] })),
   getShippingPolicies: vi.fn(async () => []),
   createCategory: vi.fn(async () => ({ id: "cat-uncategorized" })),
   createProduct: vi.fn(async () => ({ id: "new" })),
@@ -123,7 +124,7 @@ describe("공급사 단가표(계약 마진) 업로드", () => {
     ]);
   });
 
-  it("데이터센터에 없는 상품은 상품코드가 있을 때만 미분류·숨김으로 신규 등록합니다", async () => {
+  it("데이터센터에 없는 상품은 상품코드가 있을 때만 숨김으로 신규 등록합니다(📦 기타를 만들지 않고 그 배송유형의 첫 카테고리)", async () => {
     const bytes = await workbook([
       ["상품코드", "상품명", "기존원가", "변경원가", "기존A급단가", "변경A급단가", "기존공급가", "변경공급가"],
       ["ass00059", "표고버섯 실속 1kg", null, 9500, null, 10000, null, 10500]
@@ -139,8 +140,9 @@ describe("공급사 단가표(계약 마진) 업로드", () => {
       aPrice: 11200,
       generalPrice: 12500,
       isVisible: false,
-      categoryId: "cat-uncategorized"
+      categoryId: "cat-farm"
     }));
+    expect(catalog.createCategory).not.toHaveBeenCalled();
   });
 
   it("상품코드가 없으면 신규 등록하지 않고 안내합니다", async () => {

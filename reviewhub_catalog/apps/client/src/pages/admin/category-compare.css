@@ -1,0 +1,66 @@
+/* '발주오라와 카테고리 비교 · DB센터에만 있는 카테고리 지우기' 칸(상품 카테고리 화면, 2026-11-30) */
+.ccc-card { display: grid; gap: 12px; margin-bottom: 16px; padding: 18px 20px; border: 1px solid #e3e7ef; background: #fff; }
+.ccc-card.is-same { border-color: #cfe7c0; }
+.ccc-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+.ccc-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: #eef2fb; color: #33508a; }
+.ccc-head h2 { margin: 0; color: #13200d; font-size: 16.5px; font-weight: 800; letter-spacing: -.02em; }
+.ccc-head p { margin: 4px 0 0; color: #5d6858; font-size: 12.5px; line-height: 1.55; }
+.ccc-refresh { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid #dfe7d8; border-radius: 10px; background: #fff; color: #4b5946; cursor: pointer; }
+.ccc-note { margin: 0; padding: 9px 12px; border-radius: 10px; background: #fff7ed; color: #8a4b12; font-size: 12.5px; font-weight: 700; line-height: 1.5; }
+.ccc-ok { display: flex; align-items: center; gap: 6px; margin: 0; color: #22701a; font-size: 13.5px; font-weight: 800; }
+.ccc-diff { margin: 0; color: #9a4d00; font-size: 13.5px; font-weight: 800; }
+.ccc-diffs { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ccc-diffs li { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid #eef0f4; border-radius: 12px; background: #fafbfd; }
+.ccc-diffs strong { color: #26321f; font-size: 13px; font-weight: 800; }
+.ccc-diffs span { display: flex; flex-wrap: wrap; gap: 5px; }
+.ccc-diffs em { padding: 3px 9px; border: 1px solid #e3e7ef; border-radius: 999px; background: #fff; color: #3d4838; font-size: 12px; font-style: normal; font-weight: 700; overflow-wrap: anywhere; }
+.ccc-diffs em.is-reserved { border-color: #f1d3a8; background: #fff8ee; color: #8a4b12; }
+.ccc-diffs small { color: #6b7466; font-size: 11.5px; }
+.ccc-cleanup { display: grid; gap: 10px; padding: 14px; border: 1px solid #f1d9c4; border-radius: 14px; background: #fffdf9; }
+.ccc-cleanup h3 { display: flex; align-items: center; gap: 6px; margin: 0; color: #7a3b0c; font-size: 14px; font-weight: 800; }
+.ccc-cleanup > p { margin: 0; color: #6b5a48; font-size: 12.5px; line-height: 1.5; }
+.ccc-pick-list { display: grid; gap: 6px; }
+.ccc-pick { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border: 1px solid #efe4d6; border-radius: 10px; background: #fff; color: #3d4838; font-size: 13px; line-height: 1.45; cursor: pointer; }
+.ccc-pick input { width: 17px; height: 17px; margin-top: 1px; flex: none; accent-color: #b45309; }
+.ccc-pick b { color: #1d2818; }
+.ccc-products { display: grid; gap: 8px; }
+.ccc-group { border: 1px solid #ece7df; border-radius: 12px; background: #fff; }
+.ccc-group summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 12px; cursor: pointer; }
+.ccc-group summary strong { color: #26321f; font-size: 13px; font-weight: 800; }
+.ccc-group summary small { color: #7a8475; font-size: 11.5px; }
+.ccc-bulk { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 0 12px 8px; }
+.ccc-bulk label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #4d5a48; font-size: 12.5px; font-weight: 700; }
+.ccc-group ul { display: grid; gap: 0; margin: 0; padding: 0 12px 6px; list-style: none; }
+.ccc-group li { display: grid; grid-template-columns: 36px minmax(0, 1fr) minmax(150px, 220px); gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid #f3efe9; }
+.ccc-group li.is-missing select { border-color: #f0a35e; background: #fff8ee; }
+.ccc-group li img, .ccc-thumb { width: 36px; height: 36px; border-radius: 8px; background: #f2f4ef; object-fit: cover; }
+.ccc-thumb { display: grid; place-items: center; color: #8a9485; }
+.ccc-product { display: grid; gap: 1px; min-width: 0; }
+.ccc-product strong { overflow: hidden; color: #1d2818; font-size: 12.5px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.ccc-product small { color: #6b7466; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.ccc-card select { width: 100%; min-height: 34px; padding: 0 8px; border: 1px solid #dfe3d8; border-radius: 9px; background: #fff; color: #26321f; font-size: 12.5px; }
+.ccc-bulk select { width: auto; min-width: 160px; }
+.ccc-more { margin: 0 12px 10px; min-height: 32px; padding: 0 12px; border: 1px solid #e3e0da; border-radius: 999px; background: #fff; color: #4b5946; font-size: 12px; font-weight: 700; cursor: pointer; }
+.ccc-keep { display: flex; align-items: flex-start; gap: 8px; color: #4d5a48; font-size: 12.5px; line-height: 1.45; }
+.ccc-keep input { width: 16px; height: 16px; margin-top: 1px; flex: none; accent-color: #2f7a1f; }
+.ccc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ccc-danger { min-height: 42px; padding: 0 18px; border: 0; border-radius: 999px; background: #b45309; color: #fff; font-size: 14px; font-weight: 800; cursor: pointer; }
+.ccc-danger:disabled { opacity: .45; cursor: default; }
+.ccc-secondary { justify-self: start; min-height: 36px; padding: 0 14px; border: 1px solid #d5dccf; border-radius: 999px; background: #fff; color: #3d4838; font-size: 13px; font-weight: 700; cursor: pointer; }
+.ccc-warn { color: #b45309; font-size: 12px; font-weight: 700; }
+.ccc-progress { display: inline-flex; align-items: center; gap: 6px; color: #7a3b0c; font-size: 13px; font-weight: 800; }
+.ccc-result { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: #f6faf3; color: #3d4838; font-size: 12.5px; }
+.ccc-result p { margin: 0; }
+.ccc-fail { margin: 0; padding-left: 18px; color: #8a4b12; font-size: 12px; }
+.ccc-spin { animation: ccc-spin 1s linear infinite; }
+@keyframes ccc-spin { to { transform: rotate(360deg); } }
+@media (max-width: 720px) {
+  .ccc-card { padding: 15px 14px; }
+  .ccc-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .ccc-icon { display: none; }
+  .ccc-group li { grid-template-columns: 36px minmax(0, 1fr); }
+  .ccc-group li select { grid-column: 1 / -1; }
+  .ccc-bulk select { width: 100%; min-width: 0; }
+  .ccc-bulk label { width: 100%; }
+  .ccc-danger { width: 100%; }
+}
