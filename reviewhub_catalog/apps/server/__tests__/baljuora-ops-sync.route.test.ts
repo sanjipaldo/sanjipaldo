@@ -3,6 +3,7 @@
 // ② 상품 동기화: 비교(ops "products") → 책갈피가 /runner/:code/next로 보내기 작업을 받아 이어서 실행(바뀐 상품·신규 등록·지운 상품 미노출·품절)
 // ③ 지운 상품의 연결 기록 때문에 '발주오라에만 있음'에서 빠지던 발주오라 상품(운영: 비교는 2,998개를 읽었는데 2,148개만 보임) · 상품 수 맞춰 보기
 // ④ '연결된 상품' 팝업 20개씩 · 변경 목록 칸 차이에 마지막으로 맞춘 값(기준)
+// ⑤ 전체 동기화(2026-11-30): 주문 동기화(then "products") → 책갈피가 /next로 상품 동기화 비교 작업을 받아 같은 창에서 이어서 읽고 보냄 · 이어 가지 못했으면 운영 홈 '이어서 상품 동기화'
 // 발주오라 쪽은 책갈피가 보내는 결과 JSON으로 흉내 냅니다(실제 발주오라에 접속하지 않음).
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,6 +73,7 @@ type OpsStatus = {
   ready: boolean;
   orders: { job: { id: string; status: string } | null; last: Record<string, unknown> & { suppliers: { read: number; added: number; names: string[]; fromLines: number; error: string | null } | null } | null; recent: { total: number; cancelled: number; csLines: number; byStatus: Array<{ status: string; label: string; lines: number }> } | null };
   products: { phase: string; compareJob: { id: string } | null; pushJob: { id: string; status: string } | null; planned: Record<string, number> | null; last: { nothing: boolean; result: Record<string, number> | null; planned: Record<string, number> | null; leftovers: Record<string, number> | null } | null };
+  all: { phase: string; stalled: boolean; expired: boolean; error: string | null; options: Record<string, boolean> | null; last: { ordersJobId: string; compareJobId: string | null; finishedAt: string } | null };
 };
 
 describe("발주오라에만 있음 · 상품 수 맞춰 보기", () => {
@@ -326,5 +328,111 @@ describe("운영 홈 상품 동기화", () => {
     // 관리자 로그인 없이는 운영 홈 동기화 API를 쓸 수 없습니다.
     expect((await fetchWithAuth(app, "", "/api/baljuora/admin/ops-sync")).status).toBe(401);
     expect((await app.fetch(new Request("http://localhost/api/baljuora/admin/ops-sync/products/start", { method: "POST" }))).status).toBe(401);
+  });
+});
+
+describe("운영 홈 전체 동기화", () => {
+  const salesLine = (id: string) => ({ id, orderId: `order-${id}`, orderedAt: new Date().toISOString(), status: "accepted", productName: `상품 ${id}`, supplierName: "청도농원", sellerName: "하루마켓", quantity: 1, netQuantity: 1, supplyPrice: 10000 });
+
+  it("주문 동기화를 마친 책갈피가 /next로 상품 동기화를 받아 같은 창에서 읽고 보내며, 둘 다 끝나면 마지막 전체 동기화를 남깁니다", async () => {
+    const admin = await adminToken();
+    await insert("op-up", "OP-UP", "[본] 샤인머스캣 2kg", { supplier: "청도농원" });
+    await compare(admin, [snapshot({ id: "bj-up", code: "OP-UP", name: "[본] 샤인머스캣 2kg" })]);
+    await executeSql("UPDATE products SET generalPrice = 12500 WHERE id = 'op-up'");
+
+    // 보낼 것을 하나도 고르지 않으면 시작하지 않습니다.
+    const none = await api(admin, "/api/baljuora/admin/ops-sync/all/start", "POST", { options: { updates: false, creates: false, hides: false, categories: false } });
+    expect(none.status).toBe(400);
+    const started = await api<{ job: { id: string }; code: string; consoleUrl: string }>(admin, "/api/baljuora/admin/ops-sync/all/start", "POST", { options: { updates: true, creates: true, hides: false, categories: true } });
+    expect(started.status).toBe(200);
+    expect(started.data.consoleUrl).toContain("#doogo-sync=");
+    const ordersCode = started.data.code;
+    const job = await runner<{ plan: { type: string; ops: string; then: string; suppliers: boolean } }>(ordersCode);
+    expect(job.data.plan).toMatchObject({ type: "sales", ops: "orders", then: "products", suppliers: true });
+    let status = (await api<OpsStatus>(admin, "/api/baljuora/admin/ops-sync")).data;
+    expect(status.all).toMatchObject({ phase: "orders", options: { updates: true, creates: true, hides: false, categories: true } });
+    // 다른 동기화가 발주오라 창에서 도는 동안에는 새로 시작하지 않고, 주문을 다 읽기 전에는 상품 동기화로 넘어가지 않습니다.
+    expect((await api(admin, "/api/baljuora/admin/ops-sync/all/start", "POST", {})).status).toBe(409);
+    expect((await runner(ordersCode, "/next", {})).status).toBe(409);
+
+    expect((await runner(ordersCode, "/results", { final: false, salesLines: [salesLine("a")] })).status).toBe(200);
+    expect((await runner(ordersCode, "/results", { final: true, salesDone: { complete: true } })).status).toBe(200);
+    status = (await api<OpsStatus>(admin, "/api/baljuora/admin/ops-sync")).data;
+    expect(status.orders.last).toMatchObject({ lines: 1, complete: true });
+    expect(status.all).toMatchObject({ phase: "linking", stalled: false });
+
+    const next = await runner<{ next: { code: string; type: string } | null }>(ordersCode, "/next", {});
+    expect(next.status).toBe(200);
+    expect(next.data.next).toMatchObject({ type: "compare" });
+    // 응답을 못 받아 다시 물으면 같은 작업에 새 코드를 줍니다(아직 기다리는 중일 때만).
+    const again = await runner<{ next: { code: string; type: string } }>(ordersCode, "/next", {});
+    expect(again.status).toBe(200);
+    expect(again.data.next.code).not.toBe(next.data.next!.code);
+    expect((await runner(next.data.next!.code)).status).toBe(404);
+    const compareCode = again.data.next.code;
+    status = (await api<OpsStatus>(admin, "/api/baljuora/admin/ops-sync")).data;
+    expect(status.all.phase).toBe("products");
+    expect(status.products.phase).toBe("waiting");
+
+    const compareJob = await runner<{ plan: { type: string; ops: string; sales: unknown } }>(compareCode);
+    expect(compareJob.data.plan).toMatchObject({ type: "compare", ops: "products", sales: null });
+    // 상품 동기화가 시작되면 주문 작업 코드로는 더 이어 가지 않습니다.
+    expect((await runner(ordersCode, "/next", {})).status).toBe(409);
+    await runner(compareCode, "/results", { final: true, categories: CATEGORY_TREE, snapshots: [snapshot({ id: "bj-up", code: "OP-UP", name: "[본] 샤인머스캣 2kg" })] });
+    const push = await runner<{ next: { code: string; type: string; total: number } | null; planned: Record<string, number> }>(compareCode, "/next", {});
+    expect(push.data.next).toMatchObject({ type: "push", total: 1 });
+    expect(push.data.planned).toMatchObject({ updates: 1, creates: 0, hides: 0 });
+    await runner(push.data.next!.code);
+    await runner(push.data.next!.code, "/results", { final: true, items: [
+      { productId: "op-up", ok: true, action: "update", baljuoraId: "bj-up", applied: ["supplyPrice"], snapshot: snapshot({ id: "bj-up", code: "OP-UP", name: "[본] 샤인머스캣 2kg", supplyPrice: 12500 }) }
+    ] });
+
+    status = (await api<OpsStatus>(admin, "/api/baljuora/admin/ops-sync")).data;
+    expect(status.products.phase).toBe("done");
+    expect(status.products.last).toMatchObject({ result: { updated: 1, failed: 0 } });
+    expect(status.all.phase).toBe("done");
+    expect(status.all.last).toMatchObject({ ordersJobId: started.data.job.id, compareJobId: status.products.compareJob!.id });
+  });
+
+  it("책갈피가 상품 동기화로 이어 가지 못했으면 운영 홈 '이어서 상품 동기화'로 작업을 만들고, 따로 누른 동기화는 전체 동기화 회차를 끝냅니다", async () => {
+    const admin = await adminToken();
+    expect((await api(admin, "/api/baljuora/admin/ops-sync/all/continue", "POST", {})).status).toBe(409);
+    const started = await api<{ code: string }>(admin, "/api/baljuora/admin/ops-sync/all/start", "POST", {});
+    await runner(started.data.code);
+    // 주문을 읽는 중에는 이어 가지 않습니다.
+    expect((await api(admin, "/api/baljuora/admin/ops-sync/all/continue", "POST", {})).status).toBe(409);
+    await runner(started.data.code, "/results", { final: true, salesLines: [salesLine("b")], salesDone: { complete: true } });
+    // 주문이 끝난 지 2분이 넘도록 상품 동기화로 넘어가지 않으면 '멈춤'으로 보여 줍니다.
+    await executeSql("UPDATE baljuora_sync_jobs SET finishedAt = ? WHERE type = 'sales'", [new Date(Date.now() - 5 * 60_000).toISOString()]);
+    let status = (await api<OpsStatus>(admin, "/api/baljuora/admin/ops-sync")).data;
+    expect(status.all).toMatchObject({ phase: "linking", stalled: true, expired: false });
+
+    const continued = await api<{ job: { id: string; type: string }; code: string; consoleUrl: string }>(admin, "/api/baljuora/admin/ops-sync/all/continue", "POST", {});
+    expect(continued.status).toBe(200);
+    expect(continued.data.job.type).toBe("compare");
+    expect(continued.data.consoleUrl).toContain(`#doogo-sync=${continued.data.code}`);
+    status = (await api<OpsStatus>(admin, "/api/baljuora/admin/ops-sync")).data;
+    expect(status.all.phase).toBe("products");
+    // 전체 동기화가 고른 것(기본: 모두)으로 상품 동기화를 시작합니다.
+    expect(status.products.phase).toBe("waiting");
+
+    // 30분이 지나면 이어 가지 않고 '실패'로 보여 줍니다.
+    const late = await api<{ code: string }>(admin, "/api/baljuora/admin/ops-sync/all/start", "POST", {});
+    await runner(late.data.code);
+    await runner(late.data.code, "/results", { final: true, salesLines: [salesLine("c")], salesDone: { complete: true } });
+    await executeSql("UPDATE baljuora_sync_jobs SET finishedAt = ? WHERE type = 'sales' AND status = 'done'", [new Date(Date.now() - 40 * 60_000).toISOString()]);
+    status = (await api<OpsStatus>(admin, "/api/baljuora/admin/ops-sync")).data;
+    expect(status.all).toMatchObject({ phase: "failed", expired: true });
+    expect((await runner(late.data.code, "/next", {})).status).toBe(409);
+    expect((await api(admin, "/api/baljuora/admin/ops-sync/all/continue", "POST", {})).status).toBe(409);
+
+    // 상품 동기화만 따로 누르면 전체 동기화 회차는 끝납니다.
+    const products = await api(admin, "/api/baljuora/admin/ops-sync/products/start", "POST", { options: { updates: true, creates: true, hides: true, categories: true } });
+    expect(products.status).toBe(200);
+    status = (await api<OpsStatus>(admin, "/api/baljuora/admin/ops-sync")).data;
+    expect(status.all.phase).toBe("idle");
+    // 관리자 로그인 없이는 시작할 수 없습니다.
+    expect((await app.fetch(new Request("http://localhost/api/baljuora/admin/ops-sync/all/start", { method: "POST" }))).status).toBe(401);
+    expect((await app.fetch(new Request("http://localhost/api/baljuora/admin/ops-sync/all/continue", { method: "POST" }))).status).toBe(401);
   });
 });

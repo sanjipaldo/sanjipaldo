@@ -1,14 +1,18 @@
-/* 운영 홈 > 주문 동기화 · 상품 동기화 버튼·진행 칸·미리보기(2026-11-27) */
+/* 운영 홈 > 전체 동기화 · 주문 동기화 · 상품 동기화 버튼·진행 칸·미리보기(2026-11-27, 전체 동기화 2026-11-30) */
 .ahb-side { display: grid; justify-items: end; gap: 10px; }
-.osync { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 10px 12px; }
-.osync-item { display: grid; justify-items: end; gap: 5px; min-width: 0; }
-.osync-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 50px; padding: 0 20px 0 16px; border: 0; border-radius: 999px; font: inherit; cursor: pointer; transition: transform .12s, box-shadow .12s, background .12s; }
+/* 세 버튼은 같은 폭으로 붙여 놓고(사이 8px), 버튼 밑 마지막 동기화 글은 버튼 폭 안에서 줄을 바꿉니다
+   (예전에는 글이 버튼보다 넓어 두 버튼 사이가 크게 벌어졌음 — 2026-11-30 관리자 요청 "중간에 여백 없애 주고") */
+.osync { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: start; gap: 8px; }
+.osync-item { display: grid; justify-items: stretch; gap: 5px; min-width: 0; }
+.osync-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 50px; padding: 0 18px 0 14px; border: 0; border-radius: 999px; font: inherit; white-space: nowrap; cursor: pointer; transition: transform .12s, box-shadow .12s, background .12s; }
+.osync-button.is-all { color: #0e0f0c; background: #ffd84d; box-shadow: 0 6px 16px rgba(176, 132, 0, .24); }
 .osync-button.is-orders { color: #0e0f0c; background: #9fe870; box-shadow: 0 6px 16px rgba(65, 120, 30, .18); }
 .osync-button.is-products { color: #fff; background: #163300; box-shadow: 0 6px 16px rgba(22, 51, 0, .22); }
 .osync-button.is-products svg { color: #9fe870; }
 .osync-button:hover:not(:disabled) { transform: translateY(-1px); }
 .osync-button:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2px; }
 .osync-button:disabled { cursor: default; opacity: .78; transform: none; }
+.osync-button.is-working.is-all { background: #ffefb3; }
 .osync-button.is-working.is-orders { background: #d9f5c4; }
 .osync-button.is-working.is-products { background: #3b5a24; }
 .osync-label { display: grid; justify-items: start; gap: 1px; line-height: 1.15; text-align: left; }
@@ -16,12 +20,15 @@
 .osync-label small { font-size: 11px; font-weight: 700; opacity: .78; }
 .osync-spin { animation: osync-spin 1s linear infinite; }
 @keyframes osync-spin { to { transform: rotate(360deg); } }
-.osync-last { max-width: 260px; margin: 0; color: #454745; font-size: 12.5px; font-weight: 700; line-height: 1.4; text-align: right; }
+/* width 0 + min-width 100%: 글이 버튼 폭(칸 폭)을 넓히지 않고 그 안에서 줄을 바꿈 */
+.osync-last { width: 0; min-width: 100%; margin: 0; color: #454745; font-size: 12px; font-weight: 700; line-height: 1.4; text-align: center; overflow-wrap: anywhere; }
+.osync-when { display: inline-block; white-space: nowrap; }
 .osync-last small { color: #6a6c6a; font-size: 12px; font-weight: 600; }
 .osync-last.is-warn, .osync-last.is-warn small { color: #b45309; }
 
 .osync-panel { display: grid; gap: 10px; margin-top: 14px; padding: 16px 18px; border: 1px solid #cfdff3; background: #f5f9fe; }
 .osync-panel.is-products { border-color: #c9d8bd; background: #f6f9f3; }
+.osync-panel.is-all { border-color: #f0dc8c; background: #fffbea; }
 .osync-panel.is-error { border-color: #f3d2a8; background: #fff8ef; }
 .osync-panel.is-done { border-color: #cfe5c0; background: #f4fbef; }
 .osync-panel-head { display: flex; align-items: center; gap: 8px; }
@@ -45,6 +52,8 @@
 .osync-steps li.is-current span { background: #163300; }
 .osync-steps li.is-done { color: #2f5711; }
 .osync-steps li.is-done span { background: #4f9d2a; }
+.osync-steps.is-all li.is-current { color: #4d3900; background: #ffeca3; }
+.osync-steps.is-all li.is-current span { color: #0e0f0c; background: #ffd84d; }
 .osync-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .osync-facts.is-products { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .osync-facts li { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid #e1ebd8; border-radius: 12px; background: #fff; }
@@ -68,7 +77,12 @@ button.osync-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2p
 .osync-chip.is-cancel b { color: #b42318; }
 .osync-failures { display: grid; gap: 3px; margin: 0; padding-left: 18px; color: #b42318; font-size: 12px; line-height: 1.5; }
 
-/* 상품 동기화 미리보기(고르기) */
+/* 상품 동기화 미리보기(고르기) · 전체 동기화 순서 */
+.osync-all-flow { display: grid; gap: 6px; margin: 0 0 12px; padding: 12px 14px; border: 1px solid #f0dc8c; border-radius: 14px; background: #fffbea; list-style: none; }
+.osync-all-flow li { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 10px; align-items: baseline; }
+.osync-all-flow span { display: inline-grid; grid-row: span 2; place-items: center; width: 24px; height: 24px; border-radius: 999px; color: #0e0f0c; background: #ffd84d; font-size: 12px; font-weight: 850; }
+.osync-all-flow b { color: #0e0f0c; font-size: 14px; font-weight: 850; }
+.osync-all-flow small { color: #5d665f; font-size: 12.5px; font-weight: 600; line-height: 1.5; }
 .osync-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; color: #8a4b00; background: #fff6e5; font-size: 13px; font-weight: 700; line-height: 1.6; }
 .osync-choices { display: grid; gap: 8px; }
 .osync-choice { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 12px 14px; border: 1px solid #e1e7dd; border-radius: 14px; background: #fff; cursor: pointer; }
@@ -92,12 +106,13 @@ button.osync-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2p
 }
 @media (max-width: 720px) {
   .ahb-side { width: 100%; justify-items: stretch; }
-  .osync { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-  .osync-item { justify-items: stretch; }
-  .osync-button { width: 100%; min-height: 54px; padding: 0 10px; gap: 7px; }
+  /* 휴대폰: 전체 동기화는 한 줄 전체, 그 아래 주문 · 상품 동기화 두 칸 */
+  .osync { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-columns: auto; gap: 8px; }
+  .osync-item.is-all { grid-column: 1 / -1; }
+  .osync-button { min-height: 54px; padding: 0 10px; gap: 7px; }
   .osync-label b { font-size: 14px; }
   .osync-label small { font-size: 10.5px; }
-  .osync-last { max-width: none; font-size: 11.5px; text-align: center; }
+  .osync-last { font-size: 11.5px; }
   .osync-last small { font-size: 11px; }
   .osync-panel { padding: 14px; }
   .osync-open { justify-self: stretch; justify-content: center; }

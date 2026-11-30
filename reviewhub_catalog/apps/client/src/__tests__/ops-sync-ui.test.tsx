@@ -2,6 +2,7 @@
 // ① 운영 홈 버튼 2개 — 주문 동기화(발주오라 → DB센터) · 상품 동기화(DB센터 → 발주오라, 보낼 것 미리보기·고르기 → 책갈피 한 번으로 읽고 이어서 보냄)
 // ② 발주오라 동기화 화면 숫자 카드 팝업 — 보낼 변경 칸별 상세(DB센터·발주오라·마지막으로 맞춘 값) · 연결된 상품 20개씩 · 신규 등록 · 발주오라에만 있음
 // ③ DB센터 ↔ 발주오라 상품 수 맞춰 보기 — 원인별 수와 '발주오라와 똑같이 맞추기'(끝날 때까지 이어서)
+// ④ 2026-11-30 관리자 요청 — 맨 왼쪽 노란 '전체 동기화'(주문 → 상품, 책갈피 한 번) · 버튼 사이 여백 없애기(버튼 밑 글이 버튼 폭을 넓히지 않음)
 import React from "react";
 import { MemoryRouter } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -60,9 +61,13 @@ describe("운영 홈 주문 동기화 · 상품 동기화 버튼", () => {
     render(<Home />);
     await waitFor(() => expect(screen.getByRole("button", { name: /주문 동기화/ })).toBeTruthy());
     expect(screen.getByRole("button", { name: /상품 동기화/ })).toBeTruthy();
+    // 순서: 전체 동기화 · 주문 동기화 · 상품 동기화
     const lines = [...document.querySelectorAll(".osync-last")].map((node) => node.textContent ?? "");
-    expect(lines[0]).toMatch(/^마지막 .* · 2시간 전/);
-    expect(lines[1]).toBe("아직 동기화한 적 없어요");
+    expect(lines[0]).toBe("아직 동기화한 적 없어요");
+    expect(lines[1]).toMatch(/^마지막 \d+월 \d+일 \(.\) 오[전후] \d+:\d\d · 2시간 전$/);
+    expect(lines[2]).toBe("아직 동기화한 적 없어요");
+    // 날짜와 시각은 각각 한 덩어리(버튼 폭에서 줄이 바뀌어도 '11월 30일'·'오후 1:33'이 끊기지 않음)
+    expect(document.querySelectorAll(".osync-item")[1]!.querySelectorAll(".osync-when")).toHaveLength(2);
   });
 
   it("주문 동기화: 작업 코드 + 발주오라 창을 열고, 읽기가 끝나면 새 매출처·새 매입처·최근 7일 주문 현황 요약을 보여 줍니다", async () => {
@@ -181,6 +186,116 @@ describe("운영 홈 주문 동기화 · 상품 동기화 버튼", () => {
     expect(within(panel).getByText(/발주오라에서 바뀐 상품 4개 · 발주오라에만 있는 상품 6개/)).toBeTruthy();
     expect(within(panel).getByRole("link", { name: /발주오라 동기화 화면에서 보기/ }).getAttribute("href")).toBe("/admin/sync");
   }, 10_000);
+});
+
+describe("운영 홈 전체 동기화(노란 버튼)", () => {
+  const preview: ProductPreview = {
+    compared: true,
+    lastCompareAt: new Date().toISOString(),
+    linkedCount: 2140,
+    updates: { count: 3, conflicts: 0, fields: [{ field: "supplyPrice", count: 3 }], samples: [] },
+    creates: { count: 1, samples: [] },
+    hides: { count: 0, samples: [] },
+    categories: { count: 0, samples: [], notes: 0 },
+    leftovers: { pull: 0, initial: 0, only: 0, sameName: 0, newSupplier: 0, shippingUnlinked: 0 }
+  };
+  const ordersLast = { jobId: "o-9", finishedAt: new Date().toISOString(), start: "2026-10-01", end: "2026-11-30", lines: 705, newLines: 3, newOrders: 2, buyers: 851, newBuyers: 0, newBuyerNames: [], suppliers: null, complete: true, error: null };
+  const allStatus = (phase: NonNullable<OpsStatus["all"]>["phase"], extra: Partial<NonNullable<OpsStatus["all"]>> = {}) => ({ phase, stalled: false, expired: false, error: null, options: { updates: true, creates: true, hides: true, categories: true }, last: null, ...extra });
+
+  it("맨 왼쪽 버튼으로 미리보기에서 고른 것과 함께 시작하고, ① 주문 → ② 상품 단계를 보여 준 뒤 '전체 동기화를 마쳤어요'", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    let step = 0;
+    let started: unknown = null;
+    const compareJob: OpsJobView = { ...job("c-9", "running"), type: "compare", progress: { done: 10, total: 2998, message: "발주오라 상품 목록 10 / 2998개 읽음" } };
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/baljuora/admin/ops-sync/products/preview") return json(preview);
+      if (path === "/baljuora/admin/ops-sync/all/start") {
+        started = JSON.parse(String(init?.body));
+        step = 1;
+        return json({ job: job("o-9", "waiting"), code: "ALLSY12345", consoleUrl: "https://console.baljuora.com/doogofood/dashboard#doogo-sync=ALLSY12345" });
+      }
+      if (path !== "/baljuora/admin/ops-sync") return json({});
+      if (step === 0) return json(idle({ all: allStatus("idle") }));
+      if (step === 1) return json(idle({ orders: { job: job("o-9", "waiting"), last: null, recent: null }, all: allStatus("orders") }));
+      if (step === 2) return json(idle({ orders: { job: job("o-9", "done"), last: ordersLast, recent: null }, all: allStatus("linking") }));
+      if (step === 3) return json(idle({ orders: { job: job("o-9", "done"), last: ordersLast, recent: null }, products: { phase: "reading", compareJob, pushJob: null, options: null, planned: null, stalled: false, error: null, last: null }, all: allStatus("products") }));
+      const finishedAt = new Date().toISOString();
+      return json(idle({
+        orders: { job: job("o-9", "done"), last: ordersLast, recent: null },
+        products: { phase: "done", compareJob: { ...compareJob, status: "done" }, pushJob: job("p-9", "done", { type: "push" }), options: null, planned: null, stalled: false, error: null, last: { compareJobId: "c-9", pushJobId: "p-9", finishedAt, received: 2998, planned: { updates: 3, creates: 1, hides: 0, categories: 0 }, result: { succeeded: 4, failed: 0, created: 1, updated: 3, hidden: 0, categoryApplied: 0, categorySkipped: 0 }, failures: [], leftovers: null, nothing: false, error: null } },
+        all: allStatus("done", { last: { ordersJobId: "o-9", compareJobId: "c-9", startedAt: finishedAt, finishedAt } })
+      }));
+    });
+    render(<Home />);
+    const group = await screen.findByRole("group", { name: "발주오라 동기화" });
+    const buttons = within(group).getAllByRole("button");
+    // 맨 왼쪽 노란 버튼 → 주문 동기화 → 상품 동기화
+    expect(buttons.map((button) => button.textContent)).toEqual(["전체 동기화DB센터 ↔ 발주오라", "주문 동기화발주오라 → DB센터", "상품 동기화DB센터 → 발주오라"]);
+    expect(buttons[0]!.className).toContain("is-all");
+    await waitFor(() => expect((buttons[0] as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(buttons[0]!);
+    const dialog = await screen.findByRole("dialog", { name: "전체 동기화" });
+    const flow = within(dialog).getByRole("list", { name: "전체 동기화 순서" });
+    expect(within(flow).getByText("주문 동기화")).toBeTruthy();
+    expect(within(flow).getByText("상품 동기화")).toBeTruthy();
+    expect(within(dialog).getByText("3개")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /카테고리 맞추기/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /발주오라 창 열고 전체 동기화/ }));
+    await waitFor(() => expect(started).toEqual({ options: { updates: true, creates: true, hides: true, categories: false } }));
+    expect(open).toHaveBeenCalledWith(expect.stringContaining("#doogo-sync=ALLSY12345"), "doogo-baljuora");
+    expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("주문 → 상품 동기화를 차례로"));
+    // ① 주문 동기화: 진행 칸 제목·단계, 세 버튼 모두 잠김, 노란 버튼 밑에 지금 단계
+    expect(await screen.findByText(/전체 동기화 ① 주문 동기화 · 발주오라 창에서 책갈피를 눌러 주세요/)).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "전체 동기화 단계" })).getByText(/주문 동기화 · 발주오라 → DB센터/).closest("li")?.className).toBe("is-current");
+    expect(within(group).getAllByRole("button").every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
+    expect(document.querySelector(".osync-panel.is-all")?.textContent).toMatch(/두고푸드 동기화를 한 번만 누르면 ① 매출처.*같은 창에서 이어서 ② 발주오라 상품을 읽은 뒤/);
+
+    step = 2;
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 2100)); });
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("주문 동기화를 마쳤어요 · 이어서 상품 동기화를 해요"));
+    expect(document.querySelector(".osync-item.is-all .osync-last")?.textContent).toBe("② 상품 동기화로 넘어가는 중…");
+    // 주문이 끝나고 상품 동기화가 시작되기 전에도 계속 봅니다.
+    step = 3;
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 2100)); });
+    expect(await screen.findByText(/전체 동기화 ② 상품 동기화 · DB센터 → 발주오라/)).toBeTruthy();
+    expect(document.querySelector(".osync-item.is-all .osync-last")?.textContent).toBe("② 상품 동기화 · 발주오라 상품을 읽는 중…");
+
+    step = 4;
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 2100)); });
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("전체 동기화(주문 → 상품)를 마쳤어요")));
+    expect(await screen.findByText(/상품 동기화 완료/)).toBeTruthy();
+    expect(document.querySelector(".osync-item.is-all .osync-last")?.textContent).toMatch(/^마지막 .* · 방금$/);
+    await waitFor(() => expect(within(group).getAllByRole("button").every((button) => !(button as HTMLButtonElement).disabled)).toBe(true));
+  }, 15_000);
+
+  it("주문은 끝났는데 상품 동기화로 넘어가지 못했으면 '이어서 상품 동기화'로 발주오라 창을 다시 열고, 30분이 지나면 상품 동기화를 안내합니다", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    let expired = false;
+    let continued = 0;
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/baljuora/admin/ops-sync/all/continue") {
+        expect(init?.method).toBe("POST");
+        continued += 1;
+        return json({ job: job("c-10", "waiting", { type: "compare" }), code: "NEXTC12345", consoleUrl: "https://console.baljuora.com/doogofood/dashboard#doogo-sync=NEXTC12345" });
+      }
+      return json(idle({ orders: { job: job("o-10", "done"), last: ordersLast, recent: null }, all: expired ? allStatus("failed", { expired: true }) : allStatus("linking", { stalled: true }) }));
+    });
+    const view = render(<Home />);
+    const panel = (await screen.findByText(/주문 동기화는 끝났는데 상품 동기화로 넘어가지 못했어요/)).closest("section") as HTMLElement;
+    fireEvent.click(within(panel).getByRole("button", { name: /이어서 상품 동기화/ }));
+    await waitFor(() => expect(continued).toBe(1));
+    expect(open).toHaveBeenCalledWith(expect.stringContaining("#doogo-sync=NEXTC12345"), "doogo-baljuora");
+
+    view.unmount();
+    expired = true;
+    render(<Home />);
+    const late = (await screen.findByText(/상품 동기화로 넘어가지 못한 채 30분이 지났어요/)).closest("section") as HTMLElement;
+    expect(within(late).queryByRole("button", { name: /이어서 상품 동기화/ })).toBeNull();
+    fireEvent.click(within(late).getByRole("button", { name: "닫기" }));
+    await waitFor(() => expect(screen.queryByText(/30분이 지났어요/)).toBeNull());
+  });
 });
 
 describe("발주오라 동기화 화면 숫자 카드 팝업", () => {

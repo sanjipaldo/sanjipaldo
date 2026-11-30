@@ -168,7 +168,8 @@ export type OpsSyncKind = "orders" | "products";
 // daily: 운영 홈 '발주오라 → DB센터 동기화'(아침 동기화, 2026-11-26) — 판매·매출처를 늘 함께 읽고, 끝나면 운영 홈이 발주오라 변경을 DB센터에 반영합니다.
 // ops "products": 운영 홈 '상품 동기화' — 비교가 끝나면 책갈피가 같은 창에서 DB센터 변경 보내기 작업으로 이어 갑니다(/runner/:code/next).
 export type ComparePlan = { type: "compare"; groupKeyword: string; detailIds: string[]; sales?: SalesStep | null; daily?: boolean; ops?: "products" };
-export type SalesPlan = { type: "sales"; ops?: "orders" } & SalesStep;
+// then "products"(운영 홈 전체 동기화, 2026-11-30): 주문 동기화가 끝나면 책갈피가 같은 창에서 상품 동기화로 이어 갑니다(/runner/:code/next).
+export type SalesPlan = { type: "sales"; ops?: "orders"; then?: "products" } & SalesStep;
 export type PushPlan = {
   type: "push";
   groupKeyword: string;
@@ -637,7 +638,7 @@ async function loadCategoryTree(settings: BaljuoraSettings) {
 export type CreateJobInput =
   | { type: "compare"; sales?: boolean; daily?: boolean; ops?: "products" }
   | { type: "push"; productIds: string[]; fieldsByProduct?: Record<string, BaljuoraSyncField[]>; categoryTree?: boolean; skipCategoryTree?: boolean; hideBaljuoraIds?: string[]; ops?: "products"; compareJobId?: string }
-  | { type: "sales"; months?: number; ops?: "orders" };
+  | { type: "sales"; months?: number; ops?: "orders"; then?: "products" };
 
 // 판매·매출처 읽기 범위(이번 달 포함 최근 N개월). 판매 표(036)가 없으면(운영 배포 전) 판매는 빼고 null.
 async function buildSalesStep(months: number): Promise<SalesStep | null> {
@@ -672,12 +673,13 @@ async function buildComparePlan(settings: BaljuoraSettings, withSales: boolean, 
   return { type: "compare", groupKeyword: settings.groupKeyword, detailIds: [...ids].slice(0, 6000), sales, ...(daily ? { daily: true } : {}), ...(ops ? { ops } : {}) };
 }
 
-async function buildSalesPlan(settings: BaljuoraSettings, months: number | undefined, ops?: "orders"): Promise<SalesPlan> {
+async function buildSalesPlan(settings: BaljuoraSettings, months: number | undefined, ops?: "orders", then?: "products"): Promise<SalesPlan> {
   if (!await salesTablesReady()) throw new DatabaseError("DATABASE_QUERY_FAILED", "DB 업데이트(036 판매·매출처 표)가 아직 적용되지 않았습니다. 운영 배포 후 사용할 수 있어요.", 503);
   const step = await buildSalesStep(months ?? settings.salesMonths);
   if (!step) throw new DatabaseError("DATABASE_QUERY_FAILED", "판매 기간을 만들지 못했습니다.", 500);
   // 주문 동기화는 발주오라 매입처 목록도 읽어 DB센터 공급사 관리에 없는 곳을 등록합니다.
-  return ops === "orders" ? { type: "sales", ...step, suppliers: true, ops } : { type: "sales", ...step };
+  // 전체 동기화(then "products")는 주문 동기화가 끝나면 같은 창에서 상품 동기화로 이어 갑니다.
+  return ops === "orders" ? { type: "sales", ...step, suppliers: true, ops, ...(then ? { then } : {}) } : { type: "sales", ...step };
 }
 
 // 신규 등록 때 매입처·배송정책을 복사할 발주오라 상품: 같은 매입처(DB센터 매입처명)로 연결된 상품 → 설정 복사용 상품코드.
@@ -866,7 +868,7 @@ export async function createBaljuoraJob(input: CreateJobInput, createdBy: string
     const plan: BaljuoraPlan = input.type === "compare"
       ? await buildComparePlan(settings, input.ops === "products" ? false : input.daily ? true : input.sales ?? settings.salesOnCompare, Boolean(input.daily), input.ops)
       : input.type === "sales"
-        ? await buildSalesPlan(settings, input.months, input.ops)
+        ? await buildSalesPlan(settings, input.months, input.ops, input.then)
         : await buildPushPlan(input, settings);
     if (plan.type === "push" && plan.items.length === 0 && !plan.categoryTree) {
       throw new DatabaseError("DATABASE_QUERY_FAILED", "보낼 변경이 없습니다. 이미 발주오라와 같거나, 고른 상품에 바뀐 칸이 없습니다.", 400);

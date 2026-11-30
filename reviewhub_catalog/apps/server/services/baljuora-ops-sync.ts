@@ -8,7 +8,10 @@
 //   상품 동기화 = 비교(compare, ops "products") → 책갈피가 같은 창에서 이어서 보내기(push) 작업을 받아(/runner/:code/next) 실행:
 //     DB센터에서 바꾼 칸(보낼 변경 전체와 같은 규칙) · 발주오라에 없는 공개 상품 신규 등록 · DB센터에서 지운 상품 → 발주오라 미노출·품절 ·
 //     카테고리 트리 맞추기. 발주오라에서 바뀐 칸·발주오라에만 있는 상품·처음부터 다른 상품 정보 칸은 저절로 바꾸지 않고 수만 알려 줍니다.
-// 상태는 baljuora_sync_store `ops_sync` = { orders: { run, last }, products: { run, last } } — run = 지금(마지막으로 시작한) 회차의 작업 id,
+//   전체 동기화(2026-11-30 관리자 요청 "왼쪽에 노란 '전체 동기화' 버튼 — DB센터 <> 발주오라가 양방향으로"): 주문 동기화 작업(then "products")을
+//     만들고, 책갈피가 주문을 다 읽으면 같은 창에서 /runner/:code/next로 상품 동기화 비교 작업을 받아 이어서 읽고 → 보냅니다(책갈피 한 번).
+//     이어 가지 못했으면(창을 닫음 등) 운영 홈 '이어서 상품 동기화'(/ops-sync/all/continue).
+// 상태는 baljuora_sync_store `ops_sync` = { orders: { run, last }, products: { run, last }, all: { run, last } } — run = 지금(마지막으로 시작한) 회차의 작업 id,
 // last = 마지막으로 끝난 회차 요약(버튼 밑 "마지막 동기화" 시각). 끝난 요약은 상태를 볼 때 작업 결과로 한 번 만들어 둡니다.
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { canPushDiff, type BaljuoraFieldDiff, type BaljuoraSyncField } from "@repo/shared/baljuora-sync";
@@ -101,7 +104,13 @@ export type ProductsSummary = {
   nothing: boolean;
   error: string | null;
 };
-type OpsStore = { orders: { run: OrdersRun | null; last: OrdersSummary | null }; products: { run: ProductsRun | null; last: ProductsSummary | null } };
+// 전체 동기화 회차: 주문 동기화 작업 → (주문을 다 읽으면) 상품 동기화 비교 작업. options = 상품 동기화에서 보낼 것.
+type AllRun = { ordersJobId: string; compareJobId: string | null; createdAt: string; createdBy: string | null; options: ProductSyncOptions; error: string | null };
+export type AllSummary = { ordersJobId: string; compareJobId: string | null; startedAt: string; finishedAt: string };
+// idle = 전체 동기화 회차 없음 · orders = 주문 읽는 중(책갈피 기다림 포함) · linking = 주문은 끝나고 상품 동기화로 넘어가는 중 ·
+// products = 상품 동기화(읽기 → 보내기) 중 · done = 둘 다 끝남 · failed = 어느 쪽이든 멈춤
+export type AllSyncPhase = "idle" | "orders" | "linking" | "products" | "done" | "failed";
+type OpsStore = { orders: { run: OrdersRun | null; last: OrdersSummary | null }; products: { run: ProductsRun | null; last: ProductsSummary | null }; all: { run: AllRun | null; last: AllSummary | null } };
 
 function nowIso() {
   return new Date().toISOString();
@@ -126,7 +135,8 @@ async function readOps(): Promise<OpsStore> {
   const parsed = parseJson<Partial<OpsStore> | null>(row?.value, null);
   return {
     orders: { run: parsed?.orders?.run ?? null, last: parsed?.orders?.last ?? null },
-    products: { run: parsed?.products?.run ?? null, last: parsed?.products?.last ?? null }
+    products: { run: parsed?.products?.run ?? null, last: parsed?.products?.last ?? null },
+    all: { run: parsed?.all?.run ?? null, last: parsed?.all?.last ?? null }
   };
 }
 
@@ -236,19 +246,89 @@ export async function startOrderSync(createdBy: string | null) {
   const created = await createBaljuoraJob({ type: "sales", ops: "orders" }, createdBy);
   const store = await readOps();
   store.orders.run = { jobId: created.job.id, createdAt: nowIso(), createdBy };
+  // 주문 동기화만 따로 누르면 전에 하던 전체 동기화 회차는 끝냅니다(그 회차의 주문 작업은 새 작업 때문에 취소됨).
+  store.all.run = null;
   await writeOps(store);
   return { job: created.job, code: created.code, consoleUrl: created.consoleUrl };
 }
 
-export async function startProductSync(options: Partial<ProductSyncOptions> | null, createdBy: string | null) {
+function assertSomethingChosen(options: ProductSyncOptions) {
+  if (!options.updates && !options.creates && !options.hides && !options.categories) throw new DatabaseError("DATABASE_QUERY_FAILED", "보낼 것을 하나 이상 골라 주세요.", 400);
+}
+
+// chained = 전체 동기화가 주문 동기화 뒤에 이어서 시작(전체 동기화 회차를 그대로 둠)
+export async function startProductSync(options: Partial<ProductSyncOptions> | null, createdBy: string | null, chained = false) {
   const chosen = cleanOptions(options);
-  if (!chosen.updates && !chosen.creates && !chosen.hides && !chosen.categories) throw new DatabaseError("DATABASE_QUERY_FAILED", "보낼 것을 하나 이상 골라 주세요.", 400);
+  assertSomethingChosen(chosen);
   await assertNothingRunning();
   const created = await createBaljuoraJob({ type: "compare", ops: "products" }, createdBy);
   const store = await readOps();
   store.products.run = { compareJobId: created.job.id, pushJobId: null, createdAt: nowIso(), createdBy, options: chosen, planned: null, leftovers: null, nothing: false, error: null };
+  if (!chained) store.all.run = null;
   await writeOps(store);
   return { job: created.job, code: created.code, consoleUrl: created.consoleUrl };
+}
+
+/** 운영 홈 '전체 동기화': 주문 동기화(발주오라 → DB센터)를 시작하고, 주문을 다 읽으면 같은 창에서 상품 동기화(DB센터 → 발주오라)로 이어 갑니다. */
+export async function startAllSync(options: Partial<ProductSyncOptions> | null, createdBy: string | null) {
+  const chosen = cleanOptions(options);
+  assertSomethingChosen(chosen);
+  await assertNothingRunning();
+  const created = await createBaljuoraJob({ type: "sales", ops: "orders", then: "products" }, createdBy);
+  const store = await readOps();
+  const createdAt = nowIso();
+  store.orders.run = { jobId: created.job.id, createdAt, createdBy };
+  store.all.run = { ordersJobId: created.job.id, compareJobId: null, createdAt, createdBy, options: chosen, error: null };
+  await writeOps(store);
+  return { job: created.job, code: created.code, consoleUrl: created.consoleUrl };
+}
+
+// 전체 동기화: 주문 동기화가 끝난 뒤 상품 동기화 비교 작업을 만듭니다(책갈피 /next 또는 운영 홈 '이어서 상품 동기화').
+// 이미 만들었고 아직 기다리는 중이면(응답을 못 받아 다시 물을 때) 새 작업 코드를 줍니다.
+async function continueAllToProducts(ordersJobId: string) {
+  const store = await readOps();
+  const run = store.all.run;
+  if (!run || run.ordersJobId !== ordersJobId) throw new DatabaseError("DATABASE_QUERY_FAILED", "운영 홈 전체 동기화의 마지막 회차가 아니에요. 운영 홈에서 전체 동기화를 다시 눌러 주세요.", 409);
+  const ordersJob = await lightJob(ordersJobId);
+  if (!ordersJob || ordersJob.status !== "done") {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", ordersJob && (ordersJob.status === "waiting" || ordersJob.status === "running") ? "주문 읽기가 아직 끝나지 않았어요." : "주문을 다 읽지 못해 상품 동기화로 이어 가지 않았어요. 운영 홈에서 전체 동기화를 다시 눌러 주세요.", 409);
+  }
+  if (!ordersJob.finishedAt || Date.now() - Date.parse(ordersJob.finishedAt) > CONTINUE_WINDOW_MS) {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", "주문 동기화가 끝난 지 30분이 지났어요. 운영 홈에서 상품 동기화를 눌러 주세요.", 409);
+  }
+  if (run.compareJobId) {
+    const compareJob = await lightJob(run.compareJobId);
+    if (compareJob?.status === "waiting") {
+      const reissued = await reissueBaljuoraJobCode(compareJob.id);
+      return { job: reissued.job, code: reissued.code, consoleUrl: reissued.consoleUrl };
+    }
+    throw new DatabaseError("DATABASE_QUERY_FAILED", "이미 상품 동기화로 이어 갔어요. 운영 홈에서 진행을 확인해 주세요.", 409);
+  }
+  try {
+    const created = await startProductSync(run.options, run.createdBy, true);
+    const after = await readOps();
+    if (after.all.run && after.all.run.ordersJobId === ordersJobId) {
+      after.all.run.compareJobId = created.job.id;
+      after.all.run.error = null;
+      await writeOps(after);
+    }
+    return created;
+  } catch (error) {
+    const after = await readOps();
+    if (after.all.run && after.all.run.ordersJobId === ordersJobId) {
+      after.all.run.error = error instanceof Error ? error.message.slice(0, 300) : "상품 동기화를 시작하지 못했습니다.";
+      await writeOps(after);
+    }
+    throw error;
+  }
+}
+
+/** 운영 홈 '이어서 상품 동기화': 전체 동기화의 주문 동기화는 끝났는데 책갈피가 상품 동기화로 이어 가지 못했을 때. */
+export async function continueAllFromAdmin() {
+  const store = await readOps();
+  const run = store.all.run;
+  if (!run) throw new DatabaseError("DATABASE_QUERY_FAILED", "이어서 할 전체 동기화가 없어요. 전체 동기화를 눌러 주세요.", 409);
+  return continueAllToProducts(run.ordersJobId);
 }
 
 // 비교가 끝난 뒤: 새로 읽은 발주오라 값으로 보낼 것을 다시 정해 보내기 작업을 만듭니다. 이미 만들었으면(응답을 못 받아 다시 물을 때)
@@ -306,6 +386,12 @@ export async function continueProductSync(compareJobId: string) {
 /** 책갈피(발주오라 창)가 상품 동기화 비교를 마친 뒤 부릅니다: 같은 창에서 이어서 실행할 보내기 작업 코드를 줍니다. */
 export async function runnerNextJob(code: string) {
   const { row, plan } = await runnerJobByCode(code);
+  // 전체 동기화: 주문 동기화를 마친 책갈피가 같은 창에서 이어서 실행할 상품 동기화(비교) 작업 코드를 받습니다.
+  if (plan && plan.type === "sales" && plan.ops === "orders" && plan.then === "products") {
+    if (row.status !== "done") throw new DatabaseError("DATABASE_QUERY_FAILED", row.status === "failed" ? "주문을 다 읽지 못해 상품 동기화로 이어 가지 않았어요. 운영 홈에서 전체 동기화를 다시 눌러 주세요." : "주문 읽기가 아직 끝나지 않았어요.", 409);
+    const created = await continueAllToProducts(row.id);
+    return { next: { code: created.code, type: "compare" as const, total: 0 }, planned: null, message: null };
+  }
   if (!plan || plan.type !== "compare" || plan.ops !== "products") throw new DatabaseError("DATABASE_QUERY_FAILED", "이어서 할 작업이 없는 작업 코드예요.", 400);
   if (row.status !== "done") throw new DatabaseError("DATABASE_QUERY_FAILED", row.status === "failed" ? "발주오라 상품을 다 읽지 못해 보내지 않았어요. 운영 홈에서 상품 동기화를 다시 눌러 주세요." : "발주오라 상품 읽기가 아직 끝나지 않았어요.", 409);
   if (!row.finishedAt || Date.now() - Date.parse(row.finishedAt) > CONTINUE_WINDOW_MS) throw new DatabaseError("DATABASE_QUERY_FAILED", "발주오라 상품을 읽은 지 30분이 지나 이어서 보내지 않았어요. 운영 홈에서 상품 동기화를 다시 눌러 주세요.", 409);
@@ -397,6 +483,29 @@ export async function getOpsSyncStatus() {
       store.products.last = await productsSummaryFrom(run, compareJob, pushJob);
       changed = true;
     }
+    // 전체 동기화(주문 → 상품) 단계
+    const allRun = store.all.run;
+    let allPhase: AllSyncPhase = "idle";
+    let allStalled = false;
+    let allExpired = false;
+    if (allRun) {
+      const allOrders = ordersJob && ordersJob.id === allRun.ordersJobId ? ordersJob : await lightJob(allRun.ordersJobId);
+      if (!allOrders) allPhase = "idle";
+      else if (allOrders.status === "waiting" || allOrders.status === "running") allPhase = "orders";
+      else if (allOrders.status !== "done") allPhase = "failed";
+      else if (!allRun.compareJobId) {
+        const since = allOrders.finishedAt ? Date.now() - Date.parse(allOrders.finishedAt) : 0;
+        allExpired = since > CONTINUE_WINDOW_MS;
+        allStalled = since > 120_000;
+        allPhase = allRun.error || allExpired ? "failed" : "linking";
+      } else if (run && run.compareJobId === allRun.compareJobId) {
+        allPhase = phase === "done" ? "done" : phase === "failed" ? "failed" : phase === "idle" ? "idle" : "products";
+      }
+      if (allPhase === "done" && store.all.last?.ordersJobId !== allRun.ordersJobId) {
+        store.all.last = { ordersJobId: allRun.ordersJobId, compareJobId: allRun.compareJobId, startedAt: allRun.createdAt, finishedAt: store.products.last?.finishedAt ?? nowIso() };
+        changed = true;
+      }
+    }
     if (changed) await writeOps(store);
     let recent: RecentOrderStatus | null = null;
     try {
@@ -419,11 +528,20 @@ export async function getOpsSyncStatus() {
         stalled: phase === "linking" && Boolean(compareJob?.finishedAt && Date.now() - Date.parse(compareJob.finishedAt) > 120_000),
         error: run?.error ?? null,
         last: store.products.last
+      },
+      all: {
+        phase: allPhase,
+        // 주문은 끝났는데 2분 넘게 상품 동기화로 넘어가지 않음(운영 홈 '이어서 상품 동기화') · 30분이 지나 이어 갈 수 없음
+        stalled: allPhase === "linking" && allStalled,
+        expired: allExpired,
+        error: allRun?.error ?? null,
+        options: allRun?.options ?? null,
+        last: store.all.last
       }
     };
   } catch (error) {
     if (isMissingSyncTable(error)) {
-      return { ready: false, orders: { job: null, last: null, recent: null, official: null }, products: { phase: "idle" as ProductSyncPhase, compareJob: null, pushJob: null, options: null, planned: null, stalled: false, error: null, last: null } };
+      return { ready: false, orders: { job: null, last: null, recent: null, official: null }, products: { phase: "idle" as ProductSyncPhase, compareJob: null, pushJob: null, options: null, planned: null, stalled: false, error: null, last: null }, all: { phase: "idle" as AllSyncPhase, stalled: false, expired: false, error: null, options: null, last: null } };
     }
     throw error;
   }

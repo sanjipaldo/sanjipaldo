@@ -19,7 +19,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "1.14.0";
+  var VERSION = "1.14.1";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -3664,37 +3664,69 @@
       var jobLabel = job.type === "compare"
         ? (job.plan.ops === "products" ? "상품 동기화(발주오라 상품 읽기 → DB센터 변경 보내기)" : "발주오라 상품 불러오기(비교)" + (job.plan.sales ? " + 판매·매출처" : ""))
         : job.type === "sales"
-          ? (job.plan.ops === "orders" ? "주문 동기화(주문·매출처·매입처 " + job.plan.start + " ~ " + job.plan.end + ")" : "판매·매출처 불러오기(" + job.plan.start + " ~ " + job.plan.end + ")")
+          ? (job.plan.ops === "orders" ? (job.plan.then === "products" ? "전체 동기화 ① " : "") + "주문 동기화(주문·매출처·매입처 " + job.plan.start + " ~ " + job.plan.end + ")" + (job.plan.then === "products" ? " → ② 상품 동기화" : "") : "판매·매출처 불러오기(" + job.plan.start + " ~ " + job.plan.end + ")")
           : "DB센터 변경 " + job.plan.items.length + "개 보내기";
       panel.log("작업을 받았습니다: " + jobLabel);
+      // 다음 작업으로 이어 갈 때(같은 창 · 같은 로그인): 작업마다 진단을 따로 모으도록 새 runner를 만들고 로그인 정보만 넘깁니다.
+      var nextRunner = function () {
+        var fresh = createRunner(runnerEnv);
+        fresh.state.token = runner.state.token;
+        runner = fresh;
+        return fresh;
+      };
+      // 운영 홈 상품 동기화(1.10.0): 방금 읽은 발주오라 값으로 DB센터가 보낼 것을 정하면 같은 창에서 바로 보냅니다(책갈피를 다시 누르지 않음).
+      var runProductSync = async function (compared) {
+        panel.log("발주오라 상품 " + compared.received + "개를 읽었습니다. DB센터에서 보낼 변경을 정하는 중…");
+        panel.status("DB센터에서 보낼 변경을 정하는 중…");
+        var next = await postJsonRetry("/next", {});
+        if (!next || !next.next) {
+          panel.status("완료: " + ((next && next.message) || "보낼 변경이 없어요.") + " DB센터 운영 홈에서 확인하세요.");
+          panel.progress(1, 1);
+          return;
+        }
+        code = next.next.code;
+        var pushJob = await postJson("");
+        panel.log("이어서 보내기: DB센터 변경 " + pushJob.plan.items.length + "개" + (pushJob.plan.categoryTree ? " + 카테고리 맞추기" : ""));
+        var chained = await nextRunner().runPush(pushJob.plan, report, code);
+        panel.status("완료: 성공 " + chained.ok + "개 · 실패 " + chained.failed + "개. DB센터 운영 홈에서 결과를 확인하세요.");
+      };
       if (job.type === "compare") {
         var compared = await runner.runCompare(job.plan, report);
         if (job.plan.ops === "products") {
-          // 운영 홈 상품 동기화(1.10.0): 방금 읽은 발주오라 값으로 DB센터가 보낼 것을 정하면 같은 창에서 바로 보냅니다(책갈피를 다시 누르지 않음).
-          panel.log("발주오라 상품 " + compared.received + "개를 읽었습니다. DB센터에서 보낼 변경을 정하는 중…");
-          panel.status("DB센터에서 보낼 변경을 정하는 중…");
-          var next = await postJsonRetry("/next", {});
-          if (!next || !next.next) {
-            panel.status("완료: " + ((next && next.message) || "보낼 변경이 없어요.") + " DB센터 운영 홈에서 확인하세요.");
-            panel.progress(1, 1);
-          } else {
-            code = next.next.code;
-            var pushJob = await postJson("");
-            panel.log("이어서 보내기: DB센터 변경 " + pushJob.plan.items.length + "개" + (pushJob.plan.categoryTree ? " + 카테고리 맞추기" : ""));
-            var pushRunner = createRunner(runnerEnv);
-            pushRunner.state.token = runner.state.token;
-            runner = pushRunner;
-            var chained = await runner.runPush(pushJob.plan, report, code);
-            panel.status("완료: 성공 " + chained.ok + "개 · 실패 " + chained.failed + "개. DB센터 운영 홈에서 결과를 확인하세요.");
-          }
+          await runProductSync(compared);
         } else {
           panel.status("완료: 발주오라 상품 " + compared.received + "개" + (compared.sales ? " · 판매 " + compared.sales.lines + "줄 · 매출처 " + compared.sales.buyers + "곳" : "") + "을 읽었습니다. DB센터 화면에서 확인하세요.");
           panel.progress(1, 1);
         }
       } else if (job.type === "sales") {
         var sold = await runner.runSales(job.plan, report, { final: true });
-        panel.status("완료: 판매 " + sold.lines + "줄 · 매출처 " + sold.buyers + "곳" + (job.plan.suppliers ? " · 매입처 " + sold.suppliers + "곳" : "") + "을 읽었습니다" + (sold.complete ? "." : "(주문은 일부만).") + (job.plan.ops === "orders" ? " DB센터 운영 홈에서 확인하세요." : " DB센터 판매 현황에서 확인하세요."));
-        panel.progress(1, 1);
+        var soldText = "판매 " + sold.lines + "줄 · 매출처 " + sold.buyers + "곳" + (job.plan.suppliers ? " · 매입처 " + sold.suppliers + "곳" : "") + "을 읽었습니다" + (sold.complete ? "." : "(주문은 일부만).");
+        if (job.plan.then === "products") {
+          // 운영 홈 전체 동기화(1.14.1, 2026-11-30): 주문을 다 읽으면 같은 창에서 상품 동기화(발주오라 상품 읽기 → DB센터 변경 보내기)로 이어 갑니다.
+          panel.log("① 주문 동기화 완료: " + soldText + " 이어서 ② 상품 동기화를 시작해요.");
+          panel.status("주문 동기화 완료 · 상품 동기화를 준비하는 중…");
+          var nextSync = null;
+          var nextError = "";
+          try {
+            nextSync = await postJsonRetry("/next", {});
+          } catch (error) {
+            nextError = describeError(error);
+          }
+          if (!nextSync || !nextSync.next) {
+            panel.status("주문 동기화는 끝났지만 상품 동기화로 이어 가지 못했어요" + (nextError ? "(" + nextError + ")" : "") + ". DB센터 운영 홈에서 '이어서 상품 동기화'를 눌러 주세요.");
+            panel.log("상품 동기화로 이어 가지 못했습니다" + (nextError ? ": " + nextError : ""), true);
+            panel.progress(1, 1);
+          } else {
+            code = nextSync.next.code;
+            var compareJob = await postJson("");
+            panel.log("② 상품 동기화: 발주오라 상품을 읽는 중…");
+            var comparedAll = await nextRunner().runCompare(compareJob.plan, report);
+            await runProductSync(comparedAll);
+          }
+        } else {
+          panel.status("완료: " + soldText + (job.plan.ops === "orders" ? " DB센터 운영 홈에서 확인하세요." : " DB센터 판매 현황에서 확인하세요."));
+          panel.progress(1, 1);
+        }
       } else {
         var pushed = await runner.runPush(job.plan, report, code);
         panel.status("완료: 성공 " + pushed.ok + "개 · 실패 " + pushed.failed + "개. DB센터 화면에서 결과를 확인하세요.");
