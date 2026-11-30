@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
@@ -128,11 +128,11 @@ export const categories = sqliteTable(
   (table) => [index("idx_categories_shipping_type").on(table.shippingType)]
 );
 
-// 2차 카테고리(migration 035): 1차 카테고리 아래 이름만 둡니다. 발주오라 상품 카테고리 트리(1차 > 2차)를 DB센터에서 관리하는 데 쓰고,
-// 단가표·상품 등록은 1차 카테고리만 씁니다(상품은 2차에 넣지 않음).
-export const subcategories = sqliteTable(
-  "subcategories",
-  {
+// 2차·3차 카테고리(migration 035, 3차는 040): 1차 카테고리(categoryId) 아래 카테고리. 발주오라 상품 카테고리 트리(1차 > 2차 > 3차,
+// 브랜드별 > 국내 건강식품 > 광동365 같은 브랜드)와 똑같이 둡니다. parentId 비어 있음 = 1차 바로 아래 2차, 있음 = 그 2차 아래 3차
+// (3차도 categoryId는 맨 위 1차 id). 상품은 product_categories(040)로 여러 카테고리에 넣고, 대표 카테고리는 products.categoryId(1차)입니다.
+function subcategoryBaseColumns() {
+  return {
     id: text("id")
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
@@ -142,8 +142,34 @@ export const subcategories = sqliteTable(
     isActive: integer("isActive", { mode: "boolean" }).notNull().default(true),
     createdAt: text("createdAt").notNull().default(sql`CURRENT_TIMESTAMP`),
     updatedAt: text("updatedAt").notNull().default(sql`CURRENT_TIMESTAMP`)
+  };
+}
+export const subcategories = sqliteTable(
+  "subcategories",
+  { ...subcategoryBaseColumns(), parentId: text("parentId") },
+  (table) => [index("idx_subcategories_category").on(table.categoryId), index("idx_subcategories_parent").on(table.parentId)]
+);
+// migration 040 전 DB(운영 DB를 같이 쓰는 미리보기)용: parentId 칸 없이 읽고 씁니다(drizzle은 INSERT·SELECT에 표의 모든 칸을 넣음).
+export const subcategoriesBefore040 = sqliteTable("subcategories", subcategoryBaseColumns());
+
+// 상품 ↔ 카테고리 여러 개(migration 040, 2026-11-30 관리자 요청 "한 상품이 국내/해외 건강식품과 브랜드별 두 카테고리에 있을 수 있게,
+// 전체 상품에서는 하나로"). 발주오라 상품의 categoryIds와 같게 둡니다. subcategoryId '' = 1차 카테고리 자체.
+// 행이 없는 상품 = 예전처럼 대표 카테고리(products.categoryId) 하나에만 있음.
+export const productCategories = sqliteTable(
+  "product_categories",
+  {
+    productId: text("productId").notNull().references(() => products.id, { onDelete: "cascade" }),
+    categoryId: text("categoryId").notNull(),
+    subcategoryId: text("subcategoryId").notNull().default(""),
+    sortOrder: integer("sortOrder").notNull().default(0),
+    source: text("source").notNull().default("admin"),
+    createdAt: text("createdAt").notNull().default(sql`CURRENT_TIMESTAMP`)
   },
-  (table) => [index("idx_subcategories_category").on(table.categoryId)]
+  (table) => [
+    primaryKey({ columns: [table.productId, table.categoryId, table.subcategoryId] }),
+    index("idx_product_categories_category").on(table.categoryId),
+    index("idx_product_categories_subcategory").on(table.subcategoryId)
+  ]
 );
 
 export const shippingPolicies = sqliteTable(

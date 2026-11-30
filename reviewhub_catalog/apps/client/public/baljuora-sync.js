@@ -19,7 +19,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "1.13.1";
+  var VERSION = "1.14.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -941,7 +941,9 @@
     }
     if ("isTaxable" in template) body.isTaxable = Boolean(item.values.isTaxable);
     if ("isVisible" in template) body.isVisible = true;
-    if (item.values.categoryId) body[categoryKeyOf(template)] = categoryKeyOf(template) === "categoryIds" ? [item.values.categoryId] : item.values.categoryId;
+    var exactCreate = exactCategoryIds(item);
+    if (exactCreate && exactCreate.length > 0) body[categoryKeyOf(template)] = categoryKeyOf(template) === "categoryIds" ? exactCreate : exactCreate[0];
+    else if (item.values.categoryId) body[categoryKeyOf(template)] = categoryKeyOf(template) === "categoryIds" ? [item.values.categoryId] : item.values.categoryId;
     // 상품 정보 칸(1.9.0): 상품마다 다른 칸은 복사한 상품 값을 지우고 DB센터 값(있으면)을 넣습니다. 판매 상태(품절·도매몰 노출)도 DB센터 값으로.
     var extra = isObject(item.values.extra) ? item.values.extra : null;
     if (extra) {
@@ -1046,6 +1048,33 @@
     });
   }
 
+  // 카테고리 묶음 비교(1.14.0, 2026-11-30 함께 넣은 카테고리): 보낼 카테고리(desired)마다 상품에 그 카테고리나 그 아래가 있고,
+  // 상품 카테고리마다 보낼 카테고리이거나 그 아래면 맞습니다(서버 categorySetMatches와 같은 규칙 — 브랜드별 카테고리까지 똑같이).
+  function categorySetCovers(categoryIds, desired, flat) {
+    if (!Array.isArray(categoryIds) || !Array.isArray(desired)) return false;
+    if (desired.length === 0) return categoryIds.length === 0;
+    var parentOf = {};
+    (flat || []).forEach(function (category) { parentOf[category.id] = category.parentId; });
+    var sameOrUnder = function (id, ancestor) {
+      var current = id;
+      for (var depth = 0; current && depth < 10; depth += 1) {
+        if (current === ancestor) return true;
+        current = parentOf[current];
+      }
+      return false;
+    };
+    return desired.every(function (wanted) { return categoryIds.some(function (id) { return sameOrUnder(id, wanted); }); })
+      && categoryIds.every(function (id) { return desired.some(function (wanted) { return sameOrUnder(id, wanted); }); });
+  }
+
+  // 서버가 카테고리 묶음 그대로 보내라고 한 상품(1.14.0 categoryExact)이면 그 묶음, 아니면 null(예전처럼 대표 카테고리 하나 + 브랜드별 유지)
+  function exactCategoryIds(item) {
+    if (!item || !item.values || item.values.categoryExact !== true || !Array.isArray(item.values.categoryIds)) return null;
+    var list = [];
+    item.values.categoryIds.forEach(function (value) { if (typeof value === "string" && value && list.indexOf(value) < 0) list.push(value); });
+    return list;
+  }
+
   // 오류 문구용 카테고리 이름(경로). 트리에 없으면 id 앞 8자, 비었으면 "없음".
   function categoryLabel(ids, flat) {
     var list = (Array.isArray(ids) ? ids : [ids]).filter(function (id) { return typeof id === "string" && id; });
@@ -1083,10 +1112,12 @@
       } else if (field === "category") {
         // checks.category = { accept: 받을 카테고리(보낸 카테고리 + DB센터 카테고리와 연결된 발주오라 카테고리), flat: 발주오라 카테고리 트리 }
         var categoryCheck = checks && checks.category;
-        var accept = categoryCheck ? categoryCheck.accept : item.values.categoryId ? [item.values.categoryId] : [];
+        var exactWanted = categoryCheck ? (categoryCheck.exact ? categoryCheck.accept : null) : exactCategoryIds(item);
+        var accept = categoryCheck ? categoryCheck.accept : exactWanted || (item.values.categoryId ? [item.values.categoryId] : []);
         var flat = categoryCheck ? categoryCheck.flat : [];
-        if (snapshot.categoryIds !== undefined && accept.length > 0 && !categoryCovers(snapshot.categoryIds, accept, flat)) {
-          result.skipped.push({ field: field, reason: "발주오라에 저장된 카테고리가 다릅니다(보낸 카테고리: " + categoryLabel(accept[0], flat) + " · 저장 뒤 다시 읽은 카테고리: " + categoryLabel(snapshot.categoryIds, flat) + "). 발주오라 상품 수정 화면에서 카테고리를 확인해 주세요." });
+        var categoryOk = exactWanted ? categorySetCovers(snapshot.categoryIds, exactWanted, flat) : categoryCovers(snapshot.categoryIds, accept, flat);
+        if (snapshot.categoryIds !== undefined && accept.length > 0 && !categoryOk) {
+          result.skipped.push({ field: field, reason: "발주오라에 저장된 카테고리가 다릅니다(보낸 카테고리: " + categoryLabel(exactWanted || accept[0], flat) + " · 저장 뒤 다시 읽은 카테고리: " + categoryLabel(snapshot.categoryIds, flat) + "). 발주오라 상품 수정 화면에서 카테고리를 확인해 주세요." });
           return;
         }
       } else if (field === "groupPrice" && (actual === undefined || (actual === null && (expected === snapshot.supplyPrice || expected === item.values.supplyPrice)))) {
@@ -2177,7 +2208,13 @@
         // 같은 작업에서 발주오라에 새로 만든 카테고리(DB센터 카테고리 추가)로도 보낼 수 있습니다.
         var created = context && context.createdCategories && item.values.doogoCategoryId ? context.createdCategories["c:" + item.values.doogoCategoryId] : null;
         if (!item.values.categoryId && created) item.values.categoryId = created;
-        if (!item.values.categoryId) {
+        var exactInfo = exactCategoryIds(item);
+        if (exactInfo && exactInfo.length > 0) {
+          // 카테고리 묶음 그대로(1.14.0)
+          body[categoryKey] = categoryKey === "categoryIds" ? exactInfo : exactInfo[0];
+          sent.category = categoryKey;
+          dropBase(categoryKey);
+        } else if (!item.values.categoryId) {
           result.skipped.push({ field: "category", reason: "DB센터 카테고리와 연결한 발주오라 카테고리가 없습니다(동기화 설정 > 카테고리 연결)." });
         } else if (categoryKey === "categoryIds") {
           // 상품에 붙은 브랜드별(제외한 카테고리) 아래 카테고리는 그대로 둡니다(2026-11-23 관리자 요청 "브랜드별은 특별히 제외").
@@ -2217,27 +2254,31 @@
     async function applyCategory(id, detail, item, result, context, checks) {
       var created = context && context.createdCategories && item.values.doogoCategoryId ? context.createdCategories["c:" + item.values.doogoCategoryId] : null;
       if (!item.values.categoryId && created) item.values.categoryId = created;
-      var target = item.values.categoryId;
+      // 1.14.0: 함께 넣은 카테고리가 있는 상품은 서버가 준 카테고리 묶음 그대로 보냅니다(브랜드별 카테고리까지 DB센터와 똑같이).
+      var exact = exactCategoryIds(item);
+      var target = exact && exact.length > 0 ? exact[0] : item.values.categoryId;
       if (!target) {
         result.skipped.push({ field: "category", reason: "DB센터 카테고리와 연결한 발주오라 카테고리가 없습니다(동기화 설정 > 카테고리 연결)." });
         return;
       }
       var flat = (context && context.categoryFlat) || [];
-      var accept = [target].concat((Array.isArray(item.values.categoryIds) ? item.values.categoryIds : []).filter(function (categoryId) { return typeof categoryId === "string" && categoryId && categoryId !== target; }));
-      checks.category = { accept: accept, flat: flat };
+      var accept = exact && exact.length > 0 ? exact : [target].concat((Array.isArray(item.values.categoryIds) ? item.values.categoryIds : []).filter(function (categoryId) { return typeof categoryId === "string" && categoryId && categoryId !== target; }));
+      checks.category = { accept: accept, flat: flat, exact: Boolean(exact && exact.length > 0) };
       // 상세를 include 없이 읽었으면(include 거절) 카테고리 칸이 비어 올 수 있어, 브랜드 카테고리를 지우지 않게 보내지 않습니다.
       var live = state.includeOk === false ? undefined : extractCategoryIds(detail);
       if (live === undefined) {
         result.skipped.push({ field: "category", reason: "발주오라 상품의 지금 카테고리를 읽지 못해 보내지 않았습니다(다른 카테고리가 지워지지 않게). 발주오라 상품 수정 화면에서 바꿔 주세요." });
         return;
       }
-      if (categoryCovers(live, accept, flat)) {
+      if (checks.category.exact ? categorySetCovers(live, accept, flat) : categoryCovers(live, accept, flat)) {
         result.applied.push("category");
         return;
       }
       var categoryKey = categoryKeyOf(detail);
       var body = {};
-      if (categoryKey === "categoryIds") {
+      if (checks.category.exact) {
+        body[categoryKey] = categoryKey === "categoryIds" ? accept.slice() : target;
+      } else if (categoryKey === "categoryIds") {
         var keep = live.filter(function (categoryId) { return categoryId !== target && context && context.preserveCategoryIds && context.preserveCategoryIds[categoryId]; });
         body.categoryIds = [target].concat(keep);
       } else {

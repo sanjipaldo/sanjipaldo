@@ -64,6 +64,7 @@ import { SupplierReturnBar } from "../supplier/supplier-return";
 const loadMarginCalculator = () => import("./MarginCalculator");
 const MarginCalculatorModal = lazy(() => loadMarginCalculator().then((module) => ({ default: module.MarginCalculatorModal })));
 import { NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, selectNewProducts, seoulDayKey, shortDayLabel } from "@/lib/new-products";
+import { catalogCategoryTree, childChips, linkedRootsByShipping, productInCategory } from "@/lib/category-filter";
 
 
 // 메인 홈 "이번 달 제철 백과사전" 미리보기(품목 데이터는 따로 불러와 단가표 첫 화면을 무겁게 하지 않습니다)
@@ -301,11 +302,12 @@ function isEtcCategory(name: string) {
 
 type CategoryChip = { key: string; name: string; ids: string[] };
 // 카테고리 버튼: 같은 이름은 하나로 묶고(국내·해외 "기타"가 둘이어도 버튼 하나), "기타"는 항상 마지막.
-function buildCategoryChips(categories: CatalogData["categories"], shippingType: "all" | ShippingType): CategoryChip[] {
+// alsoRoots: 1차 배송유형이 달라도 그 배송유형 상품이 함께 넣은 카테고리로 들어 있는 1차(예: 브랜드별에 든 해외배송 상품) — migration 040
+function buildCategoryChips(categories: CatalogData["categories"], shippingType: "all" | ShippingType, alsoRoots?: Set<string>): CategoryChip[] {
   const chips: CategoryChip[] = [];
   const etcIds: string[] = [];
   for (const category of categories) {
-    if (shippingType !== "all" && category.shippingType !== shippingType) continue;
+    if (shippingType !== "all" && category.shippingType !== shippingType && !alsoRoots?.has(category.id)) continue;
     if (isEtcCategory(category.name)) {
       etcIds.push(category.id);
       continue;
@@ -1662,6 +1664,14 @@ export function CatalogHome() {
   const [query, setQuery] = useState("");
   const [shippingType, setShippingType] = useState<"all" | ShippingType>("all");
   const [categoryId, setCategoryId] = useState("all");
+  // 고른 1차 아래 칸(2차·3차, migration 040): 상품이 들어 있는 칸만 버튼으로 한 줄 더 보여 줍니다(예: 브랜드별 > 국내 건강식품 > 광동365).
+  const [subCategoryIds, setSubCategoryIds] = useState<string[] | null>(null);
+  const [leafCategoryIds, setLeafCategoryIds] = useState<string[] | null>(null);
+  const pickCategory = (next: string) => {
+    setCategoryId(next);
+    setSubCategoryIds(null);
+    setLeafCategoryIds(null);
+  };
   const [saleMonth, setSaleMonth] = useState<number | "all">("all");
   const [catalogPageSize, setCatalogPageSize] = useState(12);
   useEffect(() => { setCatalogPageSize(readStoredPageSize("public-catalog", 12, 200)); }, []);
@@ -1754,19 +1764,28 @@ export function CatalogHome() {
     };
   }, []);
 
-  const visibleCategories = useMemo(() => buildCategoryChips(data.categories, shippingType), [data.categories, shippingType]);
+  // 카테고리 트리(1차 > 2차 > 3차)와 상품 여러 카테고리(migration 040): 상품은 대표 카테고리 또는 함께 넣은 카테고리로 찾고, 목록에는 한 번만
+  const categoryTree = useMemo(() => catalogCategoryTree(data.categories, data.subcategories), [data.categories, data.subcategories]);
+  const linkedRoots = useMemo(() => linkedRootsByShipping(categoryTree, data.products), [categoryTree, data.products]);
+  const visibleCategories = useMemo(() => buildCategoryChips(data.categories, shippingType, shippingType === "all" ? undefined : linkedRoots[shippingType]), [data.categories, linkedRoots, shippingType]);
   const selectedChip = categoryId === "all" ? null : visibleCategories.find((chip) => chip.key === categoryId) ?? null;
+  const chipProducts = useMemo(() => (selectedChip
+    ? data.products.filter((product) => (shippingType === "all" || product.shippingType === shippingType) && productInCategory(categoryTree, product, selectedChip.ids))
+    : []), [categoryTree, data.products, selectedChip, shippingType]);
+  const subChips = useMemo(() => (selectedChip ? childChips(categoryTree, selectedChip.ids, chipProducts) : []), [categoryTree, chipProducts, selectedChip]);
+  const leafChips = useMemo(() => (subCategoryIds ? childChips(categoryTree, subCategoryIds, chipProducts) : []), [categoryTree, chipProducts, subCategoryIds]);
+  const narrowIds = leafCategoryIds ?? subCategoryIds ?? selectedChip?.ids ?? null;
   const filteredProducts = useMemo(() => data.products.filter((product) => {
     const normalized = query.trim().toLowerCase();
     const category = data.categories.find((item) => item.id === product.categoryId)?.name ?? "";
     return (shippingType === "all" || product.shippingType === shippingType)
-      && (!selectedChip || selectedChip.ids.includes(product.categoryId ?? ""))
+      && (!narrowIds || productInCategory(categoryTree, product, narrowIds))
       && (saleMonth === "all" || (
         seasonApplies(product, category)
         && (product.isAlwaysOnSale || isMonthInSeason(saleMonth, product.saleStartMonth, product.saleEndMonth))
       ))
       && (!normalized || `${product.name} ${product.origin ?? ""} ${category}`.toLowerCase().includes(normalized));
-  }), [data.categories, data.products, query, saleMonth, selectedChip, shippingType]);
+  }), [categoryTree, data.categories, data.products, narrowIds, query, saleMonth, shippingType]);
   // 옵션 묶음으로 묶은 상품은 카드 하나로 보여 주므로, 쪽 나누기도 카드 기준입니다.
   const catalogCards = useMemo(() => buildCatalogCards(filteredProducts, data.products, data.groups), [data.groups, data.products, filteredProducts]);
   const totalPages = Math.max(1, Math.ceil(catalogCards.length / catalogPageSize));
@@ -1785,7 +1804,7 @@ export function CatalogHome() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [categoryId, query, saleMonth, shippingType, catalogPageSize]);
+  }, [categoryId, subCategoryIds, leafCategoryIds, query, saleMonth, shippingType, catalogPageSize]);
 
   useEffect(() => {
     if (totalPages > 0 && currentPage > totalPages) {
@@ -1851,16 +1870,28 @@ export function CatalogHome() {
             <div className="search-field"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="상품명, 원산지 검색" /></div>
             <div className="segmented-control" aria-label="배송 유형">
               {(["all", "domestic", "overseas"] as const).map((value) => (
-                <button key={value} className={shippingType === value ? "active" : ""} onClick={() => { setShippingType(value); setCategoryId("all"); }}>
+                <button key={value} className={shippingType === value ? "active" : ""} onClick={() => { setShippingType(value); pickCategory("all"); }}>
                   {value === "all" ? "전체" : value === "domestic" ? "국내배송" : "해외배송"}
                 </button>
               ))}
             </div>
           </div>
           <div className="category-chips">
-            <button className={categoryId === "all" ? "active" : ""} onClick={() => setCategoryId("all")}>전체 카테고리</button>
-            {visibleCategories.map((chip) => <button key={chip.key} className={categoryId === chip.key ? "active" : ""} onClick={() => setCategoryId(chip.key)}>{chip.name}</button>)}
+            <button className={categoryId === "all" ? "active" : ""} onClick={() => pickCategory("all")}>전체 카테고리</button>
+            {visibleCategories.map((chip) => <button key={chip.key} className={categoryId === chip.key ? "active" : ""} onClick={() => pickCategory(chip.key)}>{chip.name}</button>)}
           </div>
+          {selectedChip && subChips.length > 0 && (
+            <div className="category-chips is-sub" aria-label={`${selectedChip.name} 아래 카테고리`}>
+              <button className={!subCategoryIds ? "active" : ""} onClick={() => { setSubCategoryIds(null); setLeafCategoryIds(null); }}>전체 <small>{chipProducts.length}</small></button>
+              {subChips.map((chip) => <button key={chip.id} className={subCategoryIds?.[0] === chip.ids[0] ? "active" : ""} onClick={() => { setSubCategoryIds(chip.ids); setLeafCategoryIds(null); }}>{chip.name} <small>{chip.count}</small></button>)}
+            </div>
+          )}
+          {subCategoryIds && leafChips.length > 0 && (
+            <div className="category-chips is-sub is-leaf" aria-label="아래 카테고리">
+              <button className={!leafCategoryIds ? "active" : ""} onClick={() => setLeafCategoryIds(null)}>전체</button>
+              {leafChips.map((chip) => <button key={chip.id} className={leafCategoryIds?.[0] === chip.ids[0] ? "active" : ""} onClick={() => setLeafCategoryIds(chip.ids)}>{chip.name} <small>{chip.count}</small></button>)}
+            </div>
+          )}
           <SeasonMonthFilter products={data.products} categories={data.categories} saleMonth={saleMonth} onSaleMonth={setSaleMonth} currentMonth={currentMonth} query={query} onQuery={setQuery} />
           <OrderLegend />
           {fullLoadFailed && data.isPartial && (
@@ -2270,17 +2301,19 @@ export function NewProductsPage() {
   const dayKeys = useMemo(() => (todayKey ? newProductDayKeys(todayKey, settings.days) : []), [settings.days, todayKey]);
   const newProducts = useMemo(() => (todayKey ? selectNewProducts(data.products, settings, todayKey) : []), [data.products, settings, todayKey]);
   const normalizedQuery = searchKey(query);
-  const allChipIds = useMemo(() => new Map(buildCategoryChips(data.categories, "all").concat(buildCategoryChips(data.categories, "domestic"), buildCategoryChips(data.categories, "overseas")).map((chip) => [chip.key, chip.ids] as const)), [data.categories]);
+  const categoryTree = useMemo(() => catalogCategoryTree(data.categories, data.subcategories), [data.categories, data.subcategories]);
+  const linkedRoots = useMemo(() => linkedRootsByShipping(categoryTree, newProducts), [categoryTree, newProducts]);
+  const allChipIds = useMemo(() => new Map(buildCategoryChips(data.categories, "all").concat(buildCategoryChips(data.categories, "domestic", linkedRoots.domestic), buildCategoryChips(data.categories, "overseas", linkedRoots.overseas)).map((chip) => [chip.key, chip.ids] as const)), [data.categories, linkedRoots]);
   const searched = useMemo(() => newProducts.filter((product) => (
     (shippingType === "all" || product.shippingType === shippingType)
-    && (categoryId === "all" || (allChipIds.get(categoryId) ?? [categoryId]).includes(product.categoryId ?? ""))
+    && (categoryId === "all" || productInCategory(categoryTree, product, allChipIds.get(categoryId) ?? [categoryId]))
     // 월별 제철상품: 단가표와 같은 기준(제철 카테고리이면서 상시 판매이거나 고른 달이 판매기간 안)
     && (saleMonth === "all" || (
       seasonApplies(product, categoryNameById.get(product.categoryId ?? ""))
       && (product.isAlwaysOnSale || isMonthInSeason(saleMonth, product.saleStartMonth, product.saleEndMonth))
     ))
     && (!normalizedQuery || [product.name, product.productCode, product.origin, categoryNameById.get(product.categoryId ?? "")].some((value) => searchKey(value).includes(normalizedQuery)))
-  )), [allChipIds, categoryId, categoryNameById, newProducts, normalizedQuery, saleMonth, shippingType]);
+  )), [allChipIds, categoryId, categoryNameById, categoryTree, newProducts, normalizedQuery, saleMonth, shippingType]);
   const dayCounts = useMemo(() => {
     const counts = new Map<string, number>();
     searched.forEach((product) => {
@@ -2294,15 +2327,12 @@ export function NewProductsPage() {
   const visibleProducts = useMemo(() => (selectedDay === "all" ? searched : searched.filter((product) => createdDayKey(product.createdAt) === selectedDay)), [searched, selectedDay]);
   // 신규상품이 있는 카테고리만 버튼으로 보여 줍니다(개수 포함).
   const categoryChips = useMemo(() => {
-    const counts = new Map<string, number>();
-    newProducts.forEach((product) => {
-      if (shippingType !== "all" && product.shippingType !== shippingType) return;
-      if (product.categoryId) counts.set(product.categoryId, (counts.get(product.categoryId) ?? 0) + 1);
-    });
-    return buildCategoryChips(data.categories, shippingType)
-      .map((chip) => ({ ...chip, count: chip.ids.reduce((total, id) => total + (counts.get(id) ?? 0), 0) }))
+    // 상품마다 한 번(여러 카테고리에 든 상품도 그 카테고리 버튼마다 한 번씩 셈)
+    const shown = newProducts.filter((product) => shippingType === "all" || product.shippingType === shippingType);
+    return buildCategoryChips(data.categories, shippingType, shippingType === "all" ? undefined : linkedRoots[shippingType])
+      .map((chip) => ({ ...chip, count: shown.reduce((total, product) => total + (productInCategory(categoryTree, product, chip.ids) ? 1 : 0), 0) }))
       .filter((chip) => chip.count > 0);
-  }, [data.categories, newProducts, shippingType]);
+  }, [categoryTree, data.categories, linkedRoots, newProducts, shippingType]);
   const categorySummary = useMemo(() => {
     const counts = new Map<string, number>();
     visibleProducts.forEach((product) => {

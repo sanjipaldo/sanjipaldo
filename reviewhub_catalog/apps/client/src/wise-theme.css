@@ -111,6 +111,12 @@ body { color: var(--w-ink); background: var(--w-soft); font-family: var(--w-font
 .category-chips button { border: 1px solid var(--w-line); border-radius: 999px; color: var(--w-ink); background: var(--w-canvas); font-size: 13px; font-weight: 600; }
 .category-chips button:hover { border-color: var(--w-ink); }
 .category-chips button.active { color: var(--w-canvas); border-color: var(--w-ink); background: var(--w-ink); }
+/* 고른 카테고리 아래 칸(2차·3차, migration 040 — 예: 브랜드별 > 국내 건강식품 > 광동365): 상품이 있는 칸만 한 줄 더, 작은 버튼 */
+.category-chips.is-sub { margin: -6px 0 12px; padding: 9px 10px; gap: 6px; border-radius: var(--w-radius-md); background: var(--w-soft-2); }
+.category-chips.is-sub.is-leaf { margin-top: -6px; background: var(--w-primary-pale); }
+.category-chips.is-sub button { padding: 6px 11px; font-size: 12.5px; }
+.category-chips.is-sub button small { margin-left: 4px; color: var(--w-mute); font-weight: 700; }
+.category-chips.is-sub button.active small { color: rgba(255,255,255,.75); }
 .page-size-control select, .page-size-select select { border-radius: 999px; }
 
 /* 월별 제철 */

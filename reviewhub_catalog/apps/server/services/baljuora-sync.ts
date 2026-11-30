@@ -57,12 +57,14 @@ import {
   type DoogoSyncValues
 } from "@repo/shared/baljuora-sync";
 import { DatabaseError, getDb } from "../_core/db";
-import { baljuoraSalesLines, baljuoraSyncJobs, baljuoraSyncStore, categories, externalProductLinks, products, shippingPolicies, subcategories, type BaljuoraSyncJob } from "../db/schema";
+import { baljuoraSalesLines, baljuoraSyncJobs, baljuoraSyncStore, categories, externalProductLinks, products, shippingPolicies, type BaljuoraSyncJob } from "../db/schema";
 import { addSuppliersFromSalesLines, finalizeSalesSync, ingestBaljuoraDashboard, ingestBaljuoraSuppliers, ingestBuyers, ingestPriorCsLines, ingestProductTax, ingestSalesLines, isMissingSalesTable, knownTaxProductIds, orderSyncFacts, salesRangeFor } from "./baljuora-sales";
 import { asProductInput } from "./catalog-excel";
 import { createCategory, createProduct, createShippingPolicy, createSubcategory, getAdminCatalog, restoreDeletedProduct, updateProduct } from "./catalog";
 import { emptyProductExtras, type ProductExtras } from "@repo/shared/product-extras";
 import { EXTRAS_NOT_READY_MESSAGE, loadProductExtrasMap, saveProductExtras } from "./product-extras";
+import { categoryTreeReady, loadCategoryLinks, loadCategoryTree as loadDoogoCategoryTree, loadSubcategoryRows, replaceCategoryLinks } from "./category-links";
+import { mirroredNodeMap, productLinksFromBaljuora, type CategoryTreeIndex } from "@repo/shared/category-tree";
 
 const PROVIDER = "baljuora";
 const STORE_SETTINGS = "settings";
@@ -138,6 +140,8 @@ export type PushPlanItem = {
     // 이 DB센터 카테고리와 연결된 발주오라 카테고리 전체(보낼 곳 + '발주오라 → DB센터' 연결, 2026-11-27 책갈피 1.9.1):
     // 발주오라 상품이 이미 이 중 하나(또는 그 아래)에 있으면 카테고리를 보내지 않고, 저장 확인도 같은 규칙으로 합니다.
     categoryIds?: string[];
+    // true면 categoryIds가 보낼 카테고리 묶음 그대로(함께 넣은 카테고리, migration 040 — 책갈피 1.14.0): 그 묶음으로 바꾸고 같은지도 묶음으로 확인
+    categoryExact?: boolean;
     imageUrl: string | null;
     isTaxable: boolean;
     // 연결한 발주오라 매출배송정책 id(DB센터 상품의 배송 정책과 같은 정책, 없으면 null)
@@ -290,6 +294,24 @@ function parseJson<T>(value: string | null | undefined, fallback: T): T {
   }
 }
 
+// 카테고리 맞추기(baljuora-category-align.ts)가 함께 쓰는 도우미
+export const STORE_CATEGORIES_KEY = "categories";
+export async function readSyncStore<T>(key: string, fallback: T): Promise<T> {
+  return readStore(key, fallback);
+}
+export async function writeSyncStore(key: string, value: unknown) {
+  return writeStore(key, value);
+}
+export async function syncGuard<T>(work: () => Promise<T>): Promise<T> {
+  return guard(work);
+}
+export async function loadBaljuoraLinkRows(productIds?: string[]) {
+  return loadLinks(productIds);
+}
+export function linkStateJson(state: BaljuoraLinkState) {
+  return stateJson(state);
+}
+
 async function readStore<T>(key: string, fallback: T): Promise<T> {
   const rows = await getDb().select().from(baljuoraSyncStore).where(eq(baljuoraSyncStore.key, key)).limit(1);
   return parseJson(rows[0]?.value, fallback);
@@ -341,22 +363,25 @@ export async function saveBaljuoraSettings(input: Partial<BaljuoraSettings>) {
   });
 }
 
-// 비교에 쓰는 DB센터 쪽 덧붙일 값: 상품 정보 칸(product_extras, 표가 없으면 null)과 카테고리 이름(과세 여부 자동값)
-type SyncContext = { extras: Map<string, ProductExtras> | null; categoryNames: Map<string, string> };
+// 비교에 쓰는 DB센터 쪽 덧붙일 값: 상품 정보 칸(product_extras, 표가 없으면 null)과 카테고리 이름(과세 여부 자동값),
+// 함께 넣은 카테고리(product_categories, migration 040 — 표가 없으면 빈 맵 = 모두 대표 카테고리 하나)
+type SyncContext = { extras: Map<string, ProductExtras> | null; categoryNames: Map<string, string>; categoryLinks: Map<string, string[]> };
 
 async function loadSyncContext(productIds?: string[]): Promise<SyncContext> {
-  const [extras, categoryRows] = await Promise.all([
+  const [extras, categoryRows, categoryLinks] = await Promise.all([
     loadProductExtrasMap(productIds),
-    getDb().select({ id: categories.id, name: categories.name }).from(categories)
+    getDb().select({ id: categories.id, name: categories.name }).from(categories),
+    loadCategoryLinks(productIds)
   ]);
-  return { extras, categoryNames: new Map(categoryRows.map((category) => [category.id, category.name])) };
+  return { extras, categoryNames: new Map(categoryRows.map((category) => [category.id, category.name])), categoryLinks };
 }
 
 // DB센터 상품 → 비교용 값(카테고리 연결 두 방향·배송비 정책 연결을 설정에서 씀)
 function syncValues(product: Parameters<typeof doogoSyncValues>[0], settings: BaljuoraSettings, context?: SyncContext) {
   const extras = context ? (context.extras ? context.extras.get(product.id) ?? emptyProductExtras() : null) : product.extras;
   const taxableDefault = context && product.categoryId ? isHealthCategoryName(context.categoryNames.get(product.categoryId)) : product.taxableDefault;
-  return doogoSyncValues({ ...product, extras, taxableDefault }, settings.categoryMap, settings.shippingPolicyMap, settings.baljuoraCategoryMap);
+  const categoryLinks = context ? context.categoryLinks.get(product.id) ?? [] : product.categoryLinks;
+  return doogoSyncValues({ ...product, extras, taxableDefault, categoryLinks }, settings.categoryMap, settings.shippingPolicyMap, settings.baljuoraCategoryMap, settings.subcategoryMap);
 }
 
 // 상품 정보 칸 중 보낸 뒤 확인할 비교 값(인증은 보내지 않음)
@@ -574,14 +599,10 @@ async function loadCategoryContext() {
   return { doogoCategories, baljuoraCategories: Array.isArray(cached) ? cached : [] };
 }
 
-// DB센터 2차 카테고리(migration 035 전 DB면 빈 목록)
+// DB센터 2차·3차 카테고리(migration 035 전 DB면 빈 목록, 040 전이면 parentId 없이 = 모두 2차)
 async function loadSubcategories() {
-  try {
-    return await getDb().select({ id: subcategories.id, categoryId: subcategories.categoryId, name: subcategories.name, sortOrder: subcategories.sortOrder }).from(subcategories).where(eq(subcategories.isActive, true));
-  } catch (error) {
-    if (error instanceof Error && /no such table/i.test(error.message)) return [];
-    throw error;
-  }
+  const rows = await loadSubcategoryRows();
+  return rows.map((row) => ({ id: row.id, categoryId: row.categoryId, parentId: row.parentId, name: row.name, sortOrder: row.sortOrder }));
 }
 
 // 카테고리 트리 맞추기(DB센터 → 발주오라): 마지막 비교 때 읽은 발주오라 카테고리와 DB센터 1차·2차 카테고리를 비교합니다.
@@ -764,8 +785,10 @@ export async function buildPushPlan(input: { productIds: string[]; fieldsByProdu
         groupPrice: values.groupPrice,
         consumerPrice: values.consumerPrice,
         purchaseCost: values.purchaseCost,
-        categoryId: values.baljuoraCategoryId,
-        categoryIds: values.baljuoraCategoryIds,
+        // 함께 넣은 카테고리가 있는 상품은 카테고리 묶음 그대로 보냅니다(브랜드별 카테고리까지 발주오라와 똑같이 — 2026-11-30)
+        ...(values.baljuoraCategorySet
+          ? { categoryId: values.baljuoraCategorySet[0] ?? null, categoryIds: values.baljuoraCategorySet, categoryExact: true }
+          : { categoryId: values.baljuoraCategoryId, categoryIds: values.baljuoraCategoryIds }),
         imageUrl: values.imageUrl,
         // 과세 여부: DB센터에서 정한 값, 없으면 카테고리 자동값(건강식품 과세)
         isTaxable: typeof values.extraPush.isTaxable === "boolean" ? values.extraPush.isTaxable : isHealthCategoryName(categoryName.get(product.categoryId)),
@@ -2617,6 +2640,21 @@ export async function getBaljuoraHomeSummary() {
 
 // ─── 발주오라 → DB센터 가져오기 ──────────────────────────────────────────────────
 
+// 함께 넣은 카테고리(migration 040)로 가져올 때 쓰는 연결: 발주오라 카테고리 id → DB센터 칸 id, 브랜드별(제외한 1차) 아래 id. 040 전 DB면 null.
+type CategoryMirror = { tree: CategoryTreeIndex; nodes: Record<string, string>; excluded: Set<string> };
+
+async function baljuoraCategoryMirror(settings: BaljuoraSettings, baljuoraCategories: BaljuoraCategory[]): Promise<CategoryMirror | null> {
+  if (!(await categoryTreeReady())) return null;
+  const { index } = await loadDoogoCategoryTree();
+  return { tree: index, nodes: mirroredNodeMap(settings.categoryMap, settings.subcategoryMap, index), excluded: excludedBaljuoraCategoryIds(baljuoraCategories, settings.categoryTreeExclude) };
+}
+
+function mirrorLinksFor(snapshot: BaljuoraProductSnapshot, mirror: CategoryMirror) {
+  const ids = snapshot.categoryIds ?? [];
+  if (ids.length === 0) return null;
+  return productLinksFromBaljuora(ids, mirror.nodes, (node) => mirror.tree.nodes.get(node)?.rootId ?? null, mirror.excluded);
+}
+
 function reverseCategory(snapshot: BaljuoraProductSnapshot, settings: BaljuoraSettings, baljuoraCategories: BaljuoraCategory[], doogoCategories: Array<{ id: string; name: string; shippingType: "domestic" | "overseas"; isActive: boolean }>) {
   const active = new Set(doogoCategories.filter((category) => category.isActive).map((category) => category.id));
   // 브랜드별(제외한 카테고리) 아래 카테고리는 다른 카테고리가 없을 때만 봅니다(상품의 대표 카테고리를 먼저).
@@ -2718,6 +2756,8 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
       ? { doogoPolicies: await loadDoogoShippingPolicies(), baljuoraPolicies: await readStore<BaljuoraShippingPolicy[]>(STORE_POLICIES, []), map: { ...settings.shippingPolicyMap }, changed: false }
       : null;
     const categoryPath = new Map(baljuoraCategories.map((category) => [category.id, category.path]));
+    // 함께 넣은 카테고리(migration 040): 발주오라 상품 카테고리를 DB센터 칸으로(연결된 칸만) — 표가 없으면 예전처럼 대표 카테고리만
+    const mirror = await baljuoraCategoryMirror(settings, baljuoraCategories);
 
     // 1) 연결된 상품: 발주오라 값으로 DB센터 상품을 바꿉니다(가격 변경은 가격변동 이력에 남습니다).
     const productIds = [...new Set(input.productIds ?? [])].slice(0, 500);
@@ -2769,13 +2809,21 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
         }
         if (wants("purchaseCost") && snapshot.purchaseCost !== null) change(() => { next.costPrice = snapshot.purchaseCost as number; });
         if (wants("image") && snapshot.imageUrls[0]) change(() => { next.imageUrl = snapshot.imageUrls[0]; });
+        let nextLinks: string[] | null = null;
         if (wants("category")) {
-          const categoryId = reverseCategory(snapshot, settings, baljuoraCategories, doogoCategories);
+          // 발주오라 상품 카테고리 묶음 그대로 함께 넣은 카테고리로(브랜드별 포함), 대표 카테고리는 브랜드별이 아닌 첫 카테고리의 1차
+          const mirrored = mirror ? mirrorLinksFor(snapshot, mirror) : null;
+          const categoryId = mirrored?.primary ?? reverseCategory(snapshot, settings, baljuoraCategories, doogoCategories);
           const category = doogoCategories.find((item) => item.id === categoryId);
-          if (category && category.shippingType === next.shippingType) change(() => { next.categoryId = category.id; });
-          else {
-            const path = (snapshot.categoryIds ?? []).map((id) => categoryPath.get(id) ?? id).join(", ") || "없음";
+          const path = (snapshot.categoryIds ?? []).map((id) => categoryPath.get(id) ?? id).join(", ") || "없음";
+          if (category && category.shippingType === next.shippingType) {
+            if (category.id !== next.categoryId) change(() => { next.categoryId = category.id; });
+          } else if (!mirrored?.links.length) {
             skip("category", category ? `연결된 DB센터 카테고리 '${category.name}'의 배송유형이 상품과 달라 바꾸지 않았습니다.` : `발주오라 카테고리(${path})와 연결된 DB센터 카테고리가 없습니다. 동기화 설정 > 카테고리 맞추기에서 연결하거나 만들어 주세요.`);
+          }
+          if (mirrored && mirrored.links.length > 0) {
+            nextLinks = mirrored.links;
+            if (mirrored.unknown.length > 0) skip("category", `발주오라 카테고리 ${mirrored.unknown.length}개(${mirrored.unknown.map((id) => categoryPath.get(id) ?? id).slice(0, 3).join(", ")})가 DB센터에 아직 없어 그 카테고리는 넣지 못했어요. 동기화 화면 '발주오라 카테고리와 똑같이 맞추기'를 눌러 주세요.`);
           }
         }
         if (wants("shippingPolicy") && snapshot.shippingPolicyId && policyContext) {
@@ -2802,6 +2850,10 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
           }
         }
         const saved = productChanged ? await updateProduct(product.id, next, changedBy, { quiet: input.quiet }) : product;
+        if (nextLinks && mirror) {
+          await replaceCategoryLinks(product.id, nextLinks, "baljuora", mirror.tree);
+          context.categoryLinks.set(product.id, nextLinks);
+        }
         // 가져오면서 새로 만든·연결한 배송 정책 연결을 반영해 비교합니다(설정 저장은 끝에서 한 번).
         const values = syncValues(saved, policyContext?.changed ? { ...settings, shippingPolicyMap: policyContext.map } : settings, context);
         const fresh: BaljuoraBaseline = { doogo: doogoComparable(values), baljuora: baljuoraComparable(snapshot), pushedImageUrl: state.baseline?.pushedImageUrl ?? null, at: now };
@@ -2835,7 +2887,9 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
       const upserts: Array<typeof externalProductLinks.$inferInsert> = [];
       for (const snapshot of picked) {
         try {
-          const categoryId = reverseCategory(snapshot, settings, baljuoraCategories, doogoCategories) ?? fallback?.id;
+          const mirrored = mirror ? mirrorLinksFor(snapshot, mirror) : null;
+          const mirroredPrimary = mirrored?.primary && doogoCategories.some((item) => item.id === mirrored.primary && item.isActive) ? mirrored.primary : null;
+          const categoryId = mirroredPrimary ?? reverseCategory(snapshot, settings, baljuoraCategories, doogoCategories) ?? fallback?.id;
           const category = doogoCategories.find((item) => item.id === categoryId);
           if (!category) throw new Error("DB센터 카테고리를 찾지 못했습니다. 카테고리 연결을 먼저 해 주세요.");
           const supplyPrice = snapshot.supplyPrice ?? 0;
@@ -2891,6 +2945,11 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
             onlyContext.extras.set(created.id, fromBaljuora);
           } else if (onlyContext.extras && typeof snapshot.isTaxable === "boolean") {
             onlyContext.extras.set(created.id, await saveProductExtras(created.id, { ...currentExtras, isTaxable: snapshot.isTaxable }));
+          }
+          // 함께 넣은 카테고리: 발주오라 상품 카테고리 묶음 그대로(브랜드별 포함, DB센터에 있는 칸만)
+          if (mirror && mirrored && mirrored.links.length > 0) {
+            await replaceCategoryLinks(created.id, mirrored.links, "baljuora", mirror.tree);
+            onlyContext.categoryLinks.set(created.id, mirrored.links);
           }
           const values = syncValues(created, settings, onlyContext);
           upserts.push({

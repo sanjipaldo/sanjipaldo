@@ -54,6 +54,7 @@ import {
 import { buildPriceChangeNoticeWorkbook } from "../services/price-notice-excel";
 import { productExtrasProblems } from "@repo/shared/product-extras";
 import { EXTRAS_NOT_READY_MESSAGE, getProductExtras, isMissingExtrasTable, saveEditableProductExtras } from "../services/product-extras";
+import { CATEGORY_TREE_NOT_READY_MESSAGE, categoryTreeReady, loadCategoryLinks, replaceCategoryLinks } from "../services/category-links";
 import {
   assignProductsToGroup,
   getAdminProductGroups,
@@ -163,7 +164,9 @@ const ProductSchema = z.object({
   isSeasonEnded: z.boolean().optional(),
   // 옵션 기능은 사용하지 않습니다(발주오라 일반상품처럼 규격마다 상품을 따로 등록).
   options: z.array(ProductOptionSchema).max(0, "옵션 대신 규격마다 상품을 따로 등록해 주세요.").optional(),
-  extras: ProductExtrasSchema.optional()
+  extras: ProductExtrasSchema.optional(),
+  // 함께 넣은 카테고리(migration 040): 카테고리 칸 id(1차·2차·3차). 보내지 않으면 그대로, 빈 목록이면 대표 카테고리 하나만.
+  categoryLinks: z.array(z.string().trim().min(1).max(80)).max(40, "카테고리는 40개까지 넣을 수 있어요.").optional()
 }).refine(
   (value) => value.isAlwaysOnSale
     ? value.saleStartMonth == null && value.saleEndMonth == null
@@ -176,7 +179,7 @@ const PRODUCT_FIELD_LABELS: Record<string, string> = {
   costPrice: "원가", aPrice: "수강생 단가", generalPrice: "일반공급가", salePrice: "판매가", salePriceMode: "판매가 방식",
   saleStartMonth: "판매 시작월", saleEndMonth: "판매 종료월", shippingFee: "배송비", releaseInfo: "출고 안내",
   notes: "상품 간략설명", optionsInfo: "옵션 안내", packaging: "포장", courier: "택배사", shippingType: "배송유형",
-  shippingPolicyId: "배송 정책", categoryId: "카테고리", options: "옵션", sortOrder: "옵션 순서", extras: "상품 정보(과세·관리코드 등)"
+  shippingPolicyId: "배송 정책", categoryId: "카테고리", options: "옵션", sortOrder: "옵션 순서", extras: "상품 정보(과세·관리코드 등)", categoryLinks: "함께 넣을 카테고리"
 };
 
 // 상품 입력 검증 실패 시 어느 항목이 문제인지 알려 줍니다.
@@ -201,7 +204,9 @@ const CategorySchema = z.object({
 // 2차 카테고리(migration 035): 발주오라 상품 카테고리 2차와 맞추는 이름(상품은 넣지 않음)
 const SubcategorySchema = z.object({
   categoryId: z.string().trim().min(1).max(80),
-  name: z.string().trim().min(1).max(50)
+  name: z.string().trim().min(1).max(50),
+  // 3차 카테고리(migration 040): 위 2차 카테고리 id
+  parentId: z.string().trim().min(1).max(80).nullable().optional()
 });
 const SubcategoryUpdateSchema = z.object({
   name: z.string().trim().min(1).max(50).optional(),
@@ -1124,6 +1129,14 @@ catalogRouter.put("/admin/products/display-order", adminRoute, async (c) => {
 });
 
 // 상품 정보 칸 저장(상품을 저장한 뒤). 표가 없으면(037 전, 운영 DB를 쓰는 미리보기) 상품은 저장하고 안내만 돌려줍니다.
+// 상품 창 '함께 넣을 카테고리'(migration 040): 보냈을 때만 저장. 표가 없으면(040 전, 운영 DB를 쓰는 미리보기) 상품은 저장하고 안내만.
+async function saveCategoryLinksAfterProduct(productId: string, links: string[] | undefined) {
+  if (links === undefined) return { categoryLinksWarning: null as string | null };
+  if (!(await categoryTreeReady())) return { categoryLinksWarning: CATEGORY_TREE_NOT_READY_MESSAGE };
+  const unknown = await replaceCategoryLinks(productId, links, "admin");
+  return { categoryLinks: (await loadCategoryLinks([productId])).get(productId) ?? [], categoryLinksWarning: unknown.length > 0 ? `찾지 못한 카테고리 ${unknown.length}개는 빼고 저장했어요(다른 화면에서 지운 카테고리).` : null };
+}
+
 async function saveExtrasAfterProduct(productId: string, extras: z.infer<typeof ProductExtrasSchema> | undefined) {
   if (!extras) return { extras: undefined, extrasWarning: null as string | null };
   try {
@@ -1142,9 +1155,9 @@ catalogRouter.post("/admin/products", adminRoute, async (c) => {
   const extrasProblem = productExtrasProblems(parsed.data.extras)[0];
   if (extrasProblem) return c.json(apiFailure("INVALID_INPUT", extrasProblem), 400);
   try {
-    const { extras, ...input } = parsed.data;
+    const { extras, categoryLinks, ...input } = parsed.data;
     const product = await createProduct(input);
-    return c.json(apiSuccess({ product, ...await saveExtrasAfterProduct(product.id, extras) }), 201);
+    return c.json(apiSuccess({ product, ...await saveExtrasAfterProduct(product.id, extras), ...await saveCategoryLinksAfterProduct(product.id, categoryLinks) }), 201);
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -1198,9 +1211,9 @@ catalogRouter.put("/admin/products/:id", adminRoute, async (c) => {
   if (extrasProblem) return c.json(apiFailure("INVALID_INPUT", extrasProblem), 400);
   try {
     const user = c.var.currentUser;
-    const { extras, ...input } = parsed.data;
+    const { extras, categoryLinks, ...input } = parsed.data;
     const product = await updateProduct(c.req.param("id"), input, user.username || user.email);
-    return c.json(apiSuccess({ product, ...await saveExtrasAfterProduct(product.id, extras) }));
+    return c.json(apiSuccess({ product, ...await saveExtrasAfterProduct(product.id, extras), ...await saveCategoryLinksAfterProduct(product.id, categoryLinks) }));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -1254,7 +1267,7 @@ catalogRouter.get("/admin/subcategories", adminRoute, async (c) => c.json(apiSuc
 
 catalogRouter.post("/admin/subcategories", adminRoute, async (c) => {
   const parsed = SubcategorySchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "2차 카테고리 이름을 확인해 주세요(1~50자)."), 400);
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "카테고리 이름을 확인해 주세요(1~50자)."), 400);
   try {
     return c.json(apiSuccess({ subcategory: await createSubcategory(parsed.data) }), 201);
   } catch (error) {

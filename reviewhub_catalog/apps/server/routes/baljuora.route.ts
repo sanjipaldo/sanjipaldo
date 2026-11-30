@@ -52,6 +52,7 @@ import { BANK_ACCOUNT_LIMITS, invoiceFileName } from "@repo/shared/supplier-invo
 import { getSupplierInvoice, saveSupplierBankAccount } from "../services/supplier-invoice";
 import { buildSupplierInvoicePdf, buildSupplierInvoiceXlsx } from "../services/supplier-invoice-files";
 import { catalogRevisionMiddleware } from "../services/catalog-version";
+import { cancelCategoryAlign, getCategoryAlignPreview, runCategoryAlignStep } from "../services/baljuora-category-align";
 import { listSalesOrders, parseSalesOrderQuery } from "../services/sales-orders";
 import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
 import { continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, runnerNextJob, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
@@ -350,6 +351,34 @@ baljuoraRouter.post("/admin/categories/import-subcategories", adminRoute, async 
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "가져올 발주오라 카테고리를 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await importBaljuoraSubcategories(parsed.data)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 발주오라 카테고리와 똑같이 맞추기(2026-11-30, 발주오라 → DB센터): 미리보기(읽기만) · 맞추기(끝날 때까지 화면이 이어 부름) · 멈추기.
+// 마지막 비교 때 읽은 발주오라 카테고리 트리(브랜드별 포함)를 DB센터에 만들고 연결 상품의 카테고리(여러 개)를 발주오라와 같게 합니다.
+baljuoraRouter.get("/admin/categories/align", adminRoute, async (c) => {
+  try {
+    c.header("Cache-Control", "no-store");
+    return c.json(apiSuccess(await getCategoryAlignPreview()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/categories/align/run", adminRoute, async (c) => {
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await runCategoryAlignStep({ budgetMs: 40_000, by: user?.username || user?.email || "admin" })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/categories/align/cancel", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await cancelCategoryAlign()));
   } catch (error) {
     return errorResponse(c, error);
   }

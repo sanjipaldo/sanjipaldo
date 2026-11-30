@@ -2009,6 +2009,14 @@ a { color: inherit; text-decoration: none; }
 .category-name-edit, .category-sub-add.is-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .category-name-edit input, .category-sub-add.is-open input { width: min(220px, 100%); min-width: 0; height: 32px; padding: 0 10px; border: 1px solid #b9d4c6; border-radius: 8px; outline: 0; font-size: 13px; }
 .category-name-edit input:focus, .category-sub-add.is-open input:focus { border-color: #159565; box-shadow: 0 0 0 3px rgba(21,149,101,.12); }
+/* 3차 카테고리·상품 수(migration 040, 2026-11-30): 2차 아래 3차가 있으면 2차마다 한 줄(그 줄에 3차 칩) */
+.category-sub-count { padding: 0 6px; border-radius: 999px; background: #eef5f1; color: #3d5f52; font-size: 10.5px; font-weight: 800; }
+.category-sub-chip.is-readonly { padding-right: 10px; background: #fbfcfd; }
+.category-sub-tree { display: grid; gap: 7px; padding-left: 12px; border-left: 2px solid #e3eee8; }
+.category-sub-branch { display: grid; gap: 5px; justify-items: start; }
+.category-leaf-list { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding-left: 10px; color: #8aa597; }
+.category-leaf-list .category-sub-chip { background: #f8fbf9; }
+.category-brand-note { margin: 0; color: #6b7685; font-size: 11.5px; line-height: 1.5; }
 .category-admin-list button.is-save { color: #fff; background: #159565; }
 .category-admin-list button.is-cancel { color: #5d6b7b; background: #eef1f5; }
 @media (max-width: 720px) {

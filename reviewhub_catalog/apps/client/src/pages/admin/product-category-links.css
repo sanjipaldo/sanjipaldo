@@ -1,0 +1,22 @@
+/* 상품 수정 창 '함께 넣을 카테고리'(migration 040) */
+.product-category-links { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #dfe7d8; border-radius: 12px; background: #f8fbf5; }
+.product-category-links .pcl-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: #1f2a1a; }
+.product-category-links .pcl-head svg { color: #3f8f2a; }
+.product-category-links .pcl-head strong { font-size: 13.5px; font-weight: 800; }
+.product-category-links .pcl-head small { flex-basis: 100%; color: #6b7466; font-size: 12px; line-height: 1.45; }
+.product-category-links .pcl-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.product-category-links .pcl-chips em { color: #7b8577; font-size: 12.5px; font-style: normal; }
+.product-category-links .pcl-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 5px 6px 5px 11px; border: 1px solid #cfe3c2; border-radius: 999px; background: #fff; color: #1f2a1a; font-size: 12.5px; font-weight: 700; }
+.product-category-links .pcl-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.product-category-links .pcl-chip button { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: 0 0 auto; border: 0; border-radius: 50%; background: #eef5e8; color: #45513f; cursor: pointer; }
+.product-category-links .pcl-chip button:hover { background: #dcecd0; }
+.product-category-links .pcl-add { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 12px; border: 1px dashed #9cc584; border-radius: 999px; background: #fff; color: #2f6f1f; font-size: 12.5px; font-weight: 800; cursor: pointer; }
+.product-category-links .pcl-add:disabled { opacity: .5; cursor: default; }
+.product-category-links select { min-height: 34px; max-width: 100%; border-radius: 10px; }
+.product-category-links.is-waiting p { margin: 0; color: #6b7466; font-size: 12.5px; }
+/* 상품 리스트 '+N 카테고리' */
+.product-category-more { display: inline-block; margin-top: 2px; padding: 1px 7px; border-radius: 999px; background: #eef6e8; color: #2f6f1f; font-size: 11.5px; font-weight: 800; cursor: help; }
+@media (max-width: 720px) {
+  .product-category-links { padding: 11px 12px; }
+  .product-category-links .pcl-chip { font-size: 12px; }
+}

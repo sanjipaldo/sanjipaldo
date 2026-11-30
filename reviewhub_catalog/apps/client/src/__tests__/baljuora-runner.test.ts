@@ -400,6 +400,44 @@ describe("보내기: 상품 카테고리(1.9.1)", () => {
     expect(report.posted[0].items[0].snapshot.categoryIds).toEqual(["bj-cat-farm", "bj-brand-bon"]);
   });
 
+  // 1.14.0(2026-11-30): DB센터에 함께 넣은 카테고리가 있는 상품은 서버가 준 카테고리 묶음 그대로(브랜드별 카테고리까지 똑같이)
+  const BRAND_TREE = [
+    { id: "bj-cat-farm", name: "🥕 농산", children: [{ id: "bj-cat-fruit", name: "과일류", children: [] }] },
+    { id: "bj-health", name: "💊 국내 건강식품", children: [] },
+    { id: "bj-brand", name: "🌏 브랜드별", children: [{ id: "bj-brand-kr", name: "국내 건강식품", children: [{ id: "bj-kd", name: "광동365", children: [] }, { id: "bj-enb", name: "ENB", children: [] }] }] }
+  ];
+  const runExact = async (fake: ReturnType<typeof createFake>, categoryIds: string[]) => {
+    const fetch = async (input: string, init: RequestInit = {}) => new URL(input).pathname === "/merchant/categories/tree" ? jsonResponse(200, { data: BRAND_TREE }) : fake.fetch(input, init);
+    const report = createReport();
+    await internals.createRunner({ fetch, FormData, locks: undefined, consoleOrigin: "https://console.baljuora.com", apiBase: "https://api.baljuora.com/", doogoOrigin: "https://doogofood.test" }).runPush({ type: "push", groupKeyword: "황금농부", groupId: GROUP.id, items: [pushItem({ fields: ["category"], values: { ...pushItem({}).values, categoryId: categoryIds[0], categoryIds, categoryExact: true } })], categoryExclude: ["브랜드별"] }, report, "ABCDE23456");
+    return report.posted[report.posted.length - 1].items[0];
+  };
+
+  it("카테고리 묶음(1.14.0): 브랜드가 바뀌면 묶음 그대로 보내고(예전 브랜드는 빠짐) 다시 읽어 묶음으로 확인합니다", async () => {
+    const fake = createFake();
+    fake.products["bj-a"].categoryIds = ["bj-health", "bj-kd"];
+    const result = await runExact(fake, ["bj-health", "bj-enb"]);
+    expect(categoryPuts(fake).map((call) => call.body)).toEqual([{ categoryIds: ["bj-health", "bj-enb"] }]);
+    expect(fake.products["bj-a"].categoryIds).toEqual(["bj-health", "bj-enb"]);
+    expect(result).toMatchObject({ ok: true, applied: ["category"], skipped: [] });
+  });
+
+  it("카테고리 묶음(1.14.0): 이미 같은 묶음(순서만 다름)이면 보내지 않고 '반영됨'", async () => {
+    const fake = createFake();
+    fake.products["bj-a"].categoryIds = ["bj-kd", "bj-health"];
+    const same = await runExact(fake, ["bj-health", "bj-kd"]);
+    expect(same).toMatchObject({ ok: true, applied: ["category"] });
+    expect(categoryPuts(fake)).toEqual([]);
+  });
+
+  it("카테고리 묶음(1.14.0): 브랜드를 하나 더 넣을 때도 묶음 그대로 보냅니다", async () => {
+    const fake = createFake();
+    fake.products["bj-a"].categoryIds = ["bj-kd", "bj-health"];
+    const added = await runExact(fake, ["bj-health", "bj-kd", "bj-enb"]);
+    expect(categoryPuts(fake).map((call) => call.body)).toEqual([{ categoryIds: ["bj-health", "bj-kd", "bj-enb"] }]);
+    expect(added).toMatchObject({ ok: true, applied: ["category"] });
+  });
+
   it("상세를 include 없이 읽었으면(지금 카테고리를 모름) 다른 카테고리가 지워지지 않게 보내지 않고 이유를 알립니다", async () => {
     const fake = createFake();
     const fetch = async (input: string, init: RequestInit = {}) => {

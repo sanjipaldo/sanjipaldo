@@ -187,6 +187,8 @@ export type DoogoProductForSync = {
   salePriceMode: "autonomous" | "fixed" | string;
   costPrice: number | null;
   categoryId: string | null;
+  // 함께 넣은 카테고리(migration 040, DB센터 카테고리 칸 id). 비어 있으면 예전처럼 대표 카테고리 하나.
+  categoryLinks?: string[] | null;
   imageUrl: string | null;
   shippingPolicyId?: string | null;
   // 판매 상태·상품 정보 칸(없으면 그 칸은 비교하지 않음)
@@ -239,6 +241,12 @@ export type DoogoSyncValues = {
   baljuoraCategoryId: string | null;
   // 이 DB센터 카테고리와 같다고 보는 발주오라 카테고리 전체(보낼 곳 1개 + '발주오라 카테고리 → DB센터' 연결로 이어진 카테고리들)
   baljuoraCategoryIds: string[];
+  // 함께 넣은 카테고리(migration 040)가 있는 상품: DB센터 카테고리 칸 id와 그 발주오라 카테고리 묶음(이 묶음 그대로 비교·보내기).
+  // 없으면(예전처럼 대표 카테고리 하나) categoryLinks [] · baljuoraCategorySet null.
+  categoryLinks: string[];
+  baljuoraCategorySet: string[] | null;
+  // 기준에 적는 카테고리 값: 대표 카테고리 id 또는 "links:<칸 id 정렬>"
+  categoryKey: string | null;
   imageUrl: string | null;
   // DB센터 배송 정책 id와, 연결한 발주오라 매출배송정책 id(연결 없으면 null)
   shippingPolicyId: string | null;
@@ -426,11 +434,25 @@ function doogoExtraValues(product: DoogoProductForSync) {
   return { extra, push, taxableExplicit };
 }
 
-export function doogoSyncValues(product: DoogoProductForSync, categoryMap: Record<string, string>, shippingPolicyMap: Record<string, string> = {}, baljuoraCategoryMap: Record<string, string> = {}): DoogoSyncValues {
+// 함께 넣은 카테고리 기준 값("links:" + 칸 id 정렬)
+export function categoryLinksKey(links: string[]) {
+  return `links:${[...links].sort().join(",")}`;
+}
+
+export function doogoSyncValues(product: DoogoProductForSync, categoryMap: Record<string, string>, shippingPolicyMap: Record<string, string> = {}, baljuoraCategoryMap: Record<string, string> = {}, subcategoryMap: Record<string, string> = {}): DoogoSyncValues {
   const generalPrice = toPrice(product.generalPrice) ?? 0;
   const aPrice = priceOrNull(product.aPrice);
   const extraValues = doogoExtraValues(product);
+  const links = [...new Set((product.categoryLinks ?? []).filter((link): link is string => typeof link === "string" && Boolean(link)))];
+  const mappedLinks: string[] = [];
+  for (const link of links) {
+    const mapped = categoryMap[link] ?? subcategoryMap[link];
+    if (mapped && !mappedLinks.includes(mapped)) mappedLinks.push(mapped);
+  }
   return {
+    categoryLinks: links,
+    baljuoraCategorySet: links.length > 0 && mappedLinks.length > 0 ? mappedLinks : null,
+    categoryKey: links.length > 0 ? categoryLinksKey(links) : product.categoryId || null,
     extra: extraValues.extra,
     extraPush: extraValues.push,
     taxableExplicit: extraValues.taxableExplicit,
@@ -459,7 +481,7 @@ export function doogoComparable(values: DoogoSyncValues): BaljuoraBaseline["doog
     groupPrice: values.groupPrice,
     consumerPrice: values.consumerPrice,
     purchaseCost: values.purchaseCost,
-    category: values.categoryId,
+    category: values.categoryKey ?? values.categoryId,
     image: values.imageUrl,
     shippingPolicy: values.shippingPolicyId,
     ...(values.extra ?? {})
@@ -542,6 +564,23 @@ export function categoryMatches(categoryIds: string[] | undefined, mappedId: str
   });
 }
 
+// 카테고리 묶음 비교(함께 넣은 카테고리가 있는 상품, 2026-11-30): DB센터 카테고리(발주오라 id)마다 발주오라 상품에 그 카테고리나 그 아래가 있고,
+// 발주오라 상품 카테고리마다 DB센터 카테고리이거나 그 아래 카테고리면 같음. 발주오라에서 읽지 못했으면(undefined) 비교하지 않음.
+export function categorySetMatches(live: string[] | undefined, desired: string[], categories: BaljuoraCategory[]) {
+  if (live === undefined) return true;
+  const parentOf = new Map(categories.map((category) => [category.id, category.parentId]));
+  const sameOrUnder = (id: string, ancestor: string) => {
+    let current: string | null | undefined = id;
+    for (let depth = 0; current && depth < 10; depth += 1) {
+      if (current === ancestor) return true;
+      current = parentOf.get(current);
+    }
+    return false;
+  };
+  if (desired.length === 0) return live.length === 0;
+  return desired.every((wanted) => live.some((id) => sameOrUnder(id, wanted))) && live.every((id) => desired.some((wanted) => sameOrUnder(id, wanted)));
+}
+
 export function plainCategoryName(name: string) {
   return name.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
 }
@@ -605,12 +644,24 @@ export function diffBaljuoraProduct(values: DoogoSyncValues, state: BaljuoraLink
   }
   // 카테고리: 발주오라 상품 카테고리(또는 그 위 카테고리)가 이 DB센터 카테고리와 연결된 발주오라 카테고리 중 하나면 같음.
   // (DB센터는 대표 카테고리 7개, 발주오라는 세부 카테고리가 많아 '발주오라 카테고리 → DB센터 카테고리' 연결은 여러 개 → 하나)
-  const connectedCategories = values.baljuoraCategoryIds ?? (values.baljuoraCategoryId ? [values.baljuoraCategoryId] : []);
-  if (connectedCategories.length > 0 && !connectedCategories.some((id) => categoryMatches(snapshot.categoryIds, id, categories))) {
-    const doogoChanged = Boolean(baseline && baseline.doogo.category !== undefined && baseline.doogo.category !== values.categoryId);
-    const baljuoraChanged = Boolean(baseline && baseline.baljuora.category !== undefined && baseline.baljuora.category !== baljuora.category);
-    const direction: BaljuoraDiffDirection = !baseline ? "initial" : doogoChanged && baljuoraChanged ? "both" : doogoChanged ? "push" : baljuoraChanged ? "pull" : "initial";
-    diffs.push({ field: "category", doogo: values.baljuoraCategoryId, baljuora: (snapshot.categoryIds ?? []).join(",") || null, direction });
+  // 함께 넣은 카테고리(migration 040)가 있는 상품은 카테고리 묶음 전체를 비교합니다(브랜드별 카테고리까지 똑같이 — 2026-11-30).
+  const categoryDirection = (): BaljuoraDiffDirection => {
+    if (!baseline) return "initial";
+    const key = baseline.doogo.category;
+    // 예전 기준(대표 카테고리만 적힘)이면 대표 카테고리가 바뀌었는지로 봅니다(함께 넣은 카테고리를 처음 맞춘 상품이 'DB센터에서 바뀜'으로 보이지 않게).
+    const doogoChanged = key !== undefined && (typeof key === "string" && key.startsWith("links:") ? key !== values.categoryKey : key !== values.categoryId);
+    const baljuoraChanged = baseline.baljuora.category !== undefined && baseline.baljuora.category !== baljuora.category;
+    return doogoChanged && baljuoraChanged ? "both" : doogoChanged ? "push" : baljuoraChanged ? "pull" : "initial";
+  };
+  if (values.baljuoraCategorySet) {
+    if (!categorySetMatches(snapshot.categoryIds, values.baljuoraCategorySet, categories)) {
+      diffs.push({ field: "category", doogo: values.baljuoraCategorySet.join(","), baljuora: (snapshot.categoryIds ?? []).join(",") || null, direction: categoryDirection() });
+    }
+  } else {
+    const connectedCategories = values.baljuoraCategoryIds ?? (values.baljuoraCategoryId ? [values.baljuoraCategoryId] : []);
+    if (connectedCategories.length > 0 && !connectedCategories.some((id) => categoryMatches(snapshot.categoryIds, id, categories))) {
+      diffs.push({ field: "category", doogo: values.baljuoraCategoryId, baljuora: (snapshot.categoryIds ?? []).join(",") || null, direction: categoryDirection() });
+    }
   }
   let imageDiff = false;
   if (values.imageUrl) {
@@ -856,10 +907,11 @@ export function doogoCategoryForBaljuora(categoryIds: string[] | undefined, cate
 export const DEFAULT_CATEGORY_TREE_EXCLUDE = ["브랜드별"];
 
 export type DoogoCategoryRef = { id: string; name: string; sortOrder?: number };
-export type DoogoSubcategoryRef = { id: string; categoryId: string; name: string; sortOrder?: number };
+// parentId: 3차 카테고리(migration 040)면 위 2차 카테고리 id(없으면 1차 바로 아래 2차)
+export type DoogoSubcategoryRef = { id: string; categoryId: string; parentId?: string | null; name: string; sortOrder?: number };
 export type CategoryTreeOp =
-  | { type: "rename"; level: 1 | 2; baljuoraId: string; from: string; to: string; doogoId: string }
-  | { type: "add"; level: 1 | 2; ref: string; name: string; doogoId: string; parentBaljuoraId: string | null; parentRef: string | null };
+  | { type: "rename"; level: 1 | 2 | 3; baljuoraId: string; from: string; to: string; doogoId: string }
+  | { type: "add"; level: 1 | 2 | 3; ref: string; name: string; doogoId: string; parentBaljuoraId: string | null; parentRef: string | null };
 export type CategoryTreePlan = {
   ops: CategoryTreeOp[];
   // 이름이 같아 새로 만들지 않고 연결만 하는 것(DB센터 id → 발주오라 id)
@@ -969,9 +1021,14 @@ export function buildCategoryTreePlan(input: {
   }
 
   const categoryOrder = new Map([...input.doogoCategories].sort(byOrder).map((category, index) => [category.id, index]));
-  const subs = input.subcategories.filter((sub) => parents.has(sub.categoryId)).sort((first, second) => (categoryOrder.get(first.categoryId) ?? 0) - (categoryOrder.get(second.categoryId) ?? 0) || byOrder(first, second));
-  for (const sub of subs) {
-    const parent = parents.get(sub.categoryId)!;
+  // 2차(1차 바로 아래)를 먼저, 그다음 3차(2차 아래, migration 040) — 위 칸을 만들지 못했거나 맞추지 않은 칸 아래는 보내지 않습니다.
+  const subParents = new Map<string, { baljuoraId: string | null; ref: string | null }>();
+  const level2 = input.subcategories.filter((sub) => !sub.parentId && parents.has(sub.categoryId)).sort((first, second) => (categoryOrder.get(first.categoryId) ?? 0) - (categoryOrder.get(second.categoryId) ?? 0) || byOrder(first, second));
+  const level3 = input.subcategories.filter((sub) => Boolean(sub.parentId)).sort((first, second) => (categoryOrder.get(first.categoryId) ?? 0) - (categoryOrder.get(second.categoryId) ?? 0) || byOrder(first, second));
+  const ordered: Array<{ sub: DoogoSubcategoryRef; level: 2 | 3 }> = [...level2.map((sub) => ({ sub, level: 2 as const })), ...level3.map((sub) => ({ sub, level: 3 as const }))];
+  for (const { sub, level } of ordered) {
+    const parent = level === 2 ? parents.get(sub.categoryId) : subParents.get(sub.parentId as string);
+    if (!parent) continue;
     const mapped = input.subcategoryMap[sub.id];
     let node = mapped ? byId.get(mapped) : undefined;
     if (node && excludedIds.has(node.id)) {
@@ -988,13 +1045,14 @@ export function buildCategoryTreePlan(input: {
         continue;
       }
       used.set(node.id, sub.name);
+      subParents.set(sub.id, { baljuoraId: node.id, ref: null });
       if (parent.baljuoraId && node.parentId !== parent.baljuoraId) plan.notes.push({ doogoId: sub.id, name: sub.name, reason: `발주오라에서는 '${node.path}'에 있어 위치는 바꾸지 않습니다.` });
       if (node.name.trim() !== sub.name.trim()) {
         const clash = nameClash(sub.name, node.id);
         if (clash) plan.notes.push({ doogoId: sub.id, name: sub.name, reason: clashReason(clash, `연결된 발주오라 '${node.path}'의 이름은 바꾸지 않습니다`) });
         else {
           plannedNames.add(treeNameKey(sub.name));
-          plan.ops.push({ type: "rename", level: 2, baljuoraId: node.id, from: node.name, to: sub.name.trim(), doogoId: sub.id });
+          plan.ops.push({ type: "rename", level, baljuoraId: node.id, from: node.name, to: sub.name.trim(), doogoId: sub.id });
         }
       }
     } else {
@@ -1004,7 +1062,8 @@ export function buildCategoryTreePlan(input: {
         continue;
       }
       plannedNames.add(treeNameKey(sub.name));
-      plan.ops.push({ type: "add", level: 2, ref: `s:${sub.id}`, name: sub.name.trim(), doogoId: sub.id, parentBaljuoraId: parent.baljuoraId, parentRef: parent.ref });
+      subParents.set(sub.id, { baljuoraId: null, ref: `s:${sub.id}` });
+      plan.ops.push({ type: "add", level, ref: `s:${sub.id}`, name: sub.name.trim(), doogoId: sub.id, parentBaljuoraId: parent.baljuoraId, parentRef: parent.ref });
     }
   }
   plan.baljuoraOnly = list.filter((category) => !excludedIds.has(category.id) && !used.has(category.id)).map((category) => ({ id: category.id, path: category.path }));

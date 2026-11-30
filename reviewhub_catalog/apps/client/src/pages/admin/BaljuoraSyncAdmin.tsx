@@ -28,6 +28,7 @@ import { BaljuoraAlignSettings, type BaljuoraPolicyOption, type DoogoPolicyOptio
 import { BaljuoraJobCode, type ReissuedJobCode } from "./BaljuoraJobCode";
 import { BaljuoraStatModal, type StatKind } from "./BaljuoraStatModals";
 import { BaljuoraReconcileCard } from "./BaljuoraReconcileCard";
+import { BaljuoraCategoryAlignCard } from "./BaljuoraCategoryAlignCard";
 import { clearJobCode, loadJobCode, saveJobCode } from "@/lib/baljuora-job-code";
 import { bookmarkletHref, runnerOpenMessage } from "@/lib/baljuora-window";
 import { detectInstallPlatform } from "@/lib/app-install";
@@ -695,6 +696,9 @@ export function BaljuoraSyncAdmin() {
           </div>
         </section>
       )}
+
+      {/* 발주오라 카테고리와 똑같이 맞추기(2026-11-30, 발주오라 → DB센터: 브랜드별 포함 트리·상품 여러 카테고리) */}
+      <BaljuoraCategoryAlignCard key={overview?.lastCompareAt ?? "none"} disabled={Boolean(busy) || jobActive} onDone={load} />
 
       <BaljuoraCategoryTreeCard
         tree={overview?.categoryTree}

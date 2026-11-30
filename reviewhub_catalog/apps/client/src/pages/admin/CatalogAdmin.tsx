@@ -79,6 +79,9 @@ import { PARTNER_CONTRACT_LABELS, PARTNER_CONTRACT_TYPES, PARTNER_STAGES, PARTNE
 import { DEFAULT_SUPPLIER_GUIDE, SUPPLIER_GUIDE_SETTING_KEY, SUPPLIER_TERM_LABELS, SUPPLIER_VIDEO_GROUPS, hasSupplierDemo, parseSupplierGuide, supplierVideoEmbed, type SupplierGuideSettings, type SupplierGuideTerms, type SupplierGuideVideo } from "@repo/shared/supplier-guide";
 import { SELLER_GUIDE_SETTING_KEY, SELLER_VIDEO_GROUPS, hasSellerDemo, parseSellerGuide, type SellerGuideSettings } from "@repo/shared/seller-guide";
 import { baljuoraNumbers, sortByBaljuoraOrder } from "@/lib/baljuora-number";
+import { catalogCategoryTree, categoryTreeOptions, extraCategoryPaths, linkedRootsByShipping, productInCategory } from "@/lib/category-filter";
+import { editorCategoryChips, linksFromEditorChips } from "@repo/shared/category-tree";
+import { ProductCategoryLinksField } from "./product-category-links";
 import { listenBaljuoraRunner, whenBookmarkletTested } from "@/lib/baljuora-window";
 import { NEW_PRODUCT_DEFAULT_DAYS, NEW_PRODUCT_MAX_DAYS, NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, seoulDayKey, shortDayLabel } from "@/lib/new-products";
 import type { AdminCatalogData, AdminHomeData, Category, GuideContent, Notice, OperationsOverview, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
@@ -1015,6 +1018,11 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
   const [shippingFilter, setShippingFilter] = useState<"all" | ShippingType>("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const currentMonth = seoulCurrentMonth();
+  // 카테고리 트리(1차 > 2차 > 3차)와 상품 여러 카테고리(migration 040): 거르기는 대표 카테고리 또는 함께 넣은 카테고리(그 위 칸 포함), 목록에는 상품 한 번
+  const categoryTree = useMemo(() => catalogCategoryTree(data.categories, data.subcategories), [data.categories, data.subcategories]);
+  const linkedRoots = useMemo(() => linkedRootsByShipping(categoryTree, data.products), [categoryTree, data.products]);
+  // 상품 창 '함께 넣을 카테고리' 칩(대표 카테고리 말고). touched = 고쳤을 때만 저장 본문에 넣음
+  const [linkChips, setLinkChips] = useState<{ key: string; chips: string[]; touched: boolean } | null>(null);
   // 오늘 운영 팝업의 "품절 전환" 링크(/admin/products?status=soldout)로 들어오면 품절 상품만 보여 줍니다.
   const [statusFilter, setStatusFilter] = useState<ProductStatusFilter>(() => {
     try {
@@ -1133,7 +1141,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
       const category = data.categories.find((item) => item.id === product.categoryId);
       const matchesQuery = !normalized || `${product.name} ${product.productCode || ""}`.toLowerCase().includes(normalized);
       const matchesShipping = shippingFilter === "all" || product.shippingType === shippingFilter;
-      const matchesCategory = categoryFilter === "all" || product.categoryId === categoryFilter;
+      const matchesCategory = categoryFilter === "all" || productInCategory(categoryTree, product, categoryFilter);
       const matchesMonth = month === "all" || !seasonApplies(product, category) || product.isAlwaysOnSale || (product.saleStartMonth !== null && product.saleEndMonth !== null && (product.saleStartMonth <= product.saleEndMonth ? Number(month) >= product.saleStartMonth && Number(month) <= product.saleEndMonth : Number(month) >= product.saleStartMonth || Number(month) <= product.saleEndMonth));
       const matchesStatus = statusFilter === "all"
         || (statusFilter === "visible" && product.isVisible)
@@ -1144,7 +1152,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
         || (statusFilter === "seasonended" && supplyStatus(product, seasonApplies(product, category), currentMonth) === "season_ended");
       return matchesQuery && matchesShipping && matchesCategory && matchesMonth && matchesStatus;
     });
-  }, [categoryFilter, currentMonth, data.categories, data.products, month, query, shippingFilter, statusFilter]);
+  }, [categoryFilter, categoryTree, currentMonth, data.categories, data.products, month, query, shippingFilter, statusFilter]);
   // 발주오라 번호(2026-11-27 관리자 요청 "줄 앞 숫자를 발주오라처럼 · 전체 상품에서 맨 위 2998, 맨 아래 1 · 상품 숫자까지 똑같이"):
   // 발주오라 상품 리스트는 등록일시 최신순이고 줄 앞 숫자 = 지금 목록의 상품 수 − 순서입니다. 서버가 DB센터 상품을 같은 순서(발주오라 등록일시
   // → 같은 때 등록이면 비교 때 발주오라 목록 순서)로 주면, 지금 목록(검색·거르기 뒤) 안에서 같은 식으로 번호를 붙입니다. 목록 순서도 기본은
@@ -1448,6 +1456,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
   });
   const startEdit = (product?: Product) => {
     setCopySource(null);
+    setLinkChips({ key: product?.id ?? "new", chips: product ? editorCategoryChips(product) : [], touched: false });
     if (!product) setExtrasState({ key: "new", status: "ready", value: emptyProductExtras(), touched: false });
     setEditing(product ? productDraft(product) : { ...blankProduct, categoryId: data.categories[0]?.id || "" });
     // 옵션 묶음 칸: 저장한 묶음 ID / "따로 보이기" / ""(자동으로 묶기)
@@ -1473,6 +1482,9 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
   const startCopy = (product: Product) => {
     setCopySource({ name: product.name, productCode: product.productCode || "" });
     setEditing(toCopyDraft(productDraft(product)));
+    // 복사본도 원본과 같은 카테고리들에 넣습니다(저장하면 함께 넣은 카테고리도 새 상품에)
+    const copiedChips = editorCategoryChips(product);
+    setLinkChips({ key: "new", chips: copiedChips, touched: copiedChips.length > 0 });
     // 원본의 상품 정보 칸도 복사합니다(관리코드·바코드는 비움).
     setExtrasState({ key: "new", status: "loading", value: emptyProductExtras(), touched: false });
     void (async () => {
@@ -1496,6 +1508,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
       return { key: "new", status: state?.status === "missing" ? "missing" : "ready", value, touched: hasProductExtras(value) };
     });
     setEditing(toCopyDraft(editing));
+    setLinkChips((current) => ({ key: "new", chips: current?.chips ?? [], touched: (current?.chips.length ?? 0) > 0 }));
     setOriginalGroupId("");
     toast.success("복사본을 만들었습니다. 상품코드를 확인한 뒤 저장하면 새 상품으로 등록됩니다.");
     window.requestAnimationFrame(() => document.querySelector(".editor-panel")?.scrollTo({ top: 0, behavior: "smooth" }));
@@ -1516,13 +1529,21 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
     try {
       // 상품 정보 칸은 불러온 뒤 고쳤을 때만 함께 보냅니다(못 불러왔으면 저장된 값을 건드리지 않음).
       const extras = editingExtras && editingExtras.status === "ready" && editingExtras.touched ? editableExtras(editingExtras.value) : undefined;
+      // 함께 넣을 카테고리(migration 040)도 고쳤을 때만(칩 + 대표 카테고리 — 칩 중 대표 카테고리 아래 칸이 없으면 대표 카테고리 자체도)
+      const categoryLinks = linkChips && linkChips.key === (editingId || "new") && linkChips.touched && data.categoryLinksReady === true
+        ? linksFromEditorChips(categoryTree, editing.categoryId, linkChips.chips)
+        : undefined;
       const response = await apiFetch(editingId ? `/catalog/admin/products/${editingId}` : "/catalog/admin/products", {
         method: editingId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(extras ? { ...editing, extras } : editing)
+        body: JSON.stringify({ ...editing, ...(extras ? { extras } : {}), ...(categoryLinks ? { categoryLinks } : {}) })
       });
-      const payload = await readData<{ product: Product; extrasWarning?: string | null }>(response);
+      const payload = await readData<{ product: Product; extrasWarning?: string | null; categoryLinks?: string[]; categoryLinksWarning?: string | null }>(response);
       if (payload.extrasWarning) toast.info(payload.extrasWarning);
+      if (payload.categoryLinksWarning) toast.info(payload.categoryLinksWarning);
+      const previousLinks = data.products.find((product) => product.id === payload.product.id)?.categoryLinks;
+      const savedLinks = payload.categoryLinks ?? previousLinks;
+      payload.product = { ...payload.product, ...(savedLinks && savedLinks.length > 0 ? { categoryLinks: savedLinks } : {}) };
       // 옵션 묶음을 바꿨으면 상품 저장 뒤에 묶음에 넣거나 빼거나 "따로 보이기"를 바꿉니다(실패해도 상품 저장은 그대로).
       if (groupTools.ready && editingGroupId !== originalGroupId) {
         try {
@@ -1806,7 +1827,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
         <div className="admin-toolbar product-filter-toolbar">
           <div className="search-field"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="상품명·상품코드 검색" /></div>
           <select value={shippingFilter} onChange={(event) => { setShippingFilter(event.target.value as "all" | ShippingType); setCategoryFilter("all"); }}><option value="all">전체 배송</option><option value="domestic">국내배송</option><option value="overseas">해외배송</option></select>
-          <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="all">전체 카테고리</option>{visibleCategories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select>
+          <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} aria-label="카테고리"><option value="all">전체 카테고리</option>{categoryTreeOptions(categoryTree, data.categories, shippingFilter, shippingFilter === "all" ? undefined : linkedRoots[shippingFilter]).map((option) => <option value={option.id} key={option.id} title={option.path}>{option.label}</option>)}</select>
           <select className="admin-month-filter" value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">전체 판매월</option>{Array.from({ length: 12 }, (_, index) => index + 1).map((value) => <option key={value} value={String(value)}>{value}월 상품</option>)}</select>
           <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as ProductStatusFilter)}><option value="all">전체 상태</option><option value="selling">판매중 상품</option><option value="soldout">품절 상품</option><option value="visible">노출 상품</option><option value="hidden">숨김(미노출) 상품</option><option value="seasonended">시즌종료 상품</option></select>
           <select className="product-sort-select" value={productSort} onChange={(event) => changeProductSort(event.target.value as "baljuora" | "display")} aria-label="목록 순서" title="발주오라 순서 = 발주오라 상품 리스트처럼 최근 등록한 상품이 위(줄 앞 번호가 큰 순서)"><option value="baljuora">발주오라 순서(최근 등록순)</option><option value="display">노출순서</option></select>
@@ -1862,7 +1883,11 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
                   <td className="product-select-cell" data-label="선택">{baljuoraNumber.has(product.id) && <span className="product-no" title="발주오라 번호(발주오라 상품 리스트 줄 앞 숫자와 같음)" aria-label={`발주오라 번호 ${baljuoraNumber.get(product.id)}`}>{baljuoraNumber.get(product.id)}</span>}<label className="product-select-control"><input type="checkbox" checked={selectedProductIds.has(product.id)} onChange={() => toggleProductSelection(product.id)} aria-label={`${product.name} 선택`} /><span>선택</span></label></td>
                   <td className="admin-product-primary"><div className="admin-product-cell">{product.imageUrl ? <img src={product.imageUrl} alt="" /> : <span className="admin-image-placeholder"><Boxes size={20} /></span>}<div className="admin-product-copy"><strong>{product.name}</strong><small>{product.productCode || product.id} · {product.origin || "-"}</small><GroupTag membership={groupTools.memberships[product.id]} auto={groupTools.auto[product.id]} excluded={groupTools.excluded.has(product.id)} />{options.length > 0 && <button type="button" className="admin-option-toggle" onClick={() => setExpandedProductId(expanded ? null : product.id)} aria-expanded={expanded}>{expanded ? "옵션 접기" : `옵션 ${options.length}개 보기`} <ChevronRight size={14} /></button>}</div></div>{optionPanel && <div className="admin-inline-options">{optionPanel}</div>}</td>
                   <td data-label="노출순서"><strong className="display-order-number">{productOrderMap.get(product.id) ?? "-"}</strong></td>
-                  <td data-label="배송·카테고리"><strong>{product.shippingType === "domestic" ? "국내배송" : "해외배송"}</strong><small>{category?.name || "-"}</small></td>
+                  <td data-label="배송·카테고리"><strong>{product.shippingType === "domestic" ? "국내배송" : "해외배송"}</strong><small>{category?.name || "-"}</small>{(() => {
+                    // 함께 넣은 카테고리(대표 카테고리 말고): '+N 카테고리'에 마우스를 올리면(휴대폰은 누르면) 경로
+                    const extra = extraCategoryPaths(categoryTree, product).filter((path) => path !== category?.name);
+                    return extra.length > 0 ? <small className="product-category-more" title={extra.join("\n")} onClick={() => toast.info(extra.join(" · "))}>+{extra.length} 카테고리</small> : null;
+                  })()}</td>
                   <td data-label="판매기간"><strong>{seasonApplies(product, category) ? product.isAlwaysOnSale ? "상시 판매" : `${product.saleStartMonth || "-"}월 ~ ${product.saleEndMonth || "-"}월` : "상시"}</strong><small>{seasonApplies(product, category) ? product.isAlwaysOnSale ? "연중 판매" : "월별 제철상품" : "제철 월 미지정"}</small></td>
                   <td data-label="매입처"><strong>{product.supplierName || "미지정"}</strong></td>
                   <td data-label="원가"><b className="cost-price">{formatPrice(costPrice)}</b></td>
@@ -1944,6 +1969,13 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
         <label className="full">상품명<input value={editing.name} onChange={(event) => setEditing({ ...editing, name: event.target.value })} required /></label>
         <label>배송유형<select value={editing.shippingType} onChange={(event) => { const shippingType = event.target.value as ShippingType; const category = data.categories.find((item) => item.shippingType === shippingType); const health = isHealthCategory(category); setEditing({ ...editing, shippingType, categoryId: category?.id || "", shippingPolicyId: null, salePriceMode: health ? "fixed" : editing.salePriceMode, options: editing.options.map((option) => ({ ...option, salePriceMode: health ? "fixed" : option.salePriceMode })) }); }}><option value="domestic">국내배송</option><option value="overseas">해외배송</option></select></label>
         <label>카테고리<select value={editing.categoryId} onChange={(event) => { const category = data.categories.find((item) => item.id === event.target.value); const health = isHealthCategory(category); setEditing({ ...editing, categoryId: event.target.value, salePriceMode: health ? "fixed" : editing.salePriceMode, options: editing.options.map((option) => ({ ...option, salePriceMode: health ? "fixed" : option.salePriceMode })) }); }} required>{data.categories.filter((item) => item.shippingType === editing.shippingType).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <ProductCategoryLinksField
+          tree={categoryTree}
+          primaryId={editing.categoryId}
+          chips={linkChips && linkChips.key === (editing.id || "new") ? linkChips.chips : []}
+          onChange={(next) => setLinkChips({ key: editing.id || "new", chips: next, touched: true })}
+          ready={data.categoryLinksReady === true}
+        />
         {(() => {
           // 가격 칸(2026-11-23 관리자 요청): 원가 → 수강생 단가 → 일반공급가를 위에서 아래로 두고,
           // 수강생 단가·일반공급가 모두 원가 기준 마진(%·개당 금액)을 바로 옆에 보여 줍니다.

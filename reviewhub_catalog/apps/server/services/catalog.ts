@@ -16,6 +16,7 @@ import {
   products,
   shippingPolicies,
   subcategories,
+  subcategoriesBefore040,
   suppliers,
   sourcingRequests,
   partnerDeals
@@ -23,6 +24,8 @@ import {
 import { autoGroupSummaries, loadPublicGroupRows, summarizePublicGroups } from "./product-groups";
 import { PRODUCT_GROUP_EXCLUSIONS_KEY, parseGroupExclusions } from "@repo/shared/product-groups";
 import { legacyFeeFields, parseRateTiers, rateSummaryLabel, type ShippingRateTiers, type ShippingRateType } from "./shipping-rates";
+import { adjustLinksForPrimaryChange, categoryHasLinkedProducts, categoryProductCounts, categoryTreeReady, CATEGORY_TREE_NOT_READY_MESSAGE, loadCategoryLinks, loadCategoryTree, loadSubcategoryRows, type SubcategoryRow } from "./category-links";
+import { buildCategoryTreeIndex, nodeDescendants } from "@repo/shared/category-tree";
 
 export type ProductOptionInput = {
   id?: string;
@@ -190,6 +193,20 @@ function attachOptions<T extends { id: string }>(
     ...product,
     options: grouped.get(product.id) ?? []
   }));
+}
+
+// 상품마다 함께 넣은 카테고리(migration 040, 비어 있으면 칸을 넣지 않음 — 응답 크기)
+function attachCategoryLinks<T extends { id: string }>(productRows: T[], links: Map<string, string[]>): Array<T & { categoryLinks?: string[] }> {
+  if (links.size === 0) return productRows;
+  return productRows.map((product) => {
+    const list = links.get(product.id);
+    return list && list.length > 0 ? { ...product, categoryLinks: list } : product;
+  });
+}
+
+// 화면에 보낼 2차·3차 카테고리(사용 중만, 트리 그리기·거르기용)
+function publicSubcategories(rows: SubcategoryRow[]) {
+  return rows.map((row) => ({ id: row.id, categoryId: row.categoryId, parentId: row.parentId, name: row.name, sortOrder: row.sortOrder }));
 }
 
 const seasonalCategoryNames = new Set(["농산", "수산", "축산", "선물세트", "식품"]);
@@ -454,11 +471,13 @@ export async function getPublicCatalog() {
   ]);
 
   const recentHistory = historyRows.filter((history) => history.field !== "costPrice" && isPublicPriceHistoryDate(history.changedAt));
-  const publicProducts = publicProductView(productRows, optionRows);
+  const [subcategoryRows, categoryLinks] = await Promise.all([loadSubcategoryRows(), loadCategoryLinks()]);
+  const publicProducts = attachCategoryLinks(publicProductView(productRows, optionRows), categoryLinks);
   const recentSoldOutIssues = await publicSoldOutIssues(soldOutRows);
 
   return {
     categories: categoryRows,
+    subcategories: publicSubcategories(subcategoryRows),
     shippingPolicies: policyRows,
     products: publicProducts,
     // 옵션 묶음(migration 033): 같은 상품의 사이즈들을 카드 하나로 보여 줄 상품 ID 묶음.
@@ -534,10 +553,12 @@ export async function getPublicCatalogInitial() {
     : [];
   const recentHistory = historyRows.filter((history) => history.field !== "costPrice" && isPublicPriceHistoryDate(history.changedAt));
   const recentSoldOutIssues = await publicSoldOutIssues(soldOutRows);
+  const [subcategoryRows, categoryLinks] = await Promise.all([loadSubcategoryRows(), loadCategoryLinks(visibleProductIds)]);
   return {
     categories: categoryRows,
+    subcategories: publicSubcategories(subcategoryRows),
     shippingPolicies: policyRows,
-    products: publicProductView(productRows, optionRows),
+    products: attachCategoryLinks(publicProductView(productRows, optionRows), categoryLinks),
     groups: summarizePublicGroups(groupRows, new Set(visibleProductIds)),
     notices: noticeRows,
     priceHistory: enrichPriceHistory(recentHistory, productRows),
@@ -581,10 +602,14 @@ export async function getAdminCatalog() {
     db.select().from(sourcingRequests).orderBy(desc(sourcingRequests.createdAt)).limit(200),
     db.select().from(contentSettings)
   ]);
+  const [subcategoryRows, categoryLinks, categoryLinksReady] = await Promise.all([loadSubcategoryRows(), loadCategoryLinks(), categoryTreeReady()]);
 
   return {
     categories: categoryRows,
-    products: attachOptions(productRows, optionRows),
+    subcategories: publicSubcategories(subcategoryRows),
+    // 상품 여러 카테고리(migration 040)를 저장할 수 있는지(040 전 DB = 운영 DB를 쓰는 미리보기면 false)
+    categoryLinksReady,
+    products: attachCategoryLinks(attachOptions(productRows, optionRows), categoryLinks),
     notices: noticeRows,
     priceHistory: enrichPriceHistory(historyRows, productRows),
     sourcingRequests: sourcingRows,
@@ -609,21 +634,26 @@ export async function getAdminProductsCatalog(options: { preview?: boolean } = {
     options.preview ? productQuery.limit(30) : productQuery
   ]);
   const productIds = productRows.map((product) => product.id);
-  const [optionRows, historyCount, totalProductRows, visibleProductRows, soldOutProductRows] = await Promise.all([
+  const [optionRows, historyCount, totalProductRows, visibleProductRows, soldOutProductRows, subcategoryRows, categoryLinks, categoryLinksReady] = await Promise.all([
     productIds.length > 0
       ? db.select().from(productOptions).where(inArray(productOptions.productId, productIds)).orderBy(asc(productOptions.productId), asc(productOptions.sortOrder))
       : Promise.resolve([]),
     db.select({ count: sql<number>`count(*)` }).from(priceHistories),
     options.preview ? db.select({ count: sql<number>`count(*)` }).from(products).where(sql`${products.deletedAt} IS NULL`) : Promise.resolve([{ count: 0 }]),
     options.preview ? db.select({ count: sql<number>`count(*)` }).from(products).where(and(eq(products.isVisible, true), sql`${products.deletedAt} IS NULL`)) : Promise.resolve([{ count: 0 }]),
-    options.preview ? db.select({ count: sql<number>`count(*)` }).from(products).where(and(eq(products.isSoldOut, true), sql`${products.deletedAt} IS NULL`)) : Promise.resolve([{ count: 0 }])
+    options.preview ? db.select({ count: sql<number>`count(*)` }).from(products).where(and(eq(products.isSoldOut, true), sql`${products.deletedAt} IS NULL`)) : Promise.resolve([{ count: 0 }]),
+    loadSubcategoryRows(),
+    loadCategoryLinks(options.preview ? productIds : undefined),
+    categoryTreeReady()
   ]);
   const visibleProductCount = options.preview
     ? Number(visibleProductRows[0]?.count ?? 0)
     : productRows.reduce((count, product) => count + (product.isVisible ? 1 : 0), 0);
   return {
     categories: categoryRows,
-    products: attachOptions(productRows, optionRows),
+    subcategories: publicSubcategories(subcategoryRows),
+    categoryLinksReady,
+    products: attachCategoryLinks(attachOptions(productRows, optionRows), categoryLinks),
     notices: [],
     priceHistory: [],
     priceHistoryCount: Number(historyCount[0]?.count ?? 0),
@@ -640,23 +670,26 @@ export async function getAdminProductsCatalog(options: { preview?: boolean } = {
   };
 }
 
+// 상품 카테고리 화면: 1차 카테고리와 2차·3차 카테고리(트리), 칸마다 상품 수(대표 카테고리 + 함께 넣은 카테고리, 상품마다 한 번).
+// primaryCount = 대표 카테고리로 든 상품 수(1차만). ready false = migration 040 전(3차 칸·여러 카테고리 없음).
 export async function getAdminCategoriesSummary() {
   const db = getDb();
-  const rows = await db
-    .select({
-      id: categories.id,
-      name: categories.name,
-      shippingType: categories.shippingType,
-      sortOrder: categories.sortOrder,
-      isActive: categories.isActive,
-      productCount: sql<number>`count(${products.id})`
-    })
-    .from(categories)
-    .leftJoin(products, and(eq(products.categoryId, categories.id), sql`${products.deletedAt} IS NULL`))
-    .where(eq(categories.isActive, true))
-    .groupBy(categories.id)
-    .orderBy(asc(categories.shippingType), asc(categories.sortOrder));
-  return { categories: rows };
+  const [rows, primaryRows, tree, ready] = await Promise.all([
+    db.select({ id: categories.id, name: categories.name, shippingType: categories.shippingType, sortOrder: categories.sortOrder, isActive: categories.isActive })
+      .from(categories)
+      .where(eq(categories.isActive, true))
+      .orderBy(asc(categories.shippingType), asc(categories.sortOrder)),
+    db.select({ categoryId: products.categoryId, count: sql<number>`count(*)` }).from(products).where(sql`${products.deletedAt} IS NULL`).groupBy(products.categoryId),
+    loadCategoryTree(),
+    categoryTreeReady()
+  ]);
+  const counts = await categoryProductCounts(tree.index);
+  const primary = new Map(primaryRows.map((row) => [row.categoryId, Number(row.count)]));
+  return {
+    ready,
+    categories: rows.map((row) => ({ ...row, productCount: counts.get(row.id) ?? 0, primaryCount: primary.get(row.id) ?? 0 })),
+    subcategories: tree.subs.map((sub) => ({ ...publicSubcategories([sub])[0], productCount: counts.get(sub.id) ?? 0 }))
+  };
 }
 
 // 상품 저장에 필요한 배송 정책 칸만 읽습니다(새 칸이 없는 DB에서도 상품 저장이 되도록).
@@ -1246,6 +1279,14 @@ export async function updateProduct(id: string, input: ProductInput, changedBy: 
     return { updated, changes };
   });
 
+  // 대표 카테고리를 바꾸면 함께 넣은 카테고리(040)도 맞춥니다: 예전 대표 카테고리 아래 칸은 빼고 새 대표 카테고리를 넣음.
+  if (previous[0].categoryId !== input.categoryId) {
+    try {
+      await adjustLinksForPrimaryChange(id, previous[0].categoryId, input.categoryId);
+    } catch (error) {
+      console.error(`[category-tree] ${id.slice(0, 8)} 함께 넣은 카테고리 맞추기 실패`, error instanceof Error ? error.message : error);
+    }
+  }
 
   return { ...updated[0], options: normalizedOptions };
 }
@@ -1389,8 +1430,8 @@ export async function updateCategory(id: string, input: CategoryInput) {
 }
 
 export async function removeCategory(id: string) {
-  const linked = await getDb().select({ id: products.id }).from(products).where(eq(products.categoryId, id)).limit(1);
-  if (linked[0]) throw new DatabaseError("DATABASE_QUERY_FAILED", "상품이 연결된 카테고리는 삭제할 수 없습니다.", 409);
+  const linked = await getDb().select({ id: products.id }).from(products).where(and(eq(products.categoryId, id), sql`${products.deletedAt} IS NULL`)).limit(1);
+  if (linked[0] || await categoryHasLinkedProducts([id], id)) throw new DatabaseError("DATABASE_QUERY_FAILED", "상품이 연결된 카테고리는 삭제할 수 없습니다.", 409);
   const children = await getDb().select({ id: subcategories.id }).from(subcategories).where(eq(subcategories.categoryId, id)).limit(1);
   if (children[0]) throw new DatabaseError("DATABASE_QUERY_FAILED", "2차 카테고리가 있는 카테고리는 2차 카테고리를 먼저 지워 주세요.", 409);
   const rows = await getDb().delete(categories).where(eq(categories.id, id)).returning();
@@ -1398,48 +1439,72 @@ export async function removeCategory(id: string) {
   return rows[0];
 }
 
-// ─── 2차 카테고리(migration 035) ──────────────────────────────────────────────
-// 1차 카테고리 아래 이름만 둡니다(상품은 넣지 않음). 발주오라 상품 카테고리 트리(1차 > 2차)를 DB센터에서 관리하는 데 씁니다.
+// ─── 2차·3차 카테고리(migration 035, 3차 040) ───────────────────────────────────
+// 1차 카테고리 아래 2차, 2차 아래 3차(발주오라 브랜드별 > 국내 건강식품 > 광동365처럼). 상품은 함께 넣은 카테고리(040)로 넣습니다.
 
 export async function listSubcategories() {
-  return getDb().select().from(subcategories).where(eq(subcategories.isActive, true)).orderBy(asc(subcategories.categoryId), asc(subcategories.sortOrder), asc(subcategories.name));
+  return loadSubcategoryRows();
 }
 
-async function assertUniqueSubcategory(categoryId: string, name: string, exceptId?: string) {
-  const siblings = await getDb().select({ id: subcategories.id, name: subcategories.name }).from(subcategories).where(and(eq(subcategories.categoryId, categoryId), eq(subcategories.isActive, true)));
-  if (siblings.some((row) => row.id !== exceptId && row.name.trim() === name)) throw new DatabaseError("DATABASE_QUERY_FAILED", "같은 이름의 2차 카테고리가 이미 있습니다.", 409);
+async function assertUniqueSubcategory(categoryId: string, parentId: string | null, name: string, exceptId?: string) {
+  const siblings = (await loadSubcategoryRows()).filter((row) => row.categoryId === categoryId && (row.parentId ?? null) === parentId);
+  if (siblings.some((row) => row.id !== exceptId && row.name.trim() === name)) throw new DatabaseError("DATABASE_QUERY_FAILED", parentId ? "같은 이름의 3차 카테고리가 이미 있습니다." : "같은 이름의 2차 카테고리가 이미 있습니다.", 409);
   return siblings;
 }
 
-export async function createSubcategory(input: { categoryId: string; name: string }) {
+export async function createSubcategory(input: { categoryId: string; name: string; parentId?: string | null; sortOrder?: number }) {
   const db = getDb();
   const name = input.name.trim();
   const [parent] = await db.select({ id: categories.id }).from(categories).where(and(eq(categories.id, input.categoryId), eq(categories.isActive, true))).limit(1);
   if (!parent) throw new DatabaseError("DATABASE_QUERY_FAILED", "1차 카테고리를 찾을 수 없습니다.", 404);
-  const siblings = await assertUniqueSubcategory(input.categoryId, name);
-  const last = siblings.length ? (await db.select({ sortOrder: subcategories.sortOrder }).from(subcategories).where(eq(subcategories.categoryId, input.categoryId)).orderBy(desc(subcategories.sortOrder)).limit(1))[0]?.sortOrder ?? 0 : -1;
-  const rows = await db.insert(subcategories).values({ categoryId: input.categoryId, name, sortOrder: last + 1, isActive: true, updatedAt: new Date().toISOString() }).returning();
-  return rows[0];
+  const ready = await categoryTreeReady();
+  const parentId = input.parentId || null;
+  if (parentId) {
+    if (!ready) throw new DatabaseError("DATABASE_QUERY_FAILED", CATEGORY_TREE_NOT_READY_MESSAGE, 409);
+    const rows = await loadSubcategoryRows();
+    const parentSub = rows.find((row) => row.id === parentId);
+    if (!parentSub || parentSub.categoryId !== input.categoryId) throw new DatabaseError("DATABASE_QUERY_FAILED", "위 카테고리(2차)를 찾을 수 없습니다.", 404);
+    const tree = buildCategoryTreeIndex([{ id: input.categoryId, name: "", sortOrder: 0 }], rows.filter((row) => row.categoryId === input.categoryId));
+    if ((tree.nodes.get(parentId)?.depth ?? 9) >= 3) throw new DatabaseError("DATABASE_QUERY_FAILED", "카테고리는 3단계(1차 > 2차 > 3차)까지만 만들 수 있습니다.", 400);
+  }
+  const siblings = await assertUniqueSubcategory(input.categoryId, parentId, name);
+  const sortOrder = input.sortOrder ?? (siblings.length ? Math.max(...siblings.map((row) => row.sortOrder)) + 1 : 0);
+  const updatedAt = new Date().toISOString();
+  if (ready) {
+    const rows = await db.insert(subcategories).values({ categoryId: input.categoryId, parentId, name, sortOrder, isActive: true, updatedAt }).returning();
+    return { ...rows[0], parentId: rows[0].parentId || null };
+  }
+  const rows = await db.insert(subcategoriesBefore040).values({ categoryId: input.categoryId, name, sortOrder, isActive: true, updatedAt }).returning();
+  return { ...rows[0], parentId: null };
 }
 
 export async function updateSubcategory(id: string, input: { name?: string; sortOrder?: number }) {
   const db = getDb();
-  const [current] = await db.select().from(subcategories).where(eq(subcategories.id, id)).limit(1);
+  const current = (await loadSubcategoryRows({ includeInactive: true })).find((row) => row.id === id);
   if (!current) throw new DatabaseError("DATABASE_QUERY_FAILED", "2차 카테고리를 찾을 수 없습니다.", 404);
   const name = input.name?.trim();
-  if (name) await assertUniqueSubcategory(current.categoryId, name, id);
-  const rows = await db.update(subcategories).set({
+  if (name) await assertUniqueSubcategory(current.categoryId, current.parentId, name, id);
+  const values = {
     ...(name ? { name } : {}),
     ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
     updatedAt: new Date().toISOString()
-  }).where(eq(subcategories.id, id)).returning();
-  return rows[0];
+  };
+  if (await categoryTreeReady()) await db.update(subcategories).set(values).where(eq(subcategories.id, id));
+  else await db.update(subcategoriesBefore040).set(values).where(eq(subcategoriesBefore040.id, id));
+  return { ...current, ...values };
 }
 
 export async function removeSubcategory(id: string) {
-  const rows = await getDb().delete(subcategories).where(eq(subcategories.id, id)).returning();
-  if (!rows[0]) throw new DatabaseError("DATABASE_QUERY_FAILED", "2차 카테고리를 찾을 수 없습니다.", 404);
-  return rows[0];
+  const db = getDb();
+  const rows = await loadSubcategoryRows({ includeInactive: true });
+  const current = rows.find((row) => row.id === id);
+  if (!current) throw new DatabaseError("DATABASE_QUERY_FAILED", "2차 카테고리를 찾을 수 없습니다.", 404);
+  if (rows.some((row) => row.parentId === id)) throw new DatabaseError("DATABASE_QUERY_FAILED", "아래 카테고리(3차)가 있는 카테고리는 아래 카테고리를 먼저 지워 주세요.", 409);
+  const tree = buildCategoryTreeIndex([{ id: current.categoryId, name: "", sortOrder: 0 }], rows.filter((row) => row.categoryId === current.categoryId));
+  if (await categoryHasLinkedProducts(nodeDescendants(tree, id))) throw new DatabaseError("DATABASE_QUERY_FAILED", "상품이 들어 있는 카테고리는 삭제할 수 없습니다. 상품 수정 창에서 카테고리를 먼저 빼 주세요.", 409);
+  if (await categoryTreeReady()) await db.delete(subcategories).where(eq(subcategories.id, id));
+  else await db.delete(subcategoriesBefore040).where(eq(subcategoriesBefore040.id, id));
+  return current;
 }
 
 export async function createNotice(input: NoticeInput) {

@@ -152,7 +152,7 @@ function DiffDetail({ item, diff, helpers }: { item: StatChangeItem; diff: StatD
       <div className="bjs-diff-field" role="cell"><b>{BALJUORA_FIELD_LABELS[diff.field]}</b><span className={`bjs-dir is-${diff.direction}`} title={DIRECTION_HELP[diff.direction]}>{DIRECTION_TEXT[diff.direction]}</span></div>
       <div className="bjs-diff-value is-doogo" role="cell">
         <small>DB센터 {state.send ? "(보낼 값)" : ""}</small>
-        <span>{diff.field === "category" ? <>{helpers.doogoCategoryName(item.categoryId) || "없음"}<em className="bjs-sub">→ 발주오라 {diff.doogo ? helpers.categoryPath(String(diff.doogo)) : "연결 없음"}</em></> : helpers.renderValue(diff.field, diff.doogo, diff.doogoEmpty)}</span>
+        <span>{diff.field === "category" ? <>{helpers.doogoCategoryName(item.categoryId) || "없음"}<em className="bjs-sub">→ 발주오라 {diff.doogo ? String(diff.doogo).split(",").map(helpers.categoryPath).join(", ") : "연결 없음"}</em></> : helpers.renderValue(diff.field, diff.doogo, diff.doogoEmpty)}</span>
       </div>
       <div className="bjs-diff-value is-baljuora" role="cell">
         <small>발주오라(마지막으로 읽은 값)</small>

@@ -11,6 +11,16 @@ export type Category = {
   productCount?: number;
 };
 
+// 2차·3차 카테고리(migration 035, 3차 040): parentId 없음 = 1차(categoryId) 바로 아래 2차, 있음 = 그 2차 아래 3차
+export type Subcategory = {
+  id: string;
+  categoryId: string;
+  parentId: string | null;
+  name: string;
+  sortOrder: number;
+  productCount?: number;
+};
+
 export type ShippingPolicy = {
   id: string;
   name: string;
@@ -96,6 +106,8 @@ export type Product = {
   shippingPolicyId?: string | null;
   shippingType: ShippingType;
   categoryId: string;
+  // 함께 넣은 카테고리(migration 040, 발주오라 상품 카테고리와 같게): 카테고리 칸 id(1차·2차·3차). 없으면 대표 카테고리 하나.
+  categoryLinks?: string[];
   displayOrder?: number;
   isVisible: boolean;
   isSoldOut: boolean;
@@ -254,6 +266,8 @@ export type PublicShippingPolicy = Omit<ShippingPolicy, "isActive" | "sortOrder"
 
 export type CatalogData = {
   categories: Category[];
+  // 2차·3차 카테고리(트리 그리기·거르기용, 예전 응답에는 없음)
+  subcategories?: Subcategory[];
   shippingPolicies?: PublicShippingPolicy[];
   products: Product[];
   // 옵션 묶음(migration 033): 같은 상품의 사이즈들을 카드 하나 + 옵션 팝업으로 보여 줄 상품 ID 묶음
@@ -276,6 +290,8 @@ export type CatalogData = {
 
 export type AdminCatalogData = CatalogData & {
   sourcingRequests: SourcingRequest[];
+  // 상품 여러 카테고리(migration 040)를 저장할 수 있는지(040 전 DB면 false)
+  categoryLinksReady?: boolean;
   priceHistoryCount?: number;
 };
 
