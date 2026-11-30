@@ -12,7 +12,7 @@
 // 상품은 지우지 않습니다. 바뀐 것이 있으면 공개 단가표 바뀜 표시를 올립니다.
 // 결과는 서버 기록 `[category-cleanup] deploy {...}`과 baljuora_sync_store `deploy_task:<이름>`에 남습니다.
 import { and, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
-import { getDb } from "../_core/db";
+import { executeSql, getDb } from "../_core/db";
 import { categories, productCategories, products, subcategories } from "../db/schema";
 import { isReservedCategoryName } from "@repo/shared/category-tree";
 import { plainCategoryName } from "@repo/shared/supply-status";
@@ -40,11 +40,14 @@ export type CategoryCleanupTaskResult = {
   deleted: string[];
   blocked: string[];
   reordered: number;
+  // 지운 카테고리를 적어 둔 판매 줄을 상품의 지금 카테고리로 고친 수(판매 현황 '카테고리 순위')
+  salesLines: number;
 };
 
 export async function runCategoryCleanupTask(by = "카테고리 정리(배포 때 자동)"): Promise<CategoryCleanupTaskResult> {
   const db = getDb();
-  const result: CategoryCleanupTaskResult = { renamed: false, merged: 0, etcMoved: {}, keptOnSale: 0, failed: [], deleted: [], blocked: [], reordered: 0 };
+  const result: CategoryCleanupTaskResult = { renamed: false, merged: 0, etcMoved: {}, keptOnSale: 0, failed: [], deleted: [], blocked: [], reordered: 0, salesLines: 0 };
+  const deletedIds: string[] = [];
   let rows = await db.select().from(categories);
   const reload = async () => {
     rows = await db.select().from(categories);
@@ -85,6 +88,7 @@ export async function runCategoryCleanupTask(by = "카테고리 정리(배포 �
       try {
         await removeCategory(mergeFrom.id);
         result.deleted.push(mergeFrom.name);
+        deletedIds.push(mergeFrom.id);
       } catch (error) {
         result.blocked.push(`${mergeFrom.name}: ${error instanceof Error ? error.message : "지우지 못했습니다"}`);
       }
@@ -127,6 +131,7 @@ export async function runCategoryCleanupTask(by = "카테고리 정리(배포 �
       result.failed.push(...moved.failed.map((item) => `${item.name}: ${item.error}`));
     }
     const finished = await finishCategoryCleanup({ categoryIds: [...etcIds] });
+    deletedIds.push(...finished.deleted.map((item) => item.id));
     result.deleted.push(...finished.deleted.map((item) => `${item.name}(${etcRoots.find((row) => row.id === item.id)?.shippingType === "overseas" ? "해외" : "국내"})`));
     result.blocked.push(...finished.blocked.map((item) => `${item.name}: ${item.reason}`));
     await reload();
@@ -139,6 +144,19 @@ export async function runCategoryCleanupTask(by = "카테고리 정리(배포 �
     if (targets.length === 0) continue;
     await db.update(categories).set({ sortOrder, updatedAt: nowIso() }).where(inArray(categories.id, targets.map((row) => row.id)));
     result.reordered += targets.length;
+  }
+  // 판매 현황 '카테고리 순위'가 지운 카테고리를 "(삭제된 카테고리)"로 묶지 않게: 그 카테고리를 적어 둔 판매 줄은 상품의 지금 카테고리로
+  // (주문 동기화 때 다시 적는 값과 같음 · 실패해도 정리는 그대로 — 다음 주문 동기화 때 새로 적힘)
+  if (deletedIds.length > 0) {
+    try {
+      const updated = await executeSql(
+        `UPDATE baljuora_sales_lines SET categoryId = (SELECT p.categoryId FROM products p WHERE p.id = baljuora_sales_lines.productId) WHERE categoryId IN (${deletedIds.map(() => "?").join(", ")}) AND productId IN (SELECT id FROM products)`,
+        deletedIds
+      );
+      result.salesLines = Number(updated.rowsAffected ?? 0);
+    } catch (error) {
+      result.blocked.push(`판매 줄 카테고리: ${error instanceof Error ? error.message.slice(0, 120) : "고치지 못했습니다"}`);
+    }
   }
   // 공개 단가표가 바뀐 카테고리(이름·순서·지운 📦 기타)를 바로 다시 받게 바뀜 표시를 올림(실패해도 정리는 그대로)
   const changed = result.renamed || result.merged > 0 || result.deleted.length > 0 || result.reordered > 0 || Object.keys(result.etcMoved).length > 0;

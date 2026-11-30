@@ -422,6 +422,10 @@ describe("운영 배포 때 1회: 기타·국내 건강식품 지우기 · 이�
     await addProduct({ id: "a-season", name: "청도 반시 5kg", categoryId: "c-farm" });
     await addProduct({ id: "e-hidden", name: "처음 보는 상품", categoryId: "c-etc-d", visible: false });
     await addProduct({ id: "o-vita", name: "처음 보는 해외 영양제", categoryId: "c-etc-o", shippingType: "overseas", visible: false });
+    // 판매 줄(주문 동기화 때 그때 상품 카테고리를 적어 둠): 지울 카테고리 줄은 상품의 새 카테고리로, 상품이 없는 줄·다른 카테고리 줄은 그대로
+    for (const [id, productId, categoryId] of [["l-hongsam", "k-hongsam", "c-kr"], ["l-gift", "e-gift", "c-etc-d"], ["l-gone", null, "c-etc-d"], ["l-farm", "a-season", "c-farm"]] as const) {
+      await executeSql("INSERT INTO baljuora_sales_lines (id, saleDate, productId, productName, categoryId, quantity, netQuantity, unitPrice, amount) VALUES (?, '2026-11-20', ?, ?, ?, 1, 1, 1000, 1000)", [id, productId, id, categoryId]);
+    }
     // 예전 맞추기에서 발주오라 건강식품과 연결된 1차(관리자가 발주오라 이름을 🚚 국내 건강식품으로 바꿈)
     expect((await api(admin, "/api/baljuora/admin/settings", "PUT", { categoryMap: { "c-health": "bj-health" } })).ok).toBe(true);
     const created = await api<{ code: string }>(admin, "/api/baljuora/admin/jobs", "POST", { type: "compare", sales: false });
@@ -443,7 +447,8 @@ describe("운영 배포 때 1회: 기타·국내 건강식품 지우기 · 이�
     const first = await runOnce("test-category-cleanup", () => runCategoryCleanupTask("test"));
     expect(first.result).toContain("done:");
     const result = JSON.parse(String(first.result).replace(/^done: /, ""));
-    expect(result).toMatchObject({ renamed: true, merged: 1, failed: [], blocked: [] });
+    expect(result).toMatchObject({ renamed: true, merged: 1, failed: [], blocked: [], salesLines: 2 });
+    expect(Object.fromEntries((await executeSql("SELECT id, categoryId FROM baljuora_sales_lines")).rows.map((row) => [row.id, row.categoryId]))).toEqual({ "l-hongsam": "c-health", "l-gift": "c-gift", "l-gone": "c-etc-d", "l-farm": "c-farm" });
     expect(result.etcMoved).toEqual({ "🎁 선물세트": 1, "🌍 브랜드별": 1, "🥕 농산": 1, "🥫 식품": 1, "✈️ 해외 건강식품": 1 });
     expect(result.deleted).toEqual(["💊 국내 건강식품", "📦 기타(국내)", "📦 기타(해외)"]);
     const categoryRows = (await executeSql("SELECT id, name, sortOrder FROM categories ORDER BY sortOrder")).rows.map((row) => [row.id, row.name, Number(row.sortOrder)]);
