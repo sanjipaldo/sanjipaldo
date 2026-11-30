@@ -12,6 +12,8 @@ import { addDays } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
 import { formatDateTime, readData } from "./sales-admin-shared";
 import { SalesOrdersModal, salesOrderTabFor, type SalesOrderTab } from "./sales-orders-modal";
+import { SalesThumb } from "./sales-widgets";
+import "./sales-admin.css";
 import "./baljuora-official.css";
 
 type RecentOurs = { from: string; to: string; since?: string | null; total: number; orders: number; cancelled: number; csLines?: number; byStatus: Array<{ status: string; label: string; lines: number }>; rule?: "hide" | "cs" | "order" | "item"; window?: string };
@@ -20,7 +22,7 @@ type Calibration = { basis: SalesBasis; at: string; score: number; total: number
 type CsCoverage = Partial<Record<DashboardPeriodKey, { lines: number; exact: number }>>;
 export type OfficialDashboardData =
   | { available: false; basis: SalesBasis; basisText: string; calibration: Calibration }
-  | { available: true; today: string; view: BaljuoraDashboardView; ours: DashboardCompare; recentOurs: RecentOurs | null; basis: SalesBasis; basisText: string; csRuleText?: string; recentText?: string | null; calibration: Calibration; csCoverage?: CsCoverage };
+  | { available: true; today: string; view: BaljuoraDashboardView; ours: DashboardCompare; recentOurs: RecentOurs | null; basis: SalesBasis; basisText: string; csRuleText?: string; recentText?: string | null; productCountText?: string | null; calibration: Calibration; csCoverage?: CsCoverage };
 
 type PeriodRow = DashboardCompare["periods"][number];
 type Verdict = "same" | "diff" | null;
@@ -66,14 +68,14 @@ function statementGroups(row: PeriodRow): StatementLine[][] {
     { key: "gross", label: "매출", official: row.gross, ours: ours.gross, tone: "sub" },
     { key: "shipping", label: "배송비", official: row.shipping, ours: ours.shipping, tone: "sub", sign: "+" },
     { key: "csAmount", label: "취소·반품", official: row.csAmount, ours: ours.csAmount, tone: "sub", sign: "−" },
-    ...(row.voucher ? [{ key: "voucher", label: "매출전표", official: row.voucher, ours: null, tone: "sub", note: "발주오라에서만" } as StatementLine] : [])
+    ...(row.voucher ? [{ key: "voucher", label: "매출전표", official: row.voucher, ours: null, tone: "sub", note: "발주오라 전표 · DB센터에 그대로 더함" } as StatementLine] : [])
   ].filter((line) => has(line.official)) as StatementLine[];
   sales.push({ key: "sales", label: "실매출", official: row.sales, ours: ours.sales, tone: "total" });
   const purchase: StatementLine[] = [
     { key: "purchaseGross", label: "매입", official: row.purchaseGross, ours: ours.purchaseGross, tone: "sub" },
     { key: "purchaseShipping", label: "매입 배송비", official: row.purchaseShipping, ours: ours.purchaseShipping, tone: "sub", sign: "+" },
     { key: "purchaseCs", label: "매입 취소·반품", official: row.purchaseCs, ours: ours.purchaseCs, tone: "sub", sign: "−" },
-    ...(row.purchaseVoucher ? [{ key: "purchaseVoucher", label: "매입전표", official: row.purchaseVoucher, ours: null, tone: "sub", note: "발주오라에서만" } as StatementLine] : [])
+    ...(row.purchaseVoucher ? [{ key: "purchaseVoucher", label: "매입전표", official: row.purchaseVoucher, ours: null, tone: "sub", note: "발주오라 전표 · DB센터에 그대로 더함" } as StatementLine] : [])
   ].filter((line) => has(line.official)) as StatementLine[];
   purchase.push({ key: "purchase", label: "실매입", official: row.purchase, ours: ours.purchase, tone: "total" });
   const margin: StatementLine[] = [{ key: "margin", label: "마진", official: row.margin, ours: ours.margin, tone: "margin" }];
@@ -286,6 +288,7 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
                 return (
                   <li key={`${row.name}-${index}`}>
                     <span className="bod-no">{index + 1}</span>
+                    <SalesThumb src={row.imageUrl} size={40} />
                     <div className="bod-rank-body">
                       <strong>{row.name}</strong>
                       <div className="bod-rank-nums">
@@ -307,6 +310,7 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
         <summary>DB센터 계산 기준 · ✓ = DB센터 계산과 같음, 주황 = 다름</summary>
         <p className="bod-basis-text">DB센터 계산 기준: {data.basisText}{data.calibration ? ` · 발주오라 숫자 ${count(data.calibration.total)}개 중 ${count(data.calibration.score)}개와 같은 기준으로 맞춤(${formatDateTime(data.calibration.at)})` : ""}. 주황 칸이 남으면 운영 홈 주문 동기화를 한 번 더 눌러 주세요(그날 새 주문·취소까지 다시 읽어 맞춰요).</p>
         {(data.csRuleText || data.recentText) && <p className="bod-basis-text">{data.csRuleText ? `취소·반품 금액: ${data.csRuleText}` : ""}{data.csRuleText && data.recentText ? " · " : ""}{data.recentText ? `최근 7일: ${data.recentText}` : ""} — 주문 동기화 때마다 발주오라 숫자와 가장 많이 같은 규칙으로 다시 골라요.</p>}
+        {data.productCountText && <p className="bod-basis-text">상품별 매출 '주문' 숫자: {data.productCountText} — 발주오라 상품별 매출과 같은 방식이에요.</p>}
       </details>
       {ordersTab && <SalesOrdersModal from={recentFrom} to={recentTo} since={recentOurs?.since ?? null} initialTab={ordersTab} onClose={closeOrders} />}
     </section>

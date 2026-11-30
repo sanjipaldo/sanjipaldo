@@ -329,6 +329,62 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     expect(JSON.parse(storedRow.value).v).toBeUndefined();
   });
 
+  it("상품별 매출: 발주오라 '주문' 숫자가 주문 수량 합이면 DB센터도 수량으로 맞춰 보고(2026-11-30 운영), 상품 사진(연결 상품 → 같은 이름 상품)을 붙입니다", async () => {
+    const admin = await adminToken();
+    // 토종 천마는 판매 줄이 연결된 DB센터 상품(baljuora-<발주오라 id>)에 사진, MSM은 연결이 없고 같은 이름 DB센터 상품에 사진
+    const withImage = (id: string, name: string, imageUrl: string) => executeSql(
+      "INSERT INTO products (id, productCode, name, imageUrl, supplierName, costPrice, aPrice, generalPrice, salePrice, salePriceMode, shippingType, categoryId, isVisible, isSoldOut, isSeasonEnded, isAlwaysOnSale, displayOrder, createdAt) VALUES (?, ?, ?, ?, '지리산마천농협', 9000, 12000, 12000, NULL, 'autonomous', 'domestic', ?, 1, 0, 0, 1, 1, ?)",
+      [id, id.toUpperCase(), name, imageUrl, CATEGORY, at(firstDay)]
+    );
+    await withImage("baljuora-bj-tm", "토종 천마 70ml 30포", "https://img.example/tm.jpg");
+    await withImage("p-msm", "관절건강 MSM 30포", "https://img.example/msm.jpg");
+    try {
+      // 토종 천마 판매 줄 3개(a-1 2개 · a-3 1개(전량 반품) · b-1 1개) → 주문 수량 4개 · 남은 수량 3개 · 줄 3개, 발주오라 '주문' 4 = 주문 수량
+      await salesSync(admin, realDashboard({
+        month: { count: 4, cs: 1, gross: 52000, shipping: 10000, csAmount: 7000, purchaseGross: 49500, purchaseShipping: 7000, purchaseCs: 9000 },
+        sellers: [
+          { targetText: "나도건강", count: 3, cs: 1, gross: 32000, shipping: 6000, csAmount: 7000, purchaseGross: 31500, purchaseShipping: 3000, purchaseCs: 9000 },
+          { targetText: "티젠아이", count: 1, cs: 0, gross: 20000, shipping: 4000, csAmount: 0, purchaseGross: 18000, purchaseShipping: 4000, purchaseCs: 0 }
+        ],
+        products: [
+          { targetText: "토종 천마 70ml 30포", count: 4, cs: 1, gross: 47000, shipping: 10000, csAmount: 7000, purchaseGross: 45000, purchaseShipping: 7000, purchaseCs: 9000 },
+          { targetText: "관절건강 MSM 30포", count: 1, cs: 0, gross: 5000, shipping: 0, csAmount: 0, purchaseGross: 4500, purchaseShipping: 0, purchaseCs: 0 }
+        ]
+      }));
+      const official = await api<Official & { productCountText: string | null; ours: Official["ours"] & { productCount: string; products: Array<{ imageUrl?: string | null }> } }>(admin, "/api/baljuora/admin/sales/official");
+      expect(official.data.ours.productCount).toBe("grossQuantity");
+      expect(official.data.productCountText).toBe("주문 수량(개)");
+      expect(official.data.ours.products.map((row) => [row.name, row.orders, row.ours?.orders, row.amount, row.ours?.amount, row.imageUrl])).toEqual([
+        ["토종 천마 70ml 30포", 4, 4, 50000, 50000, "https://img.example/tm.jpg"],
+        ["관절건강 MSM 30포", 1, 1, 5000, 5000, "https://img.example/msm.jpg"]
+      ]);
+      // 매출처 TOP의 주문건수는 그대로 줄 수
+      expect(official.data.ours.sellers.map((row) => [row.name, row.orders, row.ours?.orders])).toEqual([["나도건강", 3, 3], ["티젠아이", 1, 1]]);
+    } finally {
+      // 다른 테스트의 판매 줄이 이 상품과 이어지지 않게(beforeEach는 상품 표를 비우지 않음)
+      await executeSql("DELETE FROM products WHERE id IN ('baljuora-bj-tm', 'p-msm')");
+    }
+  });
+
+  it("발주오라 매입전표(주문 줄이 아닌 직접 넣은 금액)는 DB센터 실매입·마진 계산에 그대로 더해 견줍니다(2026-11-30 운영: 저번달 실매입만 3,500원 차이)", async () => {
+    const admin = await adminToken();
+    const payload = realDashboard({
+      month: { count: 4, cs: 1, gross: 52000, shipping: 10000, csAmount: 7000, purchaseGross: 49500, purchaseShipping: 7000, purchaseCs: 9000 },
+      sellers: [{ targetText: "나도건강", count: 3, cs: 1, gross: 32000, shipping: 6000, csAmount: 7000, purchaseGross: 31500, purchaseShipping: 3000, purchaseCs: 9000 }],
+      products: []
+    });
+    // 이번달에 매입전표 −3,500원: 발주오라 실매입 47,500 → 44,000, 마진 7,500 → 11,000
+    const period = payload.responses.find((item) => item.endpoint === "statistics/summary-by-period")!.data as Record<string, Record<string, number>>;
+    period.thisMonth = { ...period.thisMonth, purchaseVoucherAmount: -3500, actualPurchaseAmount: period.thisMonth.actualPurchaseAmount - 3500, totalmargin: period.thisMonth.totalmargin + 3500 };
+    await salesSync(admin, payload);
+    const official = await api<Official>(admin, "/api/baljuora/admin/sales/official");
+    const thisMonth = official.data.ours.periods.find((row) => row.key === "thisMonth")!;
+    expect(thisMonth).toMatchObject({ purchase: 44000, purchaseGross: 49500, purchaseShipping: 7000, purchaseCs: 9000, margin: 11000 });
+    expect(thisMonth.ours).toMatchObject({ purchase: 44000, purchaseGross: 49500, purchaseShipping: 7000, purchaseCs: 9000, sales: 55000, margin: 11000 });
+    // 기준 고르기에서도 전표를 더한 실매입이 같은 칸으로 셈(매출처 2칸 + 기간 12칸 모두 같음)
+    expect(official.data.calibration).toMatchObject({ score: 14, total: 14 });
+  });
+
   it("발주오라가 전량 취소·반품된 줄의 배송비를 취소/반품(환불)에 넣으면 그 기준을 골라, 공급사 정산·거래명세서 배송비도 같은 규칙으로 셉니다", async () => {
     const admin = await adminToken();
     // a-3(전량 반품)에 매입 배송비 2,500원 — 발주오라는 매출 배송비 3,000원·매입 배송비 2,500원을 취소/반품에 넣음

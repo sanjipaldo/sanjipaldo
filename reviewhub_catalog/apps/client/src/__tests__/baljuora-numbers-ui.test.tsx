@@ -214,6 +214,34 @@ describe("발주오라 대시보드 칸", () => {
     expect(screen.getByText(/DB센터 계산 기준: 배송비 포함 · 주문 상품 줄 수/)).toBeTruthy();
   });
 
+  it("상품별 매출: 오늘 잘 팔린 상품처럼 순위 옆에 썸네일(사진이 없으면 상자 그림) · '주문' 숫자를 센 방식은 계산 기준에", async () => {
+    const withProducts: OfficialDashboardData = {
+      ...data,
+      productCountText: "주문 수량(개)",
+      view: { ...data.view, topProducts: { period: { key: "thisMonth", from: "2026-11-01", to: "2026-11-29", label: "이번달" }, rows: [{ name: "지리산마천농협 토종 천마 프리미엄 70ml 30포", quantity: null, orders: 88, amount: 1178000 }, { name: "[본] (★가정용) 부사 사과 (29-31과) 5kg", quantity: null, orders: 59, amount: 489250 }] }, errors: [] },
+      ours: {
+        ...data.ours,
+        productCount: "grossQuantity",
+        products: [
+          { name: "지리산마천농협 토종 천마 프리미엄 70ml 30포", quantity: null, orders: 88, amount: 1178000, imageUrl: "https://img.example/tm.jpg", ours: { name: "지리산마천농협 토종 천마 프리미엄 70ml 30포", orders: 88, quantity: 86, amount: 1178000, lines: 26, distinct: 25, grossQuantity: 88 } },
+          { name: "[본] (★가정용) 부사 사과 (29-31과) 5kg", quantity: null, orders: 59, amount: 489250, imageUrl: null, ours: { name: "[본] (★가정용) 부사 사과 (29-31과) 5kg", orders: 59, quantity: 59, amount: 489250, lines: 59, distinct: 59, grossQuantity: 59 } }
+        ]
+      }
+    };
+    apiFetch.mockImplementation(async () => json(withProducts));
+    const { container } = render(<BaljuoraOfficialPanel stamp={1} />);
+    expect(await screen.findByRole("heading", { name: "상품별 매출" })).toBeTruthy();
+    const rows = [...container.querySelectorAll(".bod-rank.is-products li")];
+    expect(rows).toHaveLength(2);
+    // 1위: 사진 · 이름 · 주문 88건 ✓ · 금액 ✓ / 2위: 사진 없음 → 상자 그림
+    expect(rows[0]!.querySelector("img.sa-thumb")?.getAttribute("src")).toBe("https://img.example/tm.jpg");
+    expect(within(rows[0] as HTMLElement).getByText("88건")).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).queryByText(/DB센터 \d/)).toBeNull();
+    expect(rows[1]!.querySelector(".sa-thumb.is-empty")).toBeTruthy();
+    expect(rows[1]!.querySelector("img")).toBeNull();
+    expect(screen.getByText(/상품별 매출 '주문' 숫자: 주문 수량\(개\)/)).toBeTruthy();
+  });
+
   it("최근 7일 주문 현황 칸을 누르면 그 상태의 주문 목록 팝업 — 탭·검색·쪽 이동, 받는 사람 대신 매출처·공급사", async () => {
     apiFetch.mockImplementation(async (path: string) => {
       if (path.startsWith("/baljuora/admin/sales/orders")) {

@@ -8,7 +8,7 @@
 // 판매 줄에는 받는 사람 이름·연락처를 넣지 않고, 매출처 계좌·비밀번호는 가져오지 않습니다. 로그에 값을 남기지 않습니다.
 import { randomUUID } from "node:crypto";
 import ExcelJS from "exceljs";
-import { and, asc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, sql, type SQL } from "drizzle-orm";
 import { plainCategoryName } from "@repo/shared/baljuora-sync";
 import {
   DASHBOARD_ENDPOINTS,
@@ -16,8 +16,10 @@ import {
   csRuleDeltas,
   dashboardRanges,
   dashboardShape,
+  describeProductCount,
   describeSalesBasis,
   exactCsCoverage,
+  nameKey,
   parseBaljuoraDashboard,
   refundsShippingOnFullCs,
   type BaljuoraDashboardRaw,
@@ -884,6 +886,41 @@ export async function getOfficialRecentOrders() {
 }
 
 /** 운영 홈·판매 현황 '발주오라 대시보드' 칸: 마지막 주문 동기화 때 읽은 발주오라 숫자 + 같은 기준의 DB센터 계산 */
+// 상품별 매출 사진(2026-11-30 관리자 요청 "상품별 매출도 오늘 잘 팔린 상품처럼 썸네일"): 그 기간 판매 줄 중 같은 이름(nameKey) 줄의
+// 연결 DB센터 상품(줄이 가장 많은 상품) 이미지 → 연결이 없거나 이미지가 없으면 같은 이름의 DB센터 상품(지운 상품 제외) 이미지 → 없으면 null(화면은 상자 그림)
+async function productThumbs(names: string[], from: string, to: string): Promise<Map<string, string | null>> {
+  const result = new Map<string, string | null>();
+  const wanted = new Set(names.map((name) => nameKey(name)).filter(Boolean));
+  if (wanted.size === 0) return result;
+  const db = getDb();
+  const L = baljuoraSalesLines;
+  const rows = await db.select({ productName: L.productName, productId: L.productId, lines: sql<number>`count(*)` })
+    .from(L)
+    .where(and(gte(L.saleDate, from), lte(L.saleDate, to), isNotNull(L.productId)))
+    .groupBy(L.productName, L.productId);
+  const idByName = new Map<string, { id: string; lines: number }>();
+  for (const row of rows) {
+    const key = nameKey(row.productName);
+    if (!row.productId || !wanted.has(key)) continue;
+    const previous = idByName.get(key);
+    if (!previous || Number(row.lines) > previous.lines) idByName.set(key, { id: row.productId, lines: Number(row.lines) });
+  }
+  const ids = [...new Set([...idByName.values()].map((item) => item.id))];
+  const imageById = new Map<string, string | null>();
+  if (ids.length > 0) {
+    for (const row of await db.select({ id: products.id, imageUrl: products.imageUrl }).from(products).where(inArray(products.id, ids))) imageById.set(row.id, row.imageUrl);
+  }
+  for (const [key, hit] of idByName) result.set(key, imageById.get(hit.id) || null);
+  const missing = new Set([...wanted].filter((key) => !result.get(key)));
+  if (missing.size > 0) {
+    for (const row of await db.select({ name: products.name, imageUrl: products.imageUrl }).from(products).where(and(isNull(products.deletedAt), isNotNull(products.imageUrl)))) {
+      const key = nameKey(row.name);
+      if (missing.has(key) && row.imageUrl && !result.get(key)) result.set(key, row.imageUrl);
+    }
+  }
+  return result;
+}
+
 export async function getOfficialDashboard() {
   return guarded(async () => {
     const [raw, { basis, stored }, syncState] = await Promise.all([readDashboardRaw(), getSalesBasis(), getSalesSyncState()]);
@@ -895,10 +932,16 @@ export async function getOfficialDashboard() {
     const lines = await loadDashboardLines(range.from, range.to);
     const rule = csRuleOf(stored);
     const ours = compareDashboard(lines, view, basis, today, rule);
+    if (view.topProducts && ours.products.length > 0) {
+      const thumbs = await productThumbs(ours.products.map((row) => row.name), view.topProducts.period.from, view.topProducts.period.to).catch(() => new Map<string, string | null>());
+      ours.products = ours.products.map((row) => ({ ...row, imageUrl: thumbs.get(nameKey(row.name)) ?? null }));
+    }
     const recentOurs = await recentOrderStatus({ at: raw.at, ...recentSettingsOf(stored) });
     // 기간마다 발주오라 취소·반품 요청 금액을 읽은 줄 수(없으면 화면에 "다음 주문 동기화 때 발주오라 금액으로" 안내)
     const csCoverage = Object.fromEntries(dashboardRanges(today).map((item) => [item.key, exactCsCoverage(lines, basis, item.from, item.to)]));
-    return { available: true as const, today, view, ours, recentOurs, basis, basisText: describeSalesBasis(basis), csRule: rule, csRuleText: describeCsRule(rule), recentText: recentOurs.window ? describeRecentWindow(recentOurs.window) : null, calibration: stored, sync: syncState, csCoverage };
+    // 상품별 매출 '주문' 숫자를 센 방식(기준과 다를 때만 화면 '계산 기준'에 적음)
+    const productCountText = ours.productCount && ours.productCount !== "basis" ? describeProductCount(ours.productCount) : null;
+    return { available: true as const, today, view, ours, recentOurs, basis, basisText: describeSalesBasis(basis), csRule: rule, csRuleText: describeCsRule(rule), recentText: recentOurs.window ? describeRecentWindow(recentOurs.window) : null, productCountText, calibration: stored, sync: syncState, csCoverage };
   });
 }
 

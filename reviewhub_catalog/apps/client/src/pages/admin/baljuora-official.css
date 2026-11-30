@@ -89,6 +89,9 @@
 .bod-rank-body { display: grid; gap: 3px; min-width: 0; }
 .bod-rank strong { min-width: 0; color: #151a12; font-size: 13.5px; font-weight: 800; line-height: 1.4; overflow-wrap: anywhere; }
 .bod-rank-nums { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 10px; min-width: 0; }
+/* 상품별 매출: 순위 · 썸네일 · 이름/숫자(2026-11-30, 오늘 잘 팔린 상품과 같은 사진 칸 — 연결 상품이 없으면 상자 그림) */
+.bod-rank.is-products li { grid-template-columns: 24px 40px minmax(0, 1fr); align-items: center; gap: 10px; }
+.bod-rank.is-products .sa-thumb { width: 40px; height: 40px; border-radius: 9px; }
 .bod-num { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; min-width: 0; color: #6a6c6a; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .bod-num em { font-style: normal; }
 .bod-num b { color: #163300; font-weight: 850; white-space: nowrap; }

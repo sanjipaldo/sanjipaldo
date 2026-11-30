@@ -268,19 +268,22 @@ export function csRuleKey(rule: CsRule) {
   return `${rule.date}/${rule.status}/${rule.exchange ? "ex" : "noEx"}/${rule.lines}`;
 }
 
-export type OurRankRow = { name: string; orders: number; quantity: number; amount: number };
+// orders = 기준(basis.count)대로 센 주문건수(주문 상품 줄 수 또는 주문 수) · quantity = 남은 수량 합 · amount = 실매출.
+// lines·distinct·grossQuantity = 상품별 매출 '주문' 숫자를 발주오라와 같은 방식으로 고를 때 쓰는 값(주문 상품 줄 수·주문 수·주문 수량 합)
+export type OurRankRow = { name: string; orders: number; quantity: number; amount: number; lines?: number; distinct?: number; grossQuantity?: number };
 
 function rankBy(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string, nameOf: (line: DashboardSalesLine) => string | null, rule: CsRule = DEFAULT_CS_RULE) {
-  const groups = new Map<string, { name: string; orders: Set<string>; lines: number; quantity: number; amount: number }>();
+  const groups = new Map<string, { name: string; orders: Set<string>; lines: number; quantity: number; grossQuantity: number; amount: number }>();
   for (const line of lines) {
     if (line.priorOnly || !inRange(line, from, to) || !lineCounts(line, basis)) continue;
     const name = nameOf(line);
     const key = nameKey(name);
     if (!key) continue;
-    const group = groups.get(key) ?? { name: String(name).replace(/\s+/g, " ").trim(), orders: new Set<string>(), lines: 0, quantity: 0, amount: 0 };
+    const group = groups.get(key) ?? { name: String(name).replace(/\s+/g, " ").trim(), orders: new Set<string>(), lines: 0, quantity: 0, grossQuantity: 0, amount: 0 };
     group.orders.add(orderKey(line));
     group.lines += 1;
     group.quantity += line.netQuantity;
+    group.grossQuantity += line.quantity;
     group.amount += lineSalesAmount(line, basis);
     groups.set(key, group);
   }
@@ -290,7 +293,68 @@ function rankBy(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to
     const group = groups.get(nameKey(nameOf(delta.line)));
     if (group) group.amount += delta.sales;
   }
-  return new Map([...groups].map(([key, group]) => [key, { name: group.name, orders: basis.count === "lines" ? group.lines : group.orders.size, quantity: group.quantity, amount: group.amount }]));
+  return new Map<string, OurRankRow>([...groups].map(([key, group]) => [key, {
+    name: group.name,
+    orders: basis.count === "lines" ? group.lines : group.orders.size,
+    quantity: group.quantity,
+    amount: group.amount,
+    lines: group.lines,
+    distinct: group.orders.size,
+    grossQuantity: group.grossQuantity
+  }]));
+}
+
+// 상품별 매출 '주문' 숫자(2026-11-30 운영 확인: 발주오라 top-products의 totalCount는 주문 상품 줄 수가 아니라 주문 수량 합 —
+// 천마 70ml 30포 12,500원 × 88개 + 배송비 26줄 = 1,178,000원으로 정확히 같음). 매출처 TOP·기간별 매출의 주문건수는 그대로 줄 수.
+// 발주오라가 다른 방식으로 바꿔도 맞도록, 줄 수·주문 수·남은 수량·주문 수량 중 발주오라 숫자와 가장 많이 같은 것을 고릅니다(같으면 기준의 주문건수).
+export type ProductCountMeasure = "basis" | "lines" | "orders" | "quantity" | "grossQuantity";
+const PRODUCT_COUNT_MEASURES: ProductCountMeasure[] = ["basis", "lines", "orders", "quantity", "grossQuantity"];
+
+export function productCountOf(row: OurRankRow, measure: ProductCountMeasure) {
+  switch (measure) {
+    case "lines": return row.lines ?? row.orders;
+    case "orders": return row.distinct ?? row.orders;
+    case "quantity": return row.quantity;
+    case "grossQuantity": return row.grossQuantity ?? row.quantity;
+    default: return row.orders;
+  }
+}
+
+export function productCountMeasure(rows: OfficialProduct[], map: Map<string, OurRankRow>): ProductCountMeasure {
+  let best: ProductCountMeasure = "basis";
+  let bestScore = -1;
+  for (const measure of PRODUCT_COUNT_MEASURES) {
+    let score = 0;
+    for (const row of rows) {
+      if (row.quantity !== null || row.orders === undefined || row.orders === null) continue;
+      const mine = map.get(nameKey(row.name));
+      if (mine && productCountOf(mine, measure) === row.orders) score += 1;
+    }
+    if (score > bestScore) {
+      best = measure;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/** 상품별 매출 '주문' 숫자를 고른 방식으로 바꾼 DB센터 상품 순위(그 밖의 칸은 그대로) */
+export function productRanksWithMeasure(rows: OfficialProduct[], map: Map<string, OurRankRow>) {
+  const measure = productCountMeasure(rows, map);
+  const adjusted = new Map<string, OurRankRow>([...map].map(([key, row]) => [key, { ...row, orders: productCountOf(row, measure) }]));
+  return { measure, map: adjusted };
+}
+
+const PRODUCT_COUNT_TEXT: Record<ProductCountMeasure, string> = {
+  basis: "주문건수(기준과 같음)",
+  lines: "주문 상품 줄 수",
+  orders: "주문 수",
+  quantity: "판매 수량(취소·반품 뺌)",
+  grossQuantity: "주문 수량(개)"
+};
+
+export function describeProductCount(measure: ProductCountMeasure) {
+  return PRODUCT_COUNT_TEXT[measure];
 }
 
 export function sellersBy(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string, rule: CsRule = DEFAULT_CS_RULE) {
@@ -682,8 +746,8 @@ export function scoreSalesBasis(lines: DashboardSalesLine[], view: BaljuoraDashb
     for (const row of view.periods) {
       const range = ranges.find((item) => item.key === row.key);
       if (!range) continue;
-      const mine = summarizeLines(lines, basis, range.from, range.to, rule);
-      // 실매출·주문건수·실매입(발주오라 월별 통계·기간별 매출과 같은 칸)
+      const mine = withOfficialVouchers(summarizeLines(lines, basis, range.from, range.to, rule), row);
+      // 실매출·주문건수·실매입(발주오라 월별 통계·기간별 매출과 같은 칸, 발주오라 전표는 그대로 더함)
       if (row.sales !== null) { total += 1; if (mine.sales === row.sales) { score += 1; periods += 1; } }
       if (row.orders !== undefined && row.orders !== null) { total += 1; if (mine.orders === row.orders) { score += 1; periods += 1; } }
       if (row.orders !== undefined && row.purchase !== null) { total += 1; if (mine.purchase === row.purchase) { score += 1; periods += 1; } }
@@ -742,7 +806,7 @@ export function periodCheck(lines: DashboardSalesLine[], view: BaljuoraDashboard
   const ranges = dashboardRanges(today);
   return (view.periods ?? []).map((row) => {
     const range = ranges.find((item) => item.key === row.key) as DashboardRange;
-    const mine = ourPeriod(lines, basis, range.from, range.to, rule);
+    const mine = withOfficialVouchers(ourPeriod(lines, basis, range.from, range.to, rule), row);
     return {
       key: row.key,
       official: { sales: row.sales, orders: row.orders ?? null, cs: row.cs ?? null, gross: row.gross ?? null, shipping: row.shipping ?? null, csAmount: row.csAmount ?? null, purchase: row.purchase, purchaseGross: row.purchaseGross ?? null, purchaseShipping: row.purchaseShipping ?? null, purchaseCs: row.purchaseCs ?? null, margin: row.margin },
@@ -760,10 +824,12 @@ export function rankCheck(lines: DashboardSalesLine[], view: BaljuoraDashboardVi
       const mine = sellerMap?.get(nameKey(row.name));
       return { i: index + 1, official: [row.orders, row.amount], ours: mine ? [mine.orders, mine.amount] : null };
     }),
+    // 상품: [주문 상품 줄 수, 실매출, 주문 수, 남은 수량, 주문 수량] — 발주오라 '주문' 숫자가 어느 것과 같은지 확인용
     products: (view.topProducts?.rows ?? []).map((row) => {
       const mine = productMap?.get(nameKey(row.name));
-      return { name: row.name.slice(0, 16), official: [row.orders ?? null, row.amount], ours: mine ? [mine.orders, mine.amount] : null };
-    })
+      return { name: row.name.slice(0, 16), official: [row.orders ?? null, row.amount], ours: mine ? [mine.lines ?? mine.orders, mine.amount, mine.distinct ?? null, mine.quantity, mine.grossQuantity ?? null] : null };
+    }),
+    productCount: view.topProducts && productMap ? productCountMeasure(view.topProducts.rows, productMap) : null
   };
 }
 
@@ -815,6 +881,18 @@ export function exactCsCoverage(lines: DashboardSalesLine[], basis: SalesBasis, 
 
 export type OurPeriod = OurSummary & OurLineStats;
 
+// 발주오라 전표(매출전표 d · 매입전표 h)는 주문 줄이 아니라 발주오라에서 직접 넣는 금액이라 DB센터가 계산할 수 없습니다
+// (2026-11-30 운영 확인: 저번달 실매입·마진만 3,500원 달랐고 매입·매입 배송비·매입 취소/반품은 모두 같음 = 매입전표).
+// 실매출·실매입·마진은 그 기간 발주오라 전표를 그대로 더해 견줍니다(화면에는 전표 줄이 '발주오라에서만'으로 따로 보임).
+export function withOfficialVouchers<T extends { sales: number; purchase: number; margin: number }>(mine: T, row: Partial<OfficialStats>): T {
+  const salesVoucher = row.voucher ?? 0;
+  const purchaseVoucher = row.purchaseVoucher ?? 0;
+  if (!salesVoucher && !purchaseVoucher) return mine;
+  const sales = mine.sales + salesVoucher;
+  const purchase = mine.purchase + purchaseVoucher;
+  return { ...mine, sales, purchase, margin: sales - purchase };
+}
+
 /** 한 기간의 DB센터 계산(실매출·실매입·마진·주문건수 + 월별 통계 칸) */
 export function ourPeriod(lines: DashboardSalesLine[], basis: SalesBasis, from: string, to: string, rule: CsRule = DEFAULT_CS_RULE): OurPeriod {
   return { ...summarizeLines(lines, basis, from, to, rule), ...lineStats(lines, basis, from, to, rule) };
@@ -825,21 +903,27 @@ export function ourPeriod(lines: DashboardSalesLine[], basis: SalesBasis, from: 
 export type DashboardCompare = {
   periods: Array<OfficialPeriodRow & { ours: OurPeriod }>;
   sellers: Array<OfficialSeller & { ours: OurRankRow | null }>;
-  products: Array<OfficialProduct & { ours: OurRankRow | null }>;
+  // imageUrl = DB센터 상품 이미지(판매 줄의 연결 상품, 서버가 붙임 — 없으면 상자 그림)
+  products: Array<OfficialProduct & { ours: OurRankRow | null; imageUrl?: string | null }>;
+  // 상품별 매출 '주문' 숫자를 센 방식(발주오라와 가장 많이 같은 것)
+  productCount?: ProductCountMeasure;
 };
 
 export function compareDashboard(lines: DashboardSalesLine[], view: BaljuoraDashboardView, basis: SalesBasis, today: string, rule: CsRule = DEFAULT_CS_RULE): DashboardCompare {
   const ranges = dashboardRanges(today);
   const periods = (view.periods ?? []).map((row) => {
     const range = ranges.find((item) => item.key === row.key) as DashboardRange;
-    return { ...row, ours: ourPeriod(lines, basis, range.from, range.to, rule) };
+    return { ...row, ours: withOfficialVouchers(ourPeriod(lines, basis, range.from, range.to, rule), row) };
   });
   const sellerMap = view.topSellers ? sellersBy(lines, basis, view.topSellers.period.from, view.topSellers.period.to, rule) : new Map<string, OurRankRow>();
-  const productMap = view.topProducts ? productsBy(lines, basis, view.topProducts.period.from, view.topProducts.period.to, rule) : new Map<string, OurRankRow>();
+  const productRanks = view.topProducts
+    ? productRanksWithMeasure(view.topProducts.rows, productsBy(lines, basis, view.topProducts.period.from, view.topProducts.period.to, rule))
+    : { measure: "basis" as ProductCountMeasure, map: new Map<string, OurRankRow>() };
   return {
     periods,
     sellers: (view.topSellers?.rows ?? []).map((row) => ({ ...row, ours: sellerMap.get(nameKey(row.name)) ?? null })),
-    products: (view.topProducts?.rows ?? []).map((row) => ({ ...row, ours: productMap.get(nameKey(row.name)) ?? null }))
+    products: (view.topProducts?.rows ?? []).map((row) => ({ ...row, ours: productRanks.map.get(nameKey(row.name)) ?? null })),
+    productCount: productRanks.measure
   };
 }
 
