@@ -516,6 +516,45 @@ export async function assignProductsToGroup(productIds: string[], groupId: strin
   });
 }
 
+// 자동 묶음 모두 저장(2026-11-30 관리자 요청 "자동 묶음 254개를 저장한 묶음으로 싹 다 옮겨 줘"): 지금 자동으로 묶여 보이는 묶음을
+// '이대로 저장'과 똑같이(이름 = 자동 묶음 이름 · 카테고리 · 옵션 = 일반공급가 낮은 순 · 옵션 이름·이미지는 비워 자동) 한 번에 저장합니다.
+// 공개 단가표 모양은 그대로이고, 저장한 뒤에는 같은 이름의 새 사이즈 상품이 자동으로 들어가지 않고 '기존 묶음에 넣을 상품'에 보입니다.
+// keys를 주면 그 자동 묶음만(키 = 배송유형|카테고리|기본 이름). 모두 한 번에(db.batch) 저장해 중간에 끊겨도 반쯤 저장되지 않습니다.
+export async function saveAutoGroups(keys?: string[] | null) {
+  return guarded(async () => {
+    const db = getDb();
+    const { suggestions, products: productRows } = await getProductGroupSuggestions();
+    const wanted = keys && keys.length > 0 ? new Set(keys) : null;
+    const selected = suggestions.filter((suggestion) => !wanted || wanted.has(suggestion.key));
+    if (selected.length === 0) fail("저장할 자동 묶음이 없어요. 목록을 새로 불러와 주세요.");
+    const byId = new Map(productRows.map((product) => [product.id, product]));
+    const now = new Date().toISOString();
+    const groupRows: Array<typeof productGroups.$inferInsert> = [];
+    const itemRows: Array<typeof productGroupItems.$inferInsert> = [];
+    const saved: Array<{ id: string; key: string; name: string; size: number }> = [];
+    for (const suggestion of selected) {
+      const items = suggestion.productIds.map((id) => byId.get(id)).filter((product): product is NonNullable<typeof product> => Boolean(product))
+        .sort((first, second) => first.generalPrice - second.generalPrice || first.name.localeCompare(second.name, "ko"));
+      if (items.length === 0) continue;
+      const id = crypto.randomUUID();
+      const name = (suggestion.name.trim() || items[0].name).slice(0, 160);
+      groupRows.push({ id, name, imageUrl: null, categoryId: cleanText(suggestion.categoryId, 80), description: null, shippingNote: null, materialsUrl: null, displayOrder: 1000000, isVisible: true, createdAt: now, updatedAt: now });
+      items.forEach((product, index) => itemRows.push({ id: crypto.randomUUID(), groupId: id, productId: product.id, sortOrder: (index + 1) * 10, optionLabel: null, createdAt: now }));
+      saved.push({ id, key: suggestion.key, name, size: items.length });
+    }
+    if (groupRows.length === 0) fail("저장할 자동 묶음이 없어요. 목록을 새로 불러와 주세요.");
+    // 자동 묶음 상품은 저장한 묶음에 없는 상품이지만, 그사이 다른 화면에서 묶었을 수 있어 같은 상품의 다른 묶음 줄은 먼저 뺍니다.
+    const productIds = itemRows.map((row) => row.productId as string);
+    const statements = [];
+    for (let index = 0; index < productIds.length; index += 400) statements.push(db.delete(productGroupItems).where(inArray(productGroupItems.productId, productIds.slice(index, index + 400))));
+    for (let index = 0; index < groupRows.length; index += 100) statements.push(db.insert(productGroups).values(groupRows.slice(index, index + 100)));
+    for (let index = 0; index < itemRows.length; index += 200) statements.push(db.insert(productGroupItems).values(itemRows.slice(index, index + 200)));
+    await db.batch(statements as [typeof statements[number], ...typeof statements]);
+    console.info(`[product-groups] saved auto groups ${JSON.stringify({ groups: groupRows.length, products: itemRows.length, keys: wanted ? wanted.size : "all" })}`);
+    return { saved: groupRows.length, products: itemRows.length, groups: saved };
+  });
+}
+
 // "따로 보이기": 자동 묶음에서 빼고 상품마다 카드 하나로 보여 줍니다(저장한 묶음에 있던 상품은 그 묶음에서도 뺌).
 // excluded=false면 다시 자동 묶음 규칙을 따릅니다.
 export async function setProductGroupExclusions(productIds: string[], excluded: boolean) {

@@ -1,0 +1,131 @@
+/* 옵션 묶음 관리 '발주오라 묶음상품' 칸 + 비교 팝업(BaljuoraBundlesCard.tsx) */
+
+.bbx-card { display: grid; gap: 12px; margin-bottom: 16px; border: 1px solid #cfe5c0; background: #fbfef8; container-type: inline-size; }
+.bbx-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
+.bbx-title { display: flex; flex: 1 1 360px; align-items: flex-start; gap: 12px; min-width: 0; }
+.bbx-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: #163300; background: #9fe870; }
+.bbx-title h2 { margin: 0; color: #0e0f0c; font-size: 17px; font-weight: 850; letter-spacing: -.01em; }
+.bbx-title p { margin: 3px 0 0; color: #454745; font-size: 13px; font-weight: 600; line-height: 1.6; }
+.bbx-title p b { color: #163300; }
+.bbx-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.bbx-actions .outline-button, .bbx-save { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 14px; border: 1px solid #c8d3c3; border-radius: 999px; color: #0e0f0c; background: #fff; font-size: 13px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.bbx-actions .outline-button:hover:not(:disabled) { border-color: #163300; }
+.bbx-save { border-color: #163300; color: #163300; background: #e2f6d5; }
+.bbx-save:hover:not(:disabled) { background: #9fe870; }
+.bbx-actions .primary-action { min-height: 42px; font-size: 13px; white-space: nowrap; }
+.bbx-actions button:disabled { opacity: .5; cursor: default; }
+.bbx-spin { animation: bbx-spin 1s linear infinite; }
+@keyframes bbx-spin { to { transform: rotate(360deg); } }
+
+.bbx-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 10px 12px; border: 1px dashed #cfe5c0; border-radius: 12px; color: #3d5a2a; background: #fff; font-size: 13px; font-weight: 600; line-height: 1.6; }
+.bbx-note.is-error { border: 1px solid #f3c7c7; color: #a72027; background: #fff6f6; }
+.bbx-note svg { flex: 0 0 auto; margin-top: 3px; }
+.bbx-read { margin: 0; color: #5f6b5c; font-size: 12.5px; font-weight: 700; }
+.bbx-read b { color: #0e0f0c; }
+
+.bbx-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.bbx-stat-group { display: grid; flex: 1 1 260px; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid #e3e8e0; border-radius: 14px; background: #fff; }
+.bbx-stat-group.is-only { flex: 0 1 150px; }
+.bbx-stat-label { color: #454745; font-size: 12px; font-weight: 800; }
+.bbx-stat-group ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.bbx-stat-group li { display: inline-flex; }
+.bbx-stat-group li > button, .bbx-stat-group li > span { display: inline-flex; align-items: baseline; gap: 4px; min-height: 32px; padding: 4px 11px; border: 1px solid transparent; border-radius: 999px; color: #454745; background: #f1f3ef; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.bbx-stat-group li > button { cursor: pointer; }
+.bbx-stat-group li > button:hover { border-color: currentColor; }
+.bbx-stat-group li > button:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2px; }
+.bbx-stat-group li b { color: inherit; font-size: 15px; font-weight: 850; font-variant-numeric: tabular-nums; }
+.bbx-stat-group li.is-same > * { color: #054d28; background: #e2f6d5; }
+.bbx-stat-group li.is-differs > * { color: #8a4b00; background: #fff1d6; }
+.bbx-stat-group li.is-missing > * { color: #1e4f86; background: #e6f0fb; }
+.bbx-stat-group li.is-overlap > * { color: #6b2d86; background: #f3e8fa; }
+.bbx-stat-group li.is-only > * { color: #26302a; background: #eef1ec; }
+.bbx-stat-group li.is-wait > * { color: #6b5310; background: #fff4c2; }
+.bbx-last { display: grid; gap: 2px; margin: 0; color: #5f6b5c; font-size: 12.5px; font-weight: 700; }
+.bbx-last.has-failed { color: #8a4b00; }
+.bbx-last small { color: #a72027; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+
+.bbx-job { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid #cfe5c0; border-radius: 14px; background: #fff; }
+.bbx-job.is-failed, .bbx-job.is-expired { border-color: #f3c7c7; background: #fff6f6; }
+.bbx-job-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.bbx-job-head strong { display: inline-flex; align-items: center; gap: 6px; color: #0e0f0c; font-size: 14px; font-weight: 800; }
+.bbx-job-head .outline-button { min-height: 36px; padding: 0 12px; border: 1px solid #d8dcd5; border-radius: 999px; background: #fff; font-size: 12px; font-weight: 800; cursor: pointer; }
+.bbx-close { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 999px; color: #454745; background: #f2f5ef; cursor: pointer; }
+.bbx-job-wait { display: grid; gap: 10px; }
+.bbx-job-wait p { margin: 0; color: #454745; font-size: 13px; font-weight: 600; line-height: 1.6; }
+.bbx-job-wait > .outline-button { display: inline-flex; align-items: center; gap: 6px; width: fit-content; min-height: 38px; padding: 0 14px; border: 1px solid #c8d3c3; border-radius: 999px; color: #0e0f0c; background: #fff; font-size: 13px; font-weight: 800; text-decoration: none; }
+.bbx-progress { overflow: hidden; height: 8px; border-radius: 999px; background: #eef2ea; }
+.bbx-progress div { height: 100%; border-radius: 999px; background: #3c8a24; transition: width .3s ease; }
+.bbx-job-message { margin: 0; color: #454745; font-size: 12.5px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+
+/* 옵션 묶음 줄의 발주오라 상태 칩 */
+.bbx-chip { display: inline-flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; margin-top: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; line-height: 1.5; white-space: nowrap; }
+.bbx-chip.is-same { color: #054d28; background: #e2f6d5; }
+.bbx-chip.is-differs { color: #8a4b00; background: #fff1d6; }
+.bbx-chip.is-missing { color: #1e4f86; background: #e6f0fb; }
+.bbx-chip.is-overlap { color: #6b2d86; background: #f3e8fa; }
+
+/* 비교 팝업 */
+.bbx-compare .asm-body { display: grid; align-content: start; gap: 12px; }
+.bbx-tabs { display: flex; gap: 4px; overflow-x: auto; padding: 4px; border-radius: 12px; background: #f1f3ef; scrollbar-width: none; }
+.bbx-tabs::-webkit-scrollbar { display: none; }
+.bbx-tabs button { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 9px; color: #454745; background: transparent; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.bbx-tabs button b { padding: 1px 7px; border-radius: 999px; color: #454745; background: #e2e6df; font-size: 11px; font-variant-numeric: tabular-nums; }
+.bbx-tabs button.active { color: #0e0f0c; background: #fff; box-shadow: 0 1px 4px rgba(14, 15, 12, .12); }
+.bbx-tabs button.active b { color: #fff; background: #163300; }
+.bbx-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.bbx-tools input[type="search"], .bbx-tools > input:not([type]) { flex: 1 1 220px; min-width: 0; max-width: 360px; height: 40px; padding: 0 12px; border: 1px solid #d8dcd5; border-radius: 10px; font-size: 14px; }
+.bbx-bulk { display: inline-flex; align-items: center; gap: 6px; color: #163300; font-size: 13px; font-weight: 700; cursor: pointer; }
+.bbx-bulk input, .bbx-choice input { width: 18px; height: 18px; accent-color: #163300; }
+.bbx-empty { margin: 0; padding: 28px 12px; color: #6b7468; font-size: 13px; text-align: center; }
+.bbx-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; container-type: inline-size; }
+.bbx-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px 12px; padding: 12px; border: 1px solid #e3e8e0; border-left-width: 4px; border-radius: 12px; background: #fff; }
+.bbx-row.is-same { border-left-color: #3c8a24; }
+.bbx-row.is-differs { border-left-color: #e0a019; }
+.bbx-row.is-missing { border-left-color: #3b7bd1; }
+.bbx-row.is-overlap { border-left-color: #9a4fc0; }
+.bbx-row.is-only { border-left-color: #8a9387; background: #fafbf9; }
+.bbx-side { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bbx-side > div { display: grid; gap: 2px; min-width: 0; }
+.bbx-side strong { color: #0e0f0c; font-size: 13.5px; font-weight: 800; line-height: 1.4; overflow-wrap: anywhere; }
+.bbx-side small { color: #6b7468; font-size: 12px; font-weight: 600; }
+.bbx-side.is-empty { justify-content: center; min-height: 44px; border: 1px dashed #d8dcd5; border-radius: 10px; color: #8a9387; font-size: 12px; font-weight: 700; }
+.bbx-thumb { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 10px; object-fit: cover; background: #f1f3ef; }
+.bbx-thumb.is-empty { display: inline-grid; place-items: center; color: #8a9387; }
+.bbx-badge { justify-self: center; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 850; white-space: nowrap; }
+.bbx-badge.is-same { color: #054d28; background: #e2f6d5; }
+.bbx-badge.is-differs { color: #8a4b00; background: #fff1d6; }
+.bbx-badge.is-missing { color: #1e4f86; background: #e6f0fb; }
+.bbx-badge.is-overlap { color: #6b2d86; background: #f3e8fa; }
+.bbx-arrow { justify-self: center; color: #8a9387; }
+.bbx-detail { grid-column: 1 / -1; margin: 0; color: #454745; font-size: 12.5px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
+.bbx-choice { display: flex; flex-wrap: wrap; grid-column: 1 / -1; align-items: center; gap: 6px 14px; }
+.bbx-choice label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; color: #163300; font-size: 13px; font-weight: 800; cursor: pointer; }
+.bbx-auto { display: inline-flex; align-items: center; gap: 4px; color: #054d28; font-size: 12.5px; font-weight: 800; }
+.bbx-more { justify-self: center; min-height: 40px; padding: 0 18px; border: 1px solid #d8dcd5; border-radius: 999px; color: #0e0f0c; background: #fff; font-size: 13px; font-weight: 800; cursor: pointer; }
+.bbx-foot-text { flex: 1 1 auto; color: #454745; font-size: 12.5px; font-weight: 700; }
+/* 팝업 아래 버튼(관리자 공용 .outline-button은 제목 줄 안에서만 모양이 있어 여기서 줌) */
+.bbx-modal .asm-foot .outline-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 18px; border: 1px solid #c8d3c3; border-radius: 999px; color: #0e0f0c; background: #fff; font-size: 13px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.bbx-modal .asm-foot .outline-button:hover:not(:disabled) { border-color: #163300; }
+.bbx-modal .asm-foot .primary-action { white-space: nowrap; }
+.bbx-modal .asm-foot button:disabled { opacity: .5; cursor: default; }
+.bbx-save-points { display: grid; gap: 10px; margin: 0; padding: 0 0 0 18px; color: #26302a; font-size: 13.5px; font-weight: 600; line-height: 1.65; }
+.bbx-save-points b { color: #0e0f0c; }
+
+/* 줄 폭이 좁으면(휴대폰·좁은 팝업) DB센터 → 상태 → 발주오라를 위아래로 */
+@container (max-width: 560px) {
+  .bbx-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .bbx-badge, .bbx-arrow { justify-self: start; }
+  .bbx-arrow { transform: rotate(90deg); }
+}
+
+@media (max-width: 720px) {
+  .bbx-card { padding: 16px; }
+  .bbx-actions { justify-content: stretch; width: 100%; }
+  .bbx-actions > button { flex: 1 1 150px; }
+  .bbx-stat-group.is-only { flex: 1 1 100%; }
+  .bbx-tools input:not([type="checkbox"]) { max-width: none; }
+  .bbx-foot-text { width: 100%; text-align: center; }
+  /* 휴대폰: 닫기는 글자만큼, 보내기 버튼이 나머지 폭(글자가 두 줄로 접히지 않게) */
+  .bbx-modal .asm-foot > .outline-button { flex: 0 0 auto; }
+  .bbx-modal .asm-foot > .primary-action { flex: 1 1 auto; }
+}

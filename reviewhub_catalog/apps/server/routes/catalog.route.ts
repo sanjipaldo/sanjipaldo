@@ -62,9 +62,11 @@ import {
   getProductGroupSuggestions,
   getPublicProductOptions,
   removeProductGroup,
+  saveAutoGroups,
   saveProductGroup,
   setProductGroupExclusions
 } from "../services/product-groups";
+import { refreshBundleLinks } from "../services/baljuora-bundles";
 import { buildProductOptionsWorkbook } from "../services/product-group-excel";
 import {
   applyBulkProductWorkbook,
@@ -715,6 +717,19 @@ catalogRouter.post("/admin/groups/exclusions", adminRoute, async (c) => {
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "따로 보일 상품을 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await setProductGroupExclusions(parsed.data.productIds, parsed.data.excluded)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 자동 묶음 모두 저장(2026-11-30): keys를 주면 그 자동 묶음만. 저장한 뒤 발주오라 묶음과 똑같은 묶음은 바로 연결합니다(읽은 적이 있으면).
+catalogRouter.post("/admin/groups/save-auto", adminRoute, async (c) => {
+  const parsed = z.object({ keys: z.array(z.string().trim().min(1).max(400)).max(5000).optional() }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "저장할 자동 묶음을 확인해 주세요."), 400);
+  try {
+    const result = await saveAutoGroups(parsed.data.keys ?? null);
+    await refreshBundleLinks().catch((error) => console.warn("[product-groups] bundle links refresh failed:", error instanceof Error ? error.message : String(error)));
+    return c.json(apiSuccess(result));
   } catch (error) {
     return errorResponse(c, error);
   }

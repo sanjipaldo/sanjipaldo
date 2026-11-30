@@ -48,7 +48,7 @@ import {
   type CategoryAgreement,
   type SupplierSyncResult
 } from "./baljuora-sync";
-import { assertNothingRunning, productSelection, runnerNextJob, STORE_FULL_SYNC } from "./baljuora-ops-sync";
+import { assertNothingRunning, bundlePreviewOf, bundleResultOf, productSelection, runnerNextJob, STORE_FULL_SYNC, type ProductSyncPreview } from "./baljuora-ops-sync";
 import { loadCategoryMirrorForFullSync, mirrorCategoryTreeForFullSync } from "./baljuora-category-align";
 import { orderSyncFacts } from "./baljuora-sales";
 import { bumpCatalogRevision } from "./catalog-version";
@@ -64,7 +64,7 @@ const IMPORT_CHUNK = 20;
 const MAX_FAILURES = 12;
 const STEP_ORDER: FullSyncApplyStep[] = ["link", "categories", "products", "initial", "imports", "done"];
 
-type Counts = { updates: number; creates: number; hides: number; categories: number };
+type Counts = { updates: number; creates: number; hides: number; categories: number; bundles?: number };
 type Sample = { id: string; name: string; code: string | null };
 type FieldCount = { field: BaljuoraSyncField; count: number };
 
@@ -141,7 +141,7 @@ export type FullSyncSummary = {
   orders: FullSyncOrders | null;
   apply: FullSyncApplyTotals & { categories: FullApply["categories"] };
   planned: Counts | null;
-  result: { succeeded: number; failed: number; created: number; updated: number; hidden: number; categoryApplied: number; categorySkipped: number } | null;
+  result: { succeeded: number; failed: number; created: number; updated: number; hidden: number; categoryApplied: number; categorySkipped: number; bundleCreated?: number; bundleUpdated?: number; bundleFailed?: number } | null;
   failures: Array<{ name: string; error: string }>;
   leftovers: FullSyncLeftovers | null;
   nothing: boolean;
@@ -169,6 +169,7 @@ export type FullSyncPreview = {
     creates: { count: number; samples: Sample[] };
     hides: { count: number; samples: Sample[] };
     categories: { count: number; samples: string[] };
+    bundles: ProductSyncPreview["bundles"];
   };
   initial: { products: number; fields: FieldCount[]; categories: number; samples: string[] };
   leftovers: Pick<FullSyncLeftovers, "sameName" | "newSupplier" | "shippingUnlinked" | "deletedLinked" | "categoryDeletedInDoogo" | "categoryDeletedInBaljuora">;
@@ -356,7 +357,9 @@ export async function previewFullSync(options?: Partial<FullSyncOptions> | null)
       updates: { count: outgoingItems.length, conflicts: outgoingItems.filter((item) => item.diffs.some((diff) => diff.direction === "both")).length, fields: fieldCounts(outgoingItems, (diff) => pushWanted(diff, chosen, policyMap)), samples: sampleOf(outgoingItems) },
       creates: { count: selection.creates.length, samples: sampleOf(selection.creates) },
       hides: { count: selection.hides.length, samples: sampleOf(selection.hides) },
-      categories: { count: pushTree.ops.length, samples: pushTree.ops.slice(0, 4).map((op) => (op.type === "add" ? op.name : `${op.from} → ${op.to}`)) }
+      categories: { count: pushTree.ops.length, samples: pushTree.ops.slice(0, 4).map((op) => (op.type === "add" ? op.name : `${op.from} → ${op.to}`)) },
+      // 묶음상품(2026-11-30): 저장한 묶음 → 발주오라 묶음상품(새로 등록 · DB센터에서 바꾼 묶음)
+      bundles: await bundlePreviewOf(selection.creates.map((item) => item.productId))
     },
     initial: {
       products: initialItems.length,
@@ -563,12 +566,12 @@ async function continueFullPush(store: FullStore) {
   const categoryTree = pushTree.ops.length > 0;
   const markNothing = async () => {
     run.nothing = true;
-    run.planned = { updates: 0, creates: 0, hides: 0, categories: 0 };
+    run.planned = { updates: 0, creates: 0, hides: 0, categories: 0, bundles: 0 };
     run.error = null;
     await writeFull(store);
     return { nothing: true as const, planned: run.planned };
   };
-  if (productIds.length === 0 && hideBaljuoraIds.length === 0 && !categoryTree) return markNothing();
+  // 묶음상품(2026-11-30)도 함께 보내므로 보낼 상품이 없어도 보내기 계획을 만들어 봅니다(묶음도 없으면 400 → 보낼 것 없음).
   try {
     const created = await createBaljuoraJob({
       type: "push",
@@ -579,10 +582,11 @@ async function continueFullPush(store: FullStore) {
       skipCategoryTree: !categoryTree,
       skipTreeKeys: pushTree.skip,
       ops: "full",
-      compareJobId: run.compareJobId
+      compareJobId: run.compareJobId,
+      bundles: { auto: true }
     }, run.createdBy);
     run.pushJobId = created.job.id;
-    run.planned = created.counts ? { updates: created.counts.updates, creates: created.counts.creates, hides: created.counts.hides, categories: created.counts.categories } : null;
+    run.planned = created.counts ? { updates: created.counts.updates, creates: created.counts.creates, hides: created.counts.hides, categories: created.counts.categories, bundles: created.counts.bundleCreates + created.counts.bundleUpdates } : null;
     run.error = null;
     await writeFull(store);
     logLine("push-planned", { job: created.job.id.slice(0, 8), planned: run.planned });
@@ -720,7 +724,8 @@ async function summaryFrom(run: FullRun, compareJob: JobView, pushJob: JobView |
       updated: number(push.updated),
       hidden: number(push.hidden),
       categoryApplied: tree ? number(tree.applied) : 0,
-      categorySkipped: tree ? number(tree.skipped) : 0
+      categorySkipped: tree ? number(tree.skipped) : 0,
+      ...bundleResultOf(push)
     } : null,
     failures: failures.slice(0, 10),
     leftovers: run.leftovers,

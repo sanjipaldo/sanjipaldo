@@ -150,7 +150,7 @@ describe("운영 홈 주문 동기화 · 상품 동기화 버튼", () => {
     // 지운 상품 숨기기 빼기
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /지운 상품 숨기기/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: /발주오라 창 열고 시작/ }));
-    await waitFor(() => expect(started).toEqual({ options: { updates: true, creates: true, hides: false, categories: true } }));
+    await waitFor(() => expect(started).toEqual({ options: { updates: true, creates: true, hides: false, categories: true, bundles: true } }));
     expect(open).toHaveBeenCalledWith(expect.stringContaining("#doogo-sync=QWERT67890"), "doogo-baljuora");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

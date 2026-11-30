@@ -28,16 +28,18 @@ import {
   type SupplierSyncResult
 } from "./baljuora-sync";
 import { getOfficialRecentOrders, recentOrderStatus, type RecentOrderStatus } from "./baljuora-sales";
+import { buildBundlePushItems } from "./baljuora-bundles";
 
 const STORE_OPS = "ops_sync";
 // 비교가 끝난 뒤 이 시간 안에만 책갈피가 이어서 보내기를 받을 수 있습니다(작업 코드 만료와 같은 30분).
 const CONTINUE_WINDOW_MS = 30 * 60_000;
 
-export type ProductSyncOptions = { updates: boolean; creates: boolean; hides: boolean; categories: boolean };
-const DEFAULT_OPTIONS: ProductSyncOptions = { updates: true, creates: true, hides: true, categories: true };
+// bundles(2026-11-30): 옵션 묶음 관리에서 저장한 묶음 → 발주오라 묶음상품(새로 등록 · DB센터에서 바꾼 묶음 고치기)
+export type ProductSyncOptions = { updates: boolean; creates: boolean; hides: boolean; categories: boolean; bundles: boolean };
+const DEFAULT_OPTIONS: ProductSyncOptions = { updates: true, creates: true, hides: true, categories: true, bundles: true };
 
 type Sample = { id: string; name: string; code: string | null };
-type Counts = { updates: number; creates: number; hides: number; categories: number };
+type Counts = { updates: number; creates: number; hides: number; categories: number; bundles?: number };
 // 이번 동기화에서 저절로 바꾸지 않은 것(운영 홈 '확인할 것' → 발주오라 동기화 화면)
 export type ProductSyncLeftovers = {
   // 발주오라에서 바뀐 칸이 있는 상품(DB센터 값으로 되돌리지도, DB센터로 가져오지도 않음)
@@ -61,6 +63,8 @@ export type ProductSyncPreview = {
   creates: { count: number; samples: Sample[] };
   hides: { count: number; samples: Sample[] };
   categories: { count: number; samples: Array<{ name: string; type: string }>; notes: number };
+  // 묶음상품(2026-11-30): read = 발주오라 묶음을 한 번이라도 읽었는지(안 읽었으면 이번 비교 때 읽고 정함)
+  bundles: { count: number; creates: number; updates: number; samples: Sample[]; read: boolean; unregistered: number; manual: number };
   leftovers: ProductSyncLeftovers;
 };
 
@@ -98,7 +102,7 @@ export type ProductsSummary = {
   finishedAt: string;
   received: number | null;
   planned: Counts | null;
-  result: { succeeded: number; failed: number; created: number; updated: number; hidden: number; categoryApplied: number; categorySkipped: number } | null;
+  result: { succeeded: number; failed: number; created: number; updated: number; hidden: number; categoryApplied: number; categorySkipped: number; bundleCreated?: number; bundleUpdated?: number; bundleFailed?: number } | null;
   failures: Array<{ name: string; error: string }>;
   leftovers: ProductSyncLeftovers | null;
   nothing: boolean;
@@ -163,12 +167,15 @@ async function lightJob(id: string | null | undefined): Promise<JobView | null> 
 const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : Number(value ?? 0) || 0);
 
 function cleanOptions(input: Partial<ProductSyncOptions> | null | undefined): ProductSyncOptions {
-  return {
+  const chosen = {
     updates: input?.updates ?? DEFAULT_OPTIONS.updates,
     creates: input?.creates ?? DEFAULT_OPTIONS.creates,
     hides: input?.hides ?? DEFAULT_OPTIONS.hides,
     categories: input?.categories ?? DEFAULT_OPTIONS.categories
   };
+  // 묶음상품을 말하지 않은 예전 화면·API는 다른 것을 하나라도 보낼 때만 묶음상품도 함께 보냅니다(모두 끈 요청은 예전처럼 '고른 것 없음').
+  const bundles = typeof input?.bundles === "boolean" ? input.bundles : chosen.updates || chosen.creates || chosen.hides || chosen.categories;
+  return { ...chosen, bundles };
 }
 
 // 전체 동기화가 발주오라 변경을 DB센터에 반영하는 중인지(그동안은 진행 중인 작업이 없어도 다른 동기화를 시작하지 않음 — baljuora-full-sync.ts)
@@ -227,7 +234,26 @@ export async function productSelection() {
   return { changes, tree, updates, creates, hides, fieldCounts, leftovers };
 }
 
-function previewOf(selection: Awaited<ReturnType<typeof productSelection>>): ProductSyncPreview {
+// 묶음상품 미리보기: 마지막으로 읽은 발주오라 묶음 기준(같은 작업에서 새로 등록할 상품이 든 묶음도 셈)
+export async function bundlePreviewOf(createIds: string[]): Promise<ProductSyncPreview["bundles"]> {
+  try {
+    const built = await buildBundlePushItems({ auto: true, pendingCreates: new Set(createIds) });
+    return {
+      count: built.items.length,
+      creates: built.items.filter((item) => item.action === "create").length,
+      updates: built.items.filter((item) => item.action === "update").length,
+      samples: built.items.slice(0, 4).map((item) => ({ id: item.groupId, name: item.name, code: null })),
+      read: built.ready,
+      unregistered: built.leftovers.unregistered,
+      manual: built.leftovers.manual + built.leftovers.overlap + built.leftovers.changedInBaljuora
+    };
+  } catch (error) {
+    console.warn("[baljuora-ops-sync] bundle preview failed:", error instanceof Error ? error.message : String(error));
+    return { count: 0, creates: 0, updates: 0, samples: [], read: false, unregistered: 0, manual: 0 };
+  }
+}
+
+function previewOf(selection: Awaited<ReturnType<typeof productSelection>>, bundles: ProductSyncPreview["bundles"]): ProductSyncPreview {
   const { changes, tree, updates, creates, hides, fieldCounts, leftovers } = selection;
   return {
     compared: changes.compared,
@@ -242,13 +268,15 @@ function previewOf(selection: Awaited<ReturnType<typeof productSelection>>): Pro
     creates: { count: creates.length, samples: sampleOf(creates) },
     hides: { count: hides.length, samples: sampleOf(hides) },
     categories: { count: tree.ops.length, samples: tree.ops.slice(0, 4).map((op) => ({ name: op.type === "add" ? op.name : `${op.from} → ${op.to}`, type: op.type })), notes: tree.notes.length },
+    bundles,
     leftovers
   };
 }
 
 /** 상품 동기화 버튼을 눌렀을 때 보여 줄 '보낼 것' 미리보기(마지막 비교 기준 — 실제로는 발주오라 값을 새로 읽은 뒤 같은 규칙으로 다시 정함) */
 export async function previewProductSync(): Promise<ProductSyncPreview> {
-  return previewOf(await productSelection());
+  const selection = await productSelection();
+  return previewOf(selection, await bundlePreviewOf(selection.creates.map((item) => item.productId)));
 }
 
 // ─── 시작 ─────────────────────────────────────────────────────────────────────
@@ -265,7 +293,7 @@ export async function startOrderSync(createdBy: string | null) {
 }
 
 function assertSomethingChosen(options: ProductSyncOptions) {
-  if (!options.updates && !options.creates && !options.hides && !options.categories) throw new DatabaseError("DATABASE_QUERY_FAILED", "보낼 것을 하나 이상 골라 주세요.", 400);
+  if (!options.updates && !options.creates && !options.hides && !options.categories && !options.bundles) throw new DatabaseError("DATABASE_QUERY_FAILED", "보낼 것을 하나 이상 골라 주세요.", 400);
 }
 
 // chained = 전체 동기화가 주문 동기화 뒤에 이어서 시작(전체 동기화 회차를 그대로 둠)
@@ -362,13 +390,15 @@ export async function continueProductSync(compareJobId: string) {
   run.leftovers = selection.leftovers;
   const markNothing = async () => {
     run.nothing = true;
-    run.planned = { updates: 0, creates: 0, hides: 0, categories: 0 };
+    run.planned = { updates: 0, creates: 0, hides: 0, categories: 0, bundles: 0 };
     run.error = null;
     store.products.run = run;
     await writeOps(store);
     return { nothing: true as const, planned: run.planned };
   };
-  if (productIds.length === 0 && hideBaljuoraIds.length === 0 && !categoryTree) return markNothing();
+  // 묶음상품을 함께 보내면(기본) 보낼 상품이 없어도 묶음이 있을 수 있어 보내기 계획을 만들어 봅니다(없으면 400 → 보낼 것 없음).
+  const withBundles = options.bundles !== false;
+  if (productIds.length === 0 && hideBaljuoraIds.length === 0 && !categoryTree && !withBundles) return markNothing();
   try {
     const created = await createBaljuoraJob({
       type: "push",
@@ -377,10 +407,11 @@ export async function continueProductSync(compareJobId: string) {
       categoryTree: categoryTree && productIds.length === 0 && hideBaljuoraIds.length === 0,
       skipCategoryTree: !options.categories,
       ops: "products",
-      compareJobId
+      compareJobId,
+      bundles: withBundles ? { auto: true } : null
     }, run.createdBy);
     run.pushJobId = created.job.id;
-    run.planned = created.counts ? { updates: created.counts.updates, creates: created.counts.creates, hides: created.counts.hides, categories: created.counts.categories } : null;
+    run.planned = created.counts ? { updates: created.counts.updates, creates: created.counts.creates, hides: created.counts.hides, categories: created.counts.categories, bundles: created.counts.bundleCreates + created.counts.bundleUpdates } : null;
     run.error = null;
     store.products.run = run;
     await writeOps(store);
@@ -434,6 +465,12 @@ function ordersSummaryFrom(job: JobView): OrdersSummary {
   };
 }
 
+// 보내기 작업 요약의 묶음상품(1.16.0): 새로 등록 · 고침 · 실패
+export function bundleResultOf(push: Record<string, unknown> | null) {
+  const bundles = push?.bundles && typeof push.bundles === "object" ? push.bundles as Record<string, unknown> : null;
+  return bundles ? { bundleCreated: number(bundles.created), bundleUpdated: number(bundles.updated), bundleFailed: number(bundles.failed) } : {};
+}
+
 async function productsSummaryFrom(run: ProductsRun, compareJob: JobView | null, pushJob: JobView | null): Promise<ProductsSummary> {
   const compare = (compareJob?.summary ?? {}) as Record<string, unknown>;
   const push = (pushJob?.summary ?? null) as Record<string, unknown> | null;
@@ -457,7 +494,8 @@ async function productsSummaryFrom(run: ProductsRun, compareJob: JobView | null,
       updated: number(push.updated),
       hidden: number(push.hidden),
       categoryApplied: tree ? number(tree.applied) : 0,
-      categorySkipped: tree ? number(tree.skipped) : 0
+      categorySkipped: tree ? number(tree.skipped) : 0,
+      ...bundleResultOf(push)
     } : null,
     failures,
     leftovers: run.leftovers,

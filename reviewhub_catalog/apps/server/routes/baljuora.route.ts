@@ -16,6 +16,7 @@ import {
   getBaljuoraOverview,
   getBaljuoraProductPrices,
   getBaljuoraReconcile,
+  getRunnerBundleImage,
   getRunnerImage,
   ignoreBaljuoraDifferences,
   importBaljuoraSubcategories,
@@ -59,6 +60,8 @@ import { listSalesOrders, parseSalesOrderQuery } from "../services/sales-orders"
 import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
 import { continueAllFromAdmin, continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, startAllSync, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
 import { continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
+import { getBundleOverview } from "../services/baljuora-bundles";
+import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jobs";
 
 export const baljuoraRouter = new Hono();
 // 관리자 저장·책갈피 결과가 성공하면 공개 단가표 "바뀜 표시"를 새로 적습니다(services/catalog-version.ts).
@@ -262,7 +265,7 @@ baljuoraRouter.get("/admin/ops-sync/products/preview", adminRoute, async (c) => 
   }
 });
 
-const ProductSyncOptionsSchema = z.object({ updates: z.boolean(), creates: z.boolean(), hides: z.boolean(), categories: z.boolean() }).partial();
+const ProductSyncOptionsSchema = z.object({ updates: z.boolean(), creates: z.boolean(), hides: z.boolean(), categories: z.boolean(), bundles: z.boolean() }).partial();
 
 baljuoraRouter.post("/admin/ops-sync/products/start", adminRoute, async (c) => {
   const parsed = z.object({ options: ProductSyncOptionsSchema.optional() }).safeParse(await c.req.json().catch(() => ({})));
@@ -278,6 +281,36 @@ baljuoraRouter.post("/admin/ops-sync/products/start", adminRoute, async (c) => {
 baljuoraRouter.post("/admin/ops-sync/products/continue", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await continueProductSyncFromAdmin()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 옵션 묶음 관리 '발주오라 묶음상품'(2026-11-30): 비교(저장한 묶음·자동 묶음 ↔ 발주오라 묶음상품) · 읽기 작업 · 묶음만 보내기 작업
+baljuoraRouter.get("/admin/bundles", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await getBundleOverview()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/bundles/read", adminRoute, async (c) => {
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await startBundleRead(user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+const GroupIdsSchema = z.array(z.string().trim().min(1).max(120)).max(2000);
+baljuoraRouter.post("/admin/bundles/push", adminRoute, async (c) => {
+  const parsed = z.object({ groupIds: GroupIdsSchema.optional(), adopt: GroupIdsSchema.optional(), create: GroupIdsSchema.optional() }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "보낼 묶음을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await startBundlePush(parsed.data, user?.username || user?.email || null)));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -815,7 +848,11 @@ baljuoraRouter.post("/runner/:code/results", publicRoute, async (c) => {
       // 발주오라 대시보드 숫자(1.11.0, 주문 동기화 — 서비스에서 주소·칸을 정리함)
       dashboard: body.dashboard && typeof body.dashboard === "object" && !Array.isArray(body.dashboard) ? body.dashboard : undefined,
       // 앞 달 취소·반품 줄(1.13.1, 주문 동기화 — 서비스에서 줄을 정리함)
-      priorCs: body.priorCs && typeof body.priorCs === "object" && !Array.isArray(body.priorCs) ? body.priorCs : undefined
+      priorCs: body.priorCs && typeof body.priorCs === "object" && !Array.isArray(body.priorCs) ? body.priorCs : undefined,
+      // 발주오라 묶음상품(1.16.0 — 서비스에서 칸을 정리함): 비교 때 읽은 묶음 · 다 읽음 · 보내기 결과
+      bundles: Array.isArray(body.bundles) ? body.bundles : undefined,
+      bundlesDone: body.bundlesDone && typeof body.bundlesDone === "object" && !Array.isArray(body.bundlesDone) ? body.bundlesDone as { complete?: unknown; error?: unknown; shape?: unknown } : undefined,
+      bundleResults: Array.isArray(body.bundleResults) ? body.bundleResults : undefined
     })));
   } catch (error) {
     return errorResponse(c, error);
@@ -830,6 +867,18 @@ baljuoraRouter.post("/runner/:code/next", publicRoute, async (c) => {
   if (!code.success) return c.json(apiFailure("INVALID_INPUT", "작업 코드를 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await runnerNext(code.data)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 묶음상품(1.16.0): 보내기 작업에 든 묶음의 DB센터 이미지(직접 올린 묶음 이미지만)
+baljuoraRouter.get("/runner/:code/bundle-image/:groupId", publicRoute, async (c) => {
+  const code = CodeSchema.safeParse(c.req.param("code"));
+  if (!code.success) return c.json(apiFailure("INVALID_INPUT", "작업 코드를 확인해 주세요."), 400);
+  try {
+    const image = await getRunnerBundleImage(code.data, c.req.param("groupId"));
+    return new Response(image.bytes, { headers: { "Content-Type": image.contentType, "Content-Disposition": `inline; filename="${image.fileName}"`, "X-File-Name": image.fileName, "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(c, error);
   }

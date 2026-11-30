@@ -53,7 +53,8 @@ export type OrdersSummary = {
   error: string | null;
 };
 export type RecentOrders = { from: string; to: string; since?: string | null; total: number; orders: number; cancelled: number; csLines?: number; byStatus: Array<{ status: string; label: string; lines: number }> };
-type Counts = { updates: number; creates: number; hides: number; categories: number };
+// bundles = 발주오라 묶음상품(옵션 묶음 관리에서 저장한 묶음, 2026-11-30) — 예전 서버 응답에는 없음
+type Counts = { updates: number; creates: number; hides: number; categories: number; bundles?: number };
 type Leftovers = { pull: number; initial: number; only: number; sameName: number; newSupplier: number; shippingUnlinked: number };
 export type ProductsSummary = {
   compareJobId: string;
@@ -61,7 +62,7 @@ export type ProductsSummary = {
   finishedAt: string;
   received: number | null;
   planned: Counts | null;
-  result: { succeeded: number; failed: number; created: number; updated: number; hidden: number; categoryApplied: number; categorySkipped: number } | null;
+  result: { succeeded: number; failed: number; created: number; updated: number; hidden: number; categoryApplied: number; categorySkipped: number; bundleCreated?: number; bundleUpdated?: number; bundleFailed?: number } | null;
   failures: Array<{ name: string; error: string }>;
   leftovers: Leftovers | null;
   nothing: boolean;
@@ -116,6 +117,7 @@ export type FullPreview = {
     creates: { count: number; samples: Sample[] };
     hides: { count: number; samples: Sample[] };
     categories: { count: number; samples: string[] };
+    bundles?: BundlePreview;
   };
   initial: { products: number; fields: FieldCount[]; categories: number; samples: string[] };
   leftovers: { sameName: number; newSupplier: number; shippingUnlinked: number; deletedLinked: number; categoryDeletedInDoogo: number; categoryDeletedInBaljuora: number };
@@ -129,8 +131,10 @@ export type OpsStatus = {
   // 예전 서버 응답에는 없음(배포가 섞인 때) — 없으면 빈 상태
   full?: FullStatus;
 };
-export type ProductOptions = { updates: boolean; creates: boolean; hides: boolean; categories: boolean };
+export type ProductOptions = { updates: boolean; creates: boolean; hides: boolean; categories: boolean; bundles: boolean };
 type Sample = { id: string; name: string; code: string | null };
+// 발주오라 묶음상품 보내기 미리보기(read = 발주오라 묶음상품을 읽은 적 있음, unregistered = 발주오라에 없는 상품이 든 묶음, manual = 옵션 묶음 관리에서 고를 묶음)
+type BundlePreview = { count: number; creates: number; updates: number; samples: Sample[]; read: boolean; unregistered: number; manual: number };
 export type ProductPreview = {
   compared: boolean;
   lastCompareAt: string | null;
@@ -139,6 +143,7 @@ export type ProductPreview = {
   creates: { count: number; samples: Sample[] };
   hides: { count: number; samples: Sample[] };
   categories: { count: number; samples: Array<{ name: string; type: string }>; notes: number };
+  bundles?: BundlePreview;
   leftovers: Leftovers;
 };
 type Created = { job: OpsJobView; code: string; consoleUrl: string };
@@ -757,6 +762,7 @@ function ProductsPanel({ state }: { state: OpsSyncState }) {
           <li><span>바뀐 상품</span><b>{count(summary.result.updated)}개</b><em>가격·상품명·썸네일·카테고리·배송비·품절·노출 등{summary.planned ? ` · ${count(summary.planned.updates)}개 중` : ""}</em></li>
           <li><span>지운 상품</span><b>{count(summary.result.hidden)}개</b><em>발주오라 미노출·품절로 바꿈{summary.planned ? ` · ${count(summary.planned.hides)}개 중` : ""}</em></li>
           <li><span>카테고리</span><b>{count(summary.result.categoryApplied)}건</b><em>{summary.result.categorySkipped ? `못 한 것 ${count(summary.result.categorySkipped)}건` : "추가·이름 바꾸기"}</em></li>
+          {(summary.planned?.bundles || summary.result.bundleCreated || summary.result.bundleUpdated || summary.result.bundleFailed) ? <li className={summary.result.bundleFailed ? "is-fail" : ""}><span>묶음상품</span><b>{count((summary.result.bundleCreated ?? 0) + (summary.result.bundleUpdated ?? 0))}개</b><em>{bundleResultText(summary.result)}</em></li> : null}
           {summary.result.failed > 0 && <li className="is-fail"><span>실패</span><b>{count(summary.result.failed)}개</b><em>아래 까닭을 확인해 주세요</em></li>}
         </ul>
       )}
@@ -772,14 +778,37 @@ function plannedText(planned: Counts) {
     planned.creates ? `신규 등록 ${count(planned.creates)}개` : "",
     planned.updates ? `바뀐 상품 ${count(planned.updates)}개` : "",
     planned.hides ? `지운 상품 미노출 ${count(planned.hides)}개` : "",
-    planned.categories ? `카테고리 ${count(planned.categories)}건` : ""
+    planned.categories ? `카테고리 ${count(planned.categories)}건` : "",
+    planned.bundles ? `묶음상품 ${count(planned.bundles)}개` : ""
   ].filter(Boolean).join(" · ") || "없음";
 }
 
+// 묶음상품 미리보기 아래 작은 글씨(새로 등록·고침 수, 아직 읽지 않음, 보내지 않는 묶음)
+function BundlePreviewNotes({ bundles }: { bundles: BundlePreview }) {
+  const notes = [
+    !bundles.read ? "발주오라 묶음상품을 아직 읽지 않아, 이번에 먼저 읽고 같은 규칙으로 보내요" : "",
+    bundles.unregistered > 0 ? `발주오라에 아직 없는 상품이 든 묶음 ${count(bundles.unregistered)}개는 그 상품이 등록된 뒤에 보내요` : "",
+    bundles.manual > 0 ? `발주오라 묶음과 다르거나 겹치는 묶음 ${count(bundles.manual)}개는 옵션 묶음 관리에서 골라 맞춰요` : ""
+  ].filter(Boolean);
+  return (
+    <>
+      {bundles.count > 0 && <small className="osync-fields">새로 등록 {count(bundles.creates)} · DB센터대로 고침 {count(bundles.updates)}</small>}
+      {bundles.samples.length > 0 && <small className="osync-samples">예: {bundles.samples.map((item) => item.name).join(", ")}{bundles.count > bundles.samples.length ? ` 외 ${count(bundles.count - bundles.samples.length)}개` : ""}</small>}
+      {notes.map((note) => <small key={note} className="osync-fields is-warn">{note}</small>)}
+    </>
+  );
+}
+
+function bundleResultText(result: NonNullable<ProductsSummary["result"]>) {
+  const parts = [`새로 등록 ${count(result.bundleCreated)}`, `고침 ${count(result.bundleUpdated)}`];
+  if (result.bundleFailed) parts.push(`실패 ${count(result.bundleFailed)}`);
+  return parts.join(" · ");
+}
+
 function ProductPreviewModal({ state, preview }: { state: OpsSyncState; preview: ProductPreview }) {
-  const [options, setOptions] = useState<ProductOptions>({ updates: true, creates: true, hides: true, categories: true });
+  const [options, setOptions] = useState<ProductOptions>({ updates: true, creates: true, hides: true, categories: true, bundles: true });
   const toggle = (key: keyof ProductOptions) => setOptions((current) => ({ ...current, [key]: !current[key] }));
-  const none = !options.updates && !options.creates && !options.hides && !options.categories;
+  const none = !options.updates && !options.creates && !options.hides && !options.categories && !options.bundles;
   const samples = (list: Sample[], total: number) => list.length > 0 ? <small className="osync-samples">예: {list.map((item) => item.name).join(", ")}{total > list.length ? ` 외 ${count(total - list.length)}개` : ""}</small> : null;
   const left = leftoverText(preview.leftovers);
   const choices: Array<{ key: keyof ProductOptions; title: string; amount: string; text: string; extra?: React.ReactNode }> = [
@@ -798,7 +827,8 @@ function ProductPreviewModal({ state, preview }: { state: OpsSyncState; preview:
     },
     { key: "creates", title: "신규 등록", amount: `${count(preview.creates.count)}개`, text: "발주오라에 없는 DB센터 공개 상품을 발주오라에 새로 올려요(같은 매입처 상품의 매입처·배송 설정을 복사).", extra: samples(preview.creates.samples, preview.creates.count) },
     { key: "hides", title: "지운 상품 숨기기", amount: `${count(preview.hides.count)}개`, text: "DB센터에서 지운 상품을 발주오라에서 미노출·품절로 바꿔요(발주오라 상품은 지우지 않아요).", extra: samples(preview.hides.samples, preview.hides.count) },
-    { key: "categories", title: "카테고리 맞추기", amount: `${count(preview.categories.count)}건`, text: "DB센터에서 추가하거나 이름을 바꾼 카테고리를 발주오라 상품 카테고리에도 똑같이(브랜드별 제외).", extra: preview.categories.samples.length > 0 ? <small className="osync-samples">예: {preview.categories.samples.map((item) => item.name).join(", ")}</small> : null }
+    { key: "categories", title: "카테고리 맞추기", amount: `${count(preview.categories.count)}건`, text: "DB센터에서 추가하거나 이름을 바꾼 카테고리를 발주오라 상품 카테고리에도 똑같이(브랜드별 제외).", extra: preview.categories.samples.length > 0 ? <small className="osync-samples">예: {preview.categories.samples.map((item) => item.name).join(", ")}</small> : null },
+    ...(preview.bundles ? [{ key: "bundles" as const, title: "묶음상품", amount: `${count(preview.bundles.count)}개`, text: "옵션 묶음 관리에서 저장한 묶음을 발주오라 묶음상품으로 똑같이 묶어요(카테고리·상품명·상품 선택·상품 이미지 — 상세페이지·간략설명은 발주오라에서 직접).", extra: <BundlePreviewNotes bundles={preview.bundles} /> }] : [])
   ];
   return (
     <AdminSheetModal
@@ -976,6 +1006,7 @@ function FullSyncPanel({ state }: { state: OpsSyncState }) {
             <li><span>바뀐 상품</span><b>{count(summary.result.updated)}개</b><em>가격·상품명·썸네일·카테고리·배송비·품절·노출 등{summary.planned ? ` · ${count(summary.planned.updates)}개 중` : ""}</em></li>
             <li><span>지운 상품</span><b>{count(summary.result.hidden)}개</b><em>발주오라 미노출·품절로 바꿈</em></li>
             <li><span>카테고리</span><b>{count(summary.result.categoryApplied)}건</b><em>{summary.result.categorySkipped ? `못 한 것 ${count(summary.result.categorySkipped)}건` : "추가·이름 바꾸기"}</em></li>
+            {(summary.planned?.bundles || summary.result.bundleCreated || summary.result.bundleUpdated || summary.result.bundleFailed) ? <li className={summary.result.bundleFailed ? "is-fail" : ""}><span>묶음상품</span><b>{count((summary.result.bundleCreated ?? 0) + (summary.result.bundleUpdated ?? 0))}개</b><em>{bundleResultText(summary.result)}</em></li> : null}
             {summary.result.failed > 0 && <li className="is-fail"><span>실패</span><b>{count(summary.result.failed)}개</b><em>아래 까닭을 확인해 주세요</em></li>}
           </ul>
         )}
@@ -1047,6 +1078,7 @@ function FullSyncPreviewModal({ state, preview }: { state: OpsSyncState; preview
             <li><b>신규 등록</b><em>{count(outgoing.creates.count)}개</em><small>발주오라에 없는 DB센터 공개 상품을 발주오라에 새로 올려요.</small>{samples(outgoing.creates.samples, outgoing.creates.count)}</li>
             <li><b>지운 상품 숨기기</b><em>{count(outgoing.hides.count)}개</em><small>DB센터에서 지운 상품을 발주오라에서 미노출·품절로 바꿔요(발주오라 상품은 지우지 않아요).</small></li>
             <li><b>카테고리</b><em>{count(outgoing.categories.count)}건</em><small>DB센터에만 있는 카테고리와 DB센터에서 바꾼 이름을 발주오라에도 똑같이(브랜드별 제외).</small>{outgoing.categories.samples.length > 0 && <small className="osync-samples">예: {outgoing.categories.samples.join(", ")}</small>}</li>
+            {outgoing.bundles && <li><b>묶음상품</b><em>{count(outgoing.bundles.count)}개</em><small>옵션 묶음 관리에서 저장한 묶음을 발주오라 묶음상품으로 똑같이(카테고리·상품명·상품 선택·상품 이미지).</small><BundlePreviewNotes bundles={outgoing.bundles} /></li>}
           </ul>
         </section>
         <section className="osync-full-section is-initial">

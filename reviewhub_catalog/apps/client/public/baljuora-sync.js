@@ -17,11 +17,13 @@
  *     (발주오라가 취소·반품 금액을 처리한 달에 넣는지 DB센터가 맞춰 볼 수 있게).
  *  9) (1.15.0) 운영 홈 '전체 동기화': 발주오라 상품·카테고리·배송 정책과 주문·매출처·매입처를 한 번에 읽은 뒤, DB센터가 발주오라 변경을
  *     반영하는 동안(/next가 wait를 주는 동안) 기다렸다가 같은 창에서 이어서 DB센터 변경을 발주오라로 보냅니다(책갈피는 한 번만).
+ * 10) (1.16.0) 발주오라 묶음상품: 비교 때 묶음 목록·묶음마다 든 상품을 읽어 보내고, 보내기 때 DB센터 저장한 옵션 묶음을 묶음상품으로
+ *     새로 등록·고칩니다(카테고리·상품명·상품 선택·이미지까지 — 상세페이지·간략설명은 건드리지 않음). 같은 작업에서 새로 등록한 상품도 묶습니다.
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.15.0";
+  var VERSION = "1.16.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -1133,6 +1135,224 @@
     result.applied = still;
   }
 
+  // ─── 묶음상품(1.16.0, 2026-11-30 관리자 요청 "DB센터에서 묶은 옵션 묶음을 발주오라에도 똑같은 묶음상품으로 — 카테고리·상품명·상품 선택·
+  // 상품이미지까지만, 상세페이지·간략설명은 발주오라에서 직접") ─────────────────────────────────────────────────────────────
+  // 발주오라 화면 코드(공개 js, 2026-11-30 확인): 목록 GET merchant/bundle-products · 상세 GET merchant/bundle-products/:id/with-relations ·
+  // 등록 POST merchant/bundle-products · 수정 PATCH merchant/bundle-products/:id · 삭제 DELETE merchant/bundle-products/:id,
+  // 등록 화면의 '상품선택'은 고른 상품 목록(isExposed: true, "협력사페이지에 아래 순서대로 노출됩니다"). 등록 화면 자체는 로그인해야 열려
+  // 저장 본문 모양을 미리 볼 수 없었습니다 — 처음 보낼 때 일부러 거절되는 확인 요청(모르는 칸 __doogoProbe가 있어 발주오라가 아무것도 만들지 않음)의
+  // 오류 문구로 받는 칸을 알아내고(learnBundleShape), 저장한 뒤 다시 읽어 이름·상품 구성이 그대로인지 확인합니다. 새로 만든 묶음에 상품이
+  // 들어가지 않았으면 그 묶음을 바로 지우고 실패로 알립니다(발주오라 화면 코드 조각은 기술 정보로 남겨 다음에 고침).
+  var BUNDLE_PATH = "merchant/bundle-products";
+  var BUNDLE_RELATION_KEYS = ["products", "items", "bundleItems", "bundleProducts", "productItems", "bundleProductItems", "productList", "children"];
+  var BUNDLE_NAME_KEYS = ["name", "title", "bundleName"];
+  var BUNDLE_PRODUCT_KEYS = ["products", "items", "bundleItems", "bundleProducts", "productItems", "productIds"];
+  var BUNDLE_CATEGORY_KEYS = ["categoryIds", "categoryId"];
+  var BUNDLE_IMAGE_KEYS = ["imageUrls", "imageUrl", "thumbnailUrl", "mainImageUrl", "image"];
+  var BUNDLE_ORDER_KEYS = ["sortOrder", "displayOrder", "order", "position"];
+
+  // 서버 bundleNameKey와 같은 규칙(발주오라 목록은 "[본] 설향 딸기 (4개)"처럼 상품 수를 붙여 보여 줌)
+  function bundleNameKey(name) {
+    var text = String(name == null ? "" : name);
+    if (typeof text.normalize === "function") text = text.normalize("NFC");
+    return text.replace(/\(\s*\d+\s*개\s*\)\s*$/, "").replace(/\s+/g, "").toLowerCase();
+  }
+
+  function sameIdSet(first, second) {
+    var a = {};
+    var b = {};
+    (first || []).forEach(function (id) { a[id] = true; });
+    (second || []).forEach(function (id) { b[id] = true; });
+    var keysA = Object.keys(a);
+    return keysA.length === Object.keys(b).length && keysA.every(function (id) { return b[id]; });
+  }
+
+  // 상세 응답이 { bundleProduct: {...}, products: [...] }처럼 나뉘어 오면 하나로 합칩니다.
+  function bundleRecordOf(payload) {
+    if (!isObject(payload)) return null;
+    if (typeof payload.id === "string") return payload;
+    var inner = isObject(payload.bundleProduct) ? payload.bundleProduct : isObject(payload.bundle) ? payload.bundle : null;
+    if (!inner || typeof inner.id !== "string") return null;
+    var merged = Object.assign({}, inner);
+    BUNDLE_RELATION_KEYS.concat(["productIds"]).forEach(function (key) { if (!(key in merged) && Array.isArray(payload[key])) merged[key] = payload[key]; });
+    return merged;
+  }
+
+  // 묶음에 든 상품(발주오라 순서대로): 줄마다 productId → product.id → id(상품 그대로인 줄), 순서 칸이 있으면 그 순서
+  function bundleRelationOf(record) {
+    if (!isObject(record)) return null;
+    for (var index = 0; index < BUNDLE_RELATION_KEYS.length; index += 1) {
+      var key = BUNDLE_RELATION_KEYS[index];
+      var list = record[key];
+      if (!Array.isArray(list)) continue;
+      var rows = [];
+      var firstRow = null;
+      list.forEach(function (entry, position) {
+        var id = null;
+        var order = null;
+        if (typeof entry === "string") id = entry;
+        else if (isObject(entry)) {
+          if (!firstRow) firstRow = entry;
+          id = typeof entry.productId === "string" ? entry.productId : isObject(entry.product) && typeof entry.product.id === "string" ? entry.product.id : typeof entry.id === "string" ? entry.id : null;
+          for (var orderIndex = 0; orderIndex < BUNDLE_ORDER_KEYS.length && order === null; orderIndex += 1) order = toNumber(entry[BUNDLE_ORDER_KEYS[orderIndex]]);
+        }
+        if (id) rows.push({ id: id, order: order, position: position });
+      });
+      if (rows.some(function (row) { return row.order !== null; })) {
+        rows.sort(function (a, b) { return (a.order === null ? Infinity : a.order) - (b.order === null ? Infinity : b.order) || a.position - b.position; });
+      }
+      var ids = [];
+      rows.forEach(function (row) { if (ids.indexOf(row.id) < 0) ids.push(row.id); });
+      return { key: key, ids: ids, objects: Boolean(firstRow), firstRow: firstRow };
+    }
+    if (Array.isArray(record.productIds)) return { key: "productIds", ids: record.productIds.filter(function (id) { return typeof id === "string" && id; }), objects: false, firstRow: null };
+    return null;
+  }
+
+  function normalizeBundle(record) {
+    if (!isObject(record) || typeof record.id !== "string") return null;
+    var relation = bundleRelationOf(record);
+    var images = extractImages(record);
+    var snapshot = {
+      id: record.id,
+      name: String(record.name || record.title || record.bundleName || "").replace(/\s+/g, " ").trim(),
+      imageUrl: images[0] || (typeof record.image === "string" && record.image ? record.image : null),
+      isVisible: typeof record.isVisible === "boolean" ? record.isVisible : null
+    };
+    var categoryIds = extractCategoryIds(record);
+    if (categoryIds !== undefined) snapshot.categoryIds = categoryIds;
+    if (relation) snapshot.productIds = relation.ids.slice(0, 300);
+    var count = toNumber(record.productCount !== undefined ? record.productCount : record.itemCount !== undefined ? record.itemCount : record.productsCount);
+    if (count === null && isObject(record._count)) count = toNumber(record._count.products !== undefined ? record._count.products : record._count.items);
+    if (count !== null) snapshot.productCount = count;
+    if (typeof record.createdAt === "string") snapshot.createdAt = record.createdAt;
+    if (typeof record.updatedAt === "string") snapshot.updatedAt = record.updatedAt;
+    return snapshot;
+  }
+
+  // 읽은 묶음 상세에서 쓰는 칸 이름(확인 요청이 답을 주지 않을 때 대신 씀)
+  function bundleReadShape(record) {
+    if (!isObject(record)) return null;
+    var relation = bundleRelationOf(record);
+    var row = relation && relation.firstRow;
+    var orderKey = null;
+    if (row) BUNDLE_ORDER_KEYS.forEach(function (key) { if (!orderKey && key in row) orderKey = key; });
+    var imageKey = Array.isArray(record.imageUrls) ? "imageUrls" : null;
+    ["imageUrl", "thumbnailUrl", "mainImageUrl"].forEach(function (key) { if (!imageKey && key in record) imageKey = key; });
+    return {
+      relationKey: relation ? relation.key : null,
+      form: relation ? (relation.objects ? "objects" : "ids") : null,
+      idKey: row ? ("productId" in row ? "productId" : "id") : null,
+      exposedKey: row && "isExposed" in row ? "isExposed" : null,
+      orderKey: orderKey,
+      imageKey: imageKey,
+      categoryKey: Array.isArray(record.categoryIds) ? "categoryIds" : "categoryId" in record ? "categoryId" : null
+    };
+  }
+
+  // 확인 요청 본문: 받을 만한 칸 이름을 모두 넣되 값은 일부러 틀리게(빈 이름·숫자) + 모르는 칸 __doogoProbe → 발주오라는 무엇도 만들지 않고
+  // "property X should not exist"(받지 않는 칸) · "products.0.property id should not exist"(줄 안 받지 않는 칸) · "each value in productIds …"(id 목록)를 돌려줍니다.
+  function bundleProbeBody() {
+    var body = { __doogoProbe: true };
+    BUNDLE_NAME_KEYS.forEach(function (key) { body[key] = ""; });
+    BUNDLE_CATEGORY_KEYS.concat(BUNDLE_IMAGE_KEYS).forEach(function (key) { body[key] = 0; });
+    BUNDLE_PRODUCT_KEYS.forEach(function (key) { body[key] = [{ productId: 0, id: 0, isExposed: "x", sortOrder: "x", displayOrder: "x", order: "x", position: "x", __doogoProbe: 1 }]; });
+    return body;
+  }
+
+  function analyzeBundleProbe(messages) {
+    var out = { forbidden: [], nestedForbidden: {}, nestedMentioned: {}, eachValue: {}, mentioned: {}, messages: [] };
+    (messages || []).forEach(function (message) {
+      var text = String(message).trim();
+      if (out.messages.length < 40) out.messages.push(text.slice(0, 160));
+      var top = /^property\s+([A-Za-z0-9_]+)\s+should not exist/i.exec(text);
+      if (top) { out.forbidden.push(top[1]); return; }
+      var nested = /^([A-Za-z][A-Za-z0-9_]*)\.\d+\.property\s+([A-Za-z0-9_]+)\s+should not exist/i.exec(text);
+      if (nested) {
+        (out.nestedForbidden[nested[1]] = out.nestedForbidden[nested[1]] || []).push(nested[2]);
+        out.nestedMentioned[nested[1]] = true;
+        return;
+      }
+      var nestedField = /^([A-Za-z][A-Za-z0-9_]*)\.\d+\.([A-Za-z0-9_]+)\s/.exec(text);
+      if (nestedField) { out.nestedMentioned[nestedField[1]] = true; return; }
+      var each = /^each value in\s+([A-Za-z0-9_]+)\s/i.exec(text);
+      if (each) { out.eachValue[each[1]] = true; return; }
+      var nestedObject = /^nested property\s+([A-Za-z0-9_]+)\s+must be either object or array/i.exec(text);
+      if (nestedObject) { out.nestedMentioned[nestedObject[1]] = true; return; }
+      var field = /^([A-Za-z][A-Za-z0-9_]*)\s+(should not be empty|must be|must not be|is required|should not be null|must contain)/i.exec(text);
+      if (field) out.mentioned[field[1]] = true;
+    });
+    return out;
+  }
+
+  // 확인 요청 결과(probe) → 없으면 읽은 묶음(read) → 그래도 모르면 기본값으로 보낼 칸 이름을 정합니다.
+  function decideBundleShape(probe, read, sentKeys) {
+    var sent = sentKeys || [];
+    var info = probe && Array.isArray(probe.forbidden) ? probe : null;
+    var exists = function (key) { return Boolean(info) && sent.indexOf(key) >= 0 && info.forbidden.indexOf(key) < 0; };
+    var shape = { nameKey: "name", products: null, category: null, image: null, required: [], source: info ? "probe" : read ? "read" : "default" };
+    if (info) {
+      BUNDLE_NAME_KEYS.some(function (key) { if (exists(key)) { shape.nameKey = key; return true; } return false; });
+      var productKeys = BUNDLE_PRODUCT_KEYS.filter(exists);
+      productKeys.sort(function (a, b) { return Number(Boolean(info.eachValue[b] || info.nestedMentioned[b])) - Number(Boolean(info.eachValue[a] || info.nestedMentioned[a])); });
+      var productKey = productKeys[0];
+      if (productKey) {
+        var form = info.eachValue[productKey] || productKey === "productIds" ? "ids" : info.nestedMentioned[productKey] ? "objects" : read && read.relationKey === productKey && read.form ? read.form : "objects";
+        var products = { key: productKey, form: form, idKey: null, exposedKey: null, orderKey: null };
+        if (form === "objects") {
+          if (info.nestedMentioned[productKey]) {
+            var blocked = info.nestedForbidden[productKey] || [];
+            var allowed = function (key) { return blocked.indexOf(key) < 0; };
+            products.idKey = allowed("productId") ? "productId" : allowed("id") ? "id" : "productId";
+            products.exposedKey = allowed("isExposed") ? "isExposed" : null;
+            BUNDLE_ORDER_KEYS.some(function (key) { if (allowed(key)) { products.orderKey = key; return true; } return false; });
+          } else {
+            products.idKey = read && read.idKey ? read.idKey : "productId";
+            products.exposedKey = read && read.exposedKey ? read.exposedKey : "isExposed";
+            products.orderKey = read && read.orderKey ? read.orderKey : null;
+          }
+        }
+        shape.products = products;
+      }
+      BUNDLE_CATEGORY_KEYS.some(function (key) { if (exists(key)) { shape.category = { key: key, array: key === "categoryIds" }; return true; } return false; });
+      BUNDLE_IMAGE_KEYS.some(function (key) { if (exists(key)) { shape.image = { key: key, array: key === "imageUrls" }; return true; } return false; });
+      shape.required = Object.keys(info.mentioned).filter(function (key) { return sent.indexOf(key) < 0; }).slice(0, 10);
+    }
+    if (!shape.products && read && read.relationKey) {
+      shape.products = { key: read.relationKey, form: read.form || "objects", idKey: read.idKey || "productId", exposedKey: read.exposedKey || (read.form === "ids" ? null : "isExposed"), orderKey: read.orderKey || null };
+    }
+    if (!shape.products) shape.products = { key: "products", form: "objects", idKey: "productId", exposedKey: "isExposed", orderKey: null };
+    if (!info) {
+      if (!shape.category && read && read.categoryKey) shape.category = { key: read.categoryKey, array: read.categoryKey === "categoryIds" };
+      if (!shape.image && read && read.imageKey) shape.image = { key: read.imageKey, array: read.imageKey === "imageUrls" };
+      if (!read) {
+        shape.category = { key: "categoryIds", array: true };
+        shape.image = { key: "imageUrls", array: true };
+      }
+    }
+    return shape;
+  }
+
+  // 보낼 본문: 새로 등록 = 이름·상품(DB센터 옵션 순서, 노출)·카테고리·이미지, 고치기 = 바뀐 칸만. 상세페이지·간략설명은 넣지 않습니다.
+  function buildBundleBody(shape, item, ids, categoryIds, image) {
+    var body = {};
+    var create = item.action === "create";
+    if (create || item.sendName) body[shape.nameKey || "name"] = item.name;
+    if (create || item.sendProducts) {
+      var products = shape.products || { key: "products", form: "objects", idKey: "productId", exposedKey: "isExposed", orderKey: null };
+      body[products.key] = products.form === "ids" ? ids.slice() : ids.map(function (id, index) {
+        var row = {};
+        row[products.idKey || "productId"] = id;
+        if (products.exposedKey) row[products.exposedKey] = true;
+        if (products.orderKey) row[products.orderKey] = index;
+        return row;
+      });
+    }
+    if (Array.isArray(categoryIds) && categoryIds.length > 0 && shape.category) body[shape.category.key] = shape.category.array ? categoryIds.slice() : categoryIds[0];
+    if (typeof image === "string" && image && shape.image) body[shape.image.key] = shape.image.array ? [image] : image;
+    return body;
+  }
+
   // ─── 실행 ─────────────────────────────────────────────────────────────────
 
   function createRunner(env) {
@@ -1929,7 +2149,7 @@
         var first = index === 0;
         var last = index + batchSize >= snapshots.length;
         await sendResults(report, {
-          final: last && !plan.sales,
+          final: last && !plan.sales && !plan.bundles,
           snapshots: batch,
           categories: first ? categories : undefined,
           shippingPolicies: first && shippingPolicies.length > 0 ? shippingPolicies : undefined,
@@ -1939,6 +2159,19 @@
         report.progress(Math.min(index + batchSize, snapshots.length), snapshots.length, "DB센터로 결과를 보내는 중…");
         if (last) break;
       }
+      // 발주오라 묶음상품(1.16.0): 상품 다음에 묶음 목록·묶음마다 든 상품을 읽어 보냅니다(200개씩, 끝에 bundlesDone).
+      var bundleRead = null;
+      if (plan.bundles) {
+        bundleRead = await readBundles(plan.bundles, report);
+        for (var bundleIndex = 0; bundleIndex < bundleRead.bundles.length; bundleIndex += 200) {
+          await sendResults(report, { final: false, bundles: bundleRead.bundles.slice(bundleIndex, bundleIndex + 200) });
+        }
+        await sendResults(report, {
+          final: !plan.sales,
+          bundlesDone: { complete: bundleRead.complete, error: bundleRead.error },
+          diagnostics: diagnostics({ group: group, categories: categories.length, products: products.length, bundles: bundleRead.bundles.length, bundleReads: bundleRead.reads, listInclude: state.listIncludeUsed || null, productCategories: listCategories ? "list" : "detail" })
+        });
+      }
       // 판매·매출처도 함께(1.7.0): 이번에 읽은 상품의 과세 여부를 그대로 써서 상세를 다시 읽지 않습니다.
       var sales = null;
       if (plan.sales) {
@@ -1946,13 +2179,18 @@
         snapshots.forEach(function (snapshot) { if (typeof snapshot.isTaxable === "boolean") taxMap[snapshot.id] = snapshot.isTaxable; });
         sales = await runSales(plan.sales, report, { final: true, taxMap: taxMap });
       }
-      return { received: snapshots.length, products: products.length, sales: sales };
+      return { received: snapshots.length, products: products.length, sales: sales, bundles: bundleRead ? bundleRead.bundles.length : null };
     }
 
     // DB센터 상품 이미지를 받아 발주오라 상품 등록·수정 화면과 같은 방식으로 발주오라 저장소에 올리고, imageUrls 에 넣을 값을 돌려줍니다.
     // (2026-11-23 운영: 예전 방식 { fileName, contentType, fileSize, category } 는 "kind should not be empty / size must not be less than 1"로 거절됨)
     async function uploadImage(item, code) {
-      var response = await env.fetch(env.doogoOrigin + "/api/baljuora/runner/" + encodeURIComponent(code) + "/image/" + encodeURIComponent(item.productId));
+      return uploadImageFrom(env.doogoOrigin + "/api/baljuora/runner/" + encodeURIComponent(code) + "/image/" + encodeURIComponent(item.productId), String(item.code || item.productId));
+    }
+
+    // DB센터 이미지(작업에 든 상품·묶음만)를 받아 발주오라 저장소에 올리고 imageUrls 에 넣을 값을 돌려줍니다(묶음 이미지 1.16.0도 같은 길).
+    async function uploadImageFrom(sourceUrl, nameHint) {
+      var response = await env.fetch(sourceUrl);
       if (!response.ok) {
         var failure = await response.json().catch(function () { return null; });
         throw SyncError((failure && failure.error && failure.error.message) || "DB센터 이미지를 받지 못했습니다.");
@@ -1968,7 +2206,7 @@
         note("image:converted " + (original.type || "unknown") + (original.size > PRODUCT_IMAGE.maxBytes ? " >1MB" : ""), 200);
       }
       var type = productImageType(blob.type);
-      var fileName = (String(item.code || item.productId).replace(/[^A-Za-z0-9_-]/g, "") || "product") + (type === "image/png" ? ".png" : ".jpg");
+      var fileName = (String(nameHint || "").replace(/[^A-Za-z0-9_-]/g, "") || "product") + (type === "image/png" ? ".png" : ".jpg");
       var presignBody = { kind: PRODUCT_IMAGE.kind, fileName: fileName, contentType: type, size: blob.size, source: PRODUCT_IMAGE.source };
       var presign = unwrap(await sendAdaptive("POST", "files/presign", presignBody, null));
       if (!state.structure.filesPresign) state.structure.filesPresign = structureOf(presign);
@@ -2506,12 +2744,14 @@
     }
 
     async function runPush(plan, report, code) {
-      var current = { done: 0, total: plan.items.length, label: "" };
+      var bundleCount = Array.isArray(plan.bundleItems) ? plan.bundleItems.length : 0;
+      var current = { done: 0, total: plan.items.length + bundleCount, label: "" };
       watchThrottle(report, current);
       report.progress(0, plan.items.length, "발주오라 매출처 그룹을 확인하는 중…");
       var group = plan.groupId ? { id: plan.groupId, name: plan.groupKeyword } : null;
       if (plan.items.some(function (item) { return item.fields.indexOf("groupPrice") >= 0; }) && !group) group = await findGroup(plan.groupKeyword);
-      var context = { group: group, groupKeyword: plan.groupKeyword, existingCodes: null, supplierTemplates: null, createdCategories: {}, preserveCategoryIds: null };
+      // createdIds·createdImages·createdCategoryIds(1.16.0): 같은 작업에서 새로 등록한 상품(DB센터 id → 발주오라 id·첫 이미지·카테고리) — 묶음상품에 씀
+      var context = { group: group, groupKeyword: plan.groupKeyword, existingCodes: null, supplierTemplates: null, createdCategories: {}, preserveCategoryIds: null, createdIds: {}, createdImages: {}, createdCategoryIds: {} };
       var categoriesNow = null;
       // 1) DB센터 → 발주오라 상품 카테고리 맞추기(추가·이름 바꾸기)를 상품보다 먼저 합니다.
       if (isObject(plan.categoryTree) && Array.isArray(plan.categoryTree.ops) && plan.categoryTree.ops.length > 0) {
@@ -2575,6 +2815,12 @@
           }
           finished += 1;
           if (result.ok) summary.ok += 1; else summary.failed += 1;
+          if (result.ok && item.action === "create" && typeof result.baljuoraId === "string") {
+            context.createdIds[item.productId] = result.baljuoraId;
+            var createdSnapshot = result.snapshot;
+            if (createdSnapshot && Array.isArray(createdSnapshot.imageUrls) && createdSnapshot.imageUrls[0]) context.createdImages[item.productId] = createdSnapshot.imageUrls[0];
+            if (createdSnapshot && Array.isArray(createdSnapshot.categoryIds) && createdSnapshot.categoryIds.length > 0) context.createdCategoryIds[item.productId] = createdSnapshot.categoryIds;
+          }
           report.log((result.ok ? "✓ " : "✕ ") + item.name + (result.ok ? "" : " — " + result.error), !result.ok);
           queue.add(result);
         }
@@ -2582,9 +2828,336 @@
       var workers = [];
       for (var slot = 0; slot < concurrency; slot += 1) workers.push(worker());
       await Promise.all(workers);
-      await queue.finish({ diagnostics: diagnostics({ group: group, items: plan.items.length, ok: summary.ok, failed: summary.failed, concurrency: concurrency }) });
-      report.progress(plan.items.length, plan.items.length, "완료: 성공 " + summary.ok + "개 · 실패 " + summary.failed + "개");
+      // 묶음상품(1.16.0): 상품을 다 보낸 뒤(같은 작업에서 새로 등록한 상품도 묶을 수 있게)
+      if (bundleCount > 0 && !queue.error) {
+        current.done = plan.items.length;
+        var bundled = await runBundles(plan, report, context, code, current);
+        summary.bundlesOk = bundled.ok;
+        summary.bundlesFailed = bundled.failed;
+      }
+      await queue.finish({ diagnostics: diagnostics({ group: group, items: plan.items.length, ok: summary.ok, failed: summary.failed, concurrency: concurrency, bundles: bundleCount, bundlesOk: summary.bundlesOk || 0, bundlesFailed: summary.bundlesFailed || 0 }) });
+      var bundleText = bundleCount > 0 ? " · 묶음상품 성공 " + (summary.bundlesOk || 0) + "개 · 실패 " + (summary.bundlesFailed || 0) + "개" : "";
+      report.progress(current.total, current.total, "완료: " + (plan.items.length > 0 || bundleCount === 0 ? "성공 " + summary.ok + "개 · 실패 " + summary.failed + "개" : "") + bundleText);
       return summary;
+    }
+
+    // ─── 묶음상품(1.16.0) ───────────────────────────────────────────────────────
+    function bundlePath(id, suffix) {
+      return BUNDLE_PATH + "/" + encodeURIComponent(id) + (suffix || "");
+    }
+
+    // 묶음 상세(묶음에 든 상품까지): with-relations 주소가 없으면(404·400) 기본 상세로
+    async function getBundle(id) {
+      var detail;
+      try {
+        detail = unwrap(await api("GET", bundlePath(id, "/with-relations")));
+      } catch (error) {
+        if (error.status !== 404 && error.status !== 400) throw error;
+        detail = unwrap(await api("GET", bundlePath(id)));
+      }
+      if (!state.structure.bundleDetail && isObject(detail)) state.structure.bundleDetail = structureOf(detail);
+      return bundleRecordOf(detail) || detail;
+    }
+
+    // 발주오라 묶음상품 읽기(비교): 목록 → 목록에 상품이 없거나 모자란 묶음은 상세(with-relations)로.
+    // step.relations "changed"면 예전에 읽은 묶음(step.known, 같은 updatedAt)은 상세를 다시 읽지 않고 서버가 예전 상품 목록을 씀(cached).
+    async function readBundles(step, report) {
+      var out = { bundles: [], complete: false, error: null, reads: 0 };
+      try {
+        report.progress(0, 0, "발주오라 묶음상품 목록을 읽는 중…");
+        var raw = await listAll(BUNDLE_PATH, {}, { limit: 100, onStructure: function (shape) { state.structure.bundleList = shape; } });
+        var list = raw.map(function (record) { return normalizeBundle(bundleRecordOf(record) || record); }).filter(Boolean);
+        var known = step && isObject(step.known) ? step.known : {};
+        var all = !step || step.relations !== "changed";
+        var listed = function (bundle) { return bundle.productIds !== undefined && (typeof bundle.productCount !== "number" || bundle.productCount === bundle.productIds.length); };
+        var targets = list.filter(function (bundle) {
+          if (listed(bundle)) return false;
+          if (all || !(bundle.id in known)) return true;
+          return Boolean(bundle.updatedAt && known[bundle.id] && known[bundle.id] !== bundle.updatedAt);
+        });
+        var done = 0;
+        var details = await mapLimit(targets, 4, async function (bundle) {
+          try {
+            return normalizeBundle(await getBundle(bundle.id));
+          } catch (error) {
+            if (error.status !== 404) state.errors.push({ path: "GET merchant/bundle-products/:id/with-relations", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+            return null;
+          } finally {
+            done += 1;
+            if (done % 20 === 0 || done === targets.length) report.progress(done, targets.length, "발주오라 묶음상품 " + done + " / " + targets.length + "개 읽음");
+          }
+        });
+        var byId = {};
+        targets.forEach(function (bundle, index) { if (details[index]) byId[bundle.id] = details[index]; });
+        out.reads = targets.length;
+        out.bundles = list.map(function (bundle) {
+          var detail = byId[bundle.id];
+          if (detail) return Object.assign({}, bundle, detail, { productIds: detail.productIds !== undefined ? detail.productIds : bundle.productIds });
+          if (listed(bundle)) return bundle;
+          var copy = Object.assign({}, bundle);
+          delete copy.productIds;
+          copy.cached = true;
+          return copy;
+        });
+        out.complete = true;
+      } catch (error) {
+        out.error = describeError(error);
+        state.errors.push({ path: "GET " + BUNDLE_PATH, status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+      }
+      return out;
+    }
+
+    // 발주오라 묶음 등록 본문 모양 알아내기(작업마다 한 번): 읽은 묶음 상세 + 일부러 거절되는 확인 요청
+    async function learnBundleShape(sampleId) {
+      if (state.bundleShape) return state.bundleShape;
+      var read = null;
+      if (sampleId) {
+        try {
+          read = bundleReadShape(await getBundle(sampleId));
+        } catch (error) {
+          state.errors.push({ path: "GET merchant/bundle-products/:id (sample)", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+        }
+      }
+      var probeBody = bundleProbeBody();
+      var probe = null;
+      try {
+        var accepted = unwrap(await api("POST", BUNDLE_PATH, probeBody));
+        // 확인 요청을 받아들였다면(예상 밖) 만들어진 것을 바로 지웁니다.
+        var stray = isObject(accepted) ? (typeof accepted.id === "string" ? accepted.id : isObject(accepted.bundleProduct) ? accepted.bundleProduct.id : null) : null;
+        if (typeof stray === "string") {
+          try { await api("DELETE", bundlePath(stray)); } catch (error) { state.errors.push({ path: "DELETE merchant/bundle-products/:id (확인 요청)", status: error.status || 0, messages: messagesOf(error).slice(0, 3) }); }
+        }
+        probe = { accepted: true };
+      } catch (error) {
+        if (error.status === 400 || error.status === 422) probe = analyzeBundleProbe(messagesOf(error));
+        else state.errors.push({ path: "POST merchant/bundle-products (확인 요청)", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+      }
+      var shape = decideBundleShape(probe, read, Object.keys(probeBody));
+      state.bundleShape = shape;
+      state.structure.bundleShape = { source: shape.source, nameKey: shape.nameKey, products: shape.products, category: shape.category, image: shape.image, required: shape.required, read: read, probeMessages: probe && probe.messages ? probe.messages.slice(0, 30) : undefined };
+      return shape;
+    }
+
+    // 이름이 같은 발주오라 묶음(새로 등록 직전 확인 — 비교 뒤 발주오라에서 직접 만든 묶음이 있으면 또 만들지 않음)
+    async function bundleNamesNow(force) {
+      if (state.bundleNames && !force) return state.bundleNames;
+      var names = {};
+      var raw = await listAll(BUNDLE_PATH, {}, { limit: 100 });
+      raw.forEach(function (record) {
+        var bundle = normalizeBundle(bundleRecordOf(record) || record);
+        if (bundle && bundle.name && !names[bundleNameKey(bundle.name)]) names[bundleNameKey(bundle.name)] = { id: bundle.id, name: bundle.name };
+      });
+      state.bundleNames = names;
+      return names;
+    }
+
+    // 묶음 저장: 받지 않는 칸은 빼고 다시(이름·상품 칸은 빼지 않음), 줄 안의 상품 id 칸 이름이 다르면(productId ↔ id) 바꿔 한 번 더
+    async function sendBundle(method, path, body, protectedKeys) {
+      for (var attempt = 0; attempt < 6; attempt += 1) {
+        try {
+          return await api(method, path, body);
+        } catch (error) {
+          if (error.status !== 400) throw error;
+          var messages = messagesOf(error);
+          var nested = nestedForbidden(messages).filter(function (entry) { return Array.isArray(body[entry.parent]) && body[entry.parent].some(function (row) { return isObject(row) && entry.key in row; }); });
+          var idEntry = nested.find(function (entry) { return entry.key === "productId" || entry.key === "id"; });
+          if (idEntry && !state.bundleIdSwapped) {
+            state.bundleIdSwapped = true;
+            var other = idEntry.key === "productId" ? "id" : "productId";
+            body[idEntry.parent] = body[idEntry.parent].map(function (row) { var copy = Object.assign({}, row); copy[other] = copy[idEntry.key]; delete copy[idEntry.key]; return copy; });
+            if (state.bundleShape && state.bundleShape.products) state.bundleShape.products.idKey = other;
+            continue;
+          }
+          var extraNested = nested.filter(function (entry) { return entry.key !== "productId" && entry.key !== "id"; });
+          if (extraNested.length > 0) {
+            extraNested.forEach(function (entry) {
+              body[entry.parent].forEach(function (row) { if (isObject(row)) delete row[entry.key]; });
+              var products = state.bundleShape && state.bundleShape.products;
+              if (products && products.exposedKey === entry.key) products.exposedKey = null;
+              if (products && products.orderKey === entry.key) products.orderKey = null;
+            });
+            continue;
+          }
+          var forbidden = forbiddenProperties(messages).filter(function (name) { return name in body; });
+          if (forbidden.some(function (name) { return protectedKeys.indexOf(name) >= 0; })) {
+            state.errors.push({ path: method + " " + path.replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ":id"), status: 400, messages: messages.slice(0, 8), sentKeys: Object.keys(body) });
+            throw SyncError("발주오라가 묶음상품의 " + forbidden.join(", ") + " 칸을 받지 않았어요. 발주오라 묶음상품 화면이 바뀐 것 같아요 — DB센터에 알려 주세요.");
+          }
+          if (forbidden.length > 0) {
+            forbidden.forEach(function (name) {
+              delete body[name];
+              if (state.bundleShape && state.bundleShape.category && state.bundleShape.category.key === name) state.bundleShape.category = null;
+              if (state.bundleShape && state.bundleShape.image && state.bundleShape.image.key === name) state.bundleShape.image = null;
+            });
+            continue;
+          }
+          state.errors.push({ path: method + " " + path.replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ":id"), status: 400, messages: messages.slice(0, 8), sentKeys: Object.keys(body) });
+          throw error;
+        }
+      }
+      throw SyncError("발주오라가 같은 오류를 계속 돌려줘 멈췄습니다(" + path + ").");
+    }
+
+    // 발주오라 묶음상품 등록 화면이 저장하는 코드를 찾아 기술 정보로 남깁니다(묶음 저장이 어긋났을 때 한 번 — 다음에 고칠 때 씀, 화면 코드만).
+    async function discoverBundleForm(sampleId) {
+      if (state.bundleDiscovery || !env.consoleOrigin || !env.pagePath) return;
+      var out = state.bundleDiscovery = { pages: [], chunks: [], snippets: [] };
+      try {
+        var slug = String(env.pagePath).split("/").filter(Boolean)[0] || "";
+        if (!slug) return;
+        var candidates = ["/products/bundle/register", "/products/bundle/create", "/products/bundle/new", "/products/bundle"].concat(sampleId ? ["/products/bundle/detail/" + encodeURIComponent(sampleId)] : []);
+        var found = [];
+        for (var index = 0; index < candidates.length && found.length === 0; index += 1) {
+          var shown = sampleId ? candidates[index].replace(encodeURIComponent(sampleId), ":id") : candidates[index];
+          try {
+            var response = await env.fetch(new URL("/" + slug + candidates[index], env.consoleOrigin).toString(), { headers: { RSC: "1" }, credentials: "include" });
+            var text = await response.text();
+            var chunks = chunkPathsOf(text);
+            out.pages.push({ path: shown, status: response.status, chunks: chunks.length });
+            found = chunks.filter(function (chunk) { return /bundle/i.test(chunk); });
+          } catch (error) {
+            out.pages.push({ path: shown, error: describeError(error) });
+          }
+        }
+        out.chunks = found.slice(0, 8);
+        var budget = 30000;
+        for (var chunkIndex = 0; chunkIndex < out.chunks.length && chunkIndex < 4 && budget > 0; chunkIndex += 1) {
+          try {
+            var file = await env.fetch(new URL("/_next/" + out.chunks[chunkIndex], env.consoleOrigin).toString());
+            if (!file.ok) continue;
+            var code = await file.text();
+            var pieces = codeSnippets(code, ["bundle-products", "BundleProducts", "isExposed", "mutateAsync", "onSubmit", "categoryIds", "imageUrl"], 700, 3);
+            for (var pieceIndex = 0; pieceIndex < pieces.length && budget > 0; pieceIndex += 1) {
+              budget -= pieces[pieceIndex].text.length;
+              out.snippets.push({ chunk: out.chunks[chunkIndex].split("/").slice(-1)[0], anchor: pieces[pieceIndex].anchor, at: pieces[pieceIndex].at, text: pieces[pieceIndex].text });
+            }
+          } catch (error) {
+            out.snippets.push({ chunk: out.chunks[chunkIndex], error: describeError(error) });
+          }
+        }
+      } catch (error) {
+        out.error = describeError(error);
+      }
+    }
+
+    // 묶음 하나 보내기(새로 등록 · 고치기) → 다시 읽어 확인. context.createdIds = 같은 작업에서 새로 등록한 상품(DB센터 id → 발주오라 id)
+    async function pushBundle(item, plan, context, code) {
+      var result = { groupId: item.groupId, ok: false, action: item.action, baljuoraId: item.baljuoraId || null, snapshot: null, sentIds: [], applied: [], note: null, error: null };
+      var createdId = null;
+      try {
+        var ids = [];
+        var missing = [];
+        (item.products || []).forEach(function (entry) {
+          var id = entry.baljuoraId || (context.createdIds && context.createdIds[entry.productId]) || null;
+          if (id) {
+            if (ids.indexOf(id) < 0) ids.push(id);
+          } else {
+            missing.push(entry.name || entry.productId);
+          }
+        });
+        if (missing.length > 0) throw SyncError("묶음에 든 상품 " + missing.length + "개가 아직 발주오라에 없어 보내지 않았어요(" + missing.slice(0, 3).join(", ") + "). 상품이 등록되면 다음 동기화 때 함께 묶어요.");
+        if (ids.length === 0) throw SyncError("묶을 상품이 없어요.");
+        result.sentIds = ids;
+        var shape = await learnBundleShape(plan.bundleSample || item.baljuoraId || null);
+        // 같은 작업에서 등록한 상품의 카테고리(categoryFromProduct)가 먼저, 없으면 서버가 정한 카테고리
+        var fromProduct = item.categoryFromProduct && context.createdCategoryIds ? context.createdCategoryIds[item.categoryFromProduct] || null : null;
+        var categoryIds = Array.isArray(fromProduct) && fromProduct.length > 0 ? fromProduct : Array.isArray(item.categoryIds) && item.categoryIds.length > 0 ? item.categoryIds : null;
+        var image = null;
+        if (item.image && typeof item.image.value === "string") image = item.image.value;
+        else if (item.image && item.image.fromProduct) image = (context.createdImages && context.createdImages[item.image.fromProduct]) || null;
+        else if (item.image && item.image.upload) {
+          try {
+            image = await uploadImageFrom(env.doogoOrigin + "/api/baljuora/runner/" + encodeURIComponent(code) + "/bundle-image/" + encodeURIComponent(item.groupId), "bundle-" + String(item.groupId).slice(0, 8));
+          } catch (error) {
+            result.note = "묶음 이미지를 올리지 못했어요: " + describeError(error);
+          }
+        }
+        var body = buildBundleBody(shape, item, ids, categoryIds, image);
+        var nameKey = shape.nameKey || "name";
+        var productKey = shape.products ? shape.products.key : "products";
+        var id = item.baljuoraId;
+        if (item.action === "create") {
+          var names = await bundleNamesNow(false);
+          var same = names[bundleNameKey(item.name)];
+          if (same) throw SyncError("발주오라에 이름이 같은 묶음상품 '" + same.name + "'이 이미 있어 새로 만들지 않았어요. DB센터 옵션 묶음 관리에서 '발주오라 묶음 읽고 비교'를 다시 하면 그 묶음과 짝지어져요.");
+          var made = unwrap(await sendBundle("POST", BUNDLE_PATH, body, [nameKey, productKey]));
+          if (!state.structure.bundleCreate) state.structure.bundleCreate = structureOf(made);
+          id = isObject(made) ? (typeof made.id === "string" ? made.id : isObject(made.bundleProduct) && typeof made.bundleProduct.id === "string" ? made.bundleProduct.id : null) : null;
+          if (!id) {
+            var again = await bundleNamesNow(true);
+            id = again[bundleNameKey(item.name)] ? again[bundleNameKey(item.name)].id : null;
+          }
+          if (!id) throw SyncError("발주오라가 새 묶음상품 id를 돌려주지 않았어요. 발주오라 묶음상품 리스트에서 등록됐는지 확인해 주세요.");
+          createdId = id;
+          result.baljuoraId = id;
+          names[bundleNameKey(item.name)] = { id: id, name: item.name };
+        } else {
+          if (!id) throw SyncError("연결된 발주오라 묶음상품이 없어요.");
+          await sendBundle("PATCH", bundlePath(id), body, [nameKey, productKey]);
+        }
+        var after = normalizeBundle(await getBundle(id));
+        result.snapshot = after;
+        var problems = [];
+        if (nameKey in body && (!after || bundleNameKey(after.name) !== bundleNameKey(item.name))) problems.push("이름");
+        if (productKey in body) {
+          if (!after || after.productIds === undefined) problems.push("상품(다시 읽지 못함)");
+          else if (!sameIdSet(after.productIds, ids)) problems.push("상품 구성(보낸 " + ids.length + "개 · 저장된 " + after.productIds.length + "개)");
+        }
+        if (problems.length > 0) {
+          var tail = "";
+          if (createdId) {
+            try {
+              await api("DELETE", bundlePath(createdId));
+              result.baljuoraId = null;
+              result.snapshot = null;
+              tail = " 방금 만든 묶음은 지웠어요.";
+            } catch {
+              tail = " 방금 만든 묶음을 지우지 못했어요 — 발주오라 묶음상품 리스트에서 직접 지워 주세요.";
+            }
+          }
+          await discoverBundleForm(plan.bundleSample || id);
+          throw SyncError("발주오라 묶음상품에 " + problems.join(" · ") + "이 그대로 저장되지 않았어요." + tail);
+        }
+        if (nameKey in body) result.applied.push("name");
+        if (productKey in body) result.applied.push("products");
+        if (shape.category && shape.category.key in body) result.applied.push("category");
+        if (shape.image && shape.image.key in body) result.applied.push("image");
+        result.ok = true;
+      } catch (error) {
+        result.error = describeError(error);
+      }
+      return result;
+    }
+
+    // 상품을 다 보낸 뒤 묶음상품을 하나씩 보냅니다(결과는 10개씩 DB센터로).
+    async function runBundles(plan, report, context, code, current) {
+      var list = Array.isArray(plan.bundleItems) ? plan.bundleItems : [];
+      var tally = { ok: 0, failed: 0 };
+      var pending = [];
+      var flush = async function () {
+        if (pending.length === 0) return;
+        var batch = pending.splice(0, pending.length);
+        await sendResults(report, { final: false, items: [], bundleResults: batch });
+      };
+      for (var index = 0; index < list.length; index += 1) {
+        var item = list[index];
+        current.label = "묶음상품 " + (index + 1) + " / " + list.length + " " + item.name;
+        report.progress(current.done, current.total, (item.action === "create" ? "묶음상품 새로 등록 " : "묶음상품 고치기 ") + (index + 1) + " / " + list.length + " · " + item.name);
+        var result;
+        try {
+          result = await pushBundle(item, plan, context, code);
+        } catch (error) {
+          if (error && error.status === 401) throw error;
+          result = { groupId: item.groupId, ok: false, action: item.action, baljuoraId: item.baljuoraId || null, snapshot: null, sentIds: [], applied: [], note: null, error: describeError(error) };
+        }
+        current.done += 1;
+        if (result.ok) tally.ok += 1; else tally.failed += 1;
+        report.log((result.ok ? "✓ 묶음상품 " : "✕ 묶음상품 ") + item.name + (result.ok ? (result.note ? " — " + result.note : "") : " — " + result.error), !result.ok);
+        pending.push(result);
+        if (pending.length >= 10) await flush();
+      }
+      await flush();
+      return tally;
     }
 
     // DB센터로 결과 보내기: 일시 오류(연결 끊김·DB센터 5xx·429)는 1·3·8초 뒤 다시 보냅니다(상품 결과·연결·판매 줄은 같은 것을 두 번 받아도 한 번으로 저장).
@@ -2642,7 +3215,7 @@
     }
 
     function diagnostics(extra) {
-      var discovery = state.discovery || state.categoryDiscovery ? Object.assign({}, state.discovery || {}, state.categoryDiscovery ? { categoryPage: state.categoryDiscovery } : {}) : undefined;
+      var discovery = state.discovery || state.categoryDiscovery || state.bundleDiscovery ? Object.assign({}, state.discovery || {}, state.categoryDiscovery ? { categoryPage: state.categoryDiscovery } : {}, state.bundleDiscovery ? { bundlePage: state.bundleDiscovery } : {}) : undefined;
       // throttled: 429(요청이 너무 많음)로 쉰 횟수, gapMs: 마지막 요청 간격 — 서버 로그로 발주오라 요청 제한을 확인합니다.
       // stats(1.9.2): 발주오라 요청 수·저장 요청 수·평균/최대 응답 시간·429로 함께 쉰 시간·동시 처리 수·DB센터 결과 보내기 횟수, 요청 제한 머리글 이름(값 없음)
       var stats = {
@@ -2660,7 +3233,7 @@
       return { version: VERSION, at: new Date().toISOString(), structure: state.structure, endpoints: state.endpoints, errors: state.errors.slice(0, 30), extra: extra || {}, discovery: discovery, throttled: state.throttled, gapMs: state.gapMs, stats: stats };
     }
 
-    return { api: api, refreshToken: refreshToken, runCompare: runCompare, runPush: runPush, runSales: runSales, listAll: listAll, pushItem: pushItem, diagnostics: diagnostics, state: state };
+    return { api: api, refreshToken: refreshToken, runCompare: runCompare, runPush: runPush, runSales: runSales, listAll: listAll, pushItem: pushItem, readBundles: readBundles, pushBundle: pushBundle, learnBundleShape: learnBundleShape, diagnostics: diagnostics, state: state };
   }
 
   // ─── 입금·정산 반영 도우미(2026-11-23 관리자 요청) ─────────────────────────────
@@ -3664,10 +4237,10 @@
       clearLoginWait(win);
       var job = await postJson("");
       var jobLabel = job.type === "compare"
-        ? (job.plan.ops === "full" ? "전체 동기화(발주오라 ↔ DB센터: 주문·매출처·매입처·상품·카테고리·배송 정책)" : job.plan.ops === "products" ? "상품 동기화(발주오라 상품 읽기 → DB센터 변경 보내기)" : "발주오라 상품 불러오기(비교)" + (job.plan.sales ? " + 판매·매출처" : ""))
+        ? (job.plan.ops === "full" ? "전체 동기화(발주오라 ↔ DB센터: 주문·매출처·매입처·상품·카테고리·배송 정책·묶음상품)" : job.plan.ops === "products" ? "상품 동기화(발주오라 상품 읽기 → DB센터 변경 보내기)" : "발주오라 상품 불러오기(비교)" + (job.plan.bundles ? " + 묶음상품" : "") + (job.plan.sales ? " + 판매·매출처" : ""))
         : job.type === "sales"
           ? (job.plan.ops === "orders" ? (job.plan.then === "products" ? "전체 동기화 ① " : "") + "주문 동기화(주문·매출처·매입처 " + job.plan.start + " ~ " + job.plan.end + ")" + (job.plan.then === "products" ? " → ② 상품 동기화" : "") : "판매·매출처 불러오기(" + job.plan.start + " ~ " + job.plan.end + ")")
-          : "DB센터 변경 " + job.plan.items.length + "개 보내기";
+          : job.plan.bundlesOnly ? "발주오라 묶음상품 " + (job.plan.bundleItems || []).length + "개 보내기" : "DB센터 변경 " + job.plan.items.length + "개 보내기" + ((job.plan.bundleItems || []).length ? " + 묶음상품 " + job.plan.bundleItems.length + "개" : "");
       panel.log("작업을 받았습니다: " + jobLabel);
       // 다음 작업으로 이어 갈 때(같은 창 · 같은 로그인): 작업마다 진단을 따로 모으도록 새 runner를 만들고 로그인 정보만 넘깁니다.
       var nextRunner = function () {
@@ -3707,16 +4280,16 @@
         }
         code = next.next.code;
         var pushJob = await postJson("");
-        panel.log((fullSync ? "DB센터 반영을 마쳤습니다. 이어서 보내기: DB센터 변경 " : "이어서 보내기: DB센터 변경 ") + pushJob.plan.items.length + "개" + (pushJob.plan.categoryTree ? " + 카테고리 맞추기" : ""));
+        panel.log((fullSync ? "DB센터 반영을 마쳤습니다. 이어서 보내기: DB센터 변경 " : "이어서 보내기: DB센터 변경 ") + pushJob.plan.items.length + "개" + (pushJob.plan.categoryTree ? " + 카테고리 맞추기" : "") + ((pushJob.plan.bundleItems || []).length ? " + 묶음상품 " + pushJob.plan.bundleItems.length + "개" : ""));
         var chained = await nextRunner().runPush(pushJob.plan, report, code);
-        panel.status("완료: 성공 " + chained.ok + "개 · 실패 " + chained.failed + "개. DB센터 운영 홈에서 결과를 확인하세요.");
+        panel.status("완료: 성공 " + chained.ok + "개 · 실패 " + chained.failed + "개" + ((pushJob.plan.bundleItems || []).length ? " · 묶음상품 " + (chained.bundlesOk || 0) + "개" : "") + ". DB센터 운영 홈에서 결과를 확인하세요.");
       };
       if (job.type === "compare") {
         var compared = await runner.runCompare(job.plan, report);
         if (job.plan.ops === "products" || job.plan.ops === "full") {
           await runProductSync(compared, job.plan.ops === "full");
         } else {
-          panel.status("완료: 발주오라 상품 " + compared.received + "개" + (compared.sales ? " · 판매 " + compared.sales.lines + "줄 · 매출처 " + compared.sales.buyers + "곳" : "") + "을 읽었습니다. DB센터 화면에서 확인하세요.");
+          panel.status("완료: 발주오라 상품 " + compared.received + "개" + (compared.bundles !== null && compared.bundles !== undefined ? " · 묶음상품 " + compared.bundles + "개" : "") + (compared.sales ? " · 판매 " + compared.sales.lines + "줄 · 매출처 " + compared.sales.buyers + "곳" : "") + "을 읽었습니다. DB센터 화면에서 확인하세요.");
           panel.progress(1, 1);
         }
       } else if (job.type === "sales") {
@@ -3750,7 +4323,7 @@
         }
       } else {
         var pushed = await runner.runPush(job.plan, report, code);
-        panel.status("완료: 성공 " + pushed.ok + "개 · 실패 " + pushed.failed + "개. DB센터 화면에서 결과를 확인하세요.");
+        panel.status("완료: " + (job.plan.bundlesOnly ? "묶음상품 성공 " + (pushed.bundlesOk || 0) + "개 · 실패 " + (pushed.bundlesFailed || 0) + "개" : "성공 " + pushed.ok + "개 · 실패 " + pushed.failed + "개" + ((job.plan.bundleItems || []).length ? " · 묶음상품 " + (pushed.bundlesOk || 0) + "개" : "")) + ". DB센터 화면에서 결과를 확인하세요.");
       }
       try { win.sessionStorage.removeItem("doogo-sync-code"); } catch { /* 무시 */ }
       outcome = "done";
@@ -3833,6 +4406,14 @@
     runSyncJob: runSyncJob,
     chooseMode: chooseMode,
     codeKey: codeKey,
+    bundleNameKey: bundleNameKey,
+    bundleRelationOf: bundleRelationOf,
+    normalizeBundle: normalizeBundle,
+    bundleReadShape: bundleReadShape,
+    bundleProbeBody: bundleProbeBody,
+    analyzeBundleProbe: analyzeBundleProbe,
+    decideBundleShape: decideBundleShape,
+    buildBundleBody: buildBundleBody,
     main: main
   };
 

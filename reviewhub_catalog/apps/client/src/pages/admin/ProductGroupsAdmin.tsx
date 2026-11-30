@@ -6,6 +6,8 @@
 //   "따로 보이기"로 뺀 상품(다시 자동으로)
 // - 편집 창: 이름·대표 이미지·카테고리·상품 안내·배송 안내·자료 링크, 옵션 순서·옵션 이름, 상품 찾아 넣기
 // 상품 하나는 묶음 하나에만 들어갑니다(다른 묶음에 넣으면 옮겨지고, 비게 된 묶음은 지워집니다).
+// 2026-11-30: 맨 위 '발주오라 묶음상품' 칸(BaljuoraBundlesCard) — 저장한 묶음 = 발주오라 묶음상품, 자동 묶음 모두 저장,
+//   발주오라 묶음상품 리스트와 같은지 비교(줄마다 '발주오라 같음/다름/없음/겹침' 칩).
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, EyeOff, Layers, Pencil, Plus, RotateCcw, Save, Search, Sparkles, Trash2, Upload, X } from "lucide-react";
@@ -15,6 +17,7 @@ import { autoOptionLabels, groupBaseName, type ProductGroupSuggestion } from "@r
 import { SUPPLY_STATUS_LABELS, seasonApplies, supplyStatus, type SupplyStatus } from "@repo/shared/supply-status";
 import type { Category, Product } from "../catalog/types";
 import type { GroupChoice, GroupMembership } from "./product-group-tools";
+import { BaljuoraBundlesCard, BUNDLE_STATUS_TEXT, type BundleOverview, type BundleOverviewGroup } from "./BaljuoraBundlesCard";
 import "./product-groups-admin.css";
 
 type GroupProduct = Pick<Product, "id" | "productCode" | "name" | "imageUrl" | "aPrice" | "generalPrice" | "categoryId" | "shippingType" | "isVisible" | "isSoldOut" | "isAlwaysOnSale" | "saleStartMonth" | "saleEndMonth"> & { isSeasonEnded?: boolean; supplierName?: string | null; displayOrder?: number };
@@ -144,6 +147,13 @@ function Pager({ page, total, onPage }: { page: number; total: number; onPage: (
   );
 }
 
+// 줄마다 발주오라 묶음상품과 같은지(발주오라 묶음을 읽은 뒤에만)
+const BUNDLE_CHIP_TEXT: Record<BundleOverviewGroup["status"], string> = { same: "발주오라와 같음", differs: "발주오라와 다름", missing: "발주오라에 없음", overlap: "발주오라 묶음과 겹침" };
+function BundleChip({ row }: { row: BundleOverviewGroup | undefined }) {
+  if (!row) return null;
+  return <span className={`bbx-chip is-${row.status}`} title={row.bundle ? `발주오라 묶음상품: ${row.bundle.name}` : BUNDLE_STATUS_TEXT[row.status]}>{BUNDLE_CHIP_TEXT[row.status]}</span>;
+}
+
 export function ProductGroupsAdmin() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -164,11 +174,17 @@ export function ProductGroupsAdmin() {
   const [page, setPage] = useState(1);
   const [draft, setDraft] = useState<GroupDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [bundleOverview, setBundleOverview] = useState<BundleOverview | null>(null);
+  // 묶음을 저장·풀기·넣기 하면(처음 불러올 때 말고) 발주오라 묶음상품 비교도 다시 불러옵니다.
+  const [bundleRefresh, setBundleRefresh] = useState(0);
+  const groupsLoaded = useRef(false);
 
   const loadGroups = useCallback(async () => {
     const payload = await readData<{ ready: boolean; groups: AdminGroup[] }>(await apiFetch("/catalog/admin/groups"));
     setReady(payload.ready);
     setGroups(payload.groups);
+    if (groupsLoaded.current) setBundleRefresh((value) => value + 1);
+    groupsLoaded.current = true;
     return payload;
   }, []);
   const loadSuggestions = useCallback(async () => {
@@ -237,6 +253,12 @@ export function ProductGroupsAdmin() {
   const autoProductCount = (suggestions?.suggestions ?? []).reduce((sum, suggestion) => sum + suggestion.productIds.length, 0);
   const joinProductCount = (suggestions?.joins ?? []).reduce((sum, join) => sum + join.productIds.length, 0);
   const categoryName = (id: string | null) => categories.find((category) => category.id === id)?.name ?? "";
+  // 발주오라 묶음상품을 읽은 뒤에만 줄마다 같음·다름 칩(저장한 묶음 id · 자동 묶음 auto-<key>)
+  const bundleById = useMemo(() => {
+    const map = new Map<string, BundleOverviewGroup>();
+    if (bundleOverview?.read) for (const row of bundleOverview.groups) map.set(row.id, row);
+    return map;
+  }, [bundleOverview]);
 
   const createFromSuggestion = async (suggestion: ProductGroupSuggestion, silent = false) => {
     const draftValue = draftFromProducts(suggestion.productIds.map((id) => productById.get(id)).filter((item): item is GroupProduct => Boolean(item)));
@@ -322,6 +344,15 @@ export function ProductGroupsAdmin() {
         <button className="primary-action group-new-button" type="button" onClick={() => setDraft(draftFromProducts([]))} disabled={!ready}><Plus size={16} /> 새 묶음 만들기</button>
       </div>
       {!ready && <div className="group-admin-notice" role="status">옵션 묶음 저장은 운영 배포(DB 033 적용)가 끝난 뒤 할 수 있어요. 지금도 공개 단가표에는 이름이 비슷한 상품이 자동으로 묶여 보입니다.</div>}
+      <BaljuoraBundlesCard
+        ready={ready}
+        autoCount={autoCount}
+        autoProductCount={autoProductCount}
+        savedCount={groups.length}
+        refreshKey={bundleRefresh}
+        onSaved={reloadAll}
+        onOverview={setBundleOverview}
+      />
       <section className="admin-card group-admin-card">
         <div className="group-admin-summary">
           <article className="is-accent"><span>자동 묶음</span><strong>{autoCount.toLocaleString("ko-KR")}</strong><small>이름이 비슷해 자동으로 묶여 보여요(상품 {autoProductCount.toLocaleString("ko-KR")}개)</small></article>
@@ -357,7 +388,7 @@ export function ProductGroupsAdmin() {
                       <td data-label="옵션 묶음" className="stack-wide">
                         <div className="group-admin-name">
                           <AdminThumb src={image} size={18} />
-                          <div><strong>{group.name}</strong><small>{categoryName(group.categoryId) || "카테고리 미지정"}{group.materialsUrl ? " · 자료 링크 있음" : ""}</small><span className="group-label-preview">{shown.slice(0, 4).join(" · ")}{shown.length > 4 ? ` 외 ${shown.length - 4}개` : ""}</span></div>
+                          <div><strong>{group.name}</strong><small>{categoryName(group.categoryId) || "카테고리 미지정"}{group.materialsUrl ? " · 자료 링크 있음" : ""}</small><span className="group-label-preview">{shown.slice(0, 4).join(" · ")}{shown.length > 4 ? ` 외 ${shown.length - 4}개` : ""}</span><BundleChip row={bundleById.get(group.id)} /></div>
                         </div>
                       </td>
                       <td data-label="옵션"><strong>{group.items.length}개</strong></td>
@@ -400,6 +431,7 @@ export function ProductGroupsAdmin() {
                           <strong>{suggestion.name} <em>옵션 {suggestion.productIds.length}개</em></strong>
                           <span>{categoryName(suggestion.categoryId)} · 일반공급가 {priceRange(items.map((item) => item.generalPrice))}</span>
                           <span className="group-label-preview">{labels.slice(0, 6).join(" · ")}{labels.length > 6 ? ` 외 ${labels.length - 6}개` : ""}</span>
+                          <BundleChip row={bundleById.get(`auto-${suggestion.key}`)} />
                         </div>
                         <div className="group-suggestion-actions">
                           <button type="button" className="group-single-button" onClick={() => { if (window.confirm(`“${suggestion.name}” 상품 ${suggestion.productIds.length}개를 따로 보이게 할까요?\n자동 묶음에서 빠져 공개 단가표에서 상품마다 카드 하나로 보여요. 아래 “따로 보이는 상품”에서 되돌릴 수 있어요.`)) void setExcluded(suggestion.productIds, true, `“${suggestion.name}”`); }} disabled={busy}><EyeOff size={14} /> 따로 보이기</button>

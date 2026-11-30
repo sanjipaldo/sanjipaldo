@@ -303,7 +303,7 @@ describe("비교(읽기만)", () => {
     const runner = runnerFor(fake);
     const report = createReport();
     const result = await runner.runCompare({ type: "compare", groupKeyword: "황금농부", detailIds: ["bj-a", "bj-b"] }, report);
-    expect(result).toEqual({ received: 3, products: 2, sales: null });
+    expect(result).toEqual({ received: 3, products: 2, sales: null, bundles: null });
     expect(fake.calls.some((call) => call.method !== "GET" && call.url.startsWith("https://api.baljuora.com"))).toBe(false);
     const [batch] = report.posted;
     expect(batch.final).toBe(true);
@@ -2343,7 +2343,7 @@ describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보�
     expect(panelText).toContain("발주오라에서 바뀐 상품 반영 25 / 60");
     expect(panelText).toContain("DB센터 반영을 마쳤습니다");
     expect(panelText).toContain("성공 1개");
-    expect(internals.VERSION).toBe("1.15.0");
+    expect(internals.VERSION).toBe("1.16.0");
   }, 10_000);
 
   it("보낼 변경이 없으면 보내지 않고 그 안내로 끝냅니다", async () => {
@@ -2863,5 +2863,237 @@ describe("책갈피 시험(1.12.1)", () => {
     expect(seen).toEqual([]);
     expect(win.alert).toHaveBeenCalledWith("발주오라 관리자 화면(console.baljuora.com)에서 책갈피를 눌러 주세요.");
     expect(internals.bookmarkletTest(win, "")).toBe(false);
+  });
+});
+
+// ─── 발주오라 묶음상품(1.16.0, 2026-11-30) ───────────────────────────────────────
+// 실제 발주오라처럼(NestJS 칸 검사) 모르는 칸은 "property X should not exist", 줄 안의 모르는 칸은 "products.0.property X should not exist"로 거절하는
+// 가짜 묶음상품 API로 확인합니다: 목록 · with-relations · 등록 · 수정(PATCH) · 삭제.
+type BundleDto = "objects" | "ids";
+function validateBundle(body: any, dto: BundleDto, partial: boolean) {
+  const errors: string[] = [];
+  const top = dto === "objects" ? ["name", "categoryIds", "imageUrl", "products", "description", "summary"] : ["name", "categoryIds", "imageUrls", "productIds"];
+  for (const key of Object.keys(body)) if (!top.includes(key)) errors.push(`property ${key} should not exist`);
+  if (!partial || "name" in body) {
+    if (typeof body.name !== "string") errors.push("name must be a string");
+    else if (!body.name) errors.push("name should not be empty");
+  }
+  if ("categoryIds" in body && (!Array.isArray(body.categoryIds) || body.categoryIds.some((id: unknown) => typeof id !== "string"))) errors.push("categoryIds must be an array");
+  if (dto === "objects") {
+    if ("imageUrl" in body && typeof body.imageUrl !== "string") errors.push("imageUrl must be a string");
+    if (!partial || "products" in body) {
+      if (!Array.isArray(body.products) || body.products.length === 0) errors.push("products should not be empty");
+      else body.products.forEach((row: any, index: number) => {
+        if (!row || typeof row !== "object") { errors.push("nested property products must be either object or array"); return; }
+        Object.keys(row).filter((key) => !["productId", "isExposed", "sortOrder"].includes(key)).forEach((key) => errors.push(`products.${index}.property ${key} should not exist`));
+        if (typeof row.productId !== "string") errors.push(`products.${index}.productId must be a string`);
+        if ("isExposed" in row && typeof row.isExposed !== "boolean") errors.push(`products.${index}.isExposed must be a boolean value`);
+        if ("sortOrder" in row && typeof row.sortOrder !== "number") errors.push(`products.${index}.sortOrder must be a number conforming to the specified constraints`);
+      });
+    }
+  } else {
+    if ("imageUrls" in body && (!Array.isArray(body.imageUrls) || body.imageUrls.some((url: unknown) => typeof url !== "string"))) errors.push("imageUrls must be an array");
+    if (!partial || "productIds" in body) {
+      if (!Array.isArray(body.productIds) || body.productIds.length === 0) errors.push("productIds should not be empty");
+      else if (body.productIds.some((id: unknown) => typeof id !== "string")) errors.push("each value in productIds must be a UUID");
+    }
+  }
+  return errors;
+}
+
+function createBundleFake(options: { dto?: BundleDto; dropProducts?: boolean; listWithProducts?: boolean } = {}) {
+  const base = createFake();
+  const dto = options.dto ?? "objects";
+  const bundles: Record<string, any> = {
+    "bd-1": { id: "bd-1", name: "[본] 봄날 과일", imageUrl: "https://files.baljuora.com/a.jpg", categoryIds: ["bj-cat-fruit"], isVisible: true, updatedAt: "2026-11-01T00:00:00Z", rows: [{ productId: "bj-b", sortOrder: 1 }, { productId: "bj-a", sortOrder: 0 }] }
+  };
+  let next = 1;
+  const view = (bundle: any) => ({
+    id: bundle.id, name: bundle.name, categoryIds: bundle.categoryIds ?? [], isVisible: bundle.isVisible, updatedAt: bundle.updatedAt,
+    ...(dto === "objects" ? { imageUrl: bundle.imageUrl ?? null } : { imageUrls: bundle.imageUrl ? [bundle.imageUrl] : [] }),
+    products: bundle.rows.map((row: any) => ({ id: row.productId, name: base.products[row.productId]?.name ?? "", sortOrder: row.sortOrder, isExposed: true }))
+  });
+  const apply = (bundle: any, body: any) => {
+    if ("name" in body) bundle.name = body.name;
+    if ("categoryIds" in body) bundle.categoryIds = body.categoryIds;
+    if ("imageUrl" in body) bundle.imageUrl = body.imageUrl;
+    if ("imageUrls" in body) bundle.imageUrl = body.imageUrls[0] ?? null;
+    if ("products" in body) bundle.rows = options.dropProducts ? [] : body.products.map((row: any, index: number) => ({ productId: row.productId, sortOrder: row.sortOrder ?? index }));
+    if ("productIds" in body) bundle.rows = options.dropProducts ? [] : body.productIds.map((productId: string, index: number) => ({ productId, sortOrder: index }));
+    bundle.updatedAt = "2026-11-30T09:00:00Z";
+  };
+  const fetch = async (input: string, init: RequestInit = {}) => {
+    const url = new URL(input);
+    const method = (init.method || "GET").toUpperCase();
+    const path = url.pathname.replace(/^\//, "");
+    if (url.origin === "https://api.baljuora.com" && path.startsWith("merchant/bundle-products")) {
+      base.calls.push({ method, url: input, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
+      const body = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      const ok = (data: unknown, status = 200) => jsonResponse(status, { statusCode: status, data });
+      if (method === "GET" && path === "merchant/bundle-products") {
+        const items = Object.values(bundles).map((bundle) => options.listWithProducts ? view(bundle) : { id: bundle.id, name: bundle.name, isVisible: bundle.isVisible, updatedAt: bundle.updatedAt, productCount: bundle.rows.length, ...(dto === "objects" ? { imageUrl: bundle.imageUrl ?? null } : { imageUrls: bundle.imageUrl ? [bundle.imageUrl] : [] }) });
+        return ok({ items, meta: { page: 1, limit: 100, total: items.length, totalPages: 1, hasNext: false } });
+      }
+      const relation = /^merchant\/bundle-products\/([^/]+)\/with-relations$/.exec(path);
+      if (method === "GET" && relation) return bundles[relation[1]] ? ok(view(bundles[relation[1]])) : jsonResponse(404, { statusCode: 404, message: "Not Found" });
+      if (method === "POST" && path === "merchant/bundle-products") {
+        const errors = validateBundle(body, dto, false);
+        if (errors.length) return jsonResponse(400, { statusCode: 400, message: errors, error: "Bad Request" });
+        const id = `bd-new-${next++}`;
+        bundles[id] = { id, name: "", isVisible: true, rows: [], categoryIds: [] };
+        apply(bundles[id], body);
+        return ok({ id, name: bundles[id].name }, 201);
+      }
+      const one = /^merchant\/bundle-products\/([^/]+)$/.exec(path);
+      if (one && method === "PATCH") {
+        if (!bundles[one[1]]) return jsonResponse(404, { statusCode: 404, message: "Not Found" });
+        const errors = validateBundle(body, dto, true);
+        if (errors.length) return jsonResponse(400, { statusCode: 400, message: errors, error: "Bad Request" });
+        apply(bundles[one[1]], body);
+        return ok({ id: one[1] });
+      }
+      if (one && method === "DELETE") {
+        delete bundles[one[1]];
+        return ok({ id: one[1] });
+      }
+      return jsonResponse(404, { statusCode: 404, message: "Not Found" });
+    }
+    return base.fetch(input, init);
+  };
+  return { ...base, fetch, bundles };
+}
+
+function bundleItem(partial: Record<string, any> = {}) {
+  return {
+    groupId: "grp-new", action: "create", baljuoraId: null, name: "[본] 벌교 새꼬막",
+    products: [{ productId: "p-a", baljuoraId: "bj-a", name: "봄날 사과 5kg" }, { productId: "p-b", baljuoraId: "bj-b", name: "봄날 배" }],
+    sendName: true, sendProducts: true, categoryIds: ["bj-cat-fruit"], categoryFromProduct: null,
+    image: { value: "https://files.baljuora.com/a.jpg" }, doogoImage: null,
+    ...partial
+  };
+}
+
+function bundlePlan(items: any[], extra: Record<string, unknown> = {}) {
+  return { type: "push", groupKeyword: "황금농부", groupId: GROUP.id, items: [], bundleItems: items, bundleSample: "bd-1", bundlesOnly: true, ...extra };
+}
+
+describe("발주오라 묶음상품(1.16.0)", () => {
+  it("값 정리: 묶음에 든 상품을 순서 칸대로(productId → product.id → id), 목록이 보여 주는 '(4개)'는 이름 비교에서 뺍니다", () => {
+    expect(internals.bundleRelationOf({ products: [{ id: "x", sortOrder: 2 }, { productId: "y", sortOrder: 1 }, { product: { id: "z" }, sortOrder: 0 }] })).toMatchObject({ key: "products", ids: ["z", "y", "x"], objects: true });
+    expect(internals.bundleRelationOf({ productIds: ["a", "b"] })).toMatchObject({ key: "productIds", ids: ["a", "b"], objects: false });
+    expect(internals.normalizeBundle({ id: "b1", name: " 설향  딸기 ", imageUrls: ["u"], categoryIds: ["c"], productCount: 4 })).toEqual({ id: "b1", name: "설향 딸기", imageUrl: "u", isVisible: null, categoryIds: ["c"], productCount: 4 });
+    expect(internals.bundleNameKey("[본] 설향 딸기 (4개)")).toBe(internals.bundleNameKey("[본] 설향딸기"));
+  });
+
+  it("확인 요청(일부러 거절되는 요청)의 오류 문구로 받는 칸을 알아냅니다 — 상품 줄 객체(productId·isExposed·sortOrder) / id 목록", () => {
+    const body = internals.bundleProbeBody();
+    expect(body.__doogoProbe).toBe(true);
+    const objects = internals.decideBundleShape(internals.analyzeBundleProbe(validateBundle(body, "objects", false)), null, Object.keys(body));
+    expect(objects).toMatchObject({ source: "probe", nameKey: "name", products: { key: "products", form: "objects", idKey: "productId", exposedKey: "isExposed", orderKey: "sortOrder" }, category: { key: "categoryIds", array: true }, image: { key: "imageUrl", array: false } });
+    const ids = internals.decideBundleShape(internals.analyzeBundleProbe(validateBundle(body, "ids", false)), null, Object.keys(body));
+    expect(ids).toMatchObject({ products: { key: "productIds", form: "ids" }, image: { key: "imageUrls", array: true } });
+    // 확인 요청이 답을 주지 않으면 읽은 묶음 상세의 칸을 씁니다.
+    const read = internals.bundleReadShape({ id: "b", name: "n", imageUrls: [], categoryIds: [], items: [{ productId: "p", isExposed: true, displayOrder: 0 }] });
+    expect(internals.decideBundleShape(null, read, [])).toMatchObject({ source: "read", products: { key: "items", form: "objects", idKey: "productId", exposedKey: "isExposed", orderKey: "displayOrder" }, image: { key: "imageUrls", array: true } });
+  });
+
+  it("비교: 묶음 목록 → 상품이 없는 묶음은 with-relations로 읽어 보내고(발주오라는 바꾸지 않음), 끝에 bundlesDone", async () => {
+    const fake = createBundleFake();
+    const report = createReport();
+    const result = await runnerFor(fake).runCompare({ type: "compare", groupKeyword: "황금농부", detailIds: [], bundles: { relations: "all", known: {} } }, report);
+    expect(result.bundles).toBe(1);
+    const sent = report.posted.flatMap((body: any) => body.bundles ?? []);
+    expect(sent).toEqual([expect.objectContaining({ id: "bd-1", name: "[본] 봄날 과일", productIds: ["bj-a", "bj-b"], categoryIds: ["bj-cat-fruit"], productCount: 2 })]);
+    const done = report.posted.find((body: any) => body.bundlesDone);
+    expect(done).toMatchObject({ final: true, bundlesDone: { complete: true, error: null } });
+    // 상품 결과는 묶음까지 보낸 뒤에 끝(final)
+    expect(report.posted.filter((body: any) => body.final).length).toBe(1);
+    expect(done.diagnostics.structure.bundleDetail.products[0]).toBe("array");
+    expect(fake.calls.some((call) => call.method !== "GET" && call.url.startsWith("https://api.baljuora.com"))).toBe(false);
+  });
+
+  it("비교 'changed': 예전에 읽은 묶음(같은 updatedAt)은 상세를 다시 읽지 않고 cached로 보냅니다", async () => {
+    const fake = createBundleFake();
+    const report = createReport();
+    await runnerFor(fake).runCompare({ type: "compare", groupKeyword: "황금농부", detailIds: [], bundles: { relations: "changed", known: { "bd-1": "2026-11-01T00:00:00Z" } } }, report);
+    expect(fake.calls.some((call) => call.url.includes("with-relations"))).toBe(false);
+    expect(report.posted.flatMap((body: any) => body.bundles ?? [])).toEqual([expect.objectContaining({ id: "bd-1", cached: true })]);
+  });
+
+  it("새로 등록: 확인 요청은 거절되고(아무것도 안 만듦) 이름·상품(DB센터 순서·노출)·카테고리·이미지만 보낸 뒤 다시 읽어 확인합니다", async () => {
+    const fake = createBundleFake();
+    const report = createReport();
+    const summary = await runnerFor(fake).runPush(bundlePlan([bundleItem({ products: [{ productId: "p-b", baljuoraId: "bj-b", name: "봄날 배" }, { productId: "p-a", baljuoraId: "bj-a", name: "봄날 사과 5kg" }] })]), report, "ABCDE23456");
+    expect(summary).toMatchObject({ ok: 0, failed: 0, bundlesOk: 1, bundlesFailed: 0 });
+    const posts = fake.calls.filter((call) => call.method === "POST" && call.url.endsWith("/merchant/bundle-products"));
+    expect(posts).toHaveLength(2);
+    expect(posts[0].body.__doogoProbe).toBe(true);
+    expect(posts[1].body).toEqual({ name: "[본] 벌교 새꼬막", products: [{ productId: "bj-b", isExposed: true, sortOrder: 0 }, { productId: "bj-a", isExposed: true, sortOrder: 1 }], categoryIds: ["bj-cat-fruit"], imageUrl: "https://files.baljuora.com/a.jpg" });
+    expect(Object.keys(fake.bundles)).toEqual(["bd-1", "bd-new-1"]);
+    const results = report.posted.flatMap((body: any) => body.bundleResults ?? []);
+    expect(results).toEqual([expect.objectContaining({ groupId: "grp-new", ok: true, action: "create", baljuoraId: "bd-new-1", sentIds: ["bj-b", "bj-a"], applied: ["name", "products", "category", "image"] })]);
+    expect(results[0].snapshot).toMatchObject({ id: "bd-new-1", name: "[본] 벌교 새꼬막", productIds: ["bj-b", "bj-a"] });
+    expect(finalPost(report).diagnostics.structure.bundleShape).toMatchObject({ source: "probe", products: { key: "products", idKey: "productId" } });
+  });
+
+  it("id 목록으로 받는 발주오라(productIds · imageUrls)여도 같은 방법으로 알아내 보냅니다", async () => {
+    const fake = createBundleFake({ dto: "ids" });
+    const report = createReport();
+    await runnerFor(fake).runPush(bundlePlan([bundleItem()]), report, "ABCDE23456");
+    const created = fake.calls.filter((call) => call.method === "POST" && call.url.endsWith("/merchant/bundle-products"))[1];
+    expect(created.body).toEqual({ name: "[본] 벌교 새꼬막", productIds: ["bj-a", "bj-b"], categoryIds: ["bj-cat-fruit"], imageUrls: ["https://files.baljuora.com/a.jpg"] });
+    expect(report.posted.flatMap((body: any) => body.bundleResults ?? [])[0]).toMatchObject({ ok: true, baljuoraId: "bd-new-1" });
+  });
+
+  it("발주오라가 상품을 저장하지 않으면 방금 만든 묶음을 지우고 실패로 알립니다(화면 코드 조각은 기술 정보로)", async () => {
+    const fake = createBundleFake({ dropProducts: true });
+    const report = createReport();
+    const summary = await runnerFor(fake).runPush(bundlePlan([bundleItem()]), report, "ABCDE23456");
+    expect(summary).toMatchObject({ bundlesOk: 0, bundlesFailed: 1 });
+    expect(Object.keys(fake.bundles)).toEqual(["bd-1"]);
+    expect(fake.calls.some((call) => call.method === "DELETE" && call.url.endsWith("/merchant/bundle-products/bd-new-1"))).toBe(true);
+    const result = report.posted.flatMap((body: any) => body.bundleResults ?? [])[0];
+    expect(result).toMatchObject({ ok: false, baljuoraId: null });
+    expect(result.error).toContain("상품 구성");
+    expect(result.error).toContain("방금 만든 묶음은 지웠어요");
+  });
+
+  it("고치기(PATCH): 바뀐 칸만(이름·상품) 보내고, 카테고리·이미지·상세페이지는 건드리지 않습니다", async () => {
+    const fake = createBundleFake();
+    const report = createReport();
+    await runnerFor(fake).runPush(bundlePlan([bundleItem({ action: "update", baljuoraId: "bd-1", name: "[본] 봄날 과일 모음", sendName: true, sendProducts: true, categoryIds: null, image: null, products: [{ productId: "p-a", baljuoraId: "bj-a", name: "봄날 사과 5kg" }] })]), report, "ABCDE23456");
+    const patch = fake.calls.find((call) => call.method === "PATCH");
+    expect(patch?.body).toEqual({ name: "[본] 봄날 과일 모음", products: [{ productId: "bj-a", isExposed: true, sortOrder: 0 }] });
+    expect(fake.bundles["bd-1"]).toMatchObject({ name: "[본] 봄날 과일 모음", categoryIds: ["bj-cat-fruit"], imageUrl: "https://files.baljuora.com/a.jpg" });
+    expect(report.posted.flatMap((body: any) => body.bundleResults ?? [])[0]).toMatchObject({ ok: true, action: "update", applied: ["name", "products"] });
+  });
+
+  it("이름이 같은 발주오라 묶음이 이미 있으면 새로 만들지 않습니다", async () => {
+    const fake = createBundleFake();
+    const report = createReport();
+    await runnerFor(fake).runPush(bundlePlan([bundleItem({ name: "[본] 봄날 과일" })]), report, "ABCDE23456");
+    expect(fake.calls.filter((call) => call.method === "POST" && call.url.endsWith("/merchant/bundle-products")).every((call) => call.body.__doogoProbe)).toBe(true);
+    const result = report.posted.flatMap((body: any) => body.bundleResults ?? [])[0];
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("이름이 같은 묶음상품");
+  });
+
+  it("같은 작업에서 새로 등록한 상품도 묶습니다(등록 뒤 받은 발주오라 id로)", async () => {
+    const fake = createBundleFake();
+    const report = createReport();
+    const create = pushItem({ productId: "p-new", action: "create", baljuoraId: null, templateId: "bj-a", code: "NEW-1", name: "벌교 새꼬막 대 1kg", fields: ["name", "supplyPrice"], values: { ...pushItem({}).values, name: "벌교 새꼬막 대 1kg" } });
+    const plan = { ...bundlePlan([bundleItem({ products: [{ productId: "p-a", baljuoraId: "bj-a", name: "봄날 사과 5kg" }, { productId: "p-new", baljuoraId: null, name: "벌교 새꼬막 대 1kg" }] })]), items: [create], bundlesOnly: false };
+    await runnerFor(fake).runPush(plan, report, "ABCDE23456");
+    const created = fake.calls.filter((call) => call.method === "POST" && call.url.endsWith("/merchant/bundle-products"))[1];
+    expect(created.body.products).toEqual([{ productId: "bj-a", isExposed: true, sortOrder: 0 }, { productId: "bj-new", isExposed: true, sortOrder: 1 }]);
+    expect(report.posted.flatMap((body: any) => body.bundleResults ?? [])[0]).toMatchObject({ ok: true, sentIds: ["bj-a", "bj-new"] });
+  });
+
+  it("묶음에 든 상품이 발주오라에 아직 없고 이번에 등록하지도 않으면 보내지 않습니다", async () => {
+    const fake = createBundleFake();
+    const report = createReport();
+    await runnerFor(fake).runPush(bundlePlan([bundleItem({ products: [{ productId: "p-x", baljuoraId: null, name: "등록 안 된 상품" }] })]), report, "ABCDE23456");
+    expect(fake.calls.some((call) => call.method === "POST" && call.url.endsWith("/merchant/bundle-products"))).toBe(false);
+    expect(report.posted.flatMap((body: any) => body.bundleResults ?? [])[0].error).toContain("아직 발주오라에 없어");
   });
 });

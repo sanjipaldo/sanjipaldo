@@ -66,6 +66,7 @@ import { emptyProductExtras, type ProductExtras } from "@repo/shared/product-ext
 import { EXTRAS_NOT_READY_MESSAGE, loadProductExtrasMap, saveProductExtras } from "./product-extras";
 import { categoryTreeReady, loadCategoryLinks, loadCategoryTree as loadDoogoCategoryTree, loadSubcategoryRows, replaceCategoryLinks } from "./category-links";
 import { mirroredNodeMap, productLinksFromBaljuora, type CategoryTreeIndex } from "@repo/shared/category-tree";
+import { bundleImageUrlFor, buildBundlePushItems, collectBundleBatch, finishBundleRead, ingestBundleResults, readBundleSnapshots, recordBundlePush, type BundlePushItem, type BundlePushLeftovers, type BundleReadState } from "./baljuora-bundles";
 
 const PROVIDER = "baljuora";
 const STORE_SETTINGS = "settings";
@@ -169,7 +170,10 @@ export type OpsSyncKind = "orders" | "products" | "full";
 // daily: 운영 홈 '발주오라 → DB센터 동기화'(아침 동기화, 2026-11-26) — 판매·매출처를 늘 함께 읽고, 끝나면 운영 홈이 발주오라 변경을 DB센터에 반영합니다.
 // ops "products": 운영 홈 '상품 동기화' — 비교가 끝나면 책갈피가 같은 창에서 DB센터 변경 보내기 작업으로 이어 갑니다(/runner/:code/next).
 // ops "full": 운영 홈 '전체 동기화' — 판매·매출처·매입처도 함께 읽고, 끝나면 /next가 발주오라 변경을 DB센터에 반영한 뒤 보내기 작업을 줍니다.
-export type ComparePlan = { type: "compare"; groupKeyword: string; detailIds: string[]; sales?: SalesStep | null; daily?: boolean; ops?: "products" | "full" };
+// bundles(책갈피 1.16.0, 2026-11-30): 발주오라 묶음상품도 읽음 — relations "all" = 묶음마다 든 상품을 모두 다시 읽음(옵션 묶음 관리 '발주오라 묶음 읽고 비교'),
+// "changed" = 새 묶음·바뀐 묶음(updatedAt)만 읽고 나머지는 예전 기록(known = 묶음 id → 마지막으로 읽은 updatedAt)
+export type BundleReadStep = { relations: "all" | "changed"; known: Record<string, string> };
+export type ComparePlan = { type: "compare"; groupKeyword: string; detailIds: string[]; sales?: SalesStep | null; daily?: boolean; ops?: "products" | "full"; bundles?: BundleReadStep | null };
 // then "products"(2026-11-30 같은 날 다른 작업 세션이 만든 '주문 → 상품' 이어 하기, /ops-sync/all — 운영 홈 버튼은 양방향 전체 동기화(ops full)를 씀):
 // 주문 동기화가 끝나면 책갈피가 같은 창에서 상품 동기화로 이어 갑니다(/runner/:code/next).
 export type SalesPlan = { type: "sales"; ops?: "orders"; then?: "products" } & SalesStep;
@@ -185,6 +189,12 @@ export type PushPlan = {
   // 운영 홈 '상품 동기화'·'전체 동기화'가 만든 보내기 작업(compareJobId = 바로 앞 비교 작업)
   ops?: "products" | "full";
   compareJobId?: string;
+  // 발주오라 묶음상품(책갈피 1.16.0, 2026-11-30): 상품을 다 보낸 뒤 묶음을 새로 등록·고침(같은 작업에서 등록한 상품도 묶음에 넣음).
+  // bundleSample = 등록 본문 모양을 알아볼 때 읽을 발주오라 묶음 id
+  bundleItems?: BundlePushItem[];
+  bundleSample?: string | null;
+  // 옵션 묶음 관리 '발주오라로 보내기'(묶음만 보내는 작업)
+  bundlesOnly?: boolean;
 };
 export type BaljuoraPlan = ComparePlan | PushPlan | SalesPlan;
 
@@ -222,6 +232,10 @@ export type RunnerResultInput = {
   dashboard?: unknown;
   // 앞 달 취소·반품 줄(1.13.1): { start, end, complete, lines }
   priorCs?: unknown;
+  // 발주오라 묶음상품(1.16.0): 비교 때 읽은 묶음(여러 번에 나눠 옴) · 다 읽음(complete·error·등록 본문 모양) · 보내기 결과
+  bundles?: unknown[];
+  bundlesDone?: { complete?: unknown; error?: unknown; shape?: unknown } | null;
+  bundleResults?: unknown[];
 };
 
 export type CategoryTreeResult = {
@@ -252,6 +266,10 @@ type JobResults = {
   states?: BaljuoraStateCounts;
   // 비교 중에만: 발주오라 상품 id → [등록일시 ms, 목록 순서]. 끝까지 읽으면 STORE_ORDER로 옮기고 작업 기록에서는 뺍니다.
   order?: Record<string, [number, number]>;
+  // 발주오라 묶음상품 읽기(1.16.0): 다 읽으면 baljuora_sync_store bundle_snapshots로 옮기고 작업 기록에는 수만 남깁니다.
+  bundleRead?: BundleReadState;
+  // 묶음 보내기 결과(1.16.0)
+  bundleResults?: Array<{ groupId: string; name: string; ok: boolean; action: "create" | "update"; baljuoraId: string | null; error: string | null }>;
 };
 export type BaljuoraStateCounts = { total: number; selling: number; soldOut: number; visible: number; hidden: number; hiddenSoldOut: number };
 
@@ -429,7 +447,7 @@ const JOB_LIGHT_COLUMNS = {
 };
 // 끝난 보내기 작업은 summary.total(보낼 상품 수)이 있어 큰 plan을 풀지 않습니다(비교·판매 작업의 plan은 작음).
 const JOB_META_COLUMNS = {
-  metaTotal: sql<number | null>`case when ${baljuoraSyncJobs.type} = 'push' then coalesce(case when json_valid(${baljuoraSyncJobs.summary}) then json_extract(${baljuoraSyncJobs.summary}, '$.total') end, json_array_length(${baljuoraSyncJobs.plan}, '$.items')) end`,
+  metaTotal: sql<number | null>`case when ${baljuoraSyncJobs.type} = 'push' then coalesce(case when json_valid(${baljuoraSyncJobs.summary}) then json_extract(${baljuoraSyncJobs.summary}, '$.total') end, json_array_length(${baljuoraSyncJobs.plan}, '$.items') + coalesce(json_array_length(${baljuoraSyncJobs.plan}, '$.bundleItems'), 0)) end`,
   metaDaily: sql<number | null>`case when ${baljuoraSyncJobs.type} = 'compare' then json_extract(${baljuoraSyncJobs.plan}, '$.daily') end`,
   metaSalesStart: sql<string | null>`case ${baljuoraSyncJobs.type} when 'sales' then json_extract(${baljuoraSyncJobs.plan}, '$.start') when 'compare' then json_extract(${baljuoraSyncJobs.plan}, '$.sales.start') end`,
   metaSalesEnd: sql<string | null>`case ${baljuoraSyncJobs.type} when 'sales' then json_extract(${baljuoraSyncJobs.plan}, '$.end') when 'compare' then json_extract(${baljuoraSyncJobs.plan}, '$.sales.end') end`
@@ -438,10 +456,15 @@ type JobLight = Omit<BaljuoraSyncJob, "plan" | "results" | "diagnostics">;
 type JobLightWithMeta = JobLight & { metaTotal: number | null; metaDaily: number | null; metaSalesStart: string | null; metaSalesEnd: string | null };
 type PlanMeta = { total: number | null; daily: boolean; salesRange: { start: string; end: string } | null };
 
+// 보내기 작업 할 일 수: 상품 + 묶음상품(1.16.0)
+export function pushTotal(plan: PushPlan) {
+  return plan.items.length + (plan.bundleItems?.length ?? 0);
+}
+
 function planMetaOf(plan: BaljuoraPlan | null): PlanMeta {
   const sales = plan && plan.type !== "push" ? (plan.type === "sales" ? plan : plan.sales ?? null) : null;
   return {
-    total: plan?.type === "push" ? plan.items.length : null,
+    total: plan?.type === "push" ? pushTotal(plan) : null,
     daily: plan?.type === "compare" && plan.daily === true,
     salesRange: sales ? { start: sales.start, end: sales.end } : null
   };
@@ -715,9 +738,21 @@ export async function refreshCategoryAgreement() {
 // skipTreeKeys(전체 동기화): 카테고리 트리 맞추기에서 보내지 않을 DB센터 카테고리 id — 발주오라에서 바꾼 이름(DB센터로 가져옴)·
 // 발주오라에서 지운 카테고리·처음부터 다른 이름(그대로 두기)은 발주오라로 보내지 않습니다(그 아래 새로 만들 칸도 함께 뺌).
 export type CreateJobInput =
-  | { type: "compare"; sales?: boolean; daily?: boolean; ops?: "products" | "full" }
-  | { type: "push"; productIds: string[]; fieldsByProduct?: Record<string, BaljuoraSyncField[]>; categoryTree?: boolean; skipCategoryTree?: boolean; hideBaljuoraIds?: string[]; ops?: "products" | "full"; compareJobId?: string; skipTreeKeys?: string[] }
+  | { type: "compare"; sales?: boolean; daily?: boolean; ops?: "products" | "full"; bundles?: "all" | "changed" | null }
+  | { type: "push"; productIds: string[]; fieldsByProduct?: Record<string, BaljuoraSyncField[]>; categoryTree?: boolean; skipCategoryTree?: boolean; hideBaljuoraIds?: string[]; ops?: "products" | "full"; compareJobId?: string; skipTreeKeys?: string[]; bundles?: BundlePushInput | null; bundlesOnly?: boolean }
   | { type: "sales"; months?: number; ops?: "orders"; then?: "products" };
+
+// 묶음상품 보내기(1.16.0): auto = 상품·전체 동기화(발주오라에 없는 저장한 묶음 새로 등록 + DB센터에서 바꾼 연결 묶음),
+// adopt·create·groupIds = 옵션 묶음 관리에서 고른 묶음(DB센터대로 바꾸기 · 겹쳐도 새로 등록 · 이 묶음만)
+export type BundlePushInput = { auto: boolean; groupIds?: string[] | null; adopt?: string[]; create?: string[] };
+
+// 발주오라 묶음 읽기 단계: 마지막으로 읽은 묶음의 updatedAt(상품을 읽은 묶음만) — "changed"면 새 묶음·바뀐 묶음만 상품을 다시 읽음
+async function buildBundleReadStep(relations: "all" | "changed"): Promise<BundleReadStep> {
+  const store = await readBundleSnapshots();
+  const known: Record<string, string> = {};
+  for (const bundle of store?.items ?? []) if (bundle.productIds !== undefined) known[bundle.id] = bundle.updatedAt ?? "";
+  return { relations, known: relations === "all" ? {} : known };
+}
 
 // 판매·매출처 읽기 범위(이번 달 포함 최근 N개월). 판매 표(036)가 없으면(운영 배포 전) 판매는 빼고 null.
 async function buildSalesStep(months: number): Promise<SalesStep | null> {
@@ -743,7 +778,7 @@ async function salesTablesReady() {
   }
 }
 
-async function buildComparePlan(settings: BaljuoraSettings, withSales: boolean, daily = false, ops?: "products" | "full"): Promise<ComparePlan> {
+async function buildComparePlan(settings: BaljuoraSettings, withSales: boolean, daily = false, ops?: "products" | "full", bundles?: "all" | "changed" | null): Promise<ComparePlan> {
   const [links, productRows] = await Promise.all([loadLinks(), getDb().select({ id: products.id }).from(products).where(sql`${products.deletedAt} IS NULL`)]);
   const ids = new Set(links.map((link) => link.externalProductId));
   // 예전에 발주오라 엑셀로 가져온 상품은 DB센터 id가 "baljuora-<발주오라 상품 id>"입니다.
@@ -751,7 +786,10 @@ async function buildComparePlan(settings: BaljuoraSettings, withSales: boolean, 
   const step = withSales && await salesTablesReady() ? await buildSalesStep(settings.salesMonths) : null;
   // 전체 동기화는 주문 동기화처럼 발주오라 매입처 목록도 읽어 DB센터 공급사 관리에 없는 곳을 등록합니다.
   const sales = step && ops === "full" ? { ...step, suppliers: true } : step;
-  return { type: "compare", groupKeyword: settings.groupKeyword, detailIds: [...ids].slice(0, 6000), sales, ...(daily ? { daily: true } : {}), ...(ops ? { ops } : {}) };
+  // 발주오라 묶음상품(1.16.0): 운영 홈 상품·전체 동기화는 새로·바뀐 묶음만, 옵션 묶음 관리 '발주오라 묶음 읽고 비교'는 모두 읽음
+  const bundleMode = bundles === undefined ? (ops ? "changed" : null) : bundles;
+  const bundleStep = bundleMode ? await buildBundleReadStep(bundleMode) : null;
+  return { type: "compare", groupKeyword: settings.groupKeyword, detailIds: [...ids].slice(0, 6000), sales, ...(daily ? { daily: true } : {}), ...(ops ? { ops } : {}), ...(bundleStep ? { bundles: bundleStep } : {}) };
 }
 
 async function buildSalesPlan(settings: BaljuoraSettings, months: number | undefined, ops?: "orders", then?: "products"): Promise<SalesPlan> {
@@ -780,7 +818,7 @@ function pickTemplate(product: ProductRow, productRows: ProductRow[], linkByProd
   return fallback ? { id: fallback, match: "fallback" } : { id: null, match: null };
 }
 
-export async function buildPushPlan(input: { productIds: string[]; fieldsByProduct?: Record<string, BaljuoraSyncField[]>; categoryTree?: boolean; skipCategoryTree?: boolean; hideBaljuoraIds?: string[]; ops?: "products" | "full"; compareJobId?: string; skipTreeKeys?: string[] }, base: BaljuoraSettings): Promise<PushPlan> {
+export async function buildPushPlan(input: { productIds: string[]; fieldsByProduct?: Record<string, BaljuoraSyncField[]>; categoryTree?: boolean; skipCategoryTree?: boolean; hideBaljuoraIds?: string[]; ops?: "products" | "full"; compareJobId?: string; skipTreeKeys?: string[]; bundles?: BundlePushInput | null; bundlesOnly?: boolean }, base: BaljuoraSettings): Promise<PushPlan & { bundleLeftovers?: BundlePushLeftovers | null }> {
   // 카테고리 트리 맞추기: 이름이 같은 카테고리는 새로 만들지 않고 연결만 저장하고, 추가·이름 바꾸기는 상품보다 먼저 보냅니다
   // (DB센터에서 카테고리를 추가·이름을 바꾼 뒤 동기화 버튼을 누르면 발주오라 상품 카테고리도 같이 바뀜).
   const tree = await loadCategoryTree(base);
@@ -937,7 +975,29 @@ export async function buildPushPlan(input: { productIds: string[]; fieldsByProdu
   if (input.categoryTree && !categoryTree) {
     throw new DatabaseError("DATABASE_QUERY_FAILED", tree.ready ? "발주오라 상품 카테고리가 DB센터 카테고리와 이미 같습니다(브랜드별 제외)." : "발주오라 카테고리를 아직 읽지 않았습니다. '발주오라 상품 불러오기(비교)'를 먼저 해 주세요.", 400);
   }
-  return { type: "push", groupKeyword: settings.groupKeyword, groupId: group?.id ?? null, items, categoryTree, categoryExclude: settings.categoryTreeExclude, ...(input.ops ? { ops: input.ops } : {}), ...(input.compareJobId ? { compareJobId: input.compareJobId } : {}) };
+  // 발주오라 묶음상품(1.16.0): 상품을 다 보낸 뒤 보냄. 같은 작업에서 새로 등록하는 상품이 든 묶음도 함께(책갈피가 등록한 id로 채움).
+  let bundleItems: BundlePushItem[] = [];
+  let bundleSample: string | null = null;
+  let bundleLeftovers: BundlePushLeftovers | null = null;
+  if (input.bundles) {
+    const built = await buildBundlePushItems({ ...input.bundles, pendingCreates: new Set(items.filter((item) => item.action === "create").map((item) => item.productId)) });
+    bundleItems = built.items;
+    bundleSample = built.sample;
+    bundleLeftovers = built.leftovers;
+  }
+  return {
+    type: "push",
+    groupKeyword: settings.groupKeyword,
+    groupId: group?.id ?? null,
+    items,
+    categoryTree,
+    categoryExclude: settings.categoryTreeExclude,
+    ...(input.ops ? { ops: input.ops } : {}),
+    ...(input.compareJobId ? { compareJobId: input.compareJobId } : {}),
+    ...(bundleItems.length > 0 ? { bundleItems, bundleSample } : {}),
+    ...(input.bundlesOnly ? { bundlesOnly: true } : {}),
+    ...(bundleLeftovers ? { bundleLeftovers } : {})
+  };
 }
 
 export async function createBaljuoraJob(input: CreateJobInput, createdBy: string | null) {
@@ -948,18 +1008,21 @@ export async function createBaljuoraJob(input: CreateJobInput, createdBy: string
     // 아침 동기화(daily)는 판매·주문·매출처를 늘 함께 읽습니다(설정에서 꺼 두었어도).
     // 운영 홈 '상품 동기화'(ops products)의 비교는 상품만 읽습니다(주문·매출처는 '주문 동기화'). '전체 동기화'(ops full)는 늘 함께 읽습니다.
     const plan: BaljuoraPlan = input.type === "compare"
-      ? await buildComparePlan(settings, input.ops === "products" ? false : input.ops === "full" || input.daily ? true : input.sales ?? settings.salesOnCompare, Boolean(input.daily), input.ops)
+      ? await buildComparePlan(settings, input.ops === "products" ? false : input.ops === "full" || input.daily ? true : input.sales ?? settings.salesOnCompare, Boolean(input.daily), input.ops, input.bundles)
       : input.type === "sales"
         ? await buildSalesPlan(settings, input.months, input.ops, input.then)
         : await buildPushPlan(input, settings);
-    if (plan.type === "push" && plan.items.length === 0 && !plan.categoryTree) {
-      throw new DatabaseError("DATABASE_QUERY_FAILED", "보낼 변경이 없습니다. 이미 발주오라와 같거나, 고른 상품에 바뀐 칸이 없습니다.", 400);
+    if (plan.type === "push" && plan.items.length === 0 && !plan.categoryTree && !(plan.bundleItems?.length)) {
+      throw new DatabaseError("DATABASE_QUERY_FAILED", plan.bundlesOnly ? "발주오라로 보낼 묶음이 없어요. 이미 발주오라 묶음과 같거나, 묶음에 든 상품이 아직 발주오라에 없어요(상품 동기화로 먼저 등록)." : "보낼 변경이 없습니다. 이미 발주오라와 같거나, 고른 상품에 바뀐 칸이 없습니다.", 400);
     }
+    // 작업 기록에는 책갈피가 쓰는 것만 둡니다(남은 묶음 수는 아래 counts로만 돌려줌).
+    const bundleLeftovers = plan.type === "push" ? (plan as PushPlan & { bundleLeftovers?: BundlePushLeftovers | null }).bundleLeftovers ?? null : null;
+    if (plan.type === "push") delete (plan as PushPlan & { bundleLeftovers?: unknown }).bundleLeftovers;
     // 기다리는 작업은 하나만 둡니다(새 작업을 만들면 이전 대기 작업은 취소).
     await db.update(baljuoraSyncJobs).set({ status: "cancelled", finishedAt: nowIso() }).where(eq(baljuoraSyncJobs.status, "waiting"));
     const code = generateCode();
     const id = randomUUID();
-    const total = plan.type === "push" ? plan.items.length : 0;
+    const total = plan.type === "push" ? pushTotal(plan) : 0;
     const rows = await db.insert(baljuoraSyncJobs).values({
       id,
       codeHash: hashJobCode(code),
@@ -977,7 +1040,11 @@ export async function createBaljuoraJob(input: CreateJobInput, createdBy: string
       creates: plan.items.filter((item) => item.action === "create").length,
       hides: plan.items.filter((item) => item.hide).length,
       updates: plan.items.filter((item) => item.action === "update" && !item.hide).length,
-      categories: plan.categoryTree?.ops.length ?? 0
+      categories: plan.categoryTree?.ops.length ?? 0,
+      // 묶음상품(1.16.0): 새로 등록 · 고침 · 보내지 못하고 남은 것(상품 먼저 등록 · 관리자가 골라야 하는 묶음)
+      bundleCreates: (plan.bundleItems ?? []).filter((item) => item.action === "create").length,
+      bundleUpdates: (plan.bundleItems ?? []).filter((item) => item.action === "update").length,
+      bundleLeftovers
     } : null;
     return { job: jobView(rows[0]), code, consoleUrl: consoleUrlFor(settings.merchantSlug, code), counts };
   });
@@ -1082,7 +1149,7 @@ export async function startRunnerJob(code: string) {
     if (!plan) throw new DatabaseError("DATABASE_QUERY_FAILED", "작업 내용을 읽지 못했습니다.", 500);
     if (row.status === "waiting") {
       await getDb().update(baljuoraSyncJobs)
-        .set({ status: "running", startedAt: nowIso(), progress: JSON.stringify({ done: 0, total: plan.type === "push" ? plan.items.length : 0, message: "발주오라 창에서 시작했습니다." }) })
+        .set({ status: "running", startedAt: nowIso(), progress: JSON.stringify({ done: 0, total: plan.type === "push" ? pushTotal(plan) : 0, message: "발주오라 창에서 시작했습니다." }) })
         .where(eq(baljuoraSyncJobs.id, row.id));
     }
     return { jobId: row.id, type: row.type, expiresAt: row.expiresAt, plan };
@@ -1513,7 +1580,7 @@ function runSummaryLog(plan: BaljuoraPlan, results: JobResults, diagnostics: Rec
     status,
     version: typeof diagnostics.version === "string" ? diagnostics.version.slice(0, 20) : null,
     seconds: Number.isFinite(started) ? Math.max(0, Math.round((Date.now() - started) / 1000)) : null,
-    items: plan.type === "push" ? plan.items.length : null,
+    items: plan.type === "push" ? pushTotal(plan) : null,
     ok: plan.type === "push" ? results.items.filter((item) => item.ok).length : null,
     failed: plan.type === "push" ? results.items.filter((item) => !item.ok).length : null,
     received: plan.type === "compare" ? results.received : null,
@@ -1577,10 +1644,28 @@ export async function ingestRunnerResults(code: string, input: RunnerResultInput
         }
       }
       if (input.group !== undefined) await writeStore(STORE_GROUP, input.group && typeof input.group.id === "string" ? { id: input.group.id.slice(0, 80), name: collapseName(String(input.group.name)).slice(0, 120) } : null);
+      // 발주오라 묶음상품(1.16.0): 읽는 동안 작업 기록에 모았다가 다 읽으면(bundlesDone) 저장·연결 정리
+      if (plan.bundles) {
+        if (Array.isArray(input.bundles) && input.bundles.length > 0 && !results.bundleRead?.done) results.bundleRead = collectBundleBatch(results.bundleRead, input.bundles);
+        const fatalBeforeDone = Boolean(input.final) && Boolean(input.error) && results.bundleRead && !results.bundleRead.done;
+        if ((input.bundlesDone || fatalBeforeDone) && !results.bundleRead?.done) {
+          const state = results.bundleRead ?? { items: [], received: 0, done: false, complete: false, error: null };
+          const done = input.bundlesDone ?? { complete: false, error: input.error };
+          const saved = await finishBundleRead(row.id, state, done);
+          results.bundleRead = { items: [], received: saved.bundles, done: true, complete: saved.complete, error: saved.error };
+        }
+      }
     } else if (plan.type === "push") {
       if (input.categoryTree !== undefined && plan.categoryTree) await ingestCategoryTreeResult(plan, input.categoryTree, results);
       const items = (Array.isArray(input.items) ? input.items : []).slice(0, MAX_ITEMS_PER_POST).filter((item) => item && typeof item.productId === "string");
       if (items.length > 0) await ingestPushItems(plan, items, results);
+      // 묶음상품 보내기 결과(1.16.0): 성공한 묶음은 연결 기록·발주오라 묶음 기록을 새로 적음
+      if (Array.isArray(input.bundleResults) && input.bundleResults.length > 0 && plan.bundleItems?.length) {
+        const got = await ingestBundleResults(plan.bundleItems, input.bundleResults);
+        const byGroup = new Map((results.bundleResults ?? []).map((entry) => [entry.groupId, entry]));
+        for (const entry of got) byGroup.set(entry.groupId, { groupId: entry.groupId, name: entry.name, ok: entry.ok, action: entry.action, baljuoraId: entry.baljuoraId, error: entry.error });
+        results.bundleResults = [...byGroup.values()];
+      }
     }
 
     // 판매·매출처(1.7.0): 판매 작업 또는 판매를 함께 읽는 비교 작업. 과세 여부 → 매출처 → 판매 줄 순서로 저장합니다.
@@ -1636,13 +1721,14 @@ export async function ingestRunnerResults(code: string, input: RunnerResultInput
       update.finishedAt = nowIso();
       const salesSummary = results.sales ? { lines: results.sales.lines, buyers: results.sales.buyers, complete: results.sales.complete, error: results.sales.error } : null;
       const salesText = results.sales ? ` · 판매 ${results.sales.lines.toLocaleString("ko-KR")}줄 · 매출처 ${results.sales.buyers.toLocaleString("ko-KR")}곳${results.sales.complete ? "" : " (일부만)"}` : "";
-      update.status = fatal && (plan.type === "compare" ? results.received === 0 : plan.type === "sales" ? !results.sales || (results.sales.lines === 0 && results.sales.buyers === 0) : results.items.length === 0 && !(results.categoryTree?.applied.length)) ? "failed" : "done";
+      update.status = fatal && (plan.type === "compare" ? results.received === 0 : plan.type === "sales" ? !results.sales || (results.sales.lines === 0 && results.sales.buyers === 0) : results.items.length === 0 && !(results.categoryTree?.applied.length) && !(results.bundleResults?.length)) ? "failed" : "done";
       if (plan.type === "compare") {
         await writeStore(STORE_ONLY, results.unmatched.filter((snapshot) => snapshot.kind !== "bundle").slice(0, 5000));
         // 끝까지 읽은 비교만 발주오라 상품 순서를 바꿉니다(중간에 멈춘 비교는 예전 순서 그대로 — 번호가 섞이지 않게).
         if (!fatal && results.order && Object.keys(results.order).length > 0) await writeStore(STORE_ORDER, { at: nowIso(), jobId: row.id, items: results.order });
         // 전체 동기화(ops full)는 매입처도 읽어 요약에 남깁니다(운영 홈 완료 요약 '새 매입처').
-        update.summary = JSON.stringify({ received: results.received, linked: results.linked, baljuoraOnly: results.unmatched.filter((snapshot) => snapshot.kind !== "bundle").length, bundles: results.bundles ?? 0, states: results.states ?? null, sales: salesSummary, ...(results.sales?.suppliers ? { suppliers: results.sales.suppliers } : {}), error: fatal });
+        const bundleRead = results.bundleRead ? { count: results.bundleRead.received, complete: results.bundleRead.complete, error: results.bundleRead.error } : null;
+        update.summary = JSON.stringify({ received: results.received, linked: results.linked, baljuoraOnly: results.unmatched.filter((snapshot) => snapshot.kind !== "bundle").length, bundles: results.bundles ?? 0, states: results.states ?? null, sales: salesSummary, ...(results.sales?.suppliers ? { suppliers: results.sales.suppliers } : {}), ...(bundleRead ? { bundleRead } : {}), error: fatal });
         // 아침 동기화(운영 홈 버튼)면 DB센터 반영은 운영 홈이 이어서 한다고 알려 줍니다(책갈피 창·운영 홈 진행 칸에 보임).
         const dailyText = plan.daily && !fatal ? " DB센터 운영 홈에서 발주오라 변경을 반영해요." : "";
         // 운영 홈 상품 동기화면 책갈피가 같은 창에서 DB센터 변경 보내기로 이어 갑니다(전체 동기화는 발주오라 변경을 DB센터에 먼저 반영).
@@ -1661,9 +1747,20 @@ export async function ingestRunnerResults(code: string, input: RunnerResultInput
         const failed = results.items.filter((item) => !item.ok).length;
         const tree = results.categoryTree;
         const treeSummary = tree ? { applied: tree.applied.length, skipped: tree.skipped.length } : null;
-        update.summary = JSON.stringify({ total: plan.items.length, succeeded, failed, created: results.items.filter((item) => item.ok && item.action === "create").length, updated: results.items.filter((item) => item.ok && item.action === "update" && !item.hide).length, hidden: results.items.filter((item) => item.ok && item.hide).length, categoryTree: treeSummary, error: fatal, ...(plan.ops ? { ops: plan.ops, compareJobId: plan.compareJobId ?? null } : {}) });
+        // 묶음상품(1.16.0): 새로 등록 · 고침 · 실패
+        const bundleList = results.bundleResults ?? [];
+        const bundleSummary = plan.bundleItems?.length ? {
+          total: plan.bundleItems.length,
+          created: bundleList.filter((entry) => entry.ok && entry.action === "create").length,
+          updated: bundleList.filter((entry) => entry.ok && entry.action === "update").length,
+          failed: bundleList.filter((entry) => !entry.ok).length + Math.max(0, plan.bundleItems.length - bundleList.length)
+        } : null;
+        update.summary = JSON.stringify({ total: pushTotal(plan), succeeded, failed, created: results.items.filter((item) => item.ok && item.action === "create").length, updated: results.items.filter((item) => item.ok && item.action === "update" && !item.hide).length, hidden: results.items.filter((item) => item.ok && item.hide).length, categoryTree: treeSummary, ...(bundleSummary ? { bundles: bundleSummary } : {}), error: fatal, ...(plan.ops ? { ops: plan.ops, compareJobId: plan.compareJobId ?? null } : {}) });
         const treeText = tree ? ` · 카테고리 반영 ${tree.applied.length}건${tree.skipped.length ? ` · 못 한 것 ${tree.skipped.length}건` : ""}` : "";
-        update.progress = JSON.stringify({ done: results.items.length, total: plan.items.length, message: fatal ? `중단: ${fatal}` : `완료: 성공 ${succeeded}개 · 실패 ${failed}개${treeText}` });
+        const bundleText = bundleSummary ? ` · 묶음상품 새로 등록 ${bundleSummary.created}개 · 고침 ${bundleSummary.updated}개${bundleSummary.failed ? ` · 실패 ${bundleSummary.failed}개` : ""}` : "";
+        const productText = plan.items.length > 0 || !bundleSummary ? `성공 ${succeeded}개 · 실패 ${failed}개` : "";
+        update.progress = JSON.stringify({ done: results.items.length + bundleList.length, total: pushTotal(plan), message: fatal ? `중단: ${fatal}` : `완료: ${productText}${treeText}${bundleText}`.replace("완료:  · ", "완료: ") });
+        if (bundleList.length > 0) await recordBundlePush(row.id, bundleList);
       }
       if (Object.keys(diagnostics).length > 0) {
         // 운영 확인용: 발주오라 응답 구조(칸 이름·형식)만 남깁니다. 값·토큰은 남기지 않습니다.
@@ -1690,32 +1787,48 @@ export async function getRunnerImage(code: string, productId: string) {
     const plan = await jobPlan(row.id);
     const item = plan?.type === "push" ? plan.items.find((entry) => entry.productId === productId) : undefined;
     if (!item?.values.imageUrl) throw new DatabaseError("DATABASE_QUERY_FAILED", "이 작업에 든 상품 이미지가 아닙니다.", 404);
-    const url = item.values.imageUrl;
-    let host = "";
-    try {
-      const parsed = new URL(url);
-      if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("protocol");
-      host = parsed.hostname.toLowerCase();
-    } catch {
-      throw new DatabaseError("DATABASE_QUERY_FAILED", "이미지 주소가 올바르지 않습니다.", 400);
-    }
-    if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.|\[?::1\]?$)|^172\.(1[6-9]|2\d|3[01])\./.test(host) || host.endsWith(".internal") || host.endsWith(".local")) {
-      throw new DatabaseError("DATABASE_QUERY_FAILED", "내부 주소의 이미지는 보낼 수 없습니다.", 400);
-    }
-    let response: Response;
-    try {
-      response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20_000) });
-    } catch {
-      throw new DatabaseError("DATABASE_QUERY_FAILED", `상품 이미지 주소(${host})에 접속하지 못했습니다. 이미지 주소를 확인하거나 이미지를 다시 올려 주세요.`, 502);
-    }
-    if (!response.ok) throw new DatabaseError("DATABASE_QUERY_FAILED", `상품 이미지를 받지 못했습니다(${host} 응답 ${response.status}).`, 502);
-    const contentType = response.headers.get("content-type") || "image/jpeg";
-    if (!contentType.startsWith("image/")) throw new DatabaseError("DATABASE_QUERY_FAILED", "이미지 파일이 아닙니다.", 400);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > 4 * 1024 * 1024) throw new DatabaseError("DATABASE_QUERY_FAILED", "이미지가 4MB보다 커서 보낼 수 없습니다. 이미지를 줄여 다시 올려 주세요.", 400);
-    const extension = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : contentType.includes("gif") ? "gif" : "jpg";
-    return { bytes, contentType, fileName: `${(item.code || item.productId).replace(/[^a-zA-Z0-9_-]/g, "")}.${extension}` };
+    return fetchRunnerImage(item.values.imageUrl, item.code || item.productId);
   });
+}
+
+// 묶음상품(1.16.0): 보내기 작업에 든 묶음 중 DB센터에서 직접 올린 묶음 이미지만 발주오라 창이 받아 갑니다.
+export async function getRunnerBundleImage(code: string, groupId: string) {
+  return guard(async () => {
+    const row = await findJobByCode(code);
+    assertRunnable(row);
+    const plan = await jobPlan(row.id);
+    const url = plan?.type === "push" ? bundleImageUrlFor(plan.bundleItems, groupId) : null;
+    if (!url) throw new DatabaseError("DATABASE_QUERY_FAILED", "이 작업에 든 묶음 이미지가 아닙니다.", 404);
+    return fetchRunnerImage(url, `bundle-${groupId.slice(0, 8)}`);
+  });
+}
+
+// DB센터 이미지를 받아 발주오라 창에 넘깁니다(내부 주소·이미지가 아닌 파일·4MB 넘는 파일은 막음).
+async function fetchRunnerImage(url: string, baseName: string) {
+  let host = "";
+  try {
+    const parsed = new URL(url);
+    if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("protocol");
+    host = parsed.hostname.toLowerCase();
+  } catch {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", "이미지 주소가 올바르지 않습니다.", 400);
+  }
+  if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.|\[?::1\]?$)|^172\.(1[6-9]|2\d|3[01])\./.test(host) || host.endsWith(".internal") || host.endsWith(".local")) {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", "내부 주소의 이미지는 보낼 수 없습니다.", 400);
+  }
+  let response: Response;
+  try {
+    response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20_000) });
+  } catch {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", `상품 이미지 주소(${host})에 접속하지 못했습니다. 이미지 주소를 확인하거나 이미지를 다시 올려 주세요.`, 502);
+  }
+  if (!response.ok) throw new DatabaseError("DATABASE_QUERY_FAILED", `상품 이미지를 받지 못했습니다(${host} 응답 ${response.status}).`, 502);
+  const contentType = response.headers.get("content-type") || "image/jpeg";
+  if (!contentType.startsWith("image/")) throw new DatabaseError("DATABASE_QUERY_FAILED", "이미지 파일이 아닙니다.", 400);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength > 4 * 1024 * 1024) throw new DatabaseError("DATABASE_QUERY_FAILED", "이미지가 4MB보다 커서 보낼 수 없습니다. 이미지를 줄여 다시 올려 주세요.", 400);
+  const extension = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : contentType.includes("gif") ? "gif" : "jpg";
+  return { bytes, contentType, fileName: `${baseName.replace(/[^a-zA-Z0-9_-]/g, "")}.${extension}` };
 }
 
 // ─── 관리자 화면 ────────────────────────────────────────────────────────────────
