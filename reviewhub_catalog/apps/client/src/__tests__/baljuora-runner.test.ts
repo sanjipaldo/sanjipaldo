@@ -2259,10 +2259,13 @@ describe("운영 홈 주문 동기화: 발주오라 매입처 읽기(1.10.0)", (
 });
 
 describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보내기로 이어 갑니다(1.10.0)", () => {
-  function opsWindow(next: unknown) {
+  // ops "full"(전체 동기화, 1.15.0)면 /next가 차례로 nextSeq를 돌려줍니다(반영 중 wait → 보내기 코드).
+  function opsWindow(next: unknown, options: { ops?: "products" | "full"; nextSeq?: unknown[] } = {}) {
     const fake = createFake();
     const posted: Record<string, any[]> = {};
     const calls: string[] = [];
+    const ops = options.ops ?? "products";
+    let nextIndex = 0;
     const fetch = async (input: string, init: RequestInit = {}) => {
       const url = new URL(input);
       if (url.origin === "https://doogofood.test" && url.pathname.startsWith("/api/baljuora/runner/")) {
@@ -2270,15 +2273,22 @@ describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보�
         calls.push(`${(init.method || "GET").toUpperCase()} ${code}${action ? `/${action}` : ""}`);
         if (!action) {
           return jsonResponse(200, { ok: true, data: code === "OPSREAD001"
-            ? { jobId: "job-read", type: "compare", plan: { type: "compare", groupKeyword: "황금농부", detailIds: [], sales: null, ops: "products" } }
-            : { jobId: "job-send", type: "push", plan: { type: "push", groupKeyword: "황금농부", groupId: "grp-1", items: [pushItem({ productId: "p-1", fields: ["supplyPrice"] })], ops: "products", compareJobId: "job-read" } } });
+            ? { jobId: "job-read", type: "compare", plan: { type: "compare", groupKeyword: "황금농부", detailIds: [], sales: null, ops } }
+            : { jobId: "job-send", type: "push", plan: { type: "push", groupKeyword: "황금농부", groupId: "grp-1", items: [pushItem({ productId: "p-1", fields: ["supplyPrice"] })], ops, compareJobId: "job-read" } } });
         }
         if (action === "progress") return jsonResponse(200, { ok: true, data: { ok: true } });
         if (action === "results") {
           (posted[code] ??= []).push(JSON.parse(String(init.body)));
           return jsonResponse(200, { ok: true, data: { ok: true } });
         }
-        if (action === "next") return jsonResponse(200, { ok: true, data: next });
+        if (action === "next") {
+          if (options.nextSeq) {
+            const value = options.nextSeq[Math.min(nextIndex, options.nextSeq.length - 1)];
+            nextIndex += 1;
+            return jsonResponse(200, { ok: true, data: value });
+          }
+          return jsonResponse(200, { ok: true, data: next });
+        }
       }
       return fake.fetch(input, init);
     };
@@ -2310,6 +2320,31 @@ describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보�
     expect(fake.products["bj-a"].supplyPrice).toBe(27000);
     expect(document.getElementById("doogo-sync-panel")?.textContent).toContain("성공 1개");
   });
+
+  it("전체 동기화(1.15.0): DB센터가 발주오라 변경을 반영하는 동안(/next wait) 기다렸다가 같은 창에서 이어서 보냅니다", async () => {
+    const { win, fake, posted, calls } = opsWindow(null, {
+      ops: "full",
+      nextSeq: [
+        { next: null, wait: true, step: "products", done: 25, total: 60, message: "DB센터에 발주오라 변경 반영 중 · 발주오라에서 바뀐 상품 반영 25 / 60" },
+        { next: null, wait: true, step: "imports", done: 0, total: 2, message: "DB센터에 발주오라 변경 반영 중 · 발주오라에만 있는 상품 등록 0 / 2" },
+        { next: { code: "OPSSEND02", type: "push", total: 1 }, planned: { updates: 1 }, message: null }
+      ]
+    });
+    await internals.main(win);
+    const nexts = calls.filter((call) => call === "POST OPSREAD001/next");
+    expect(nexts).toHaveLength(3);
+    // 반영이 끝난 뒤에야 보내기 작업을 받습니다(책갈피를 다시 누르지 않음).
+    expect(calls.lastIndexOf("POST OPSREAD001/next")).toBeLessThan(calls.indexOf("GET OPSSEND02"));
+    const sent = posted.OPSSEND02.flatMap((body) => Array.isArray(body.items) ? body.items : []);
+    expect(sent).toEqual([expect.objectContaining({ productId: "p-1", ok: true, applied: ["supplyPrice"] })]);
+    expect(fake.products["bj-a"].supplyPrice).toBe(27000);
+    const panelText = document.getElementById("doogo-sync-panel")?.textContent ?? "";
+    expect(panelText).toContain("전체 동기화");
+    expect(panelText).toContain("발주오라에서 바뀐 상품 반영 25 / 60");
+    expect(panelText).toContain("DB센터 반영을 마쳤습니다");
+    expect(panelText).toContain("성공 1개");
+    expect(internals.VERSION).toBe("1.15.0");
+  }, 10_000);
 
   it("보낼 변경이 없으면 보내지 않고 그 안내로 끝냅니다", async () => {
     const { win, fake, posted, calls } = opsWindow({ next: null, planned: { updates: 0 }, message: "보낼 변경이 없어요. DB센터 상품과 발주오라 상품이 같습니다." });

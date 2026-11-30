@@ -55,7 +55,8 @@ import { catalogRevisionMiddleware } from "../services/catalog-version";
 import { cancelCategoryAlign, getCategoryAlignPreview, runCategoryAlignStep } from "../services/baljuora-category-align";
 import { listSalesOrders, parseSalesOrderQuery } from "../services/sales-orders";
 import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
-import { continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, runnerNextJob, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
+import { continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
+import { continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
 
 export const baljuoraRouter = new Hono();
 // 관리자 저장·책갈피 결과가 성공하면 공개 단가표 "바뀜 표시"를 새로 적습니다(services/catalog-version.ts).
@@ -233,7 +234,10 @@ baljuoraRouter.post("/admin/daily/apply", adminRoute, async (c) => {
 // 상품 동기화 미리보기(보낼 것 수)·시작(비교 → 책갈피가 이어서 보내기)·이어서 보내기(책갈피가 이어 가지 못했을 때)
 baljuoraRouter.get("/admin/ops-sync", adminRoute, async (c) => {
   try {
-    return c.json(apiSuccess(await getOpsSyncStatus()));
+    const base = await getOpsSyncStatus();
+    // 전체 동기화(2026-11-30) 상태도 함께 — 동기화 표가 없으면(운영 배포 전) 빈 상태
+    const full = base.ready ? await getFullSyncStatus().catch(() => EMPTY_FULL_SYNC_STATUS) : EMPTY_FULL_SYNC_STATUS;
+    return c.json(apiSuccess({ ...base, full }));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -272,6 +276,39 @@ baljuoraRouter.post("/admin/ops-sync/products/start", adminRoute, async (c) => {
 baljuoraRouter.post("/admin/ops-sync/products/continue", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await continueProductSyncFromAdmin()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 운영 홈 '전체 동기화'(2026-11-30): 할 일 미리보기(고른 방향에 따라 수가 바뀜) · 시작(비교 + 주문·매출처·매입처 → 책갈피가 반영·보내기까지 이어 감) ·
+// 이어서 맞추기(책갈피가 이어 가지 못했을 때 — 반영이 끝날 때까지 화면이 되풀이해 부르고, 끝나면 보내기 작업 코드)
+const FullSyncOptionsSchema = z.object({ initial: z.enum(["keep", "doogo", "baljuora"]), importVisibility: z.enum(["baljuora", "hidden"]) }).partial();
+
+baljuoraRouter.get("/admin/ops-sync/full/preview", adminRoute, async (c) => {
+  const parsed = FullSyncOptionsSchema.safeParse({ initial: c.req.query("initial") || undefined, importVisibility: c.req.query("importVisibility") || undefined });
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "고른 방향을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await previewFullSync(parsed.data)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/ops-sync/full/start", adminRoute, async (c) => {
+  const parsed = z.object({ options: FullSyncOptionsSchema.optional() }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "고른 방향을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await startFullSync(parsed.data.options ?? null, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/ops-sync/full/continue", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await continueFullSyncFromAdmin()));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -730,11 +767,12 @@ baljuoraRouter.post("/runner/:code/results", publicRoute, async (c) => {
 });
 
 // 운영 홈 상품 동기화(2026-11-27): 비교를 마친 책갈피가 같은 창에서 이어서 실행할 보내기 작업 코드를 받습니다(비교 작업 코드로만, 끝난 지 30분 안).
+// 전체 동기화(2026-11-30)면 먼저 발주오라 변경을 DB센터에 반영하고(22초씩, { wait: true } — 책갈피가 다시 부름) 다 반영하면 보내기 작업 코드를 줍니다.
 baljuoraRouter.post("/runner/:code/next", publicRoute, async (c) => {
   const code = CodeSchema.safeParse(c.req.param("code"));
   if (!code.success) return c.json(apiFailure("INVALID_INPUT", "작업 코드를 확인해 주세요."), 400);
   try {
-    return c.json(apiSuccess(await runnerNextJob(code.data)));
+    return c.json(apiSuccess(await runnerNext(code.data)));
   } catch (error) {
     return errorResponse(c, error);
   }

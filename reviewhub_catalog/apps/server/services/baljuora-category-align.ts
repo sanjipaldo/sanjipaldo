@@ -14,7 +14,7 @@ import { categoryLinksKey, excludedBaljuoraCategoryIds, type BaljuoraCategory, t
 import { buildCategoryTreeIndex, isReservedCategoryName, mirrorRef, nodeDescendants, planCategoryMirror, productLinksFromBaljuora, type CategoryTreeIndex, type MirrorPlan } from "@repo/shared/category-tree";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSyncJobs, categories, externalProductLinks, productCategories, products, subcategories } from "../db/schema";
-import { getBaljuoraSettings, linkState, linkStateJson, loadBaljuoraLinkRows, readSyncStore, saveBaljuoraSettings, STORE_CATEGORIES_KEY, syncGuard, writeSyncStore } from "./baljuora-sync";
+import { getBaljuoraSettings, linkState, linkStateJson, loadBaljuoraLinkRows, readSyncStore, refreshCategoryAgreement, saveBaljuoraSettings, STORE_CATEGORIES_KEY, syncGuard, writeSyncStore } from "./baljuora-sync";
 import { assertNothingRunning } from "./baljuora-ops-sync";
 import { asProductInput } from "./catalog-excel";
 import { createCategory, createSubcategory, getAdminCatalog, updateProduct, updateSubcategory } from "./catalog";
@@ -296,7 +296,7 @@ export async function getCategoryAlignPreview() {
   });
 }
 
-// ① 카테고리 트리: 만들기(위 칸부터) → 이름 바꾸기 → 옮기기 → 연결 저장
+// ① 카테고리 트리: 만들기(위 칸부터) → 이름 바꾸기 → 옮기기 → 연결 저장. 순서를 바꾼 칸 수를 돌려줍니다.
 async function applyTree(context: AlignContext, run: AlignRun, newShipping: Map<string, "domestic" | "overseas">) {
   const db = getDb();
   const categoryMap = { ...context.settings.categoryMap, ...context.plan.links.categoryMap };
@@ -367,6 +367,9 @@ async function applyTree(context: AlignContext, run: AlignRun, newShipping: Map<
   }
   await saveBaljuoraSettings({ categoryMap, subcategoryMap });
   logLine("tree", { created: run.totals.createdCategories, renamed: run.totals.renamed, moved: run.totals.moved, reordered, failed: run.totals.failed });
+  // 이름이 같아진 쌍을 이름 기준으로 적습니다(전체 동기화가 다음에 누가 이름을 바꿨는지 알아봄).
+  await refreshCategoryAgreement();
+  return reordered;
 }
 
 // ② 상품: 대표 카테고리 옮기기(드묾, 상품 저장 규칙 그대로) → 함께 넣은 카테고리 한꺼번에 → 연결 기준 새로 적기
@@ -488,6 +491,61 @@ export async function cancelCategoryAlign() {
 }
 
 export { mirrorRef };
+
+// ─── 전체 동기화(2026-11-30): 카테고리 트리만 발주오라 → DB센터로 ─────────────────
+// 상품 카테고리는 상품마다 바뀐 쪽으로 따로 맞추므로(전체 동기화의 상품 반영·보내기) 여기서는 칸만 맞춥니다:
+// 발주오라에만 있는 칸 만들기 · 발주오라에서 바꾼 이름 · 자리(옮기기)·순서는 발주오라 그대로. decide가 고른 이름 바꾸기(DB센터에서 바꾼 이름·
+// 처음부터 다른 이름)와 만들기(DB센터에서 지운 칸)는 하지 않습니다(그 아래 새로 만들 칸·그 칸으로 옮길 칸도 함께 뺌).
+export type FullSyncTreeDecision = { skipRenames: Set<string>; skipCreates: Set<string> };
+export type FullSyncTreeResult = { ready: boolean; compared: boolean; created: number; renamed: number; moved: number; reordered: number; failed: number; failures: AlignFailure[]; skippedRenames: number; skippedCreates: number };
+
+export async function mirrorCategoryTreeForFullSync(input: { by: string; decide: (plan: MirrorPlan, existingDoogoIds: Set<string>) => FullSyncTreeDecision }): Promise<FullSyncTreeResult> {
+  return syncGuard(async () => {
+    const empty: FullSyncTreeResult = { ready: true, compared: false, created: 0, renamed: 0, moved: 0, reordered: 0, failed: 0, failures: [], skippedRenames: 0, skippedCreates: 0 };
+    if (!(await categoryTreeReady())) return { ...empty, ready: false };
+    const context = await loadAlignContext();
+    if (context.baljuoraCategories.length === 0) return empty;
+    const existing = new Set<string>([...context.roots.map((root) => root.id), ...context.tree.nodes.keys()]);
+    const decision = input.decide(context.plan, existing);
+    const droppedRefs = new Set<string>();
+    const creates: MirrorPlan["creates"] = [];
+    for (const create of context.plan.creates) {
+      if (decision.skipCreates.has(create.baljuoraId) || (create.parent && droppedRefs.has(create.parent))) {
+        droppedRefs.add(create.ref);
+        continue;
+      }
+      creates.push(create);
+    }
+    const renames = context.plan.renames.filter((rename) => !decision.skipRenames.has(rename.baljuoraId));
+    const moves = context.plan.moves.filter((move) => !droppedRefs.has(move.parent));
+    const filtered: AlignContext = { ...context, plan: { ...context.plan, creates, renames, moves } };
+    const run: AlignRun = { startedAt: nowIso(), by: input.by, lockUntil: null, treeDone: false, skip: [], totals: emptyTotals(), failures: [], lastCompareAt: context.lastCompareAt };
+    const linked = await loadLinkedProducts();
+    const reordered = await applyTree(filtered, run, newRootShipping(filtered, linked));
+    return {
+      ready: true,
+      compared: true,
+      created: run.totals.createdCategories,
+      renamed: run.totals.renamed,
+      moved: run.totals.moved,
+      reordered,
+      failed: run.totals.failed,
+      failures: run.failures,
+      skippedRenames: context.plan.renames.length - renames.length,
+      skippedCreates: context.plan.creates.length - creates.length
+    };
+  });
+}
+
+/** 전체 동기화 미리보기: 발주오라 → DB센터로 맞출 칸(만들기·이름·옮기기·순서) — 이름 방향은 부른 쪽이 가림 */
+export async function loadCategoryMirrorForFullSync() {
+  return syncGuard(async () => {
+    const ready = await categoryTreeReady();
+    const context = await loadAlignContext();
+    const existing = new Set<string>([...context.roots.map((root) => root.id), ...context.tree.nodes.keys()]);
+    return { ready, compared: context.baljuoraCategories.length > 0, plan: context.plan, existing, baljuoraCategories: context.baljuoraCategories };
+  });
+}
 
 // ─── 카테고리 정리·비교(category-cleanup.ts, 2026-11-30 '📦 기타' 지우기 · 발주오라와 같은지 확인)가 함께 씀 ─────────────
 export type CategoryCompareBase = { context: AlignContext; linked: LinkedProduct[] };

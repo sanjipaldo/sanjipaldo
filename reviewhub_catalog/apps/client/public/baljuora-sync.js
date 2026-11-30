@@ -15,11 +15,13 @@
  *     (DB센터 실매출·실매입·마진·최근 7일 주문 현황을 발주오라와 똑같이 맞추려고).
  *  8) (1.13.1) 취소·반품 요청의 처리 시각(confirmedAt)도 보내고, 주문 동기화 기간 앞 달 주문 중 취소·반품 요청이 있는 줄만 따로 읽어 보냅니다
  *     (발주오라가 취소·반품 금액을 처리한 달에 넣는지 DB센터가 맞춰 볼 수 있게).
+ *  9) (1.15.0) 운영 홈 '전체 동기화': 발주오라 상품·카테고리·배송 정책과 주문·매출처·매입처를 한 번에 읽은 뒤, DB센터가 발주오라 변경을
+ *     반영하는 동안(/next가 wait를 주는 동안) 기다렸다가 같은 창에서 이어서 DB센터 변경을 발주오라로 보냅니다(책갈피는 한 번만).
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.14.0";
+  var VERSION = "1.15.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -3662,25 +3664,45 @@
       clearLoginWait(win);
       var job = await postJson("");
       var jobLabel = job.type === "compare"
-        ? (job.plan.ops === "products" ? "상품 동기화(발주오라 상품 읽기 → DB센터 변경 보내기)" : "발주오라 상품 불러오기(비교)" + (job.plan.sales ? " + 판매·매출처" : ""))
+        ? (job.plan.ops === "full" ? "전체 동기화(발주오라 ↔ DB센터: 주문·매출처·매입처·상품·카테고리·배송 정책)" : job.plan.ops === "products" ? "상품 동기화(발주오라 상품 읽기 → DB센터 변경 보내기)" : "발주오라 상품 불러오기(비교)" + (job.plan.sales ? " + 판매·매출처" : ""))
         : job.type === "sales"
           ? (job.plan.ops === "orders" ? "주문 동기화(주문·매출처·매입처 " + job.plan.start + " ~ " + job.plan.end + ")" : "판매·매출처 불러오기(" + job.plan.start + " ~ " + job.plan.end + ")")
           : "DB센터 변경 " + job.plan.items.length + "개 보내기";
       panel.log("작업을 받았습니다: " + jobLabel);
       if (job.type === "compare") {
         var compared = await runner.runCompare(job.plan, report);
-        if (job.plan.ops === "products") {
+        if (job.plan.ops === "products" || job.plan.ops === "full") {
+          var fullSync = job.plan.ops === "full";
           // 운영 홈 상품 동기화(1.10.0): 방금 읽은 발주오라 값으로 DB센터가 보낼 것을 정하면 같은 창에서 바로 보냅니다(책갈피를 다시 누르지 않음).
-          panel.log("발주오라 상품 " + compared.received + "개를 읽었습니다. DB센터에서 보낼 변경을 정하는 중…");
-          panel.status("DB센터에서 보낼 변경을 정하는 중…");
+          // 전체 동기화(1.15.0): DB센터가 먼저 발주오라 변경을 반영하고(그동안 /next가 wait), 다 반영하면 보낼 것을 줍니다.
+          if (fullSync) {
+            panel.log("발주오라 상품 " + compared.received + "개" + (compared.sales ? " · 주문 " + compared.sales.lines + "줄 · 매출처 " + compared.sales.buyers + "곳" + (compared.sales.suppliers ? " · 매입처 " + compared.sales.suppliers + "곳" : "") : "") + "을 읽었습니다. DB센터에 발주오라 변경을 반영하는 중…");
+            panel.status("DB센터에 발주오라 변경을 반영하는 중… 창을 닫지 말아 주세요.");
+          } else {
+            panel.log("발주오라 상품 " + compared.received + "개를 읽었습니다. DB센터에서 보낼 변경을 정하는 중…");
+            panel.status("DB센터에서 보낼 변경을 정하는 중…");
+          }
           var next = await postJsonRetry("/next", {});
+          var waitStarted = Date.now();
+          var lastWaitLog = "";
+          while (next && next.wait && !next.next) {
+            if (Date.now() - waitStarted > 45 * 60000) throw SyncError("DB센터 반영이 45분 넘게 끝나지 않아 여기서 멈췄어요. DB센터 운영 홈의 '이어서 맞추기'로 이어서 할 수 있어요.");
+            panel.status((next.message || "DB센터에 발주오라 변경을 반영하는 중…") + " 창을 닫지 말아 주세요.");
+            if (next.total > 0) panel.progress(next.done, next.total);
+            if (next.step && next.step !== lastWaitLog) {
+              lastWaitLog = next.step;
+              panel.log(next.message || "DB센터에 반영 중");
+            }
+            await new Promise(function (resolve) { setTimeout(resolve, 800); });
+            next = await postJsonRetry("/next", {});
+          }
           if (!next || !next.next) {
             panel.status("완료: " + ((next && next.message) || "보낼 변경이 없어요.") + " DB센터 운영 홈에서 확인하세요.");
             panel.progress(1, 1);
           } else {
             code = next.next.code;
             var pushJob = await postJson("");
-            panel.log("이어서 보내기: DB센터 변경 " + pushJob.plan.items.length + "개" + (pushJob.plan.categoryTree ? " + 카테고리 맞추기" : ""));
+            panel.log((fullSync ? "DB센터 반영을 마쳤습니다. 이어서 보내기: DB센터 변경 " : "이어서 보내기: DB센터 변경 ") + pushJob.plan.items.length + "개" + (pushJob.plan.categoryTree ? " + 카테고리 맞추기" : ""));
             var pushRunner = createRunner(runnerEnv);
             pushRunner.state.token = runner.state.token;
             runner = pushRunner;

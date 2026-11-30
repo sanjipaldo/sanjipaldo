@@ -161,9 +161,21 @@ function cleanOptions(input: Partial<ProductSyncOptions> | null | undefined): Pr
   };
 }
 
+// 전체 동기화가 발주오라 변경을 DB센터에 반영하는 중인지(그동안은 진행 중인 작업이 없어도 다른 동기화를 시작하지 않음 — baljuora-full-sync.ts)
+export const STORE_FULL_SYNC = "ops_full_sync";
+async function fullSyncApplying() {
+  const row = (await getDb().select({ value: baljuoraSyncStore.value }).from(baljuoraSyncStore).where(eq(baljuoraSyncStore.key, STORE_FULL_SYNC)).limit(1))[0];
+  const store = parseJson<{ run?: { apply?: { lockUntil?: string | null } | null } | null } | null>(row?.value, null);
+  const lockUntil = store?.run?.apply?.lockUntil;
+  return Boolean(lockUntil && Date.parse(lockUntil) > Date.now());
+}
+
 // 다른 발주오라 작업이 발주오라 창에서 돌고 있으면 새로 시작하지 않습니다(두 창이 함께 보내면 발주오라 요청 제한(429)에 더 자주 걸림).
 export async function assertNothingRunning() {
   const db = getDb();
+  if (await fullSyncApplying()) {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", "전체 동기화가 발주오라 변경을 DB센터에 반영하는 중이에요. 끝난 뒤 다시 눌러 주세요.", 409);
+  }
   await db.update(baljuoraSyncJobs).set({ status: "expired", finishedAt: nowIso() })
     .where(and(inArray(baljuoraSyncJobs.status, ["waiting", "running"]), lt(baljuoraSyncJobs.expiresAt, nowIso())));
   const running = await db.select({ id: baljuoraSyncJobs.id, type: baljuoraSyncJobs.type }).from(baljuoraSyncJobs).where(eq(baljuoraSyncJobs.status, "running")).limit(1);
@@ -179,7 +191,7 @@ function sampleOf(items: Array<{ productId?: string; id?: string; name: string; 
   return items.slice(0, limit).map((item) => ({ id: item.productId ?? item.id ?? "", name: item.name, code: item.code }));
 }
 
-async function productSelection() {
+export async function productSelection() {
   const [changes, tree, settings] = await Promise.all([listBaljuoraChanges(), loadCategoryTreeSummary(), getBaljuoraSettings()]);
   const map = settings.shippingPolicyMap ?? {};
   // 보낼 변경(전체)과 같은 규칙: 가격 등은 '발주오라에서 바뀜'만 빼고, 상품 정보 칸은 DB센터에서 바꾼 칸만.

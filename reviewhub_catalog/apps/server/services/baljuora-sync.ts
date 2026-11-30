@@ -164,10 +164,12 @@ export type PushPlanItem = {
 // priorCs(1.13.1): 기간 앞 달 주문 중 취소·반품 요청이 있는 줄만 따로 읽음(처리일 기준 취소·반품 규칙용, 판매 줄 표에는 넣지 않음)
 export type SalesStep = { start: string; end: string; buyers: boolean; knownTax: string[]; suppliers?: boolean; dashboard?: boolean; priorCs?: { start: string; end: string } | null };
 // 운영 홈 동기화 버튼(2026-11-27): orders = 주문 동기화(발주오라 → DB센터 주문·매출처·매입처), products = 상품 동기화(비교 → DB센터 변경 보내기)
-export type OpsSyncKind = "orders" | "products";
+// full = 전체 동기화(2026-11-30): 비교 + 주문·매출처·매입처를 한 번에 읽고 → 발주오라 변경을 DB센터에 반영 → 같은 창에서 DB센터 변경 보내기
+export type OpsSyncKind = "orders" | "products" | "full";
 // daily: 운영 홈 '발주오라 → DB센터 동기화'(아침 동기화, 2026-11-26) — 판매·매출처를 늘 함께 읽고, 끝나면 운영 홈이 발주오라 변경을 DB센터에 반영합니다.
 // ops "products": 운영 홈 '상품 동기화' — 비교가 끝나면 책갈피가 같은 창에서 DB센터 변경 보내기 작업으로 이어 갑니다(/runner/:code/next).
-export type ComparePlan = { type: "compare"; groupKeyword: string; detailIds: string[]; sales?: SalesStep | null; daily?: boolean; ops?: "products" };
+// ops "full": 운영 홈 '전체 동기화' — 판매·매출처·매입처도 함께 읽고, 끝나면 /next가 발주오라 변경을 DB센터에 반영한 뒤 보내기 작업을 줍니다.
+export type ComparePlan = { type: "compare"; groupKeyword: string; detailIds: string[]; sales?: SalesStep | null; daily?: boolean; ops?: "products" | "full" };
 export type SalesPlan = { type: "sales"; ops?: "orders" } & SalesStep;
 export type PushPlan = {
   type: "push";
@@ -178,8 +180,8 @@ export type PushPlan = {
   categoryTree?: { ops: CategoryTreeOp[]; excludeNames: string[] } | null;
   // 상품 카테고리를 보낼 때 그대로 둘 발주오라 1차 카테고리 이름(브랜드별 아래 카테고리는 지우지 않음)
   categoryExclude?: string[];
-  // 운영 홈 '상품 동기화'가 만든 보내기 작업(compareJobId = 바로 앞 비교 작업)
-  ops?: "products";
+  // 운영 홈 '상품 동기화'·'전체 동기화'가 만든 보내기 작업(compareJobId = 바로 앞 비교 작업)
+  ops?: "products" | "full";
   compareJobId?: string;
 };
 export type BaljuoraPlan = ComparePlan | PushPlan | SalesPlan;
@@ -632,11 +634,87 @@ async function loadCategoryTree(settings: BaljuoraSettings) {
   return { ready, plan, importable: ready ? importableBaljuoraSubcategories(input) : [], subcategoryCount: input.subcategories.length };
 }
 
+// 전체 동기화: 보내지 않을 DB센터 카테고리(skip)의 이름 바꾸기·추가와, 그 아래 새로 만들 칸(위 칸을 만들지 않으니 함께)을 뺍니다.
+// ops는 위 칸부터(1차 → 2차 → 3차) 들어 있습니다.
+export function withoutSkippedTreeOps(ops: CategoryTreeOp[], skip: Set<string>): CategoryTreeOp[] {
+  const droppedRefs = new Set<string>();
+  const result: CategoryTreeOp[] = [];
+  for (const op of ops) {
+    if (skip.has(op.doogoId)) {
+      if (op.type === "add") droppedRefs.add(op.ref);
+      continue;
+    }
+    if (op.type === "add" && op.parentRef && droppedRefs.has(op.parentRef)) {
+      droppedRefs.add(op.ref);
+      continue;
+    }
+    result.push(op);
+  }
+  return result;
+}
+
+/** 카테고리 트리 맞추기(DB센터 → 발주오라)에서 지금 보낼 것 — 전체 동기화가 방향을 가릴 때 씀 */
+export async function loadCategoryTreeOps() {
+  return guard(async () => {
+    const settings = await getBaljuoraSettings();
+    const tree = await loadCategoryTree(settings);
+    return { ready: tree.ready, ops: tree.plan.ops, notes: tree.plan.notes, categoryMap: { ...settings.categoryMap, ...tree.plan.links.categoryMap }, subcategoryMap: { ...settings.subcategoryMap, ...tree.plan.links.subcategoryMap } };
+  });
+}
+
+// ─── 카테고리 이름 기준(전체 동기화, 2026-11-30) ─────────────────────────────────
+// 연결된 카테고리 쌍(DB센터 칸 ↔ 발주오라 칸)마다 마지막으로 두 이름이 같았던 때의 이름을 적어 둡니다(baljuora_sync_store `category_agreed`
+// = { 발주오라 카테고리 id: { doogoId, name, at } }). 다음에 이름이 다르면 그 이름과 견줘 어느 쪽이 바꿨는지 압니다(categoryNameSide).
+// 비교(발주오라 카테고리를 새로 읽음)·'발주오라와 똑같이 맞추기'·카테고리 보내기·전체 동기화가 끝날 때마다 같은 쌍만 새로 적고,
+// 이름이 다른 쌍은 예전 기록을 그대로 둡니다(그래야 한쪽에서 바꾼 것을 다음에 알아봄). 지운 카테고리를 알아보려고 오래된 쌍도 남깁니다.
+const STORE_CATEGORY_AGREED = "category_agreed";
+export type CategoryAgreement = Record<string, { doogoId: string; name: string; at: string }>;
+
+export async function readCategoryAgreement(): Promise<CategoryAgreement> {
+  const stored = await readStore<CategoryAgreement>(STORE_CATEGORY_AGREED, {});
+  return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+}
+
+export async function refreshCategoryAgreement() {
+  return guard(async () => {
+    const [settings, roots, subs, cached, current] = await Promise.all([
+      getBaljuoraSettings(),
+      getDb().select({ id: categories.id, name: categories.name, isActive: categories.isActive }).from(categories),
+      loadSubcategories(),
+      readStore<BaljuoraCategory[]>(STORE_CATEGORIES, []),
+      readCategoryAgreement()
+    ]);
+    const baljuoraById = new Map((Array.isArray(cached) ? cached : []).map((category) => [category.id, category]));
+    if (baljuoraById.size === 0) return { agreed: 0 };
+    const doogoName = new Map<string, string>();
+    for (const root of roots) if (root.isActive) doogoName.set(root.id, root.name);
+    for (const sub of subs) doogoName.set(sub.id, sub.name);
+    const next: CategoryAgreement = { ...current };
+    const at = nowIso();
+    let agreed = 0;
+    for (const [doogoId, baljuoraId] of [...Object.entries(settings.categoryMap), ...Object.entries(settings.subcategoryMap)]) {
+      const name = doogoName.get(doogoId);
+      const baljuora = baljuoraById.get(baljuoraId);
+      if (name === undefined || !baljuora || name.trim() !== baljuora.name.trim()) continue;
+      agreed += 1;
+      const before = next[baljuoraId];
+      if (before && before.doogoId === doogoId && before.name === name.trim()) continue;
+      next[baljuoraId] = { doogoId, name: name.trim(), at };
+    }
+    // 너무 커지지 않게(카테고리는 많아야 수백 개)
+    const entries = Object.entries(next).sort((first, second) => String(second[1].at).localeCompare(String(first[1].at))).slice(0, 3000);
+    await writeStore(STORE_CATEGORY_AGREED, Object.fromEntries(entries));
+    return { agreed };
+  });
+}
+
 // ─── 작업 만들기 ────────────────────────────────────────────────────────────────
 
+// skipTreeKeys(전체 동기화): 카테고리 트리 맞추기에서 보내지 않을 DB센터 카테고리 id — 발주오라에서 바꾼 이름(DB센터로 가져옴)·
+// 발주오라에서 지운 카테고리·처음부터 다른 이름(그대로 두기)은 발주오라로 보내지 않습니다(그 아래 새로 만들 칸도 함께 뺌).
 export type CreateJobInput =
-  | { type: "compare"; sales?: boolean; daily?: boolean; ops?: "products" }
-  | { type: "push"; productIds: string[]; fieldsByProduct?: Record<string, BaljuoraSyncField[]>; categoryTree?: boolean; skipCategoryTree?: boolean; hideBaljuoraIds?: string[]; ops?: "products"; compareJobId?: string }
+  | { type: "compare"; sales?: boolean; daily?: boolean; ops?: "products" | "full" }
+  | { type: "push"; productIds: string[]; fieldsByProduct?: Record<string, BaljuoraSyncField[]>; categoryTree?: boolean; skipCategoryTree?: boolean; hideBaljuoraIds?: string[]; ops?: "products" | "full"; compareJobId?: string; skipTreeKeys?: string[] }
   | { type: "sales"; months?: number; ops?: "orders" };
 
 // 판매·매출처 읽기 범위(이번 달 포함 최근 N개월). 판매 표(036)가 없으면(운영 배포 전) 판매는 빼고 null.
@@ -663,12 +741,14 @@ async function salesTablesReady() {
   }
 }
 
-async function buildComparePlan(settings: BaljuoraSettings, withSales: boolean, daily = false, ops?: "products"): Promise<ComparePlan> {
+async function buildComparePlan(settings: BaljuoraSettings, withSales: boolean, daily = false, ops?: "products" | "full"): Promise<ComparePlan> {
   const [links, productRows] = await Promise.all([loadLinks(), getDb().select({ id: products.id }).from(products).where(sql`${products.deletedAt} IS NULL`)]);
   const ids = new Set(links.map((link) => link.externalProductId));
   // 예전에 발주오라 엑셀로 가져온 상품은 DB센터 id가 "baljuora-<발주오라 상품 id>"입니다.
   for (const row of productRows) if (row.id.startsWith("baljuora-")) ids.add(row.id.slice("baljuora-".length));
-  const sales = withSales && await salesTablesReady() ? await buildSalesStep(settings.salesMonths) : null;
+  const step = withSales && await salesTablesReady() ? await buildSalesStep(settings.salesMonths) : null;
+  // 전체 동기화는 주문 동기화처럼 발주오라 매입처 목록도 읽어 DB센터 공급사 관리에 없는 곳을 등록합니다.
+  const sales = step && ops === "full" ? { ...step, suppliers: true } : step;
   return { type: "compare", groupKeyword: settings.groupKeyword, detailIds: [...ids].slice(0, 6000), sales, ...(daily ? { daily: true } : {}), ...(ops ? { ops } : {}) };
 }
 
@@ -697,10 +777,11 @@ function pickTemplate(product: ProductRow, productRows: ProductRow[], linkByProd
   return fallback ? { id: fallback, match: "fallback" } : { id: null, match: null };
 }
 
-export async function buildPushPlan(input: { productIds: string[]; fieldsByProduct?: Record<string, BaljuoraSyncField[]>; categoryTree?: boolean; skipCategoryTree?: boolean; hideBaljuoraIds?: string[]; ops?: "products"; compareJobId?: string }, base: BaljuoraSettings): Promise<PushPlan> {
+export async function buildPushPlan(input: { productIds: string[]; fieldsByProduct?: Record<string, BaljuoraSyncField[]>; categoryTree?: boolean; skipCategoryTree?: boolean; hideBaljuoraIds?: string[]; ops?: "products" | "full"; compareJobId?: string; skipTreeKeys?: string[] }, base: BaljuoraSettings): Promise<PushPlan> {
   // 카테고리 트리 맞추기: 이름이 같은 카테고리는 새로 만들지 않고 연결만 저장하고, 추가·이름 바꾸기는 상품보다 먼저 보냅니다
   // (DB센터에서 카테고리를 추가·이름을 바꾼 뒤 동기화 버튼을 누르면 발주오라 상품 카테고리도 같이 바뀜).
   const tree = await loadCategoryTree(base);
+  if (input.skipTreeKeys && input.skipTreeKeys.length > 0) tree.plan.ops = withoutSkippedTreeOps(tree.plan.ops, new Set(input.skipTreeKeys));
   const treeLinks = tree.plan.links;
   let settings = base;
   if (Object.keys(treeLinks.categoryMap).length > 0 || Object.keys(treeLinks.subcategoryMap).length > 0) {
@@ -862,9 +943,9 @@ export async function createBaljuoraJob(input: CreateJobInput, createdBy: string
     const settings = await getBaljuoraSettings();
     await expireStaleJobs();
     // 아침 동기화(daily)는 판매·주문·매출처를 늘 함께 읽습니다(설정에서 꺼 두었어도).
-    // 운영 홈 '상품 동기화'(ops products)의 비교는 상품만 읽습니다(주문·매출처는 '주문 동기화').
+    // 운영 홈 '상품 동기화'(ops products)의 비교는 상품만 읽습니다(주문·매출처는 '주문 동기화'). '전체 동기화'(ops full)는 늘 함께 읽습니다.
     const plan: BaljuoraPlan = input.type === "compare"
-      ? await buildComparePlan(settings, input.ops === "products" ? false : input.daily ? true : input.sales ?? settings.salesOnCompare, Boolean(input.daily), input.ops)
+      ? await buildComparePlan(settings, input.ops === "products" ? false : input.ops === "full" || input.daily ? true : input.sales ?? settings.salesOnCompare, Boolean(input.daily), input.ops)
       : input.type === "sales"
         ? await buildSalesPlan(settings, input.months, input.ops)
         : await buildPushPlan(input, settings);
@@ -1278,6 +1359,8 @@ async function ingestCategoryTreeResult(plan: PushPlan, value: unknown, results:
       : flattenBaljuoraCategories(record.categories).slice(0, 2000);
     if (flat.length > 0) await writeStore(STORE_CATEGORIES, flat);
   }
+  // 보낸 이름·새 카테고리가 발주오라와 같아졌으면 이름 기준을 새로 적습니다.
+  if (applied.length > 0 || Object.keys(created).length > 0) await refreshCategoryAgreement();
 }
 
 async function ingestPushItems(plan: PushPlan, items: RunnerItemResult[], results: JobResults) {
@@ -1477,6 +1560,8 @@ export async function ingestRunnerResults(code: string, input: RunnerResultInput
           const activeIds = new Set(doogoCategories.map((category) => category.id));
           const activeMap = Object.fromEntries(Object.entries(settings.categoryMap).filter(([doogoId]) => activeIds.has(doogoId)));
           await writeStore(STORE_SETTINGS, { ...settings, categoryMap: suggestCategoryMapping(doogoCategories, flat, activeMap) });
+          // 이름이 같은 카테고리 쌍을 이름 기준으로 적어 둡니다(전체 동기화가 이름을 누가 바꿨는지 알아봄).
+          await refreshCategoryAgreement();
         }
       }
       if (input.shippingPolicies !== undefined) {
@@ -1553,11 +1638,12 @@ export async function ingestRunnerResults(code: string, input: RunnerResultInput
         await writeStore(STORE_ONLY, results.unmatched.filter((snapshot) => snapshot.kind !== "bundle").slice(0, 5000));
         // 끝까지 읽은 비교만 발주오라 상품 순서를 바꿉니다(중간에 멈춘 비교는 예전 순서 그대로 — 번호가 섞이지 않게).
         if (!fatal && results.order && Object.keys(results.order).length > 0) await writeStore(STORE_ORDER, { at: nowIso(), jobId: row.id, items: results.order });
-        update.summary = JSON.stringify({ received: results.received, linked: results.linked, baljuoraOnly: results.unmatched.filter((snapshot) => snapshot.kind !== "bundle").length, bundles: results.bundles ?? 0, states: results.states ?? null, sales: salesSummary, error: fatal });
+        // 전체 동기화(ops full)는 매입처도 읽어 요약에 남깁니다(운영 홈 완료 요약 '새 매입처').
+        update.summary = JSON.stringify({ received: results.received, linked: results.linked, baljuoraOnly: results.unmatched.filter((snapshot) => snapshot.kind !== "bundle").length, bundles: results.bundles ?? 0, states: results.states ?? null, sales: salesSummary, ...(results.sales?.suppliers ? { suppliers: results.sales.suppliers } : {}), error: fatal });
         // 아침 동기화(운영 홈 버튼)면 DB센터 반영은 운영 홈이 이어서 한다고 알려 줍니다(책갈피 창·운영 홈 진행 칸에 보임).
         const dailyText = plan.daily && !fatal ? " DB센터 운영 홈에서 발주오라 변경을 반영해요." : "";
-        // 운영 홈 상품 동기화면 책갈피가 같은 창에서 DB센터 변경 보내기로 이어 갑니다.
-        const opsText = plan.ops === "products" && !fatal ? " 이어서 DB센터 변경을 발주오라로 보내요." : "";
+        // 운영 홈 상품 동기화면 책갈피가 같은 창에서 DB센터 변경 보내기로 이어 갑니다(전체 동기화는 발주오라 변경을 DB센터에 먼저 반영).
+        const opsText = !fatal && plan.ops === "products" ? " 이어서 DB센터 변경을 발주오라로 보내요." : !fatal && plan.ops === "full" ? " 이어서 발주오라 변경을 DB센터에 반영하고 DB센터 변경을 발주오라로 보내요." : "";
         update.progress = JSON.stringify({ done: results.received, total: results.received, message: fatal ? `중단: ${fatal}` : `발주오라 상품 ${results.received.toLocaleString("ko-KR")}개를 읽고 ${results.linked.toLocaleString("ko-KR")}개를 연결했습니다.${salesText}${dailyText}${opsText}` });
       } else if (plan.type === "sales") {
         // 주문 동기화: 이번에 처음 들어온 매출처·주문 줄(작업 시작 뒤 처음 저장된 것)과 새로 등록한 매입처를 요약에 남깁니다.
@@ -2739,7 +2825,8 @@ function extrasPatchFromSnapshot(snapshot: BaljuoraProductSnapshot, fields: Balj
 // placeAtEnd: 발주오라에만 있는 상품을 진열순서 맨 뒤로 가져옴('상품 수 맞춰 보기'에서 한꺼번에 가져올 때 — 오래된 숨김 상품이 상품 리스트 맨 앞을 채우지 않게)
 // visibility "baljuora": 발주오라에만 있던 상품을 숨김이 아니라 발주오라 도매몰 노출 그대로 등록('발주오라와 똑같이 맞추기' — 미노출 수까지 같게).
 // quiet: 가격변동 이력·신규 등록·품절 기록을 남기지 않음(오래된 발주오라 상품이 공개 '가격변동'·'품절이슈'·'신규상품'에 오늘 일로 뜨지 않게).
-export async function pullFromBaljuora(input: { productIds?: string[]; fields?: BaljuoraSyncField[]; baljuoraIds?: string[]; onlyPulled?: boolean; skipConflicts?: boolean; placeAtEnd?: boolean; visibility?: "hidden" | "baljuora"; quiet?: boolean }, changedBy: string) {
+// onlyInitial(전체 동기화 '처음부터 다른 값 → 발주오라 값으로'): 처음부터 다른 칸(direction initial)만 가져옵니다(DB센터에서 바꾼 칸은 건드리지 않음).
+export async function pullFromBaljuora(input: { productIds?: string[]; fields?: BaljuoraSyncField[]; baljuoraIds?: string[]; onlyPulled?: boolean; skipConflicts?: boolean; onlyInitial?: boolean; placeAtEnd?: boolean; visibility?: "hidden" | "baljuora"; quiet?: boolean }, changedBy: string) {
   return guard(async () => {
     const settings = await getBaljuoraSettings();
     const [{ doogoCategories, baljuoraCategories }, onlyList, catalog] = await Promise.all([
@@ -2773,7 +2860,7 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
         // '이대로 두기'로 뺀 칸은 화면 목록과 같게 건너뜁니다(보여 준 칸만 바꿈). 상품 정보 칸은 발주오라가 비어 있으면 DB센터 값을 지우지 않습니다
         // (발주오라에서 직접 지운 경우만 — canPullDiff). onlyPulled('발주오라에서 바뀜' 탭)는 발주오라에서 바뀐 칸만.
         const before = syncValues(product, settings, context);
-        const pullable = diffBaljuoraProduct(before, state, baljuoraCategories).filter((diff) => fields.includes(diff.field) && canPullDiff(diff, !input.onlyPulled) && !(input.skipConflicts && diff.direction === "both"));
+        const pullable = diffBaljuoraProduct(before, state, baljuoraCategories).filter((diff) => fields.includes(diff.field) && canPullDiff(diff, !input.onlyPulled) && !(input.skipConflicts && diff.direction === "both") && (!input.onlyInitial || diff.direction === "initial"));
         const wanted = new Set(pullable.map((diff) => diff.field));
         const wants = (field: BaljuoraSyncField) => wanted.has(field);
         if (wanted.size === 0) {

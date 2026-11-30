@@ -5,11 +5,14 @@
 //   주문 동기화: 매출처·매입처·주문 상품 줄·과세 여부를 읽어 DB센터에 맞추고(새 매입처는 공급사 관리에 등록), 끝나면 요약을 보여 줍니다.
 //   상품 동기화: 먼저 보낼 것 미리보기(고르기) → 시작 → 책갈피가 발주오라 상품을 읽고 같은 창에서 이어서 DB센터 변경을 보냅니다.
 // 서버: /api/baljuora/admin/ops-sync(상태) · /ops-sync/orders/start · /ops-sync/products/preview · /products/start · /products/continue
+// 2026-11-30 '전체 동기화'(노란 버튼, DB센터 ↔ 발주오라): /ops-sync/full/preview · /full/start · /full/continue — 책갈피 한 번으로
+// 주문·매출처·매입처·상품·카테고리·배송 정책을 읽고 → 발주오라 변경을 DB센터에 반영 → 같은 창에서 DB센터 변경을 발주오라로 보냅니다.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, PackageCheck, ReceiptText, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, CheckCircle2, Clock3, ExternalLink, Loader2, PackageCheck, ReceiptText, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { BALJUORA_FIELD_SHORT_LABELS, type BaljuoraSyncField } from "@repo/shared/baljuora-sync";
+import { DEFAULT_FULL_SYNC_OPTIONS, FULL_SYNC_IMPORT_LABELS, FULL_SYNC_INITIAL_LABELS, type FullSyncApplyStep, type FullSyncApplyTotals, type FullSyncImportVisibility, type FullSyncInitialPolicy, type FullSyncOptions } from "@repo/shared/baljuora-full-sync";
 import { apiFetch } from "@/lib/api";
 import { clearJobCode, loadJobCode, saveJobCode } from "@/lib/baljuora-job-code";
 import { runnerOpenMessage, useBaljuoraRunner } from "@/lib/baljuora-window";
@@ -65,11 +68,66 @@ export type ProductsSummary = {
   error: string | null;
 };
 export type ProductPhase = "idle" | "waiting" | "reading" | "linking" | "sending" | "done" | "failed";
+// 전체 동기화(2026-11-30)
+export type FullPhase = "idle" | "waiting" | "reading" | "applying" | "linking" | "sending" | "done" | "failed";
+type FullLeftovers = { initial: number; categoryNames: number; categoryDeletedInDoogo: number; categoryDeletedInBaljuora: number; sameName: number; newSupplier: number; shippingUnlinked: number; deletedLinked: number; pullSkipped: number };
+type FullCategoryResult = { created: number; renamed: number; moved: number; reordered: number; names: number; deletedInDoogo: number } | null;
+export type FullSummary = {
+  compareJobId: string;
+  pushJobId: string | null;
+  finishedAt: string;
+  options: FullSyncOptions;
+  received: number | null;
+  orders: { start: string | null; end: string | null; lines: number; buyers: number; complete: boolean; error: string | null; newLines: number; newOrders: number; newBuyers: number; newBuyerNames: string[]; suppliers: SupplierResult | null } | null;
+  apply: FullSyncApplyTotals & { categories: FullCategoryResult };
+  planned: Counts | null;
+  result: ProductsSummary["result"];
+  failures: Array<{ name: string; error: string }>;
+  leftovers: FullLeftovers | null;
+  nothing: boolean;
+  error: string | null;
+};
+export type FullStatus = {
+  phase: FullPhase;
+  compareJob: OpsJobView | null;
+  pushJob: OpsJobView | null;
+  options: FullSyncOptions | null;
+  apply: { step: FullSyncApplyStep; stepLabel: string; done: number; total: number; totals: FullSyncApplyTotals; startedAt: string | null; finishedAt: string | null; busy: boolean } | null;
+  planned: Counts | null;
+  stalled: boolean;
+  error: string | null;
+  last: FullSummary | null;
+};
+type FieldCount = { field: BaljuoraSyncField; count: number };
+export type FullPreview = {
+  compared: boolean;
+  lastCompareAt: string | null;
+  linkedCount: number;
+  salesMonths: number;
+  categoryReady: boolean;
+  incoming: {
+    products: { count: number; fields: FieldCount[]; samples: Sample[] };
+    imports: { count: number; visible: number; samples: Sample[] };
+    sameName: number;
+    categories: { creates: number; renames: number; moves: number; reorders: number; samples: string[] };
+  };
+  outgoing: {
+    updates: { count: number; conflicts: number; fields: FieldCount[]; samples: Sample[] };
+    creates: { count: number; samples: Sample[] };
+    hides: { count: number; samples: Sample[] };
+    categories: { count: number; samples: string[] };
+  };
+  initial: { products: number; fields: FieldCount[]; categories: number; samples: string[] };
+  leftovers: { sameName: number; newSupplier: number; shippingUnlinked: number; deletedLinked: number; categoryDeletedInDoogo: number; categoryDeletedInBaljuora: number };
+};
+export const EMPTY_FULL_STATUS: FullStatus = { phase: "idle", compareJob: null, pushJob: null, options: null, apply: null, planned: null, stalled: false, error: null, last: null };
 export type OpsStatus = {
   ready: boolean;
   // official = 발주오라 대시보드 '최근 7일간 주문 현황'(주문 동기화 때 책갈피 1.11.0이 읽은 숫자 그대로, 2026-11-27)
   orders: { job: OpsJobView | null; last: OrdersSummary | null; recent: RecentOrders | null; official?: { at: string; jobId: string | null; items: Array<{ key: string; label: string; count: number }> } | null };
   products: { phase: ProductPhase; compareJob: OpsJobView | null; pushJob: OpsJobView | null; options: ProductOptions | null; planned: Counts | null; stalled: boolean; error: string | null; last: ProductsSummary | null };
+  // 예전 서버 응답에는 없음(배포가 섞인 때) — 없으면 빈 상태
+  full?: FullStatus;
 };
 export type ProductOptions = { updates: boolean; creates: boolean; hides: boolean; categories: boolean };
 type Sample = { id: string; name: string; code: string | null };
@@ -86,6 +144,7 @@ export type ProductPreview = {
 type Created = { job: OpsJobView; code: string; consoleUrl: string };
 
 const ACTIVE_PHASES: ProductPhase[] = ["waiting", "reading", "linking", "sending"];
+const FULL_ACTIVE_PHASES: FullPhase[] = ["waiting", "reading", "applying", "linking", "sending"];
 const count = (value: number | null | undefined) => Number(value ?? 0).toLocaleString("ko-KR");
 const isActiveJob = (job: OpsJobView | null | undefined) => Boolean(job && (job.status === "waiting" || job.status === "running"));
 
@@ -120,9 +179,29 @@ export function relativeTime(value: string, now = Date.now()) {
   return `${Math.floor(hours / 24)}일 전`;
 }
 
+const seoulDay = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+
 function isTodaySeoul(value: string) {
-  const day = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
-  return day(parseTime(value)) === day(new Date());
+  return seoulDay(parseTime(value)) === seoulDay(new Date());
+}
+
+// 버튼 밑 짧은 시각(2026-11-30 "여기 여백 없애줘" — 버튼 폭 안에 들어가게): 오늘 오후 2:11 · 어제 오전 9:12 · 11.28(금) 오후 2:11
+export function shortSyncTime(value: string, now = new Date()) {
+  const date = parseTime(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const time = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit" }).format(date);
+  const day = seoulDay(date);
+  if (day === seoulDay(now)) return `오늘 ${time}`;
+  if (day === seoulDay(new Date(now.getTime() - 86_400_000))) return `어제 ${time}`;
+  const weekday = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", weekday: "short" }).format(date);
+  return `${day.slice(5).replace("-", ".")}(${weekday}) ${time}`;
+}
+
+// 두 시각 중 늦은 것(전체 동기화도 주문·상품을 함께 맞추므로 버튼마다 마지막 시각은 둘 중 늦은 쪽)
+function latestTime(...values: Array<string | null | undefined>) {
+  let best: string | null = null;
+  for (const value of values) if (value && (!best || parseTime(value).getTime() > parseTime(best).getTime())) best = value;
+  return best;
 }
 
 function shortDate(value: string | null) {
@@ -137,10 +216,13 @@ function names(list: string[], limit = 4) {
 export function useOpsSync(onFinished?: () => void) {
   const [status, setStatus] = useState<OpsStatus | null>(null);
   const [codes, setCodes] = useState<Record<string, { code: string | null; consoleUrl: string | null }>>({});
-  const [busy, setBusy] = useState<"" | "orders" | "preview" | "products" | "continue" | "cancel">("");
+  const [busy, setBusy] = useState<"" | "orders" | "preview" | "products" | "continue" | "cancel" | "full-preview" | "full" | "full-continue">("");
   const [preview, setPreview] = useState<ProductPreview | null>(null);
+  const [fullPreview, setFullPreview] = useState<FullPreview | null>(null);
+  const [fullPreviewLoading, setFullPreviewLoading] = useState(false);
   const [finishedOrders, setFinishedOrders] = useState<OrdersSummary | null>(null);
   const [finishedProducts, setFinishedProducts] = useState<ProductsSummary | null>(null);
+  const [finishedFull, setFinishedFull] = useState<FullSummary | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const previous = useRef<OpsStatus | null>(null);
   const onFinishedRef = useRef(onFinished);
@@ -152,7 +234,8 @@ export function useOpsSync(onFinished?: () => void) {
     previous.current = next;
     setStatus(next);
     // 진행 중인 작업의 작업 코드는 이 기기에 기억해 둔 값으로 다시 보여 줍니다(서버에는 SHA-256만 있음).
-    const activeJobs = [next.orders.job, next.products.compareJob, next.products.pushJob].filter((job): job is OpsJobView => isActiveJob(job));
+    const nextFull = next.full ?? EMPTY_FULL_STATUS;
+    const activeJobs = [next.orders.job, next.products.compareJob, next.products.pushJob, nextFull.compareJob, nextFull.pushJob].filter((job): job is OpsJobView => isActiveJob(job));
     if (activeJobs.length > 0) {
       setCodes((current) => {
         let changed = false;
@@ -181,12 +264,20 @@ export function useOpsSync(onFinished?: () => void) {
         toast.success(`상품 동기화를 마쳤어요 · ${formatSyncTime(next.products.last.finishedAt)}`);
         onFinishedRef.current?.();
       }
+      const beforeFull = before.full ?? EMPTY_FULL_STATUS;
+      const fullCompareId = beforeFull.compareJob?.id;
+      if (FULL_ACTIVE_PHASES.includes(beforeFull.phase) && nextFull.phase === "done" && nextFull.last && nextFull.last.compareJobId === fullCompareId) {
+        setFinishedFull(nextFull.last);
+        [fullCompareId, beforeFull.pushJob?.id, nextFull.pushJob?.id].forEach((id) => { if (id) clearJobCode(id); });
+        toast.success(`전체 동기화를 마쳤어요 · ${formatSyncTime(nextFull.last.finishedAt)}`);
+        onFinishedRef.current?.();
+      }
     }
     return next;
   }, []);
 
   useEffect(() => {
-    void load().catch(() => setStatus({ ready: false, orders: { job: null, last: null, recent: null, official: null }, products: { phase: "idle", compareJob: null, pushJob: null, options: null, planned: null, stalled: false, error: null, last: null } }));
+    void load().catch(() => setStatus({ ready: false, orders: { job: null, last: null, recent: null, official: null }, products: { phase: "idle", compareJob: null, pushJob: null, options: null, planned: null, stalled: false, error: null, last: null }, full: EMPTY_FULL_STATUS }));
   }, [load]);
 
   // 발주오라 창이 읽거나 보내는 동안 2초마다(이어 가기가 멈췄으면 10초마다) 봅니다. 비교가 끝난 지 35분이 지나면 멈춥니다.
@@ -195,12 +286,17 @@ export function useOpsSync(onFinished?: () => void) {
   const compareFinished = status?.products.compareJob?.finishedAt ?? null;
   const linkingExpired = phase === "linking" && Boolean(compareFinished && Date.now() - parseTime(compareFinished).getTime() > 35 * 60_000);
   const productsActive = ACTIVE_PHASES.includes(phase) && !linkingExpired;
-  const slow = phase === "linking" && Boolean(status?.products.stalled);
+  // 전체 동기화: 읽은 지 35분이 지나도록 반영·보내기를 시작하지 못했으면(창을 닫음) 멈춘 것으로 봅니다.
+  const full = status?.full ?? EMPTY_FULL_STATUS;
+  const fullCompareFinished = full.compareJob?.finishedAt ?? null;
+  const fullExpired = ((full.phase === "applying" && !full.apply?.startedAt) || full.phase === "linking") && Boolean(fullCompareFinished && Date.now() - parseTime(fullCompareFinished).getTime() > 35 * 60_000);
+  const fullActive = FULL_ACTIVE_PHASES.includes(full.phase) && !fullExpired;
+  const slow = (phase === "linking" && Boolean(status?.products.stalled)) || (fullActive && full.stalled);
   useEffect(() => {
-    if (!ordersActive && !productsActive) return;
+    if (!ordersActive && !productsActive && !fullActive) return;
     const timer = window.setInterval(() => { void load().catch(() => undefined); }, slow && !ordersActive ? 10_000 : 2000);
     return () => window.clearInterval(timer);
-  }, [ordersActive, productsActive, slow, load]);
+  }, [ordersActive, productsActive, fullActive, slow, load]);
 
   // 1.12.0: 늘 같은 발주오라 창으로(책갈피를 한 번 누른 창이면 오른쪽 아래 동기화 버튼이 받아 바로 시작).
   // 휴대폰이고 버튼이 켜진 창이 없으면 '발주오라 창에서 할 일' 창을 먼저 보여 주고 그 창의 버튼으로 엽니다(2026-11-28, 삼성 인터넷).
@@ -270,6 +366,74 @@ export function useOpsSync(onFinished?: () => void) {
     }
   }, [load, remember]);
 
+  // 전체 동기화 미리보기: 고른 방향(처음부터 다른 값·발주오라에만 있는 상품)에 따라 수가 바뀌어 다시 묻습니다.
+  const loadFullPreview = useCallback(async (options: FullSyncOptions) => {
+    const query = new URLSearchParams({ initial: options.initial, importVisibility: options.importVisibility });
+    return readData<FullPreview>(await apiFetch(`/baljuora/admin/ops-sync/full/preview?${query.toString()}`, { silent: true }));
+  }, []);
+
+  const openFull = useCallback(async () => {
+    setBusy("full-preview");
+    try {
+      setFullPreview(await loadFullPreview(DEFAULT_FULL_SYNC_OPTIONS));
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "전체 동기화 할 일을 확인하지 못했어요.");
+    } finally {
+      setBusy("");
+    }
+  }, [loadFullPreview]);
+
+  const refreshFullPreview = useCallback(async (options: FullSyncOptions) => {
+    setFullPreviewLoading(true);
+    try {
+      setFullPreview(await loadFullPreview(options));
+    } catch {
+      // 수만 못 바꾸면 예전 수 그대로(시작하면 새로 읽은 값으로 다시 정함)
+    } finally {
+      setFullPreviewLoading(false);
+    }
+  }, [loadFullPreview]);
+
+  const startFull = useCallback(async (options: FullSyncOptions) => {
+    setBusy("full");
+    setFinishedFull(null);
+    try {
+      const message = runnerOpenMessage("발주오라 관리자 창을 열었어요. 그 창에서 책갈피 '두고푸드 동기화'를 한 번만 누르면 읽고 → DB센터에 반영하고 → 발주오라로 보내요.");
+      const opened = remember(await readData<Created>(await apiFetch("/baljuora/admin/ops-sync/full/start", jsonInit("POST", { options }))));
+      setFullPreview(null);
+      if (opened) toast.success(message);
+      await load();
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "전체 동기화를 시작하지 못했어요.");
+    } finally {
+      setBusy("");
+    }
+  }, [load, remember]);
+
+  // 책갈피가 이어 가지 못했을 때: 반영이 끝날 때까지 되풀이해 부르고(한 번에 40초), 끝나면 보내기 작업으로 발주오라 창을 엽니다.
+  const continueFull = useCallback(async () => {
+    setBusy("full-continue");
+    try {
+      type ContinueResult = { status: "applying"; busy: boolean; step: FullSyncApplyStep; done: number; total: number } | { status: "nothing" } | ({ status: "push" } & Created);
+      let result = await readData<ContinueResult>(await apiFetch("/baljuora/admin/ops-sync/full/continue", jsonInit("POST", {})));
+      for (let round = 0; result.status === "applying" && round < 120; round += 1) {
+        await load().catch(() => undefined);
+        await new Promise((resolve) => window.setTimeout(resolve, result.status === "applying" && result.busy ? 3000 : 400));
+        result = await readData<ContinueResult>(await apiFetch("/baljuora/admin/ops-sync/full/continue", jsonInit("POST", {})));
+      }
+      if (result.status === "nothing") toast.success("DB센터에 발주오라 변경을 반영했어요. 발주오라로 보낼 변경은 없어요.");
+      else if (result.status === "push") {
+        const message = runnerOpenMessage("DB센터 반영을 마쳤어요. 발주오라 창에서 책갈피 '두고푸드 동기화'를 한 번 더 누르면 DB센터 변경을 보내요.");
+        if (remember(result)) toast.success(message);
+      }
+      await load();
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "이어서 맞추지 못했어요.");
+    } finally {
+      setBusy("");
+    }
+  }, [load, remember]);
+
   const cancel = useCallback(async (jobId: string) => {
     setBusy("cancel");
     try {
@@ -294,23 +458,34 @@ export function useOpsSync(onFinished?: () => void) {
     codes,
     busy,
     preview,
+    fullPreview,
+    fullPreviewLoading,
     finishedOrders,
     finishedProducts,
+    finishedFull,
     dismissed,
     ordersActive,
     productsActive,
+    fullActive,
+    fullExpired,
     linkingExpired,
     startOrders,
     openProducts,
     startProducts,
     continueProducts,
+    openFull,
+    refreshFullPreview,
+    startFull,
+    continueFull,
     cancel,
     reissued,
     // 휴대폰 '발주오라 창에서 할 일' 창(필요할 때만, 운영 홈 버튼 옆에 그림)
     openerSheet: opener.sheet,
     closePreview: () => setPreview(null),
+    closeFullPreview: () => setFullPreview(null),
     closeOrders: () => setFinishedOrders(null),
     closeProducts: () => setFinishedProducts(null),
+    closeFull: () => setFinishedFull(null),
     dismiss: (id: string) => setDismissed((current) => new Set(current).add(id))
   };
 }
@@ -327,49 +502,69 @@ const PRODUCT_PHASE_TEXT: Partial<Record<ProductPhase, string>> = {
   sending: "발주오라로 보내는 중…"
 };
 
-function lastLine(lastAt: string | null | undefined, ready: boolean) {
-  if (lastAt) return `마지막 ${formatSyncTime(lastAt)}`;
-  return ready ? "아직 동기화한 적 없어요" : "DB 업데이트 뒤에 쓸 수 있어요";
+const FULL_PHASE_TEXT: Partial<Record<FullPhase, string>> = {
+  waiting: "발주오라 창에서 책갈피를 눌러 주세요",
+  reading: "발주오라를 읽는 중…",
+  applying: "DB센터에 반영하는 중…",
+  linking: "보낼 변경을 정하는 중…",
+  sending: "발주오라로 보내는 중…"
+};
+
+// 버튼 밑 한 줄(버튼 폭 안 — 2026-11-30 "여기 여백 없애줘"): 진행 중이면 할 일, 아니면 마지막 동기화(시계 + 짧은 시각 · N분 전)
+function SyncWhen({ active, activeText, lastAt, ready }: { active: boolean; activeText: string; lastAt: string | null; ready: boolean }) {
+  const warn = ready && !active && (!lastAt || !isTodaySeoul(lastAt));
+  return (
+    <p className={`osync-last${warn ? " is-warn" : ""}${active ? " is-active" : ""}`} aria-live="polite" title={!active && lastAt ? `마지막 동기화 ${formatSyncTime(lastAt)}` : undefined}>
+      {active ? activeText : lastAt ? <><Clock3 size={12} aria-hidden="true" /> {shortSyncTime(lastAt)}<small> · {relativeTime(lastAt)}</small></> : ready ? "아직 동기화한 적 없어요" : "DB 업데이트 뒤에 쓸 수 있어요"}
+    </p>
+  );
 }
 
-// 운영 홈 머리 오른쪽: 버튼 2개 + 버튼마다 밑에 마지막 동기화(몇 일 몇 시)
+// 운영 홈 머리 오른쪽: 버튼 3개(전체 동기화 노란색 · 주문 동기화 · 상품 동기화) + 버튼마다 밑에 마지막 동기화
 export function OpsSyncButtons({ state }: { state: OpsSyncState }) {
-  const { status, busy, ordersActive, productsActive } = state;
+  const { status, busy, ordersActive, productsActive, fullActive } = state;
   const ready = Boolean(status?.ready);
   const ordersJob = status?.orders.job ?? null;
-  const running = ordersJob?.status === "running" || ["reading", "sending"].includes(status?.products.phase ?? "");
-  const ordersLast = status?.orders.last?.finishedAt ?? null;
-  const productsLast = status?.products.last?.finishedAt ?? null;
+  const full = status?.full ?? EMPTY_FULL_STATUS;
   const productPhase = status?.products.phase ?? "idle";
+  // 발주오라 창에서 실제로 돌고 있는 작업이 있으면 다른 버튼은 누를 수 없습니다(기다리는 작업은 새로 누르면 바뀜).
+  const running = ordersJob?.status === "running" || ["reading", "sending"].includes(productPhase) || (fullActive && full.phase !== "waiting");
+  const fullLastAt = full.last?.finishedAt ?? null;
+  const ordersLast = latestTime(status?.orders.last?.finishedAt, fullLastAt);
+  const productsLast = latestTime(status?.products.last?.finishedAt, fullLastAt);
   const pushProgress = status?.products.pushJob?.progress;
+  const fullPushProgress = full.pushJob?.progress;
   const runner = useBaljuoraRunner();
-  const waitingText = runner ? RUNNER_WAITING_TEXT : PRODUCT_PHASE_TEXT.waiting;
-  const ordersText = ordersActive ? (ordersJob?.status === "waiting" ? waitingText : ordersJob?.progress?.message || "주문을 읽는 중…") : lastLine(ordersLast, ready);
-  const productsText = productsActive
-    ? productPhase === "sending" && pushProgress && pushProgress.total > 0 ? `발주오라로 보내는 중 ${count(pushProgress.done)} / ${count(pushProgress.total)}` : productPhase === "waiting" ? waitingText : PRODUCT_PHASE_TEXT[productPhase] ?? ""
-    : lastLine(productsLast, ready);
-  const warn = (lastAt: string | null, active: boolean) => ready && !active && (!lastAt || !isTodaySeoul(lastAt));
+  const waitingText = runner ? RUNNER_WAITING_TEXT : PRODUCT_PHASE_TEXT.waiting ?? "";
+  const ordersText = ordersJob?.status === "waiting" ? waitingText : ordersJob?.progress?.message || "주문을 읽는 중…";
+  const productsText = productPhase === "sending" && pushProgress && pushProgress.total > 0 ? `발주오라로 보내는 중 ${count(pushProgress.done)} / ${count(pushProgress.total)}` : productPhase === "waiting" ? waitingText : PRODUCT_PHASE_TEXT[productPhase] ?? "";
+  const fullText = full.phase === "waiting" ? waitingText
+    : full.phase === "applying" && full.apply && full.apply.total > 0 ? `DB센터에 반영 중 ${count(full.apply.done)} / ${count(full.apply.total)}`
+      : full.phase === "sending" && fullPushProgress && fullPushProgress.total > 0 ? `발주오라로 보내는 중 ${count(fullPushProgress.done)} / ${count(fullPushProgress.total)}`
+        : FULL_PHASE_TEXT[full.phase] ?? "";
+  const disabled = !ready || Boolean(busy) || running;
   return (
     <div className="osync" role="group" aria-label="발주오라 동기화">
+      <div className="osync-item is-full">
+        <button type="button" className={`osync-button is-full${fullActive ? " is-working" : ""}`} onClick={() => void state.openFull()} disabled={disabled || fullActive} title="발주오라와 DB센터를 양쪽으로 모두 맞춰요: 주문·매출처·매입처·상품·카테고리·배송 정책">
+          {busy === "full-preview" || busy === "full" || fullActive ? <Loader2 className="osync-spin" size={18} aria-hidden="true" /> : <ArrowLeftRight size={18} aria-hidden="true" />}
+          <span className="osync-label"><b>전체 동기화</b><small>DB센터 ↔ 발주오라</small></span>
+        </button>
+        <SyncWhen active={fullActive} activeText={fullText} lastAt={fullLastAt} ready={ready} />
+      </div>
       <div className="osync-item">
-        <button type="button" className={`osync-button is-orders${ordersActive ? " is-working" : ""}`} onClick={() => void state.startOrders()} disabled={!ready || Boolean(busy) || ordersActive || running} title="발주오라의 주문·매출처·매입처를 DB센터에 맞춰요(통계·거래처·정산·주문 관리)">
+        <button type="button" className={`osync-button is-orders${ordersActive ? " is-working" : ""}`} onClick={() => void state.startOrders()} disabled={disabled || ordersActive} title="발주오라의 주문·매출처·매입처를 DB센터에 맞춰요(통계·거래처·정산·주문 관리)">
           {busy === "orders" || ordersActive ? <Loader2 className="osync-spin" size={18} aria-hidden="true" /> : <ReceiptText size={18} aria-hidden="true" />}
           <span className="osync-label"><b>주문 동기화</b><small>발주오라 → DB센터</small></span>
         </button>
-        <p className={`osync-last${warn(ordersLast, ordersActive) ? " is-warn" : ""}`} aria-live="polite">
-          {ordersText}
-          {ordersLast && !ordersActive && <small> · {relativeTime(ordersLast)}</small>}
-        </p>
+        <SyncWhen active={ordersActive} activeText={ordersText} lastAt={ordersLast} ready={ready} />
       </div>
       <div className="osync-item">
-        <button type="button" className={`osync-button is-products${productsActive ? " is-working" : ""}`} onClick={() => void state.openProducts()} disabled={!ready || Boolean(busy) || productsActive || running} title="DB센터에서 바꾼 상품(신규·가격·삭제·품절·미노출·카테고리·배송 정책)을 발주오라에 맞춰요">
+        <button type="button" className={`osync-button is-products${productsActive ? " is-working" : ""}`} onClick={() => void state.openProducts()} disabled={disabled || productsActive} title="DB센터에서 바꾼 상품(신규·가격·삭제·품절·미노출·카테고리·배송 정책)을 발주오라에 맞춰요">
           {busy === "preview" || busy === "products" || productsActive ? <Loader2 className="osync-spin" size={18} aria-hidden="true" /> : <PackageCheck size={18} aria-hidden="true" />}
           <span className="osync-label"><b>상품 동기화</b><small>DB센터 → 발주오라</small></span>
         </button>
-        <p className={`osync-last${warn(productsLast, productsActive) ? " is-warn" : ""}`} aria-live="polite">
-          {productsText}
-          {productsLast && !productsActive && <small> · {relativeTime(productsLast)}</small>}
-        </p>
+        <SyncWhen active={productsActive} activeText={productsText} lastAt={productsLast} ready={ready} />
       </div>
       {state.openerSheet}
     </div>
@@ -643,13 +838,247 @@ function ProductPreviewModal({ state, preview }: { state: OpsSyncState; preview:
   );
 }
 
-// 머리 아래 한 줄 전체: 진행 칸·끝난 요약(주문 → 상품 순서), 상품 동기화 미리보기 팝업
+// ─── 전체 동기화(2026-11-30) ─────────────────────────────────────────────────
+
+const FULL_STEPS: Array<{ key: FullPhase; label: string }> = [
+  { key: "reading", label: "발주오라 읽기" },
+  { key: "applying", label: "DB센터에 반영" },
+  { key: "sending", label: "발주오라로 보내기" }
+];
+
+function FullSteps({ phase }: { phase: FullPhase }) {
+  const index = phase === "waiting" ? -1 : phase === "linking" ? 2 : FULL_STEPS.findIndex((step) => step.key === phase);
+  return (
+    <ol className="osync-steps">
+      {FULL_STEPS.map((step, position) => <li key={step.key} className={position < index ? "is-done" : position === index ? "is-current" : ""}><span>{position + 1}</span>{step.label}</li>)}
+    </ol>
+  );
+}
+
+function fieldText(fields: FieldCount[], limit = 6) {
+  return fields.slice(0, limit).map((item) => `${BALJUORA_FIELD_SHORT_LABELS[item.field] ?? item.field} ${count(item.count)}`).join(" · ");
+}
+
+function categoryText(parts: { creates?: number; created?: number; renames?: number; renamed?: number; moves?: number; moved?: number; reorders?: number; reordered?: number }) {
+  return [
+    (parts.creates ?? parts.created) ? `새로 만들기 ${count(parts.creates ?? parts.created)}` : "",
+    (parts.renames ?? parts.renamed) ? `이름 ${count(parts.renames ?? parts.renamed)}` : "",
+    (parts.moves ?? parts.moved) ? `자리 ${count(parts.moves ?? parts.moved)}` : "",
+    (parts.reorders ?? parts.reordered) ? `순서 ${count(parts.reorders ?? parts.reordered)}` : ""
+  ].filter(Boolean).join(" · ");
+}
+
+function fullLeftoverText(leftovers: FullLeftovers | null) {
+  if (!leftovers) return [];
+  return [
+    leftovers.initial ? `처음부터 다른 상품 정보 칸 ${count(leftovers.initial)}개 상품` : "",
+    leftovers.categoryNames ? `처음부터 다른 카테고리 이름 ${count(leftovers.categoryNames)}개` : "",
+    leftovers.categoryDeletedInDoogo ? `DB센터에서 지운 카테고리 ${count(leftovers.categoryDeletedInDoogo)}개(발주오라에는 남아 있음)` : "",
+    leftovers.categoryDeletedInBaljuora ? `발주오라에서 지운 카테고리 ${count(leftovers.categoryDeletedInBaljuora)}개(DB센터에는 남아 있음)` : "",
+    leftovers.sameName ? `발주오라에 이름이 같은 상품 ${count(leftovers.sameName)}개(같은 상품으로 연결 필요)` : "",
+    leftovers.newSupplier ? `새 매입처 상품 ${count(leftovers.newSupplier)}개(발주오라에서 첫 상품 등록 필요)` : "",
+    leftovers.shippingUnlinked ? `배송비 정책 연결 필요 ${count(leftovers.shippingUnlinked)}개` : "",
+    leftovers.deletedLinked ? `DB센터에서 지운 상품과 이어진 발주오라 상품 ${count(leftovers.deletedLinked)}개` : "",
+    leftovers.pullSkipped ? `가져오지 못한 칸 ${count(leftovers.pullSkipped)}개(이유는 동기화 화면)` : ""
+  ].filter(Boolean);
+}
+
+function FullSyncPanel({ state }: { state: OpsSyncState }) {
+  const { status, busy, finishedFull, dismissed, fullExpired } = state;
+  const runner = useBaljuoraRunner();
+  const full = status?.full ?? EMPTY_FULL_STATUS;
+  const phase = full.phase;
+  const compareJob = full.compareJob;
+  const pushJob = full.pushJob;
+  if (FULL_ACTIVE_PHASES.includes(phase) && compareJob && !fullExpired) {
+    const activeJob = phase === "sending" ? pushJob : compareJob;
+    const stalled = full.stalled && (phase === "applying" || phase === "linking");
+    const apply = full.apply;
+    const applyPercent = apply && apply.total > 0 ? Math.min(100, Math.max(4, Math.round((apply.done / apply.total) * 100))) : 40;
+    return (
+      <section className="admin-card osync-panel is-full" aria-live="polite">
+        <div className="osync-panel-head">
+          <ArrowLeftRight size={18} aria-hidden="true" />
+          <h2>{phase === "waiting" ? `전체 동기화 · ${runner ? RUNNER_WAITING_TEXT : "발주오라 창에서 책갈피를 눌러 주세요"}` : stalled ? "전체 동기화 · 발주오라 창이 이어 가지 못했어요" : "전체 동기화 · DB센터 ↔ 발주오라"}</h2>
+          {activeJob && isActiveJob(activeJob) && <button type="button" className="osync-close" onClick={() => void state.cancel(activeJob.id)} disabled={busy === "cancel"} aria-label="전체 동기화 취소" title="취소"><X size={17} /></button>}
+        </div>
+        <FullSteps phase={phase} />
+        {phase === "waiting" ? (
+          <WaitingBlock state={state} job={compareJob} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 <b>한 번만</b> 누르면 ① 주문·매출처·매입처·상품·카테고리·배송 정책을 읽고 ② 발주오라에서 바뀐 것을 DB센터에 반영한 뒤 ③ 같은 창에서 DB센터에서 바뀐 것을 발주오라로 보내요.</>} />
+        ) : stalled ? (
+          <>
+            <p>발주오라 값은 다 읽었는데 발주오라 창이 이어 가지 못했어요(창을 닫았거나 연결이 끊김). <b>이어서 맞추기</b>를 누르면 이 화면에서 DB센터 반영을 마치고, 발주오라 창으로 보내기 작업을 보내요. 오른쪽 아래 동기화 버튼이 켜진 창이면 바로, 새로 열린 창이면 책갈피를 한 번 더 누르면 보내요.</p>
+            <button type="button" className="primary-action osync-open" onClick={() => void state.continueFull()} disabled={Boolean(busy)}>{busy === "full-continue" ? <Loader2 className="osync-spin" size={15} aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />} 이어서 맞추기</button>
+          </>
+        ) : (
+          <>
+            <div className="osync-bar"><div style={{ width: `${phase === "applying" ? applyPercent : phase === "linking" ? 60 : percentOf(activeJob, 12)}%` }} /></div>
+            <p>{phase === "applying" ? `DB센터에 발주오라 변경을 반영하는 중 · ${apply?.stepLabel ?? ""}${apply && apply.total > 0 ? ` ${count(apply.done)} / ${count(apply.total)}` : ""}. 발주오라 창을 닫지 말아 주세요.` : phase === "linking" ? "DB센터 반영을 마치고 발주오라로 보낼 변경을 정하는 중이에요. 발주오라 창을 닫지 말아 주세요." : activeJob?.progress?.message || FULL_PHASE_TEXT[phase]}</p>
+            {phase === "applying" && apply && (apply.totals.productsUpdated + apply.totals.imported + apply.totals.linked + apply.totals.categoriesCreated + apply.totals.categoriesRenamed) > 0 && (
+              <p className="osync-sub">지금까지: {[
+                apply.totals.linked ? `이름 같은 상품 연결 ${count(apply.totals.linked)}` : "",
+                (apply.totals.categoriesCreated + apply.totals.categoriesRenamed + apply.totals.categoriesMoved) ? `카테고리 ${count(apply.totals.categoriesCreated + apply.totals.categoriesRenamed + apply.totals.categoriesMoved)}` : "",
+                apply.totals.productsUpdated ? `상품 ${count(apply.totals.productsUpdated)}개 반영` : "",
+                apply.totals.imported ? `새 상품 ${count(apply.totals.imported)}개 등록` : ""
+              ].filter(Boolean).join(" · ")}</p>
+            )}
+            {phase === "sending" && full.planned && <p className="osync-sub">보내는 것: {plannedText(full.planned)}</p>}
+          </>
+        )}
+      </section>
+    );
+  }
+  const failedJob = phase === "failed" ? (pushJob && !["done", "waiting", "running"].includes(pushJob.status) ? pushJob : compareJob) : null;
+  if (failedJob && failedJob.status !== "cancelled" && !dismissed.has(failedJob.id) && Date.now() - parseTime(failedJob.createdAt).getTime() < 12 * 3600_000) {
+    return (
+      <section className="admin-card osync-panel is-error" role="status">
+        <div className="osync-panel-head"><AlertTriangle size={18} aria-hidden="true" /><h2>{failedJob.status === "expired" ? "책갈피를 누르지 않아 전체 동기화가 만료됐어요" : failedJob.type === "push" ? "발주오라로 다 보내지 못했어요" : "발주오라 값을 다 읽지 못했어요"}</h2><button type="button" className="osync-close" onClick={() => state.dismiss(failedJob.id)} aria-label="닫기"><X size={17} /></button></div>
+        <p>{typeof failedJob.summary?.error === "string" ? failedJob.summary.error : full.error ?? "전체 동기화를 다시 눌러 주세요. 발주오라 관리자 창에 로그인돼 있는지도 확인해 주세요."}</p>
+      </section>
+    );
+  }
+  if (fullExpired && compareJob && !dismissed.has(compareJob.id)) {
+    return (
+      <section className="admin-card osync-panel is-error" role="status">
+        <div className="osync-panel-head"><AlertTriangle size={18} aria-hidden="true" /><h2>발주오라 값을 읽은 지 오래돼 맞추지 않았어요</h2><button type="button" className="osync-close" onClick={() => state.dismiss(compareJob.id)} aria-label="닫기"><X size={17} /></button></div>
+        <p>발주오라 창이 이어 가지 못한 채 30분이 지났어요. 최신 값으로 맞추도록 전체 동기화를 다시 눌러 주세요.</p>
+      </section>
+    );
+  }
+  if (!finishedFull) return null;
+  const summary = finishedFull;
+  const orders = summary.orders;
+  const apply = summary.apply;
+  const categories = apply.categories;
+  const left = fullLeftoverText(summary.leftovers);
+  const inCategory = categories ? categoryText(categories) : "";
+  return (
+    <section className="admin-card osync-panel is-done is-full-done" role="status">
+      <div className="osync-panel-head"><CheckCircle2 size={18} aria-hidden="true" /><h2>전체 동기화 완료 · {formatSyncTime(summary.finishedAt)}</h2><button type="button" className="osync-close" onClick={state.closeFull} aria-label="닫기"><X size={17} /></button></div>
+      <p className="osync-sub">DB센터 ↔ 발주오라{summary.received !== null ? ` · 발주오라 상품 ${count(summary.received)}개를 새로 읽음` : ""}{orders ? ` · 주문일 ${shortDate(orders.start)} ~ ${shortDate(orders.end)}` : ""}</p>
+      <div className="osync-dir">
+        <span className="osync-dir-title">발주오라 → DB센터</span>
+        <ul className="osync-facts is-products">
+          {orders && <li><span>주문</span><b>{count(orders.lines)}줄</b><em>{orders.newLines > 0 ? `새로 들어온 주문 ${count(orders.newOrders)}건 · ${count(orders.newLines)}줄` : "새로 들어온 주문 없음"}</em></li>}
+          {orders && <li><span>매출처·매입처</span><b>{count(orders.buyers)}곳</b><em>{[orders.newBuyers > 0 ? `새 매출처 ${count(orders.newBuyers)}곳 · ${names(orders.newBuyerNames)}` : "새 매출처 없음", orders.suppliers && orders.suppliers.added > 0 ? `새 매입처 ${count(orders.suppliers.added)}곳 공급사 관리에 등록` : "새 매입처 없음"].join(" · ")}</em></li>}
+          <li><span>바뀐 상품 반영</span><b>{count(apply.productsUpdated + apply.initialUpdated)}개</b><em>발주오라에서 바꾼 가격·품절·노출·카테고리·배송 정책 등{apply.linked ? ` · 이름 같은 상품 연결 ${count(apply.linked)}개` : ""}</em></li>
+          <li><span>새 상품 등록</span><b>{count(apply.imported)}개</b><em>발주오라에만 있던 상품 · {summary.options.importVisibility === "hidden" ? "숨김으로" : "발주오라 노출·품절 그대로"}</em></li>
+          <li><span>카테고리</span><b>{count((categories?.created ?? 0) + (categories?.renamed ?? 0) + (categories?.moved ?? 0))}건</b><em>{inCategory || "발주오라와 같음"}</em></li>
+        </ul>
+      </div>
+      <div className="osync-dir">
+        <span className="osync-dir-title">DB센터 → 발주오라</span>
+        {summary.nothing || !summary.result ? (
+          <p>보낼 변경이 없었어요. DB센터에서 바뀐 것이 발주오라와 같아요.</p>
+        ) : (
+          <ul className="osync-facts is-products">
+            <li><span>신규 등록</span><b>{count(summary.result.created)}개</b><em>발주오라에 새로 올림{summary.planned ? ` · 보낸 ${count(summary.planned.creates)}개 중` : ""}</em></li>
+            <li><span>바뀐 상품</span><b>{count(summary.result.updated)}개</b><em>가격·상품명·썸네일·카테고리·배송비·품절·노출 등{summary.planned ? ` · ${count(summary.planned.updates)}개 중` : ""}</em></li>
+            <li><span>지운 상품</span><b>{count(summary.result.hidden)}개</b><em>발주오라 미노출·품절로 바꿈</em></li>
+            <li><span>카테고리</span><b>{count(summary.result.categoryApplied)}건</b><em>{summary.result.categorySkipped ? `못 한 것 ${count(summary.result.categorySkipped)}건` : "추가·이름 바꾸기"}</em></li>
+            {summary.result.failed > 0 && <li className="is-fail"><span>실패</span><b>{count(summary.result.failed)}개</b><em>아래 까닭을 확인해 주세요</em></li>}
+          </ul>
+        )}
+      </div>
+      {summary.error && <p className="osync-warn">중간에 멈췄어요: {summary.error}</p>}
+      {orders && !orders.complete && <p className="osync-warn">주문을 끝까지 읽지 못했어요{orders.error ? `: ${orders.error}` : ""}. 주문 동기화를 다시 눌러 주세요.</p>}
+      {summary.failures.length > 0 && <ul className="osync-failures">{summary.failures.slice(0, 6).map((entry, index) => <li key={index}><b>{entry.name}</b> {entry.error}</li>)}</ul>}
+      {left.length > 0 && <p className="osync-follow">저절로 바꾸지 않은 것: {left.join(" · ")} — <Link to="/admin/sync">발주오라 동기화 화면</Link> · <Link to="/admin/categories">상품 카테고리</Link></p>}
+      <p className="osync-links">판매 현황·공급사 정산·세금계산서도 새 주문으로 계산돼요. <Link to="/admin/sales">판매 현황</Link> · <Link to="/admin/buyers">매출처</Link> · <Link to="/admin/suppliers">공급사 관리</Link></p>
+    </section>
+  );
+}
+
+function FullSyncPreviewModal({ state, preview }: { state: OpsSyncState; preview: FullPreview }) {
+  const [options, setOptions] = useState<FullSyncOptions>(DEFAULT_FULL_SYNC_OPTIONS);
+  const change = (next: Partial<FullSyncOptions>) => {
+    const merged = { ...options, ...next };
+    setOptions(merged);
+    void state.refreshFullPreview(merged);
+  };
+  const samples = (list: Sample[], total: number) => list.length > 0 ? <small className="osync-samples">예: {list.map((item) => item.name).join(", ")}{total > list.length ? ` 외 ${count(total - list.length)}개` : ""}</small> : null;
+  const incoming = preview.incoming;
+  const outgoing = preview.outgoing;
+  const inCategory = categoryText(incoming.categories);
+  const leftovers = fullLeftoverText({ initial: 0, categoryNames: 0, pullSkipped: 0, ...preview.leftovers });
+  const initialTotal = preview.initial.products + preview.initial.categories;
+  return (
+    <AdminSheetModal
+      kicker="DB센터 ↔ 발주오라"
+      title="전체 동기화"
+      description={<>발주오라 관리자 창에서 책갈피를 <b>한 번</b> 누르면 ① 발주오라 주문·매출처·매입처·상품·카테고리·배송 정책을 읽고 ② 발주오라에서 바뀐 것을 DB센터에 반영한 뒤 ③ DB센터에서 바뀐 것을 발주오라로 보내요. {preview.compared && preview.lastCompareAt ? `숫자는 마지막으로 읽은 때(${formatSyncTime(preview.lastCompareAt)}) 기준이라 새로 읽으면 조금 달라질 수 있어요.` : ""}</>}
+      onClose={state.closeFullPreview}
+      className="osync-modal osync-full-modal"
+      footer={(
+        <>
+          <button type="button" className="outline-button" onClick={state.closeFullPreview}>취소</button>
+          <button type="button" className="primary-action osync-full-start" onClick={() => void state.startFull(options)} disabled={state.busy === "full"}>
+            {state.busy === "full" ? <Loader2 className="osync-spin" size={16} aria-hidden="true" /> : <ExternalLink size={16} aria-hidden="true" />} 발주오라 창 열고 시작
+          </button>
+        </>
+      )}
+    >
+      {!preview.compared && <p className="osync-note">아직 발주오라 상품을 읽은 적이 없어 수를 몰라요. 시작하면 먼저 발주오라를 읽고 같은 규칙으로 맞춰요.</p>}
+      <div className={`osync-full-sections${state.fullPreviewLoading ? " is-loading" : ""}`}>
+        <section className="osync-full-section is-in">
+          <h3><span className="osync-dir-badge is-in">발주오라 → DB센터</span> 가져오기</h3>
+          <ul className="osync-full-rows">
+            <li><b>주문·매출처·매입처</b><em>최근 {count(preview.salesMonths)}개월</em><small>주문 상품 줄·매출처(셀러)·과세 여부·대시보드 숫자를 맞추고, 새 매입처는 공급사 관리에 등록해요(있는 공급사는 그대로).</small></li>
+            <li><b>발주오라에서 바뀐 상품</b><em>{count(incoming.products.count)}개</em><small>{incoming.products.fields.length > 0 ? fieldText(incoming.products.fields) : "발주오라에서 바꾼 가격·품절·노출·카테고리·배송 정책·상품 정보를 DB센터에 반영해요."}</small>{samples(incoming.products.samples, incoming.products.count)}</li>
+            <li>
+              <b>발주오라에만 있는 상품</b><em>{count(incoming.imports.count)}개</em>
+              <small>DB센터에 새로 등록해요{incoming.imports.count > 0 ? ` (발주오라 노출 ${count(incoming.imports.visible)}개)` : ""}. DB센터에서 지운 상품과 같은 상품코드는 되살리지 않고 발주오라에서 숨겨요.</small>
+              {samples(incoming.imports.samples, incoming.imports.count)}
+              <span className="osync-seg" role="radiogroup" aria-label="발주오라에만 있는 상품 등록 방법">
+                {(["baljuora", "hidden"] as FullSyncImportVisibility[]).map((value) => (
+                  <label key={value} className={options.importVisibility === value ? "is-on" : ""}><input type="radio" name="osync-import" checked={options.importVisibility === value} onChange={() => change({ importVisibility: value })} />{FULL_SYNC_IMPORT_LABELS[value]}</label>
+                ))}
+              </span>
+            </li>
+            {incoming.sameName > 0 && <li><b>이름 같은 상품 연결</b><em>{count(incoming.sameName)}개</em><small>DB센터에만 있는 상품과 이름이 같은 발주오라 상품을 같은 상품으로 이어요(DB센터 상품코드를 발주오라 코드로).</small></li>}
+            <li><b>카테고리</b><em>{inCategory || "같음"}</em><small>발주오라에만 있는 카테고리를 만들고, 발주오라에서 바꾼 이름·자리·순서를 DB센터에 맞춰요(브랜드별 포함).</small>{incoming.categories.samples.length > 0 && <small className="osync-samples">예: {incoming.categories.samples.join(", ")}</small>}</li>
+            <li><b>배송 정책</b><em>상품마다</em><small>발주오라에서 바꾼 매출배송정책을 연결된 DB센터 배송 정책으로 — 연결된 정책이 없으면 같은 내용으로 만들어 이어요.</small></li>
+          </ul>
+        </section>
+        <section className="osync-full-section is-out">
+          <h3><span className="osync-dir-badge is-out">DB센터 → 발주오라</span> 보내기</h3>
+          <ul className="osync-full-rows">
+            <li><b>DB센터에서 바뀐 상품</b><em>{count(outgoing.updates.count)}개</em><small>{outgoing.updates.fields.length > 0 ? fieldText(outgoing.updates.fields) : "DB센터에서 고친 상품명·가격·썸네일·카테고리·배송비 정책·품절·노출·상품 정보를 발주오라에 맞춰요."}</small>{outgoing.updates.conflicts > 0 && <small className="osync-fields is-warn">양쪽에서 바뀐 상품 {count(outgoing.updates.conflicts)}개는 DB센터 값으로 맞춰요</small>}{samples(outgoing.updates.samples, outgoing.updates.count)}</li>
+            <li><b>신규 등록</b><em>{count(outgoing.creates.count)}개</em><small>발주오라에 없는 DB센터 공개 상품을 발주오라에 새로 올려요.</small>{samples(outgoing.creates.samples, outgoing.creates.count)}</li>
+            <li><b>지운 상품 숨기기</b><em>{count(outgoing.hides.count)}개</em><small>DB센터에서 지운 상품을 발주오라에서 미노출·품절로 바꿔요(발주오라 상품은 지우지 않아요).</small></li>
+            <li><b>카테고리</b><em>{count(outgoing.categories.count)}건</em><small>DB센터에만 있는 카테고리와 DB센터에서 바꾼 이름을 발주오라에도 똑같이(브랜드별 제외).</small>{outgoing.categories.samples.length > 0 && <small className="osync-samples">예: {outgoing.categories.samples.join(", ")}</small>}</li>
+          </ul>
+        </section>
+        <section className="osync-full-section is-initial">
+          <h3>처음부터 다른 값 <small>어느 쪽이 바꿨는지 모르는 것</small></h3>
+          <p className="osync-full-initial">{initialTotal > 0 ? <>상품 정보 칸(판매 상태·노출·원산지 등) <b>{count(preview.initial.products)}개 상품</b>{preview.initial.fields.length > 0 ? ` · ${fieldText(preview.initial.fields, 4)}` : ""}{preview.initial.categories > 0 ? <> · 카테고리 이름 <b>{count(preview.initial.categories)}개</b></> : ""}</> : "없어요."}</p>
+          {preview.initial.samples.length > 0 && <small className="osync-samples">예: {preview.initial.samples.join(", ")}</small>}
+          <span className="osync-seg" role="radiogroup" aria-label="처음부터 다른 값 맞추는 방향">
+            {(["keep", "doogo", "baljuora"] as FullSyncInitialPolicy[]).map((value) => (
+              <label key={value} className={options.initial === value ? "is-on" : ""}><input type="radio" name="osync-initial" checked={options.initial === value} onChange={() => change({ initial: value })} />{FULL_SYNC_INITIAL_LABELS[value]}</label>
+            ))}
+          </span>
+          <small className="osync-samples">공개 단가표 노출과 이어진 칸이 있어요. 잘 모르겠으면 '그대로 두기'로 두고 발주오라 동기화 화면에서 상품을 보며 고르세요.</small>
+        </section>
+      </div>
+      <div className="osync-leftovers">
+        <b>저절로 바꾸지 않는 것</b>
+        {leftovers.length > 0 ? <ul>{leftovers.map((text) => <li key={text}>{text}</li>)}</ul> : <p>없어요.</p>}
+        <p>지운 카테고리는 양쪽에서 저절로 지우지 않아요. 확인은 <Link to="/admin/sync" onClick={state.closeFullPreview}>발주오라 동기화 화면</Link>에서 해요.</p>
+      </div>
+    </AdminSheetModal>
+  );
+}
+
+// 머리 아래 한 줄 전체: 진행 칸·끝난 요약(전체 → 주문 → 상품 순서), 상품·전체 동기화 미리보기 팝업
 export function OpsSyncPanel({ state }: { state: OpsSyncState }) {
   return (
     <>
+      <FullSyncPanel state={state} />
       <OrdersPanel state={state} />
       <ProductsPanel state={state} />
       {state.preview && <ProductPreviewModal state={state} preview={state.preview} />}
+      {state.fullPreview && <FullSyncPreviewModal state={state} preview={state.fullPreview} />}
     </>
   );
 }

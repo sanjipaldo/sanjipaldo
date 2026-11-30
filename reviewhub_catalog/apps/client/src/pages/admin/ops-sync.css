@@ -1,14 +1,19 @@
-/* 운영 홈 > 주문 동기화 · 상품 동기화 버튼·진행 칸·미리보기(2026-11-27) */
+/* 운영 홈 > 주문 동기화 · 상품 동기화 버튼·진행 칸·미리보기(2026-11-27) · 전체 동기화(노란색, 2026-11-30) */
 .ahb-side { display: grid; justify-items: end; gap: 10px; }
-.osync { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 10px 12px; }
-.osync-item { display: grid; justify-items: end; gap: 5px; min-width: 0; }
+/* 2026-11-30 "여기 여백 없애줘": 버튼 밑 마지막 시각이 버튼보다 넓어 버튼 사이가 벌어졌던 것 — 칸 폭 = 버튼 폭, 시각은 그 안에서 */
+.osync { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 8px; }
+.osync-item { display: grid; grid-template-columns: max-content; gap: 5px; min-width: 0; }
 .osync-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 50px; padding: 0 20px 0 16px; border: 0; border-radius: 999px; font: inherit; cursor: pointer; transition: transform .12s, box-shadow .12s, background .12s; }
+.osync-button.is-full { color: #2b2100; background: #ffd43b; box-shadow: 0 6px 16px rgba(176, 132, 0, .24); }
+.osync-button.is-full svg { color: #6b4e00; }
+.osync-button.is-full:hover:not(:disabled) { background: #ffcb16; }
 .osync-button.is-orders { color: #0e0f0c; background: #9fe870; box-shadow: 0 6px 16px rgba(65, 120, 30, .18); }
 .osync-button.is-products { color: #fff; background: #163300; box-shadow: 0 6px 16px rgba(22, 51, 0, .22); }
 .osync-button.is-products svg { color: #9fe870; }
 .osync-button:hover:not(:disabled) { transform: translateY(-1px); }
 .osync-button:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2px; }
 .osync-button:disabled { cursor: default; opacity: .78; transform: none; }
+.osync-button.is-working.is-full { background: #fff1b8; }
 .osync-button.is-working.is-orders { background: #d9f5c4; }
 .osync-button.is-working.is-products { background: #3b5a24; }
 .osync-label { display: grid; justify-items: start; gap: 1px; line-height: 1.15; text-align: left; }
@@ -16,12 +21,19 @@
 .osync-label small { font-size: 11px; font-weight: 700; opacity: .78; }
 .osync-spin { animation: osync-spin 1s linear infinite; }
 @keyframes osync-spin { to { transform: rotate(360deg); } }
-.osync-last { max-width: 260px; margin: 0; color: #454745; font-size: 12.5px; font-weight: 700; line-height: 1.4; text-align: right; }
-.osync-last small { color: #6a6c6a; font-size: 12px; font-weight: 600; }
+/* width 0 + min-width 100%: 칸 폭(버튼 폭)을 늘리지 않고 그 안에서 줄을 바꿈 */
+.osync-last { width: 0; min-width: 100%; margin: 0; color: #454745; font-size: 12px; font-weight: 700; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
+.osync-last svg { display: inline-block; margin: 0 1px -1px 0; vertical-align: baseline; opacity: .8; }
+.osync-last small { color: #6a6c6a; font-size: 11.5px; font-weight: 600; }
 .osync-last.is-warn, .osync-last.is-warn small { color: #b45309; }
+.osync-last.is-active { color: #26302a; }
 
 .osync-panel { display: grid; gap: 10px; margin-top: 14px; padding: 16px 18px; border: 1px solid #cfdff3; background: #f5f9fe; }
 .osync-panel.is-products { border-color: #c9d8bd; background: #f6f9f3; }
+.osync-panel.is-full { border-color: #f1d77a; background: #fffbea; }
+.osync-panel.is-full .osync-panel-head > svg:first-child { color: #8a6400; }
+.osync-panel.is-full .osync-bar { background: #f5ead0; }
+.osync-panel.is-full .osync-bar > div { background: #d9a400; }
 .osync-panel.is-error { border-color: #f3d2a8; background: #fff8ef; }
 .osync-panel.is-done { border-color: #cfe5c0; background: #f4fbef; }
 .osync-panel-head { display: flex; align-items: center; gap: 8px; }
@@ -67,6 +79,9 @@ button.osync-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2p
 .osync-chip.is-cancel { color: #b42318; background: #fdecec; }
 .osync-chip.is-cancel b { color: #b42318; }
 .osync-failures { display: grid; gap: 3px; margin: 0; padding-left: 18px; color: #b42318; font-size: 12px; line-height: 1.5; }
+/* 전체 동기화 완료 요약: 방향마다 묶음 */
+.osync-dir { display: grid; gap: 6px; }
+.osync-dir-title { color: #26302a; font-size: 12.5px; font-weight: 850; }
 
 /* 상품 동기화 미리보기(고르기) */
 .osync-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; color: #8a4b00; background: #fff6e5; font-size: 13px; font-weight: 700; line-height: 1.6; }
@@ -87,17 +102,47 @@ button.osync-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2p
 .osync-leftovers p { margin: 0; color: #5d665f; font-size: 12.5px; font-weight: 600; line-height: 1.55; }
 .osync-leftovers a { color: #0b5d3f; font-weight: 800; }
 
+/* 전체 동기화 미리보기 */
+.osync-full-start { color: #2b2100 !important; background: #ffd43b !important; border-color: #ffd43b !important; }
+.osync-full-start:hover:not(:disabled) { background: #ffcb16 !important; }
+.osync-full-sections { display: grid; gap: 10px; transition: opacity .15s; }
+.osync-full-sections.is-loading { opacity: .55; }
+.osync-full-section { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #e1e7dd; border-radius: 14px; background: #fff; }
+.osync-full-section.is-in { border-color: #cfe0f3; }
+.osync-full-section.is-out { border-color: #cfe5c0; }
+.osync-full-section.is-initial { border-color: #f1dca0; background: #fffdf4; }
+.osync-full-section h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; color: #0e0f0c; font-size: 14.5px; font-weight: 850; }
+.osync-full-section h3 small { color: #7a837c; font-size: 12px; font-weight: 600; }
+.osync-dir-badge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 850; }
+.osync-dir-badge.is-in { color: #13427a; background: #e3eefb; }
+.osync-dir-badge.is-out { color: #1f4d0c; background: #e3f5d4; }
+.osync-full-rows { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.osync-full-rows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 9px 0 0; border-top: 1px dashed #e6ebe2; }
+.osync-full-rows li:first-child { padding-top: 0; border-top: 0; }
+.osync-full-rows b { color: #0e0f0c; font-size: 13.5px; font-weight: 850; }
+.osync-full-rows em { color: #159565; font-size: 13.5px; font-style: normal; font-weight: 850; font-variant-numeric: tabular-nums; text-align: right; }
+.osync-full-rows small, .osync-full-rows .osync-seg { grid-column: 1 / -1; }
+.osync-full-rows small { color: #5d665f; font-size: 12px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.osync-full-section.is-in .osync-full-rows em { color: #1d5fa8; }
+.osync-full-initial { margin: 0; color: #454745; font-size: 12.5px; font-weight: 600; line-height: 1.55; }
+.osync-seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.osync-seg label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid #dfe5da; border-radius: 999px; color: #454745; background: #fff; font-size: 12.5px; font-weight: 750; cursor: pointer; }
+.osync-seg label.is-on { color: #2b2100; border-color: #e7bd2a; background: #fff3c4; }
+.osync-seg input { width: 15px; height: 15px; margin: 0; accent-color: #8a6400; }
+
 @media (max-width: 1050px) {
   .osync-facts { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
   .ahb-side { width: 100%; justify-items: stretch; }
+  /* 휴대폰: 전체 동기화(노란색)를 한 줄 전체로, 그 아래 주문·상품 동기화 두 칸 */
   .osync { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-  .osync-item { justify-items: stretch; }
+  .osync-item { grid-template-columns: minmax(0, 1fr); justify-items: stretch; }
+  .osync-item.is-full { grid-column: 1 / -1; }
   .osync-button { width: 100%; min-height: 54px; padding: 0 10px; gap: 7px; }
   .osync-label b { font-size: 14px; }
   .osync-label small { font-size: 10.5px; }
-  .osync-last { max-width: none; font-size: 11.5px; text-align: center; }
+  .osync-last { font-size: 11.5px; text-align: center; }
   .osync-last small { font-size: 11px; }
   .osync-panel { padding: 14px; }
   .osync-open { justify-self: stretch; justify-content: center; }
