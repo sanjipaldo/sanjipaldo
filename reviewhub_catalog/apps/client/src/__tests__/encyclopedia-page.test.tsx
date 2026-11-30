@@ -2,7 +2,7 @@
 // 내 후보(기기 옮기기 코드) · 메인 홈 미리보기와 "단가표에서 보기"(/?q=) 연결.
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 const categories = [
@@ -252,6 +252,10 @@ describe("시즌 캘린더", () => {
 
 describe("백과사전 홈", () => {
   it("이달 요약·시작 순서·분류 칸을 보여 주고, 예전 목록 주소는 시즌 캘린더로 보냅니다", async () => {
+    // 고른 달이 이번 달(한국 시각)이면 주소에서 month를 빼므로, 12월에 돌려도 같은 결과가 나오게 오늘을 11월 중순으로 고정합니다(시계 타이머는 그대로).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-15T12:00:00+09:00"));
+    onTestFinished(() => { vi.useRealTimers(); });
     await renderEncyclopedia("/encyclopedia?month=11");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("11월 제철 소싱 가이드");
     expect(screen.getByRole("heading", { level: 2, name: "백과사전, 이 순서로 써 보세요" })).toBeTruthy();
