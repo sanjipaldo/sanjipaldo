@@ -2357,6 +2357,89 @@ describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보�
   });
 });
 
+describe("운영 홈 전체 동기화: 주문을 다 읽으면 같은 창에서 상품 동기화로 이어 갑니다(1.14.1)", () => {
+  // 주문 동기화(ALLORDER01, then "products") → /next → 상품 동기화 읽기(ALLREAD002) → /next → 보내기(ALLSEND003)
+  function allWindow(orderNext: { status: number; body: unknown }) {
+    const products = createFake();
+    const sales = createSalesFake({ suppliers: [{ id: "sup-1", companyName: "봄날농원", status: "ACTIVE" }] });
+    const posted: Record<string, any[]> = {};
+    const calls: string[] = [];
+    const salesPath = /^\/(merchant\/sellers|merchant\/suppliers|orders\/items|statistics\/)/;
+    const fetch = async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      if (url.origin === "https://doogofood.test" && url.pathname.startsWith("/api/baljuora/runner/")) {
+        const [code, action] = url.pathname.slice("/api/baljuora/runner/".length).split("/");
+        calls.push(`${(init.method || "GET").toUpperCase()} ${code}${action ? `/${action}` : ""}`);
+        if (!action) {
+          const data = code === "ALLORDER01"
+            ? { jobId: "job-orders", type: "sales", plan: { type: "sales", ops: "orders", then: "products", start: "2026-11-01", end: "2026-11-27", buyers: true, knownTax: ["bj-a", "bj-b", "bj-c"], suppliers: true } }
+            : code === "ALLREAD002"
+              ? { jobId: "job-read", type: "compare", plan: { type: "compare", groupKeyword: "황금농부", detailIds: [], sales: null, ops: "products" } }
+              : { jobId: "job-send", type: "push", plan: { type: "push", groupKeyword: "황금농부", groupId: "grp-1", items: [pushItem({ productId: "p-1", fields: ["supplyPrice"] })], ops: "products", compareJobId: "job-read" } };
+          return jsonResponse(200, { ok: true, data });
+        }
+        if (action === "progress") return jsonResponse(200, { ok: true, data: { ok: true } });
+        if (action === "results") {
+          (posted[code] ??= []).push(JSON.parse(String(init.body)));
+          return jsonResponse(200, { ok: true, data: { ok: true } });
+        }
+        if (action === "next") {
+          if (code === "ALLORDER01") return jsonResponse(orderNext.status, orderNext.body);
+          return jsonResponse(200, { ok: true, data: { next: { code: "ALLSEND003", type: "push", total: 1 }, planned: { updates: 1 }, message: null } });
+        }
+      }
+      if (url.origin === "https://api.baljuora.com" && salesPath.test(url.pathname)) return sales.fetch(input, init);
+      return products.fetch(input, init);
+    };
+    const win: any = {
+      location: { hostname: "console.baljuora.com", origin: "https://console.baljuora.com", pathname: "/doogofood/dashboard", search: "", hash: "#doogo-sync=ALLORDER01" },
+      document,
+      navigator: {},
+      sessionStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+      history: { replaceState: () => undefined },
+      alert: () => undefined,
+      fetch,
+      __doogoSyncOrigin: "https://doogofood.test",
+      __doogoSyncApiBase: "https://api.baljuora.com/"
+    };
+    return { win, products, posted, calls };
+  }
+
+  it("주문 결과를 다 보낸 뒤 /next로 받은 상품 동기화 코드로 읽고, 다시 /next로 받은 보내기 코드로 보냅니다(책갈피 한 번)", async () => {
+    const { win, products, posted, calls } = allWindow({ status: 200, body: { ok: true, data: { next: { code: "ALLREAD002", type: "compare", total: 0 }, planned: null, message: null } } });
+    await internals.main(win);
+    const order = ["GET ALLORDER01", "POST ALLORDER01/next", "GET ALLREAD002", "POST ALLREAD002/next", "GET ALLSEND003", "POST ALLSEND003/results"];
+    const seen = calls.filter((call) => !call.endsWith("/progress") && !call.endsWith("/results") || call === "POST ALLSEND003/results");
+    expect(seen.filter((call) => order.includes(call))).toEqual(order);
+    // 주문 결과(끝 보고 포함)는 /next보다 먼저 주문 작업으로, 상품 읽기 결과는 상품 동기화 작업으로
+    const lastOrderResult = calls.lastIndexOf("POST ALLORDER01/results");
+    expect(lastOrderResult).toBeGreaterThan(-1);
+    expect(lastOrderResult).toBeLessThan(calls.indexOf("POST ALLORDER01/next"));
+    expect(posted.ALLORDER01.some((body) => body.salesDone?.complete === true)).toBe(true);
+    expect(posted.ALLORDER01.some((body) => Array.isArray(body.suppliers) && body.suppliers.length === 1)).toBe(true);
+    expect(posted.ALLREAD002.some((body) => Array.isArray(body.snapshots) && body.snapshots.length > 0)).toBe(true);
+    expect(posted.ALLREAD002.some((body) => body.final === true)).toBe(true);
+    expect(posted.ALLSEND003.flatMap((body) => Array.isArray(body.items) ? body.items : [])).toEqual([expect.objectContaining({ productId: "p-1", ok: true, applied: ["supplyPrice"] })]);
+    expect(products.products["bj-a"].supplyPrice).toBe(27000);
+    const panel = document.getElementById("doogo-sync-panel")?.textContent ?? "";
+    expect(panel).toContain("① 주문 동기화 완료");
+    expect(panel).toContain("성공 1개");
+  });
+
+  it("상품 동기화로 이어 가지 못하면(409) 주문 동기화는 끝난 채로 두고 운영 홈 '이어서 상품 동기화'를 안내합니다", async () => {
+    const { win, products, posted, calls } = allWindow({ status: 409, body: { ok: false, error: { message: "주문 동기화가 끝난 지 30분이 지났어요." } } });
+    await internals.main(win);
+    expect(calls).toContain("POST ALLORDER01/next");
+    expect(calls.some((call) => call.startsWith("GET ALLREAD"))).toBe(false);
+    expect(posted.ALLREAD002).toBeUndefined();
+    // 이미 끝난 주문 작업에 오류 결과를 다시 보내지 않습니다.
+    expect(posted.ALLORDER01.filter((body) => typeof body.error === "string")).toHaveLength(0);
+    expect(products.calls.some((call) => call.method === "PUT")).toBe(false);
+    const panel = document.getElementById("doogo-sync-panel")?.textContent ?? "";
+    expect(panel).toContain("이어서 상품 동기화");
+  });
+});
+
 // ─── 발주오라 창에 남는 동기화 버튼(1.12.0, 2026-11-27 관리자 요청 "휴대폰은 책갈피를 누르기 어렵다 — 오른쪽 아래 동기화 아이콘") ───
 describe("발주오라 창에 남는 동기화 버튼(1.12.0)", () => {
   function residentWindow(options: { hash?: string; hold?: Record<string, Promise<void>> } = {}) {

@@ -55,7 +55,7 @@ import { catalogRevisionMiddleware } from "../services/catalog-version";
 import { cancelCategoryAlign, getCategoryAlignPreview, runCategoryAlignStep } from "../services/baljuora-category-align";
 import { listSalesOrders, parseSalesOrderQuery } from "../services/sales-orders";
 import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
-import { continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
+import { continueAllFromAdmin, continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, startAllSync, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
 import { continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
 
 export const baljuoraRouter = new Hono();
@@ -309,6 +309,28 @@ baljuoraRouter.post("/admin/ops-sync/full/start", adminRoute, async (c) => {
 baljuoraRouter.post("/admin/ops-sync/full/continue", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await continueFullSyncFromAdmin()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// '주문 → 상품' 이어 하기(2026-11-30 같은 날 다른 작업 세션이 만든 첫 전체 동기화 — 운영 홈 버튼은 위 양방향 전체 동기화를 씀, API만 남김):
+// 주문 동기화(발주오라 → DB센터) → 같은 창에서 상품 동기화(DB센터 → 발주오라). options = 상품 동기화에서 보낼 것.
+baljuoraRouter.post("/admin/ops-sync/all/start", adminRoute, async (c) => {
+  const parsed = z.object({ options: ProductSyncOptionsSchema.optional() }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "보낼 것을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await startAllSync(parsed.data.options ?? null, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 위 이어 하기의 주문 동기화는 끝났는데 책갈피가 상품 동기화로 이어 가지 못했을 때(창을 닫음 등): 상품 동기화 작업을 만들어 발주오라 창을 다시 엽니다.
+baljuoraRouter.post("/admin/ops-sync/all/continue", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await continueAllFromAdmin()));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -768,6 +790,7 @@ baljuoraRouter.post("/runner/:code/results", publicRoute, async (c) => {
 
 // 운영 홈 상품 동기화(2026-11-27): 비교를 마친 책갈피가 같은 창에서 이어서 실행할 보내기 작업 코드를 받습니다(비교 작업 코드로만, 끝난 지 30분 안).
 // 전체 동기화(2026-11-30)면 먼저 발주오라 변경을 DB센터에 반영하고(22초씩, { wait: true } — 책갈피가 다시 부름) 다 반영하면 보내기 작업 코드를 줍니다.
+// '주문 → 상품' 이어 하기(then "products")를 마친 책갈피는 같은 창에서 이어서 실행할 상품 동기화(비교) 작업 코드를 받습니다(runnerNextJob).
 baljuoraRouter.post("/runner/:code/next", publicRoute, async (c) => {
   const code = CodeSchema.safeParse(c.req.param("code"));
   if (!code.success) return c.json(apiFailure("INVALID_INPUT", "작업 코드를 확인해 주세요."), 400);
