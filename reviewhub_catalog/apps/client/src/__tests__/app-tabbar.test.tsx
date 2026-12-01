@@ -1,0 +1,121 @@
+// 휴대폰 관리자·공급사 센터 아래 앱 탭 · 위 줄 로고(2026-12-01 관리자 요청 "삼선 대신 쿠캣 앱처럼 화면 아래에, 위 왼쪽 로고는 누르면 홈").
+// 탭 4개는 바로 그 화면으로, '전체'는 모든 메뉴(예전 왼쪽 메뉴)를 열고 닫습니다. 보이는 크기(720px 이하)는 CSS가 정하므로 여기서는 동작만 봅니다.
+import React, { useState } from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BarChart3, Boxes, HandCoins, LayoutDashboard, Menu } from "lucide-react";
+import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
+
+function Where() {
+  const location = useLocation();
+  return <output data-testid="path">{location.pathname}</output>;
+}
+
+function Shell({ badge = 0 }: { badge?: number }) {
+  const [open, setOpen] = useState(false);
+  const location = useLocation();
+  const section = location.pathname.split("/")[2] ?? "home";
+  const tabs: AppTab[] = [
+    { key: "home", label: "홈", icon: LayoutDashboard, to: "/admin/home", active: section === "home" },
+    { key: "products", label: "상품", icon: Boxes, to: "/admin/products", active: section === "products" || section === "bundles" },
+    { key: "sales", label: "판매", icon: BarChart3, to: "/admin/sales", active: section === "sales" },
+    { key: "settlements", label: "정산", icon: HandCoins, to: "/admin/settlements", active: section === "settlements" }
+  ];
+  return (
+    <>
+      <TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setOpen(false)} />
+      <aside id="menu-sheet" data-open={open ? "yes" : "no"} />
+      <AppTabBar label="관리자 아래 메뉴" tabs={tabs} menu={{ label: "전체", icon: Menu, open, onToggle: () => setOpen((value) => !value), onClose: () => setOpen(false), current: !tabs.some((tab) => tab.active), badge, controls: "menu-sheet" }} />
+      <Where />
+    </>
+  );
+}
+
+function renderAt(path: string, badge?: number) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes><Route path="*" element={<Shell badge={badge} />} /></Routes>
+    </MemoryRouter>
+  );
+}
+
+const nav = () => screen.getByRole("navigation", { name: "관리자 아래 메뉴" });
+const activeLabels = () => Array.from(nav().querySelectorAll(".is-active")).map((node) => node.querySelector(".app-tabbar-label")?.textContent);
+
+afterEach(() => cleanup());
+
+describe("휴대폰 아래 탭(2026-12-01)", () => {
+  it("탭 4개 + 전체, 지금 화면의 탭만 진하게(aria-current), 누르면 그 화면으로", () => {
+    renderAt("/admin/home");
+    const links = Array.from(nav().querySelectorAll("a")).map((node) => [node.textContent, node.getAttribute("href")]);
+    expect(links).toEqual([["홈", "/admin/home"], ["상품", "/admin/products"], ["판매", "/admin/sales"], ["정산", "/admin/settlements"]]);
+    expect(activeLabels()).toEqual(["홈"]);
+    expect(nav().querySelector('a[aria-current="page"]')?.textContent).toBe("홈");
+    fireEvent.click(screen.getByRole("link", { name: "정산" }));
+    expect(screen.getByTestId("path").textContent).toBe("/admin/settlements");
+    expect(activeLabels()).toEqual(["정산"]);
+  });
+
+  it("같은 묶음 화면(옵션 묶음 관리)이면 '상품' 탭, 어느 탭에도 없는 화면(배송 정책·설정 등)이면 '전체'가 진하게", () => {
+    renderAt("/admin/bundles");
+    expect(activeLabels()).toEqual(["상품"]);
+    cleanup();
+    renderAt("/admin/backup");
+    expect(activeLabels()).toEqual(["전체"]);
+  });
+
+  it("'전체'를 누르면 모든 메뉴가 열리고(그동안 '전체'만 진하게) 다시 누르거나 다른 탭을 누르면 닫힘", () => {
+    renderAt("/admin/home");
+    const menu = screen.getByRole("button", { name: "전체 메뉴" });
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(menu.getAttribute("aria-controls")).toBe("menu-sheet");
+    fireEvent.click(menu);
+    expect(document.getElementById("menu-sheet")?.dataset.open).toBe("yes");
+    expect(menu.getAttribute("aria-expanded")).toBe("true");
+    expect(activeLabels()).toEqual(["전체"]);
+    fireEvent.click(menu);
+    expect(document.getElementById("menu-sheet")?.dataset.open).toBe("no");
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole("link", { name: "판매" }));
+    expect(document.getElementById("menu-sheet")?.dataset.open).toBe("no");
+    expect(screen.getByTestId("path").textContent).toBe("/admin/sales");
+  });
+
+  it("지금 탭을 한 번 더 누르면 맨 위로(메뉴가 열려 있으면 닫기만)", () => {
+    const scrollTo = vi.fn();
+    vi.stubGlobal("scrollTo", scrollTo);
+    renderAt("/admin/home");
+    fireEvent.click(screen.getByRole("link", { name: "홈" }));
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    scrollTo.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "전체 메뉴" }));
+    fireEvent.click(screen.getByRole("link", { name: "홈" }));
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(document.getElementById("menu-sheet")?.dataset.open).toBe("no");
+    vi.unstubAllGlobals();
+  });
+
+  it("확인할 것 숫자(공급사 변경 요청 등)는 '전체'에 빨간 숫자, 100 이상은 99+", () => {
+    renderAt("/admin/home", 4);
+    const menu = screen.getByRole("button", { name: "전체 메뉴 · 확인할 것 4건" });
+    expect(menu.querySelector(".app-tabbar-badge")?.textContent).toBe("4");
+    cleanup();
+    renderAt("/admin/home", 120);
+    expect(screen.getByRole("button", { name: /전체 메뉴/ }).querySelector(".app-tabbar-badge")?.textContent).toBe("99+");
+    cleanup();
+    renderAt("/admin/home", 0);
+    expect(nav().querySelector(".app-tabbar-badge")).toBeNull();
+  });
+
+  it("위 줄 왼쪽 로고를 누르면 홈으로(열려 있던 메뉴는 닫힘)", () => {
+    renderAt("/admin/sales");
+    fireEvent.click(screen.getByRole("button", { name: "전체 메뉴" }));
+    const logo = screen.getByRole("link", { name: "두고푸드 운영 홈으로" });
+    expect(logo.getAttribute("href")).toBe("/admin/home");
+    expect(logo.querySelector("img")?.getAttribute("src")).toBe("/assets/brand/doogo-food-logo-color.png");
+    fireEvent.click(logo);
+    expect(screen.getByTestId("path").textContent).toBe("/admin/home");
+    expect(document.getElementById("menu-sheet")?.dataset.open).toBe("no");
+  });
+});

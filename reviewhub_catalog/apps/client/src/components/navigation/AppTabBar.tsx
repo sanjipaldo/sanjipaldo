@@ -1,0 +1,90 @@
+import type { ComponentType } from "react";
+import { Link } from "react-router-dom";
+import "./app-tabbar.css";
+
+// 휴대폰(720px 이하) 관리자·공급사 센터 아래 앱 탭(2026-12-01 관리자 요청 "삼선(메뉴 버튼) 대신 쿠캣 앱처럼 화면 아래에 —
+// 공급사랑 마스터 모두"). 탭 4개는 자주 쓰는 화면으로 바로 가고, 마지막 '전체'는 예전 왼쪽 메뉴(모든 메뉴)를 화면 전체로 엽니다.
+// PC·태블릿(721px 이상)에서는 보이지 않습니다(왼쪽 메뉴 그대로).
+
+type TabIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
+
+export type AppTab = {
+  key: string;
+  label: string;
+  icon: TabIcon;
+  to: string;
+  /** 지금 화면이 이 탭(또는 이 탭 묶음)에 속하는지 */
+  active: boolean;
+  badge?: number;
+};
+
+export type AppTabMenu = {
+  label: string;
+  icon: TabIcon;
+  open: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  /** 지금 화면이 위 탭 어디에도 속하지 않음(전체 메뉴에서 연 화면) */
+  current: boolean;
+  badge?: number;
+  controls: string;
+};
+
+function TabContent({ label, icon: Icon, active, badge }: { label: string; icon: TabIcon; active: boolean; badge?: number }) {
+  return (
+    <>
+      <span className="app-tabbar-icon" aria-hidden="true">
+        <Icon size={23} strokeWidth={active ? 2.25 : 1.8} />
+        {badge ? <b className="app-tabbar-badge">{badge > 99 ? "99+" : badge}</b> : null}
+      </span>
+      <span className="app-tabbar-label">{label}</span>
+    </>
+  );
+}
+
+export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]; menu: AppTabMenu }) {
+  const menuActive = menu.open || menu.current;
+  return (
+    <nav className="app-tabbar" aria-label={label}>
+      {tabs.map((tab) => {
+        // 전체 메뉴가 열려 있으면 '전체'만 지금 탭으로 보입니다.
+        const active = tab.active && !menu.open;
+        return (
+          <Link
+            key={tab.key}
+            to={tab.to}
+            className={active ? "is-active" : undefined}
+            aria-current={active ? "page" : undefined}
+            aria-label={tab.badge ? `${tab.label} · 확인할 것 ${tab.badge}건` : undefined}
+            onClick={() => {
+              if (menu.open) menu.onClose();
+              // 지금 탭을 한 번 더 누르면 맨 위로(앱처럼)
+              else if (tab.active) window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          >
+            <TabContent label={tab.label} icon={tab.icon} active={active} badge={tab.badge} />
+          </Link>
+        );
+      })}
+      <button
+        type="button"
+        className={menuActive ? "is-active" : undefined}
+        aria-expanded={menu.open}
+        aria-controls={menu.controls}
+        aria-label={menu.badge ? `${menu.label} 메뉴 · 확인할 것 ${menu.badge}건` : `${menu.label} 메뉴`}
+        onClick={menu.onToggle}
+      >
+        <TabContent label={menu.label} icon={menu.icon} active={menuActive} badge={menu.badge} />
+      </button>
+    </nav>
+  );
+}
+
+/** 휴대폰 위 줄 왼쪽 로고 — 누르면 홈(관리자 운영 홈 · 공급사 대시보드). PC·태블릿에서는 보이지 않습니다. */
+export function TopbarHomeLogo({ to, label, onNavigate }: { to: string; label: string; onNavigate?: () => void }) {
+  return (
+    <Link to={to} className="app-topbar-logo" aria-label={label} onClick={onNavigate}>
+      <img className="doogo-logo" src="/assets/brand/doogo-food-logo-color.png" alt="" width="156" height="52" />
+    </Link>
+  );
+}

@@ -71,6 +71,7 @@ import { ProductExtrasSection, type ProductExtrasStatus } from "./ProductExtrasS
 import { COURIER_SUGGESTIONS, DOMESTIC_REGIONS, ORIGIN_KINDS, emptyProductExtras, hasProductExtras, type ProductExtras } from "@repo/shared/product-extras";
 import { isSupplierAccount } from "@/components/auth/AdminGuard";
 import { AppInstallChip } from "@/components/app-install/AppInstall";
+import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { SupplierProfileAlert, SupplierProfileChangeLog } from "./supplier-profile-alerts";
 import { RATE_TYPE_LABELS, RATE_TYPE_OPTIONS, SHIPPING_UNIT_LABELS, effectiveRate, rangeUnit, rateTierLines } from "@/lib/shipping-rates";
@@ -976,9 +977,18 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     navigate("/admin", { replace: true });
   };
 
+  // 휴대폰 아래 탭(2026-12-01): 홈 · 상품(상품 관리) · 판매(발주오라 도매몰) · 정산(공급사·입점) · 전체(모든 메뉴)
+  const currentGroup = adminNav.find((item) => item.section === section)?.group;
+  const mobileTabs: AppTab[] = [
+    { key: "home", label: "홈", icon: LayoutDashboard, to: "/admin/home", active: section === "home" },
+    { key: "products", label: "상품", icon: Boxes, to: "/admin/products", active: currentGroup === "product" },
+    { key: "sales", label: "판매", icon: BarChart3, to: "/admin/sales", active: currentGroup === "baljuora" },
+    { key: "settlements", label: "정산", icon: HandCoins, to: "/admin/settlements", active: currentGroup === "supplier" }
+  ];
+
   return (
     <div className="admin-shell">
-      <aside className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`}>
+      <aside id="admin-menu-sheet" className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`}>
         <div className="admin-brand"><Link to="/admin/home" aria-label="관리자 홈으로 이동"><DoogoLogo /></Link><button onClick={() => setSidebarOpen(false)} aria-label="메뉴 닫기"><X size={20} /></button></div>
         <div className="admin-role"><ShieldCheck size={17} /><span><small>{isPrimaryAdmin ? "MASTER" : "SUB MASTER"}</small><strong>{adminName}</strong></span></div>
         <Link to="/admin/products" className="admin-sidebar-primary" onClick={() => setSidebarOpen(false)}><Plus size={17} /> 상품 등록</Link>
@@ -1007,7 +1017,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
       </aside>
       {sidebarOpen && <button className="admin-sidebar-backdrop" type="button" onClick={() => setSidebarOpen(false)} aria-label="관리자 메뉴 닫기" />}
       <main className="admin-main">
-        <header className="admin-topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{adminNav.find((item) => item.section === section)?.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools"><AppInstallChip area="admin" /><button type="button" className="today-chip" onClick={() => setOperationsOpen(true)}><CalendarDays size={14} /> 오늘 운영</button><Link to="/admin/settings" className="admin-chip" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><ShieldCheck size={15} /> {adminName}</Link></div></header>
+        <header className="admin-topbar"><TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setSidebarOpen(false)} /><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{adminNav.find((item) => item.section === section)?.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools"><AppInstallChip area="admin" /><button type="button" className="today-chip" onClick={() => setOperationsOpen(true)}><CalendarDays size={14} /> 오늘 운영</button><Link to="/admin/settings" className="admin-chip" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><ShieldCheck size={15} /> {adminName}</Link></div></header>
         <div className="admin-content">
           {loading ? <div className="admin-loading inline"><div className="spinner" /><span>데이터 불러오는 중…</span></div> : (
             <>
@@ -1042,6 +1052,20 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
           )}
         </div>
       </main>
+      <AppTabBar
+        label="관리자 아래 메뉴"
+        tabs={mobileTabs}
+        menu={{
+          label: "전체",
+          icon: Menu,
+          open: sidebarOpen,
+          onToggle: () => setSidebarOpen((open) => !open),
+          onClose: () => setSidebarOpen(false),
+          current: !mobileTabs.some((tab) => tab.active),
+          badge: supplierPending + profileChanges,
+          controls: "admin-menu-sheet"
+        }}
+      />
       {/* 공급사가 사업자등록번호·정산 계좌를 바꾸면 오른쪽 아래 알림 창(2026-11-27) — 공급사 관리 화면에서는 아래 기록 칸이 대신 */}
       {section !== "suppliers" && <SupplierProfileAlert count={profileChanges} onChecked={() => void refreshSupplierPending()} />}
       {operationsOpen && (

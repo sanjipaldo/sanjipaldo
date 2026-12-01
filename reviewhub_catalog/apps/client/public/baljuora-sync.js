@@ -21,11 +21,13 @@
  *     새로 등록·고칩니다(카테고리·상품명·상품 선택·이미지까지 — 상세페이지·간략설명은 건드리지 않음). 같은 작업에서 새로 등록한 상품도 묶습니다.
  * 11) (1.17.0) 발주 시각: 주문 상품 줄의 발주 시각(발주오라 칸 purhcasedAt)도 보내고, 발주일 기준으로도 한 번 더 읽어
  *     기간 앞에 주문했지만 기간 안에 발주한 줄까지 보냅니다(공급사 정산 = 발주오라 매입처관리대장 '발주일' 기준).
+ * 12) (1.17.1) 묶음상품 저장 칸 고침: 발주오라 묶음상품은 상품을 productIds(발주오라 상품 id 목록)로만 받고 모르는 칸은 오류 없이
+ *     버립니다(2026-12-01 운영 '전체 동기화' 400 "productIds must contain at least 1 elements" — 1.16.0은 products 칸으로 보냄).
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.17.0";
+  var VERSION = "1.17.1";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -131,7 +133,8 @@
     if ("categoryId" in record) return typeof record.categoryId === "string" && record.categoryId ? [record.categoryId] : [];
     if ("category" in record) return isObject(record.category) && typeof record.category.id === "string" ? [record.category.id] : [];
     if (Array.isArray(record.categories)) {
-      return record.categories.map(function (category) { return typeof category === "string" ? category : isObject(category) ? category.id || category.categoryId : null; }).filter(function (id) { return typeof id === "string"; });
+      // 줄마다 카테고리 객체({id, name}) 또는 잇는 줄({id: 줄 id, categoryId} — 발주오라 묶음상품 categories)이 옵니다 → categoryId 먼저
+      return record.categories.map(function (category) { return typeof category === "string" ? category : isObject(category) ? (typeof category.categoryId === "string" ? category.categoryId : isObject(category.category) && typeof category.category.id === "string" ? category.category.id : category.id) : null; }).filter(function (id) { return typeof id === "string"; });
     }
     if (Array.isArray(record.productCategories)) {
       return record.productCategories.map(function (entry) { return isObject(entry) ? entry.categoryId || (isObject(entry.category) ? entry.category.id : null) : null; }).filter(function (id) { return typeof id === "string"; });
@@ -1172,6 +1175,15 @@
   // 저장 본문 모양을 미리 볼 수 없었습니다 — 처음 보낼 때 일부러 거절되는 확인 요청(모르는 칸 __doogoProbe가 있어 발주오라가 아무것도 만들지 않음)의
   // 오류 문구로 받는 칸을 알아내고(learnBundleShape), 저장한 뒤 다시 읽어 이름·상품 구성이 그대로인지 확인합니다. 새로 만든 묶음에 상품이
   // 들어가지 않았으면 그 묶음을 바로 지우고 실패로 알립니다(발주오라 화면 코드 조각은 기술 정보로 남겨 다음에 고침).
+  // 1.17.1(2026-12-01 운영 확인 — '전체 동기화' 확인 요청의 오류 문구·저장 실패 응답·상세 응답 칸): 저장 칸은 name(상품명, 1자 이상) ·
+  // productIds(발주오라 상품 id 목록, 1개 이상 — 보낸 순서대로 items[].sortOrder) · categoryIds(카테고리 id 목록) · imageUrls(이미지 주소 목록,
+  // 5개까지·겹치면 안 됨)입니다. 발주오라 묶음상품은 모르는 칸을 오류 없이 버리고(확인 요청의 __doogoProbe에도 "should not exist"가 없음) 오류 문구가
+  // 한글이라("올바른 상품 ID가 아닙니다." · "상품 ID 목록은 배열이어야 합니다." …) 칸 이름이 나오지 않아, 1.16.0은 첫 후보 products 칸으로 보냈고
+  // 발주오라가 그 칸을 버려 "productIds must contain at least 1 elements"로 거절했습니다. 이제 확인 요청이 모르는 칸을 알려 주지 않으면 이 저장 칸을
+  // 그대로 씁니다(BUNDLE_SAVE_SHAPE). 상세 응답은 items[{id(줄), product{id…}, sortOrder}] · categories[{id(줄), bundleProductId, categoryId}] · imageUrls.
+  var BUNDLE_SAVE_SHAPE = { nameKey: "name", productKey: "productIds", categoryKey: "categoryIds", imageKey: "imageUrls" };
+  // 한글 오류 문구 → 칸(진단에 남겨 저장 칸이 그대로인지 봄)
+  var BUNDLE_KOREAN_FIELDS = [[/묶음상품명/, "name"], [/카테고리\s*ID/i, "categoryIds"], [/상품\s*ID/i, "productIds"], [/이미지/, "imageUrls"]];
   var BUNDLE_PATH = "merchant/bundle-products";
   var BUNDLE_RELATION_KEYS = ["products", "items", "bundleItems", "bundleProducts", "productItems", "bundleProductItems", "productList", "children"];
   var BUNDLE_NAME_KEYS = ["name", "title", "bundleName"];
@@ -1290,10 +1302,11 @@
   }
 
   function analyzeBundleProbe(messages) {
-    var out = { forbidden: [], nestedForbidden: {}, nestedMentioned: {}, eachValue: {}, mentioned: {}, messages: [] };
+    var out = { forbidden: [], nestedForbidden: {}, nestedMentioned: {}, eachValue: {}, mentioned: {}, korean: {}, messages: [] };
     (messages || []).forEach(function (message) {
       var text = String(message).trim();
       if (out.messages.length < 40) out.messages.push(text.slice(0, 160));
+      BUNDLE_KOREAN_FIELDS.some(function (entry) { if (entry[0].test(text)) { out.korean[entry[1]] = true; return true; } return false; });
       var top = /^property\s+([A-Za-z0-9_]+)\s+should not exist/i.exec(text);
       if (top) { out.forbidden.push(top[1]); return; }
       var nested = /^([A-Za-z][A-Za-z0-9_]*)\.\d+\.property\s+([A-Za-z0-9_]+)\s+should not exist/i.exec(text);
@@ -1314,10 +1327,23 @@
     return out;
   }
 
-  // 확인 요청 결과(probe) → 없으면 읽은 묶음(read) → 그래도 모르면 기본값으로 보낼 칸 이름을 정합니다.
+  // 보낼 칸 이름 정하기: 확인 요청이 모르는 칸(__doogoProbe)을 "property X should not exist"로 알려 주는 발주오라면 그 오류 문구로 받는 칸을 고르고,
+  // 그렇지 않으면(지금 발주오라 — 모르는 칸을 버리고 한글 문구, 확인 요청이 실패했거나 받아들여진 경우도) 확인된 저장 칸(BUNDLE_SAVE_SHAPE) 그대로.
+  // 읽은 묶음 상세(read)의 칸(items 줄 객체)은 저장 칸이 아니라 쓰지 않습니다(진단에만 남김).
   function decideBundleShape(probe, read, sentKeys) {
     var sent = sentKeys || [];
     var info = probe && Array.isArray(probe.forbidden) ? probe : null;
+    if (!info || info.forbidden.indexOf("__doogoProbe") < 0) {
+      return {
+        nameKey: BUNDLE_SAVE_SHAPE.nameKey,
+        products: { key: BUNDLE_SAVE_SHAPE.productKey, form: "ids", idKey: null, exposedKey: null, orderKey: null },
+        category: { key: BUNDLE_SAVE_SHAPE.categoryKey, array: true },
+        image: { key: BUNDLE_SAVE_SHAPE.imageKey, array: true },
+        required: [],
+        source: "confirmed",
+        mentioned: info && info.korean ? Object.keys(info.korean) : []
+      };
+    }
     var exists = function (key) { return Boolean(info) && sent.indexOf(key) >= 0 && info.forbidden.indexOf(key) < 0; };
     var shape = { nameKey: "name", products: null, category: null, image: null, required: [], source: info ? "probe" : read ? "read" : "default" };
     if (info) {
@@ -2985,7 +3011,7 @@
       }
       var shape = decideBundleShape(probe, read, Object.keys(probeBody));
       state.bundleShape = shape;
-      state.structure.bundleShape = { source: shape.source, nameKey: shape.nameKey, products: shape.products, category: shape.category, image: shape.image, required: shape.required, read: read, probeMessages: probe && probe.messages ? probe.messages.slice(0, 30) : undefined };
+      state.structure.bundleShape = { source: shape.source, nameKey: shape.nameKey, products: shape.products, category: shape.category, image: shape.image, required: shape.required, mentioned: shape.mentioned, read: read, probeMessages: probe && probe.messages ? probe.messages.slice(0, 30) : undefined };
       return shape;
     }
 
@@ -3171,8 +3197,19 @@
         }
         if (nameKey in body) result.applied.push("name");
         if (productKey in body) result.applied.push("products");
-        if (shape.category && shape.category.key in body) result.applied.push("category");
-        if (shape.image && shape.image.key in body) result.applied.push("image");
+        // 카테고리·이미지는 다시 읽은 값이 다르면 실패가 아니라 알림으로(이름·상품 구성은 맞게 저장됨)
+        var softMisses = [];
+        if (shape.category && shape.category.key in body) {
+          var sentCategories = shape.category.array ? body[shape.category.key] : [body[shape.category.key]];
+          if (after && Array.isArray(after.categoryIds) && !sameIdSet(after.categoryIds, sentCategories)) softMisses.push("카테고리");
+          else result.applied.push("category");
+        }
+        if (shape.image && shape.image.key in body) {
+          // 올린 파일 값과 다시 읽은 주소는 모양이 다를 수 있어(저장소 주소로 바꿔 줌) 이미지가 하나도 없을 때만 알림
+          if (after && !after.imageUrl) softMisses.push("이미지");
+          else result.applied.push("image");
+        }
+        if (softMisses.length > 0) result.note = (result.note ? result.note + " · " : "") + "발주오라 묶음상품에 " + softMisses.join("·") + "가 그대로 저장되지 않았어요 — 발주오라 묶음상품 화면에서 확인해 주세요.";
         result.ok = true;
       } catch (error) {
         result.error = describeError(error);

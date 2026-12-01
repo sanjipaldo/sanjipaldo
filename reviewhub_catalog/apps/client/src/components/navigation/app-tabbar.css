@@ -1,0 +1,124 @@
+/* 휴대폰 관리자·공급사 센터: 위 줄 왼쪽 로고(누르면 홈) + 아래 앱 탭(2026-12-01 관리자 요청 — 쿠캣 앱 아래 탭처럼).
+   PC·태블릿(721px 이상)은 예전 그대로(왼쪽 메뉴 · 태블릿은 삼선 버튼으로 여는 왼쪽 메뉴). */
+.app-tabbar { display: none; }
+.app-topbar-logo { display: none; }
+
+@media (max-width: 720px) {
+  .admin-shell {
+    --app-tabbar-h: 60px;
+    --app-tabbar-space: calc(var(--app-tabbar-h) + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* ── 아래 탭 ─────────────────────────────────────────── */
+  .app-tabbar {
+    position: fixed;
+    z-index: 41;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    height: var(--app-tabbar-space);
+    padding: 0 max(4px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(4px, env(safe-area-inset-left, 0px));
+    border-top: 1px solid #e8ebe4;
+    background: #fff;
+    box-shadow: 0 -8px 24px rgba(16, 20, 14, .05);
+  }
+  .app-tabbar > a,
+  .app-tabbar > button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    height: var(--app-tabbar-h);
+    margin: 0;
+    padding: 2px 2px 0;
+    border: 0;
+    border-radius: 0;
+    color: #9a9f96;
+    background: transparent;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1;
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  .app-tabbar > .is-active { color: #10140e; font-weight: 800; }
+  .app-tabbar > a:active .app-tabbar-icon,
+  .app-tabbar > button:active .app-tabbar-icon { transform: scale(.92); }
+  .app-tabbar > a:focus-visible,
+  .app-tabbar > button:focus-visible { outline: 2px solid #7cc94a; outline-offset: -5px; border-radius: 14px; }
+  .app-tabbar-icon { position: relative; display: grid; place-items: center; width: 30px; height: 27px; transition: transform .12s ease; }
+  .app-tabbar-icon svg { display: block; width: 23px; height: 23px; }
+  .app-tabbar-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 14px; }
+  .app-tabbar-badge {
+    position: absolute;
+    top: -4px;
+    left: 18px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    color: #fff;
+    background: #ef4444;
+    box-shadow: 0 0 0 2px #fff;
+    font-size: 10.5px;
+    font-style: normal;
+    font-weight: 800;
+    line-height: 18px;
+    text-align: center;
+  }
+
+  /* ── 위 줄: 삼선·화면 이름 대신 로고(누르면 홈) ───────────── */
+  .admin-shell .admin-topbar .mobile-menu { display: none !important; }
+  .admin-shell .admin-topbar > div:not(.admin-topbar-tools) { display: none !important; }
+  .admin-shell .app-topbar-logo { display: inline-flex; flex: 0 0 auto; align-items: center; height: 44px; margin: 0 4px 0 0; padding: 0; border-radius: 10px; -webkit-tap-highlight-color: transparent; }
+  .admin-shell .app-topbar-logo .doogo-logo { width: 104px; height: 36px; object-fit: contain; object-position: left center; }
+  .admin-shell .app-topbar-logo:focus-visible { outline: 2px solid #7cc94a; outline-offset: 3px; }
+
+  /* ── '전체': 예전 왼쪽 메뉴를 화면 전체(아래 탭 위까지)로 ──────── */
+  .admin-shell .admin-sidebar {
+    top: 0;
+    right: 0;
+    bottom: var(--app-tabbar-space);
+    left: 0;
+    width: auto;
+    max-height: none;
+    padding: max(14px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 14px max(16px, env(safe-area-inset-left, 0px));
+    border-right: 0;
+    box-shadow: none;
+    visibility: hidden;
+    transform: translateY(calc(100% + 40px));
+    transition: transform .24s cubic-bezier(.2, .8, .2, 1), visibility 0s linear .24s;
+  }
+  .admin-shell .admin-sidebar.open {
+    visibility: visible;
+    transform: none;
+    transition: transform .24s cubic-bezier(.2, .8, .2, 1);
+  }
+  .admin-shell .admin-sidebar .admin-brand .doogo-logo { width: 120px; height: 42px; object-position: left center; }
+  .admin-shell .admin-sidebar-backdrop { display: none !important; }
+
+  /* ── 본문·화면 아래에 붙는 것들이 탭에 가리지 않게 ─────────── */
+  .admin-shell .admin-content { padding-bottom: calc(var(--app-tabbar-space) + 28px); }
+  /* 상품 리스트 선택 바는 탭 위를 덮는 시트(선택을 끝내면 탭이 다시 보임) */
+  .admin-shell .admin-content:has(.bulk-selection-bar) { padding-bottom: 250px; }
+  .admin-shell .display-order-page .editor-footer,
+  .admin-shell .usage-admin-savebar { bottom: var(--app-tabbar-space); }
+  .admin-shell .spc-alert { bottom: calc(var(--app-tabbar-space) + 10px); }
+  body:has(.admin-shell .app-tabbar) [data-sonner-toaster][data-y-position="bottom"] {
+    --offset-bottom: calc(60px + env(safe-area-inset-bottom, 0px) + 12px) !important;
+    --mobile-offset-bottom: calc(60px + env(safe-area-inset-bottom, 0px) + 12px) !important;
+  }
+}
+
+@media (max-width: 359px) {
+  .admin-shell .app-topbar-logo .doogo-logo { width: 88px; height: 31px; }
+  .app-tabbar > a,
+  .app-tabbar > button { font-size: 10.5px; }
+}

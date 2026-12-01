@@ -43,6 +43,7 @@ import {
 import { shortDateTime, supplierGet, supplierPost, type SupplierPayout, type SupplierProfile, type SupplierRequestItem } from "./supplier-api";
 import { SupplierGuideButton } from "./supplier-guide";
 import { AppInstallCard, AppInstallChip } from "@/components/app-install/AppInstall";
+import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 import { forgetSupplierReturn, rememberSupplierReturn } from "./supplier-return";
 import { CreateRequestModal, SupplierProducts } from "./SupplierProducts";
 import { SupplierRequests } from "./SupplierRequests";
@@ -328,9 +329,16 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
   };
 
   const current = supplierNav.find((item) => item.section === section);
+  // 휴대폰 아래 탭(2026-12-01): 홈 · 내 상품 · 요청 내역 · 판매·정산 · 전체(내 정보·상품 등록 요청·사용방법·로그아웃)
+  const mobileTabs: AppTab[] = [
+    { key: "home", label: "홈", icon: LayoutDashboard, to: "/supplier/home", active: section === "home" },
+    { key: "products", label: "내 상품", icon: Boxes, to: "/supplier/products", active: section === "products" },
+    { key: "requests", label: "요청 내역", icon: ClipboardList, to: "/supplier/requests", active: section === "requests", badge: pendingCount },
+    { key: "sales", label: "판매·정산", icon: CalendarDays, to: "/supplier/sales", active: section === "sales" }
+  ];
   return (
     <div className="admin-shell supplier-shell">
-      <aside className={`admin-sidebar ${sidebarOpen ? "open" : ""}`} aria-label="공급사 센터 메뉴">
+      <aside id="supplier-menu-sheet" className={`admin-sidebar ${sidebarOpen ? "open" : ""}`} aria-label="공급사 센터 메뉴">
         <div className="admin-brand"><Link to="/supplier/home" aria-label="공급사 대시보드로 이동"><DoogoLogo /></Link><button onClick={() => setSidebarOpen(false)} aria-label="메뉴 닫기"><X size={20} /></button></div>
         <div className="admin-role"><Store size={17} /><span><small>SUPPLIER</small><strong>{profile.supplier.name}</strong></span></div>
         <button type="button" className="admin-sidebar-primary" onClick={openCreate}><PackagePlus size={16} /> 상품 등록 요청</button>
@@ -350,9 +358,10 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
       {sidebarOpen && <button className="admin-sidebar-backdrop" type="button" onClick={() => setSidebarOpen(false)} aria-label="공급사 메뉴 닫기" />}
       <main className="admin-main">
         <header className="admin-topbar">
+          <TopbarHomeLogo to="/supplier/home" label="공급사 대시보드로" onNavigate={() => setSidebarOpen(false)} />
           <button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button>
           <div><strong>{current?.label}</strong><span>DOOGO FOOD 공급사 센터</span></div>
-          <div className="admin-topbar-tools"><AppInstallChip area="supplier" /><SupplierGuideButton /><span className="admin-chip sup-chip"><Store size={15} /> <span className="sup-chip-name">{profile.supplier.name}</span></span></div>
+          <div className="admin-topbar-tools"><AppInstallChip area="supplier" /><SupplierGuideButton /><Link to="/supplier/account" className="admin-chip sup-chip" title="내 정보" aria-label={`${profile.supplier.name} · 내 정보`}><Store size={15} /> <span className="sup-chip-name">{profile.supplier.name}</span></Link></div>
         </header>
         <div className="admin-content">
           {section === "home" && <SupplierHome profile={profile} reloadKey={reloadKey} onCreate={openCreate} />}
@@ -362,6 +371,19 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
           {section === "account" && <SupplierAccount profile={profile} onPayoutSaved={onPayoutSaved} />}
         </div>
       </main>
+      <AppTabBar
+        label="공급사 센터 아래 메뉴"
+        tabs={mobileTabs}
+        menu={{
+          label: "전체",
+          icon: Menu,
+          open: sidebarOpen,
+          onToggle: () => setSidebarOpen((open) => !open),
+          onClose: () => setSidebarOpen(false),
+          current: !mobileTabs.some((tab) => tab.active),
+          controls: "supplier-menu-sheet"
+        }}
+      />
       {/* 사업자등록번호 · 정산 계좌가 없으면(또는 사업자등록번호가 틀리면) 저장할 때까지 닫을 수 없는 팝업 */}
       {(profile.payout?.missing.length ?? 0) > 0 && <SupplierPayoutGate profile={profile} onSaved={onPayoutSaved} onSignOut={() => void signOut()} />}
       {createOpen && (
