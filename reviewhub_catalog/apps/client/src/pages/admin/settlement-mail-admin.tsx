@@ -50,7 +50,7 @@ export type SettlementMailStatusData = {
   targets: SettlementMailTarget[];
   runs: MailRun[];
 };
-type Preview = { title: string; sample: boolean; to: string[]; subject: string; html: string };
+type Preview = { title: string; sample: boolean; to: string[]; subject: string; html: string; attachments?: string[] };
 type SendResult = { sent: number; failed: number; leftover: number; note?: string | null };
 
 const STATUS_TEXT: Record<SettlementMailTarget["status"], string> = { sent: "보냄", pending: "보낼 예정", failed: "보내지 못함", "no-email": "이메일 없음" };
@@ -199,7 +199,7 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
     <AdminSheetModal
       kicker={`매일 오전 ${data.hour}시 자동`}
       title={preview ? `메일 미리보기 · ${preview.title}` : "정산일 자동 메일"}
-      description={preview ? undefined : "지급일이 된 주 정산(월요일 · 지난주 판매분)·월 정산(1~3일 · 지난달 판매분) 공급사에게 공급사 관리에 등록된 이메일로 '오늘 정산 예정' 안내를 보내요. 같은 정산은 한 번만 보내요."}
+      description={preview ? undefined : "지급일이 된 주 정산(월요일 · 지난주 판매분)·월 정산(1~3일 · 지난달 판매분) 공급사에게 공급사 관리에 등록된 이메일로 정산서(입금 예정 금액·정산 내역·상품별 판매)와 거래명세서 PDF·엑셀 파일을 보내요. 같은 정산은 한 번만 보내요."}
       onClose={onClose}
       wide
       className="smail-modal"
@@ -224,6 +224,7 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
             <div><dt>받는 사람</dt><dd>{preview.sample ? "예시(실제로 보내지 않아요)" : preview.to.join(", ")}</dd></div>
             <div><dt>보내는 사람</dt><dd>{data.from ?? "메일 발송 설정 없음"}</dd></div>
             <div><dt>제목</dt><dd>{preview.subject}</dd></div>
+            <div><dt>첨부</dt><dd>{preview.attachments && preview.attachments.length > 0 ? preview.attachments.join(", ") : "없음(거래명세서를 만들지 못하면 본문에 안내해요)"}</dd></div>
           </dl>
           <iframe title="정산 메일 미리보기" sandbox="" srcDoc={preview.html} />
         </div>

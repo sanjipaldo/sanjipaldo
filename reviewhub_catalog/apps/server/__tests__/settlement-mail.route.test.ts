@@ -98,7 +98,7 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
     const message = fake.sent[0];
     expect(message.to).toEqual(["weekly@example.com", "second@example.com"]);
     expect(message.replyTo).toBe("cs.doogo@gmail.com");
-    expect(message.subject).toBe("[두고푸드] 11.23 ~ 11.29 판매분 정산 27,000원 입금 예정 · 11월 30일(월)");
+    expect(message.subject).toBe("[두고푸드] 11.23 ~ 11.29 판매분 정산서 · 27,000원 입금 예정 · 11월 30일(월)");
     for (const text of [message.text, message.html]) {
       expect(text).toContain("주간농원(메일) 담당자님");
       expect(text).toContain("11월 23일(월) ~ 11월 29일(일)");
@@ -114,6 +114,30 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
       expect(text).not.toContain("123-456789-01234");
     }
     expect(message.text).toContain("판매 수수료 10%는 한 달 판매 대금(배송비 제외)으로 계산해 다음 달 1~3일에 따로 청구해요.");
+    // 정산서 디자인(포트원 리포트처럼): 제목 · 기간 · 카드(입금 예정 금액 · 지난 정산 대비 · 정산 내역 · 상품별 판매 순위 · 주문 요약 · 거래명세서)
+    expect(message.html).toContain("11.23 ~ 11.29 정산서");
+    expect(message.html).toContain("2026년 11월 23일 ~ 2026년 11월 29일");
+    for (const heading of ["입금 예정 금액", "정산 내역", "상품별 판매 순위", "주문 요약", "거래명세서"]) expect(message.html).toContain(heading);
+    expect(message.html).toContain("주간 사과 5kg");
+    expect(message.html).toContain("지난주 정산 없음");
+    expect(message.text).toContain("1. 주간 사과 5kg — 24,000원 (100.0%) · 2개");
+    expect(message.text).toContain("주문 1건 · 판매 2개 · 반품 0개");
+    // 거래명세서 PDF·엑셀 첨부(관리자 '거래명세서'와 같은 문서, 계좌번호는 끝 4자리만)
+    const files = ["두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.pdf", "두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.xlsx"];
+    expect(message.attachments?.map((file) => file.filename)).toEqual(files);
+    for (const name of files) expect(message.html).toContain(name);
+    const [pdf, xlsx] = message.attachments!;
+    expect(Buffer.from(pdf.content).subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    const ExcelJS = (await import("exceljs")).default;
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(Buffer.from(xlsx.content) as unknown as ArrayBuffer);
+    const cells: string[] = [];
+    book.eachSheet((sheet) => sheet.eachRow((row) => row.eachCell((cell) => cells.push(String(cell.text ?? "")))));
+    const sheetText = cells.join("\n");
+    expect(sheetText).toContain("주간 사과 5kg");
+    expect(sheetText).toContain("하나은행 ···1234");
+    expect(sheetText).not.toContain("123-456789-01234");
+    expect(sheetText).not.toContain("발주오라");
 
     // 같은 날 다시(자동 실행이 두 번 와도) 보내지 않음
     const again = await mail.runSettlementMail({ trigger: "cron", today: "2026-11-30", sender: fake.send });
@@ -138,7 +162,10 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
     expect(december).toMatchObject({ targets: 1, sent: 1 });
     const monthly = fake.sent[1];
     expect(monthly.to).toEqual(["monthly@example.com"]);
-    expect(monthly.subject).toBe("[두고푸드] 11월 판매분 정산 15,000원 입금 예정 · 12월 1~3일");
+    expect(monthly.subject).toBe("[두고푸드] 11월 판매분 정산서 · 15,000원 입금 예정 · 12월 1~3일");
+    expect(monthly.html).toContain("11월 정산서");
+    expect(monthly.html).toContain("지난달 정산 없음");
+    expect(monthly.attachments?.map((file) => file.filename)).toEqual(["두고푸드_거래명세서_월간상회(메일)_2026-11.pdf", "두고푸드_거래명세서_월간상회(메일)_2026-11.xlsx"]);
     expect(monthly.text).toContain("일반 도매(매입) · 공급가 × 판매 수량 + 배송비");
     expect(monthly.text).toContain("공급 금액: 15,000원");
     expect(monthly.text).toContain("11월 1일 ~ 11월 30일");
@@ -226,7 +253,11 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
       const raw = smtp.messages[0] ?? "";
       expect(raw).toMatch(/^From: .*<cs\.doogo@gmail\.com>/m);
       expect(raw).toMatch(/^Reply-To: cs\.doogo@gmail\.com/m);
-      expect(decodeMailSubject(raw)).toBe("[두고푸드] 11.23 ~ 11.29 판매분 정산 27,000원 입금 예정 · 11월 30일(월)");
+      expect(decodeMailSubject(raw)).toBe("[두고푸드] 11.23 ~ 11.29 판매분 정산서 · 27,000원 입금 예정 · 11월 30일(월)");
+      // Gmail(SMTP)로 거래명세서 PDF·엑셀 두 파일이 붙어 나감
+      expect(raw.match(/^Content-Disposition: attachment/gm)?.length).toBe(2);
+      expect(raw).toMatch(/Content-Type:\s+application\/pdf/);
+      expect(raw).toMatch(/Content-Type:\s+application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet/);
 
       // 관리자 API: 로그인 없으면 401
       expect((await app.fetch(new Request("http://localhost/api/settlement-mail/admin"))).status).toBe(401);
@@ -234,11 +265,14 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
       expect(status.data).toMatchObject({ enabled: true, from: "cs.doogo@gmail.com" });
       expect(status.data.targets.find((target) => target.supplierName === "주간농원(메일)")?.status).toBe("sent");
       // 미리보기: 공급사 · 예시 · 오늘 보낼 곳이 아니면 404
-      const preview = await json<{ sample: boolean; to: string[]; subject: string; html: string }>(await fetchWithAuth(app, admin, `/api/settlement-mail/admin/preview?supplier=${encodeURIComponent("주간농원(메일)")}`));
-      expect(preview.data).toMatchObject({ sample: false, to: ["weekly@example.com", "second@example.com"] });
-      expect(preview.data.html).toContain("27,000원 입금 예정이에요");
-      const sample = await json<{ sample: boolean; html: string }>(await fetchWithAuth(app, admin, "/api/settlement-mail/admin/preview"));
+      const preview = await json<{ sample: boolean; to: string[]; subject: string; html: string; attachments: string[] }>(await fetchWithAuth(app, admin, `/api/settlement-mail/admin/preview?supplier=${encodeURIComponent("주간농원(메일)")}`));
+      expect(preview.data).toMatchObject({ sample: false, to: ["weekly@example.com", "second@example.com"], attachments: ["두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.pdf", "두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.xlsx"] });
+      expect(preview.data.html).toContain("11.23 ~ 11.29 정산서");
+      expect(preview.data.html).toContain("27,000원");
+      const sample = await json<{ sample: boolean; html: string; attachments: string[] }>(await fetchWithAuth(app, admin, "/api/settlement-mail/admin/preview"));
       expect(sample.data.sample).toBe(true);
+      expect(sample.data.attachments).toHaveLength(2);
+      expect(sample.data.html).toContain("지난주 대비 +19.1% ↑");
       expect(sample.data.html).not.toContain("발주오라");
       expect((await fetchWithAuth(app, admin, `/api/settlement-mail/admin/preview?supplier=${encodeURIComponent("매일농장(메일)")}`)).status).toBe(404);
       // 지금 보내기: 이미 보낸 곳은 그대로 · 고른 공급사 다시 보내기
@@ -275,9 +309,38 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
       ],
       account: null
     });
-    expect(built.subject).toBe("[두고푸드] 정산 2건 195,000원 입금 예정 · 11월 23일(월)");
+    expect(built.subject).toBe("[두고푸드] 정산서 2건 · 195,000원 입금 예정 · 11월 23일(월)");
+    expect(built.html).toContain("정산서 2건");
     expect(built.text).toContain("지난 정산 차액: −5,000원 (지난번 입금이 정산 금액보다 5,000원 많아 이번에 빼고 보내 드려요.)");
     expect(built.text).toContain("입금 예정 합계: 195,000원");
     expect(built.html).toContain("입금 예정 합계 195,000원");
+  });
+  it("지난 정산 대비 칩: 오르면 초록 ↑ · 내리면 ↓ · 같으면 같아요 · 지난 판매가 없으면 '정산 없음'", () => {
+    expect(mail.settlementChange(2_137_000, 1_664_000, "monthly")).toEqual({ text: "지난달 대비 +28.4% ↑", tone: "up", previous: 1_664_000 });
+    expect(mail.settlementChange(900_000, 1_000_000, "weekly")).toEqual({ text: "지난주 대비 −10.0% ↓", tone: "down", previous: 1_000_000 });
+    expect(mail.settlementChange(50_000, 50_000, "weekly")).toMatchObject({ text: "지난주와 같아요", tone: "flat" });
+    expect(mail.settlementChange(50_000, null, "monthly")).toEqual({ text: "지난달 정산 없음", tone: "flat", previous: null });
+    expect(mail.settlementMailTitle([{ kind: "monthly", start: "2026-11-01", end: "2026-11-30" }])).toBe("11월 정산서");
+    expect(mail.settlementMailTitle([{ kind: "weekly", start: "2026-11-23", end: "2026-11-29" }])).toBe("11.23 ~ 11.29 정산서");
+  });
+
+  it("거래명세서를 만들지 못하면 파일 없이 보내고 본문에 안내 · 지난 정산 금액이 있으면 대비 칩", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+    // 지난주(11.16 ~ 11.22) 판매 20,000 + 배송비 0 → 이번 주 정산 27,000 = +35.0%
+    await saleLine("w0", { saleDate: "2026-11-18", supplierName: "주간농원(메일)", productName: "주간 배 3kg", quantity: 1, unitPrice: 20000 });
+    const item = { kind: "weekly" as const, period: "2026-11-23", start: "2026-11-23", end: "2026-11-29", payoutFrom: "2026-11-30", payoutTo: "2026-11-30", type: "commission" as const, commissionRate: 10, goodsAmount: 24000, shippingFee: 3000, payoutAmount: 27000, carry: 0, suggested: 27000 };
+    const ok = await mail.collectSettlementMailExtras("주간농원(메일)", [item], { files: false });
+    expect(ok.attachments).toHaveLength(0);
+    expect(ok.details).toMatchObject({ orders: 1, quantity: 2, returnQuantity: 0, previousPayout: 20000, attachmentsMissing: false });
+    expect(ok.details.attachments).toHaveLength(2);
+    expect(mail.buildSettlementMail({ supplierName: "주간농원(메일)", today: "2026-11-30", items: [item], account: null, details: ok.details }).html).toContain("지난주 대비 +35.0% ↑");
+    // 공급사 이름이 없는 판매처럼 거래명세서를 만들 수 없으면: 파일 없음 · 본문 안내
+    const failed = await mail.collectSettlementMailExtras("(공급사 미지정)", [item], { files: true });
+    expect(failed.attachments).toHaveLength(0);
+    expect(failed.details).toMatchObject({ attachments: [], attachmentsMissing: true });
+    const built = mail.buildSettlementMail({ supplierName: "주간농원(메일)", today: "2026-11-30", items: [item], account: null, details: failed.details });
+    expect(built.html).toContain("거래명세서 파일을 이번 메일에 붙이지 못했어요");
+    expect(built.text).toContain("거래명세서 파일을 이번 메일에 붙이지 못했어요");
   });
 });

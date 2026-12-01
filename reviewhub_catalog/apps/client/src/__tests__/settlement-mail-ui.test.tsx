@@ -85,7 +85,7 @@ describe("정산일 자동 메일 관리자 칸", () => {
     let enabled = true;
     const calls = stubApi((url, method, body) => {
       if (url.endsWith("/api/settlement-mail/admin")) return json(status(enabled));
-      if (url.includes("/api/settlement-mail/admin/preview")) return json({ sample: false, to: ["weekly@example.com"], subject: "[두고푸드] 11.23 ~ 11.29 판매분 정산 27,000원 입금 예정 · 11월 30일(월)", html: "<p>27,000원 입금 예정이에요</p>" });
+      if (url.includes("/api/settlement-mail/admin/preview")) return json({ sample: false, to: ["weekly@example.com"], attachments: ["두고푸드_거래명세서_주간농원_2026-11-23~11-29.pdf", "두고푸드_거래명세서_주간농원_2026-11-23~11-29.xlsx"], subject: "[두고푸드] 11.23 ~ 11.29 판매분 정산서 · 27,000원 입금 예정 · 11월 30일(월)", html: "<p>27,000원 입금 예정이에요</p>" });
       if (url.endsWith("/api/settlement-mail/admin/settings") && method === "PUT") {
         enabled = (body as { enabled: boolean }).enabled;
         return json({ enabled });
@@ -105,7 +105,9 @@ describe("정산일 자동 메일 관리자 칸", () => {
     const preview = await screen.findByRole("dialog", { name: "메일 미리보기 · 주간농원" });
     expect(calls.some((call) => call.url.includes(`/preview?supplier=${encodeURIComponent("주간농원")}`))).toBe(true);
     expect(preview.textContent).toContain("weekly@example.com");
-    expect(preview.textContent).toContain("[두고푸드] 11.23 ~ 11.29 판매분 정산 27,000원 입금 예정");
+    expect(preview.textContent).toContain("[두고푸드] 11.23 ~ 11.29 판매분 정산서 · 27,000원 입금 예정");
+    // 붙일 거래명세서 파일(PDF·엑셀)
+    expect(preview.textContent).toContain("첨부두고푸드_거래명세서_주간농원_2026-11-23~11-29.pdf, 두고푸드_거래명세서_주간농원_2026-11-23~11-29.xlsx");
     expect(preview.querySelector("iframe")?.getAttribute("srcdoc")).toContain("27,000원 입금 예정이에요");
     expect(preview.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
     fireEvent.click(within(preview).getByRole("button", { name: /목록으로/ }));
