@@ -32,7 +32,7 @@ import { RequireAuth } from "@/components/auth/route-guards";
 import { apiFetch } from "@/lib/api";
 import { authClient, clearAuthToken } from "@/lib/auth";
 import {
-  SUPPLIER_CYCLE_HINTS,
+  cycleHintOf,
   SUPPLIER_CYCLE_LABELS,
   SUPPLIER_PASSWORD_MIN,
   SUPPLIER_PASSWORD_RECOMMENDED,
@@ -44,6 +44,8 @@ import { shortDateTime, supplierGet, supplierPost, type SupplierPayout, type Sup
 import { SupplierGuideButton } from "./supplier-guide";
 import { AppInstallCard, AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
+import { ThemeToggle } from "@/components/theme/ThemeToggle";
+import { useBrandLogoSrc } from "@/lib/brand-logo";
 import { forgetSupplierReturn, rememberSupplierReturn } from "./supplier-return";
 import { CreateRequestModal, SupplierProducts } from "./SupplierProducts";
 import { SupplierRequests } from "./SupplierRequests";
@@ -64,7 +66,8 @@ const supplierNav: Array<{ section: SupplierSection; label: string; icon: typeof
 ];
 
 function DoogoLogo() {
-  return <img data-image-slot="brand.doogo-food.logo-color" className="doogo-logo" src="/assets/brand/doogo-food-logo-color.png" alt="두고푸드" width="156" height="52" />;
+  const logo = useBrandLogoSrc();
+  return <img data-image-slot="brand.doogo-food.logo-color" className="doogo-logo" src={logo} alt="두고푸드" width="156" height="52" />;
 }
 
 // ── 로그인한 계정이 공급사 계정인지 확인 ────────────────────────────────
@@ -361,7 +364,7 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
           <TopbarHomeLogo to="/supplier/home" label="공급사 대시보드로" onNavigate={() => setSidebarOpen(false)} />
           <button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button>
           <div><strong>{current?.label}</strong><span>DOOGO FOOD 공급사 센터</span></div>
-          <div className="admin-topbar-tools"><AppInstallChip area="supplier" /><SupplierGuideButton /><Link to="/supplier/account" className="admin-chip sup-chip" title="내 정보" aria-label={`${profile.supplier.name} · 내 정보`}><Store size={15} /> <span className="sup-chip-name">{profile.supplier.name}</span></Link></div>
+          <div className="admin-topbar-tools"><AppInstallChip area="supplier" /><SupplierGuideButton /><ThemeToggle /><Link to="/supplier/account" className="admin-chip sup-chip" title="내 정보" aria-label={`${profile.supplier.name} · 내 정보`}><Store size={15} /> <span className="sup-chip-name">{profile.supplier.name}</span></Link></div>
         </header>
         <div className="admin-content">
           {section === "home" && <SupplierHome profile={profile} reloadKey={reloadKey} onCreate={openCreate} />}
@@ -459,7 +462,7 @@ function SupplierAccount({ profile, onPayoutSaved }: { profile: SupplierProfile;
           <dl className="sup-info-list">
             <div><dt>아이디</dt><dd>{account.username}</dd></div>
             <div><dt>정산 방식</dt><dd>{SUPPLIER_SETTLEMENT_TYPE_LABELS[settlement.type]}</dd></div>
-            <div><dt>지급 주기</dt><dd>{SUPPLIER_CYCLE_LABELS[settlement.cycle] ?? settlement.cycle} · {SUPPLIER_CYCLE_HINTS[settlement.cycle] ?? ""}</dd></div>
+            <div><dt>지급 주기</dt><dd>{SUPPLIER_CYCLE_LABELS[settlement.cycle] ?? settlement.cycle} · {cycleHintOf(settlement.cycle, settlement.weekStart)}</dd></div>
             {settlement.type === "commission" && <div><dt>판매 수수료</dt><dd>{settlement.commissionRate}% · 다음 달 1~3일</dd></div>}
             <div><dt>마지막 접속</dt><dd>{shortDateTime(account.lastLoginAt)}</dd></div>
           </dl>

@@ -1,30 +1,36 @@
 // 공급사 정산 방식 고르기(2026-11-25 관리자 요청 "처음에 정산 시스템 2가지 중 하나를 고르게, 최대한 10% 수수료로 통일").
 // 공급사 관리 > 수정/신규 등록 창과 공급사 센터 계정 창이 같이 씁니다. 저장은 PUT /catalog/admin/suppliers/:id/settlement.
-import { BadgePercent, Boxes, ShieldAlert } from "lucide-react";
+// 주 정산 기간(2026-12-02 관리자 요청 "대현은 화~월인데 DB센터는 월~일이라 금액이 안 맞아요 — 공급사를 세팅할 때 월~일 / 화~월을 고르게").
+import { BadgePercent, Boxes, CalendarRange, ShieldAlert } from "lucide-react";
 import {
   DEFAULT_SETTLEMENT_SETTINGS,
-  SUPPLIER_CYCLE_HINTS,
   SUPPLIER_CYCLE_LABELS,
-  SUPPLIER_CYCLE_SHORT,
   SUPPLIER_RETURN_POLICY,
   SUPPLIER_SETTLEMENT_CYCLES,
+  SUPPLIER_WEEK_STARTS,
+  SUPPLIER_WEEK_START_LABELS,
+  cycleHintOf,
+  cycleShortOf,
   settlementCycleOf,
   settlementPlanText,
+  weekStartOfValue,
   type SupplierSettlementCycle,
   type SupplierSettlementSettings,
-  type SupplierSettlementType
+  type SupplierSettlementType,
+  type SupplierWeekStart
 } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
 import "./supplier-settlement.css";
 
-export type SettlementDraft = { type: SupplierSettlementType; commissionRate: string; cycle: SupplierSettlementCycle };
+export type SettlementDraft = { type: SupplierSettlementType; commissionRate: string; cycle: SupplierSettlementCycle; weekStart?: SupplierWeekStart };
 export type SupplierSettlementView = SupplierSettlementSettings & { explicit?: boolean; updatedAt?: string | null; updatedBy?: string | null };
 
 export function settlementDraft(value?: Partial<SupplierSettlementSettings> | null): SettlementDraft {
   return {
     type: value?.type ?? DEFAULT_SETTLEMENT_SETTINGS.type,
     commissionRate: String(value?.commissionRate ?? DEFAULT_SETTLEMENT_SETTINGS.commissionRate),
-    cycle: value?.cycle ?? DEFAULT_SETTLEMENT_SETTINGS.cycle
+    cycle: value?.cycle ?? DEFAULT_SETTLEMENT_SETTINGS.cycle,
+    weekStart: weekStartOfValue(value?.weekStart)
   };
 }
 
@@ -34,7 +40,7 @@ export function parseSettlementDraft(draft: SettlementDraft): SupplierSettlement
   const rate = Number(text);
   const valid = text !== "" && Number.isFinite(rate) && rate >= 0 && rate <= 100;
   if (draft.type === "commission" && !valid) throw new Error("판매 수수료는 0~100% 사이로 입력해 주세요.");
-  return { type: draft.type, cycle: draft.cycle, commissionRate: valid ? Math.round(rate * 10) / 10 : DEFAULT_SETTLEMENT_SETTINGS.commissionRate };
+  return { type: draft.type, cycle: draft.cycle, commissionRate: valid ? Math.round(rate * 10) / 10 : DEFAULT_SETTLEMENT_SETTINGS.commissionRate, weekStart: weekStartOfValue(draft.weekStart) };
 }
 
 /** 저장(공급사 센터 계정이 있으면 계정 수수료율·주기도 서버가 같게 맞춤) */
@@ -57,7 +63,7 @@ export function SettlementBadge({ value }: { value: SupplierSettlementView | und
   return (
     <span className="ssf-badge-cell">
       <span className={`ssf-badge is-${settings.type}`}>{settings.type === "commission" ? `수수료 ${settings.commissionRate}%` : "도매(매입)"}</span>
-      <small>{SUPPLIER_CYCLE_SHORT[settings.cycle] ?? SUPPLIER_CYCLE_SHORT.weekly}{settings.explicit ? "" : " · 기본값"}</small>
+      <small>{cycleShortOf(settings.cycle ?? "weekly", settings.weekStart)}{settings.explicit ? "" : " · 기본값"}</small>
     </span>
   );
 }
@@ -100,11 +106,29 @@ export function SupplierSettlementFields({ value, onChange, idPrefix }: { value:
         <label>
           지급 주기
           <select value={value.cycle} onChange={(event) => onChange({ ...value, cycle: settlementCycleOf(event.target.value, "weekly") })} aria-label="지급 주기">
-            {SUPPLIER_SETTLEMENT_CYCLES.map((cycle) => <option key={cycle} value={cycle}>{SUPPLIER_CYCLE_LABELS[cycle]} ({SUPPLIER_CYCLE_HINTS[cycle]})</option>)}
+            {SUPPLIER_SETTLEMENT_CYCLES.map((cycle) => <option key={cycle} value={cycle}>{SUPPLIER_CYCLE_LABELS[cycle]} ({cycle === "weekly" ? "매주 · 아래에서 월~일 / 화~월" : cycleHintOf(cycle)})</option>)}
           </select>
           <small>{value.cycle === "daily" ? "입금이 확인돼야 출고하는 공급사용이에요. 배송비(공급사 매입 배송비)도 100% 그날 함께 보내요." : "배송비(공급사 매입 배송비)는 100% 함께 보내요."}</small>
         </label>
       </div>
+      {value.cycle === "weekly" && (
+        <fieldset className="ssf-week">
+          <legend><CalendarRange size={15} aria-hidden="true" /> 주 정산 기간</legend>
+          <div className="ssf-week-options" role="radiogroup" aria-label="주 정산 기간">
+            {SUPPLIER_WEEK_STARTS.map((weekStart) => {
+              const active = weekStartOfValue(value.weekStart) === weekStart;
+              return (
+                <label key={weekStart} className={`ssf-week-option ${active ? "is-active" : ""}`}>
+                  <input type="radio" name={`${idPrefix}-week`} value={weekStart} checked={active} onChange={() => onChange({ ...value, weekStart })} />
+                  <strong>{SUPPLIER_WEEK_START_LABELS[weekStart]}</strong>
+                  <small>{cycleHintOf("weekly", weekStart)}</small>
+                </label>
+              );
+            })}
+          </div>
+          <small className="ssf-week-note">공급사와 맞춘 정산 주에 맞춰 골라 주세요. 바꾸면 관리자 공급사 정산·공급사 센터·정산서 메일·거래명세서가 모두 이 기간으로 계산돼요.</small>
+        </fieldset>
+      )}
       {preview && <p className="ssf-preview">{preview}</p>}
       <p className="ssf-policy"><ShieldAlert size={14} aria-hidden="true" /> <span>{SUPPLIER_RETURN_POLICY}</span></p>
     </div>

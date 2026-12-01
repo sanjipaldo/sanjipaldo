@@ -10,11 +10,11 @@
 import {
   COMMISSION_APPLIED_LABEL,
   COMMISSION_STATEMENT_NAME,
-  SUPPLIER_CYCLE_HINTS,
   SUPPLIER_CYCLE_LABELS,
   SUPPLIER_SETTLEMENT_TYPE_LABELS,
   SETTLEMENT_START_DATE,
   addDays,
+  cycleHintOf,
   feeDueRange,
   isDateKey,
   monthRange,
@@ -279,10 +279,11 @@ export function invoicePayoutLabel(invoice: Pick<SupplierInvoice, "payoutStart" 
   return `${invoiceDate(invoice.payoutStart)} ~ ${invoice.payoutEnd.slice(5).replace("-", ".")}`;
 }
 
-/** "판매수수료 10% · 주 정산" · "일반 도매(매입) · 월 정산" */
+/** "판매수수료 10% · 주 정산" · "판매수수료 10% · 주 정산(화~월)" · "일반 도매(매입) · 월 정산" */
 export function invoiceSettingsLabel(settings: SupplierSettlementSettings) {
   const type = settings.type === "commission" ? `${SUPPLIER_SETTLEMENT_TYPE_LABELS.commission} ${settings.commissionRate}%` : SUPPLIER_SETTLEMENT_TYPE_LABELS.wholesale;
-  return `${type} · ${SUPPLIER_CYCLE_LABELS[settings.cycle]}`;
+  const week = settings.cycle === "weekly" && settings.weekStart === "tue" ? "(화~월)" : "";
+  return `${type} · ${SUPPLIER_CYCLE_LABELS[settings.cycle]}${week}`;
 }
 
 /** 참조(Ref): "2026.11.16 ~ 11.22 주 정산 거래 금액" */
@@ -301,7 +302,7 @@ export function invoiceStatusLabel(status: SupplierSettlementStatus) {
 /** 메모(팝업·PDF·엑셀 공용) */
 export function invoiceNotes(invoice: Pick<SupplierInvoice, "settings" | "start" | "end" | "payoutStart" | "payoutEnd" | "kind"> & { commission?: SupplierInvoice["commission"] }) {
   const { settings } = invoice;
-  const when = `${invoicePeriodLabel(invoice)} 판매분 → ${invoicePayoutLabel(invoice)} 입금(${SUPPLIER_CYCLE_HINTS[settings.cycle]})`;
+  const when = `${invoicePeriodLabel(invoice)} 판매분 → ${invoicePayoutLabel(invoice)} 입금(${cycleHintOf(settings.cycle, settings.weekStart)})`;
   const notes = [when];
   if (settings.type === "wholesale") {
     notes.push("일반 도매(매입): 공급가(원가) × 판매 수량과 배송비 100%를 입금합니다. 판매 수수료는 없습니다.");
@@ -322,7 +323,7 @@ export function invoiceFileName(invoice: Pick<SupplierInvoice, "supplierName" | 
   return `두고푸드_거래명세서_${supplier}_${period}.${extension}`;
 }
 
-/** 지급 기간(판매 기간 + 지급 예정일). 주 정산 period = 판매 주 월요일, 월 정산 = YYYY-MM, 매일 정산 = 판매일 */
+/** 지급 기간(판매 기간 + 지급 예정일). 주 정산 period = 판매 주 첫날(월~일 = 월요일, 화~월 = 화요일), 월 정산 = YYYY-MM, 매일 정산 = 판매일 */
 export function invoiceWindow(kind: InvoiceKind, period: string) {
   if (kind === "daily") return { start: period, end: period, payoutStart: period, payoutEnd: period };
   // 정산 시작일(2026-11-01)이 든 기간은 그날부터(11월 1일이 든 주 10.26~11.1 → 11.1)

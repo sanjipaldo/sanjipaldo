@@ -1,11 +1,11 @@
 // 공급사 정산 방식·정산 장부(2026-11-25 관리자 요청 "정산 시스템 2가지: 판매수수료 / 일반 도매").
 // - 공급사마다 정산 방식(판매수수료 n% · 일반 도매(매입))과 지급 주기(주 정산 · 월 정산 · 매일 정산)를 둡니다. 저장은 마이그레이션 없이
-//   baljuora_sync_store "supplier_settlement_settings" = { [공급사 id]: { type, commissionRate, cycle, updatedAt, updatedBy } }.
+//   baljuora_sync_store "supplier_settlement_settings" = { [공급사 id]: { type, commissionRate, cycle, weekStart(주 정산 월~일 "mon"·화~월 "tue", 2026-12-02), updatedAt, updatedBy } }.
 //   저장한 적 없는 공급사는 공급사 센터 계정의 수수료율·주기(없으면 10% · 주 정산)와 판매수수료 방식으로 봅니다.
 //   설정을 저장하면 공급사 센터 계정(있으면)의 수수료율·주기도 같은 값으로 맞춥니다.
 // - 정산 장부는 발주오라 판매 줄(baljuora_sales_lines, 매출로 치는 상태만)을 공급사·날짜·상품별로 모읍니다:
 //   판매·반품(두고푸드 공급가), 원가(발주오라 매입원가, 없으면 DB센터 원가) × 수량, 매입 배송비(100% 공급사 지급), 매출처가 낸 배송비.
-// - 정산 기록(지급·수수료 상태)은 supplier_settlements에 기간 열쇠로 적습니다(주 정산 "w:<월요일>", 월 정산 "YYYY-MM", 매일 정산 "d:<판매일>",
+// - 정산 기록(지급·수수료 상태)은 supplier_settlements에 기간 열쇠로 적습니다(주 정산 "w:<기간 첫날 — 월~일은 월요일, 화~월은 화요일>", 월 정산 "YYYY-MM", 매일 정산 "d:<판매일>",
 //   수수료 "fee:YYYY-MM").
 // - 실제로 보낸 금액(2026-11-30 관리자 요청 "우리가 입금한 금액과 DB센터 지급 합계가 다르다 — 재무 회계를 맞춰 주면 지급 완료를 누르겠다"):
 //   지급 완료 때 관리자가 적은 입금액·입금일을 마이그레이션 없이 baljuora_sync_store "supplier_paid:<기록 열쇠>|<공급사 이름>"에 둡니다
@@ -27,6 +27,7 @@ import {
   settlementCycleOf,
   settlementPeriodFor,
   settlementRecordKey,
+  weekStartOfPeriod,
   type SettlementLedger,
   type SettlementPeriod,
   type SettlementRecordKind,
@@ -115,7 +116,8 @@ export async function loadSettlementDirectory(): Promise<SettlementDirectory> {
     const base: SupplierSettlementSettings = {
       type: DEFAULT_SETTLEMENT_SETTINGS.type,
       commissionRate: account?.commissionRate ?? DEFAULT_SUPPLIER_COMMISSION_RATE,
-      cycle: account ? settlementCycleOf(account.settlementCycle, "monthly") : DEFAULT_SETTLEMENT_SETTINGS.cycle
+      cycle: account ? settlementCycleOf(account.settlementCycle, "monthly") : DEFAULT_SETTLEMENT_SETTINGS.cycle,
+      weekStart: "mon"
     };
     const saved = stored[supplier.id];
     const clean = saved ? cleanSettlementSettings(saved, base) : null;
@@ -169,7 +171,7 @@ export async function saveSupplierSettlementSettings(supplierId: string, input: 
       .set({ commissionRate: next.commissionRate, settlementCycle: next.cycle, updatedAt: new Date().toISOString() })
       .where(eq(supplierAccounts.supplierId, supplierId));
   }
-  console.info(`[supplier-settlement] ${supplierId.slice(0, 8)} → ${next.type} ${next.commissionRate}% ${next.cycle}`);
+  console.info(`[supplier-settlement] ${supplierId.slice(0, 8)} → ${next.type} ${next.commissionRate}% ${next.cycle}${next.cycle === "weekly" ? ` ${next.weekStart ?? "mon"}` : ""}`);
   return effectiveSettlementFor(supplierId);
 }
 
@@ -980,9 +982,9 @@ export function goodsInvoiceView(state: Pick<SupplierSettlementState, "status" |
   };
 }
 
-/** 정산 기록 열쇠 → 지급 기간(주 "w:월요일" · 매일 "d:판매일" · 월 "YYYY-MM"). 판매 수수료·세금계산서 기록 열쇠는 null */
+/** 정산 기록 열쇠 → 지급 기간(주 "w:월요일"(월~일) 또는 "w:화요일"(화~월, 2026-12-02) · 매일 "d:판매일" · 월 "YYYY-MM"). 판매 수수료·세금계산서 기록 열쇠는 null */
 export function payoutPeriodOfKey(key: string): SettlementPeriod | null {
-  if (/^w:\d{4}-\d{2}-\d{2}$/.test(key)) return settlementPeriodFor(key.slice(2), "weekly");
+  if (/^w:\d{4}-\d{2}-\d{2}$/.test(key)) return settlementPeriodFor(key.slice(2), "weekly", weekStartOfPeriod(key.slice(2)));
   if (/^d:\d{4}-\d{2}-\d{2}$/.test(key)) return settlementPeriodFor(key.slice(2), "daily");
   if (/^\d{4}-\d{2}$/.test(key)) return settlementPeriodFor(`${key}-01`, "monthly");
   return null;

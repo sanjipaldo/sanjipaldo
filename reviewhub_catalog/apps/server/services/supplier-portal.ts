@@ -27,6 +27,8 @@ import {
   settlementRecordKey,
   supplierFacingAmounts,
   upcomingSettlement,
+  weekStartOfPeriod,
+  weekStartOfValue,
   type GoodsInvoiceView,
   type SettlementPeriod,
   type SupplierChangeField,
@@ -825,9 +827,9 @@ function payoutRecordKey(period: Pick<SettlementPeriod, "cycle" | "start">) {
 export async function supplierSettlementSettings(context: SupplierContext): Promise<SupplierSettlementSettings> {
   try {
     const effective = await effectiveSettlementFor(context.supplier.id);
-    return { type: effective.type, commissionRate: effective.commissionRate, cycle: effective.cycle };
+    return { type: effective.type, commissionRate: effective.commissionRate, cycle: effective.cycle, weekStart: weekStartOfValue(effective.weekStart) };
   } catch {
-    return { type: "commission", commissionRate: context.account.commissionRate, cycle: settlementCycleOf(context.account.settlementCycle, "monthly") };
+    return { type: "commission", commissionRate: context.account.commissionRate, cycle: settlementCycleOf(context.account.settlementCycle, "monthly"), weekStart: "mon" };
   }
 }
 
@@ -836,6 +838,8 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
     const settings = knownSettings ?? await supplierSettlementSettings(context);
     const { start, end } = monthRange(month);
     const { cycle, commissionRate: rate, type } = settings;
+    // 주 정산 기간: 월~일(기본) · 화~월(2026-12-02)
+    const weekStart = weekStartOfValue(settings.weekStart);
     const supplierName = context.supplier.name;
     // 입금일 표시를 위해 지난달 판매분과, 주 정산이면 이 달에 걸친 주 전체를 함께 읽습니다.
     const rangeStart = addDays(start, -40);
@@ -890,14 +894,14 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
     if (cycle === "monthly") {
       periods.push(settlementPeriodFor(start, cycle));
     } else {
-      for (let cursor = settlementPeriodFor(start, cycle); cursor.start <= end; cursor = settlementPeriodFor(addDays(cursor.end, 1), cycle)) periods.push(cursor);
+      for (let cursor = settlementPeriodFor(start, cycle, weekStart); cursor.start <= end; cursor = settlementPeriodFor(addDays(cursor.end, 1), cycle, weekStart)) periods.push(cursor);
     }
     // 이 달 달력에 찍을 입금일(지난 기간 판매분 포함)
     const payoutPeriods: SettlementPeriod[] = [];
     if (cycle === "monthly") {
       payoutPeriods.push(settlementPeriodFor(addDays(start, -1), cycle));
     } else {
-      for (let cursor = settlementPeriodFor(addDays(start, -7), cycle); cursor.payoutStart <= end; cursor = settlementPeriodFor(addDays(cursor.end, 1), cycle)) {
+      for (let cursor = settlementPeriodFor(addDays(start, -7), cycle, weekStart); cursor.payoutStart <= end; cursor = settlementPeriodFor(addDays(cursor.end, 1), cycle, weekStart)) {
         if (cursor.payoutStart >= start) payoutPeriods.push(cursor);
       }
     }
@@ -997,12 +1001,18 @@ export async function reportSupplierGoodsInvoice(context: SupplierContext, input
     if (approval.error) throw new DatabaseError("DATABASE_QUERY_FAILED", approval.error, 400);
     if (input.issuedOn && !isDateKey(input.issuedOn)) throw new DatabaseError("DATABASE_QUERY_FAILED", "발행일을 확인해 주세요.", 400);
     // 지급 주기: 화면이 보낸 기간의 주기(정산 방식을 바꾸기 전 기간도) → 없으면 지금 주기
-    const cycle = input.cycle ?? (await supplierSettlementSettings(context)).cycle;
-    const period = settlementPeriodFor(input.start, cycle);
+    const settings = await supplierSettlementSettings(context);
+    const cycle = input.cycle ?? settings.cycle;
+    // 주 정산은 기간 첫날 요일로 월~일/화~월을 가립니다 — 지금 주 정산 기간과 다른 요일은 그 기간에 기록이 있을 때만(바꾸기 전 기간)
+    const weekStart = cycle === "weekly" ? weekStartOfPeriod(input.start) : "mon";
+    const period = settlementPeriodFor(input.start, cycle, weekStart);
     if (period.start !== input.start) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 기간을 확인해 주세요.", 400);
     const supplierName = context.supplier.name;
     const key = payoutRecordKey(period);
     const [records, paidInfos, invoices] = await Promise.all([settlementRecords([key], supplierName), readPaidInfos([key]), readGoodsInvoices([key])]);
+    if (cycle === "weekly" && weekStart !== weekStartOfValue(settings.weekStart) && !records.has(`${supplierName}|${key}`)) {
+      throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 기간을 확인해 주세요.", 400);
+    }
     const state = payoutState(records.get(`${supplierName}|${key}`), paidInfos.get(`${supplierName}|${key}`) ?? null);
     if (!state || state.status === "pending") throw new DatabaseError("DATABASE_QUERY_FAILED", "두고푸드가 입금한 뒤에 세금계산서 발행을 알려 주세요.", 409);
     const existing = invoices.get(`${supplierName}|${key}`) ?? null;
@@ -1088,7 +1098,7 @@ export async function getSupplierDashboard(context: SupplierContext, today = seo
     const month = today.slice(0, 7);
     const settings = await supplierSettlementSettings(context);
     const sales = await getSupplierSalesMonth(context, month, today, settings);
-    const upcoming = upcomingSettlement(today, settings.cycle);
+    const upcoming = upcomingSettlement(today, settings.cycle, weekStartOfValue(settings.weekStart));
     const upcomingDays = await supplierLedgerByDay(context.supplier.name, upcoming.start, upcoming.end);
     const upcomingKey = payoutRecordKey(upcoming);
     const [upcomingRecords, upcomingPaid, upcomingInvoices] = await Promise.all([settlementRecords([upcomingKey], context.supplier.name), readPaidInfos([upcomingKey]), readGoodsInvoices([upcomingKey])]);

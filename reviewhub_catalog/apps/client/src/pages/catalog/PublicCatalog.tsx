@@ -48,6 +48,8 @@ import {
   Calculator
 } from "lucide-react";
 import { toast } from "sonner";
+import { ThemeToggle } from "@/components/theme/ThemeToggle";
+import { useBrandLogoSrc } from "@/lib/brand-logo";
 import { apiFetch } from "@/lib/api";
 import { startVisibleInterval } from "@/lib/visible-interval";
 import { useCatalogVersionRef, watchCatalogVersion } from "./catalog-updates";
@@ -283,11 +285,12 @@ export function parseGuideContent(value?: string): GuideContent {
 }
 
 function BrandLogo({ light = false }: { light?: boolean }) {
+  const logo = useBrandLogoSrc();
   return (
     <img
       data-image-slot={light ? "brand.doogo-food.logo-white" : "brand.doogo-food.logo-color"}
       className={`doogo-logo ${light ? "light" : ""}`}
-      src={light ? "/assets/brand/doogo-food-logo-white.png" : "/assets/brand/doogo-food-logo-color.png"}
+      src={light ? "/assets/brand/doogo-food-logo-white.png" : logo}
       alt="두고푸드"
       width="156"
       height="52"
@@ -483,6 +486,7 @@ function BrandHeader() {
         <a className="wholesale-mall-link" href="https://shop.baljuora.com/doogofood" target="_blank" rel="noreferrer">
           도매몰 <ExternalLink size={14} />
         </a>
+        <ThemeToggle className="public-theme-toggle" />
       </div>
     </header>
   );

@@ -63,6 +63,11 @@
 .bod-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
 .bod-dot.is-same { background: #159565; }
 .bod-dot.is-diff { background: #e8860c; }
+/* 고른 기간의 정확한 날짜(2026-12-02 관리자 요청 "이번달이면 12월 1일 ~ 12월 31일처럼 정확하게") */
+.bod-period-range { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; padding: 7px 11px; border-radius: 10px; color: #3b3f8f; background: #eef0ff; font-size: 13px; font-weight: 750; line-height: 1.4; }
+.bod-period-range svg { flex: 0 0 auto; color: #5b5bd6; }
+.bod-period-range b { font-weight: 850; font-variant-numeric: tabular-nums; }
+.bod-period-range span { color: #6b6fa8; font-size: 11.5px; font-weight: 700; }
 .bod-stmt { display: grid; }
 .bod-stmt-group { display: grid; gap: 1px; margin: 0; padding: 6px 0; border-top: 1px solid #eef2eb; }
 .bod-stmt-group:first-child { padding-top: 0; border-top: 0; }

@@ -14,7 +14,7 @@
 // 상태는 baljuora_sync_store `ops_sync` = { orders: { run, last }, products: { run, last }, all: { run, last } } — run = 지금(마지막으로 시작한) 회차의 작업 id,
 // last = 마지막으로 끝난 회차 요약(버튼 밑 "마지막 동기화" 시각). 끝난 요약은 상태를 볼 때 작업 결과로 한 번 만들어 둡니다.
 import { and, eq, inArray, lt } from "drizzle-orm";
-import { canPushDiff, type BaljuoraFieldDiff, type BaljuoraSyncField } from "@repo/shared/baljuora-sync";
+import { BALJUORA_PULL_ONLY_FIELDS, BALJUORA_SYNC_FIELDS, canPushDiff, type BaljuoraFieldDiff, type BaljuoraSyncField } from "@repo/shared/baljuora-sync";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSyncJobs, baljuoraSyncStore } from "../db/schema";
 import {
@@ -35,7 +35,9 @@ const STORE_OPS = "ops_sync";
 const CONTINUE_WINDOW_MS = 30 * 60_000;
 
 // bundles(2026-11-30): 옵션 묶음 관리에서 저장한 묶음 → 발주오라 묶음상품(새로 등록 · DB센터에서 바꾼 묶음 고치기)
-export type ProductSyncOptions = { updates: boolean; creates: boolean; hides: boolean; categories: boolean; bundles: boolean };
+// fields(2026-12-02 발주오라 동기화 화면 'DB센터 → 발주오라' + 고른 칸): 고른 칸만, 지금 다르면 DB센터 값으로 보냄(발주오라에서 바꾼 칸·처음부터
+//   다른 칸도 — 관리자가 방향을 고른 것). 없으면(null) 운영 홈 상품 동기화처럼 '보낼 변경(전체)' 규칙. visibleSkip = 도매몰 노출은 맞추지 않을 상품.
+export type ProductSyncOptions = { updates: boolean; creates: boolean; hides: boolean; categories: boolean; bundles: boolean; fields?: BaljuoraSyncField[] | null; visibleSkip?: string[] | null };
 const DEFAULT_OPTIONS: ProductSyncOptions = { updates: true, creates: true, hides: true, categories: true, bundles: true };
 
 type Sample = { id: string; name: string; code: string | null };
@@ -175,7 +177,12 @@ function cleanOptions(input: Partial<ProductSyncOptions> | null | undefined): Pr
   };
   // 묶음상품을 말하지 않은 예전 화면·API는 다른 것을 하나라도 보낼 때만 묶음상품도 함께 보냅니다(모두 끈 요청은 예전처럼 '고른 것 없음').
   const bundles = typeof input?.bundles === "boolean" ? input.bundles : chosen.updates || chosen.creates || chosen.hides || chosen.categories;
-  return { ...chosen, bundles };
+  // 고른 칸(가져오기만 하는 인증은 뺌) — 하나도 없으면 바뀐 상품 칸은 보내지 않음
+  const fields = Array.isArray(input?.fields)
+    ? [...new Set(input.fields.filter((field) => BALJUORA_SYNC_FIELDS.includes(field) && !BALJUORA_PULL_ONLY_FIELDS.includes(field)))]
+    : null;
+  const visibleSkip = Array.isArray(input?.visibleSkip) ? [...new Set(input.visibleSkip.filter((id) => typeof id === "string" && id.length > 0 && id.length <= 120))].slice(0, 5000) : null;
+  return { ...chosen, updates: fields ? chosen.updates && fields.length > 0 : chosen.updates, bundles, ...(fields ? { fields } : {}), ...(visibleSkip?.length ? { visibleSkip } : {}) };
 }
 
 // 전체 동기화가 발주오라 변경을 DB센터에 반영하는 중인지(그동안은 진행 중인 작업이 없어도 다른 동기화를 시작하지 않음 — baljuora-full-sync.ts)
@@ -384,7 +391,10 @@ export async function continueProductSync(compareJobId: string) {
   if (run.nothing) return { nothing: true as const, planned: run.planned };
   const selection = await productSelection();
   const options = run.options ?? DEFAULT_OPTIONS;
-  const productIds = [...(options.updates ? selection.updates.map((item) => item.productId) : []), ...(options.creates ? selection.creates.map((item) => item.productId) : [])];
+  // 고른 칸(발주오라 동기화 화면): 지금 다른 칸 중 고른 칸만, 처음부터 다른 칸·발주오라에서 바꾼 칸도 DB센터 값으로(canPushDiff mirror)
+  const fieldsByProduct = options.fields ? chosenFieldsByProduct(selection.changes.items, options.fields, new Set(options.visibleSkip ?? []), (await getBaljuoraSettings()).shippingPolicyMap ?? {}) : null;
+  const updateIds = !options.updates ? [] : fieldsByProduct ? Object.keys(fieldsByProduct) : selection.updates.map((item) => item.productId);
+  const productIds = [...updateIds, ...(options.creates ? selection.creates.map((item) => item.productId) : [])];
   const hideBaljuoraIds = options.hides ? selection.hides.map((snapshot) => snapshot.id) : [];
   const categoryTree = options.categories && selection.tree.ops.length > 0;
   run.leftovers = selection.leftovers;
@@ -403,6 +413,7 @@ export async function continueProductSync(compareJobId: string) {
     const created = await createBaljuoraJob({
       type: "push",
       productIds,
+      ...(fieldsByProduct ? { fieldsByProduct } : {}),
       hideBaljuoraIds,
       categoryTree: categoryTree && productIds.length === 0 && hideBaljuoraIds.length === 0,
       skipCategoryTree: !options.categories,
@@ -424,6 +435,31 @@ export async function continueProductSync(compareJobId: string) {
     await writeOps(store);
     throw error;
   }
+}
+
+/**
+ * 고른 칸으로 보낼 것(발주오라 동기화 화면 'DB센터 → 발주오라', 2026-12-02): 연결된 상품마다 지금 다른 칸 중 고른 칸만.
+ * 상품 정보 칸은 DB센터에 값이 있을 때만(canPushDiff mirror — 빈 값으로 발주오라 값을 지우지 않음), 배송비 정책은 연결한 발주오라 정책이 있을 때만,
+ * 도매몰 노출은 빼 둔 상품이면 뺍니다. 고른 칸이 하나도 다르지 않은 상품은 넣지 않습니다.
+ */
+export function chosenFieldsByProduct(
+  items: Array<{ productId: string; kind: "new" | "update"; diffs: BaljuoraFieldDiff[] }>,
+  fields: BaljuoraSyncField[],
+  visibleSkip: Set<string>,
+  shippingPolicyMap: Record<string, string>
+) {
+  const wanted = new Set(fields);
+  const result: Record<string, BaljuoraSyncField[]> = {};
+  for (const item of items) {
+    if (item.kind !== "update") continue;
+    const list = [...new Set(item.diffs
+      .filter((diff) => wanted.has(diff.field) && canPushDiff(diff, true))
+      .filter((diff) => diff.field !== "shippingPolicy" || !diff.doogo || Boolean(shippingPolicyMap[String(diff.doogo)]))
+      .filter((diff) => diff.field !== "visible" || !visibleSkip.has(item.productId))
+      .map((diff) => diff.field))];
+    if (list.length > 0) result[item.productId] = list;
+  }
+  return result;
 }
 
 /** 책갈피(발주오라 창)가 상품 동기화 비교를 마친 뒤 부릅니다: 같은 창에서 이어서 실행할 보내기 작업 코드를 줍니다. */

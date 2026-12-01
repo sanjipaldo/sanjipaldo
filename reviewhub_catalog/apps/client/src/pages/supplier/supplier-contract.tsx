@@ -6,7 +6,7 @@
 import { Link } from "react-router-dom";
 import { ArrowRight, Handshake } from "lucide-react";
 import {
-  SUPPLIER_CYCLE_HINTS,
+  cycleHintOf,
   SUPPLIER_CYCLE_LABELS,
   SUPPLIER_SETTLEMENT_TYPE_LABELS,
   type SupplierSettlementSettings
@@ -34,7 +34,7 @@ export function contractTerms(settings: SupplierSettlementSettings): ContractTer
       key: "cycle",
       label: "지급 주기",
       value: SUPPLIER_CYCLE_LABELS[settings.cycle] ?? settings.cycle,
-      hint: SUPPLIER_CYCLE_HINTS[settings.cycle] ?? ""
+      hint: cycleHintOf(settings.cycle, settings.weekStart)
     }
   ];
 }

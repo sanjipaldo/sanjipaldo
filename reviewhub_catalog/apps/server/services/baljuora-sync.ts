@@ -739,7 +739,7 @@ export async function refreshCategoryAgreement() {
 // skipTreeKeys(전체 동기화): 카테고리 트리 맞추기에서 보내지 않을 DB센터 카테고리 id — 발주오라에서 바꾼 이름(DB센터로 가져옴)·
 // 발주오라에서 지운 카테고리·처음부터 다른 이름(그대로 두기)은 발주오라로 보내지 않습니다(그 아래 새로 만들 칸도 함께 뺌).
 export type CreateJobInput =
-  | { type: "compare"; sales?: boolean; daily?: boolean; ops?: "products" | "full"; bundles?: "all" | "changed" | null }
+  | { type: "compare"; sales?: boolean; daily?: boolean; ops?: "products" | "full"; bundles?: "all" | "changed" | null; suppliers?: boolean }
   | { type: "push"; productIds: string[]; fieldsByProduct?: Record<string, BaljuoraSyncField[]>; categoryTree?: boolean; skipCategoryTree?: boolean; hideBaljuoraIds?: string[]; ops?: "products" | "full"; compareJobId?: string; skipTreeKeys?: string[]; bundles?: BundlePushInput | null; bundlesOnly?: boolean }
   | { type: "sales"; months?: number; ops?: "orders"; then?: "products" };
 
@@ -780,14 +780,15 @@ async function salesTablesReady() {
   }
 }
 
-async function buildComparePlan(settings: BaljuoraSettings, withSales: boolean, daily = false, ops?: "products" | "full", bundles?: "all" | "changed" | null): Promise<ComparePlan> {
+async function buildComparePlan(settings: BaljuoraSettings, withSales: boolean, daily = false, ops?: "products" | "full", bundles?: "all" | "changed" | null, suppliers = false): Promise<ComparePlan> {
   const [links, productRows] = await Promise.all([loadLinks(), getDb().select({ id: products.id }).from(products).where(sql`${products.deletedAt} IS NULL`)]);
   const ids = new Set(links.map((link) => link.externalProductId));
   // 예전에 발주오라 엑셀로 가져온 상품은 DB센터 id가 "baljuora-<발주오라 상품 id>"입니다.
   for (const row of productRows) if (row.id.startsWith("baljuora-")) ids.add(row.id.slice("baljuora-".length));
   const step = withSales && await salesTablesReady() ? await buildSalesStep(settings.salesMonths) : null;
-  // 전체 동기화는 주문 동기화처럼 발주오라 매입처 목록도 읽어 DB센터 공급사 관리에 없는 곳을 등록합니다.
-  const sales = step && ops === "full" ? { ...step, suppliers: true } : step;
+  // 전체 동기화는 주문 동기화처럼 발주오라 매입처 목록도 읽어 DB센터 공급사 관리에 없는 곳을 등록합니다
+  // (발주오라 동기화 화면 '발주오라 → DB센터 · 매입처'도 같음, 2026-12-02).
+  const sales = step && (ops === "full" || suppliers) ? { ...step, suppliers: true } : step;
   // 발주오라 묶음상품(1.16.0): 운영 홈 상품·전체 동기화는 새로·바뀐 묶음만, 옵션 묶음 관리 '발주오라 묶음 읽고 비교'는 모두 읽음
   const bundleMode = bundles === undefined ? (ops ? "changed" : null) : bundles;
   const bundleStep = bundleMode ? await buildBundleReadStep(bundleMode) : null;
@@ -1010,7 +1011,7 @@ export async function createBaljuoraJob(input: CreateJobInput, createdBy: string
     // 아침 동기화(daily)는 판매·주문·매출처를 늘 함께 읽습니다(설정에서 꺼 두었어도).
     // 운영 홈 '상품 동기화'(ops products)의 비교는 상품만 읽습니다(주문·매출처는 '주문 동기화'). '전체 동기화'(ops full)는 늘 함께 읽습니다.
     const plan: BaljuoraPlan = input.type === "compare"
-      ? await buildComparePlan(settings, input.ops === "products" ? false : input.ops === "full" || input.daily ? true : input.sales ?? settings.salesOnCompare, Boolean(input.daily), input.ops, input.bundles)
+      ? await buildComparePlan(settings, input.ops === "products" ? false : input.ops === "full" || input.daily || input.suppliers ? true : input.sales ?? settings.salesOnCompare, Boolean(input.daily), input.ops, input.bundles, Boolean(input.suppliers))
       : input.type === "sales"
         ? await buildSalesPlan(settings, input.months, input.ops, input.then)
         : await buildPushPlan(input, settings);

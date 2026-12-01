@@ -5,11 +5,12 @@ import {
   OctagonXIcon,
   TriangleAlertIcon,
 } from "lucide-react"
-import { useTheme } from "next-themes"
+import { useTheme } from "@/lib/theme"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
+  // 알림 창 색도 DB센터 다크 모드 / 기본 모드를 따릅니다(2026-12-02, 예전: 휴대폰 시스템 설정).
+  const theme = useTheme()
 
   return (
     <Sonner

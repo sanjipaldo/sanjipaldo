@@ -376,6 +376,10 @@
 /* 공급사 거래명세서(2026-11-26, supplier-invoice-modal.tsx): 지급 탭 공급사 카드 오른쪽 위 버튼 + 인보이스 팝업 */
 .ssa-invoice-open { display: inline-flex; align-items: center; gap: 5px; width: fit-content; min-height: 30px; margin-top: 7px; padding: 0 11px; border: 1px solid #b7dfa0; border-radius: 999px; color: #163300; background: #f6fbf1; font-size: 12.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
 .ssa-invoice-open:hover { border-color: #163300; background: #e2f6d5; }
+/* 주 정산 화~월 공급사(2026-12-02): 줄마다 그 공급사의 기간·지급일 */
+.ssa-own-week { display: inline-flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; margin-top: 5px; padding: 2px 9px; border-radius: 999px; color: #3b3f8f; background: #eef0ff; font-size: 11.5px; font-weight: 800; line-height: 1.5; }
+.ssa-own-week svg { flex: 0 0 auto; }
+.ssa-other-week { margin-top: 4px; }
 .ssa-invoice-open:focus-visible { outline: 2px solid #163300; outline-offset: 2px; }
 .sa-modal.inv-modal { width: min(1080px, 100%); gap: 12px; }
 .inv-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
@@ -497,7 +501,7 @@
   /* 휴대폰 카드: '공급사' 글자 줄 오른쪽 끝(카드 오른쪽 위)에 거래명세서 버튼 */
   .ssa-table td.ssa-supplier-cell { display: grid !important; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; }
   .ssa-table td.ssa-supplier-cell::before { grid-row: 1; grid-column: 1; }
-  .ssa-table td.ssa-supplier-cell > strong, .ssa-table td.ssa-supplier-cell > small { grid-column: 1 / -1; }
+  .ssa-table td.ssa-supplier-cell > strong, .ssa-table td.ssa-supplier-cell > small, .ssa-table td.ssa-supplier-cell > .ssa-own-week { grid-column: 1 / -1; }
   .ssa-table td.ssa-supplier-cell > .ssa-invoice-open { grid-row: 1; grid-column: 2; min-height: 34px; margin-top: 0; padding: 0 13px; font-size: 13px; }
   .sa-modal.inv-modal { gap: 10px; }
   .inv-downloads { width: 100%; }

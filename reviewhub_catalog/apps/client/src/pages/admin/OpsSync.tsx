@@ -131,7 +131,9 @@ export type OpsStatus = {
   // 예전 서버 응답에는 없음(배포가 섞인 때) — 없으면 빈 상태
   full?: FullStatus;
 };
-export type ProductOptions = { updates: boolean; creates: boolean; hides: boolean; categories: boolean; bundles: boolean };
+// fields·visibleSkip(2026-12-02 발주오라 동기화 화면 'DB센터 → 발주오라' + 고른 칸): 고른 칸만 DB센터 값으로 · 도매몰 노출을 맞추지 않을 상품
+export type ProductOptions = { updates: boolean; creates: boolean; hides: boolean; categories: boolean; bundles: boolean; fields?: BaljuoraSyncField[]; visibleSkip?: string[] };
+type ProductToggle = "updates" | "creates" | "hides" | "categories" | "bundles";
 type Sample = { id: string; name: string; code: string | null };
 // 발주오라 묶음상품 보내기 미리보기(read = 발주오라 묶음상품을 읽은 적 있음, unregistered = 발주오라에 없는 상품이 든 묶음, manual = 옵션 묶음 관리에서 고를 묶음)
 type BundlePreview = { count: number; creates: number; updates: number; samples: Sample[]; read: boolean; unregistered: number; manual: number };
@@ -235,6 +237,8 @@ export function useOpsSync(onFinished?: () => void) {
 
   const load = useCallback(async () => {
     const next = await readData<OpsStatus>(await apiFetch("/baljuora/admin/ops-sync", { silent: true }));
+    // 모양이 다른 응답(예전 서버·오류)이면 그리지 않고 빈 상태로(아래 catch)
+    if (!next || !next.orders || !next.products) throw new Error("동기화 상태를 읽지 못했어요.");
     const before = previous.current;
     previous.current = next;
     setStatus(next);
@@ -807,11 +811,12 @@ function bundleResultText(result: NonNullable<ProductsSummary["result"]>) {
 
 function ProductPreviewModal({ state, preview }: { state: OpsSyncState; preview: ProductPreview }) {
   const [options, setOptions] = useState<ProductOptions>({ updates: true, creates: true, hides: true, categories: true, bundles: true });
-  const toggle = (key: keyof ProductOptions) => setOptions((current) => ({ ...current, [key]: !current[key] }));
+  // 체크 칸은 켜고 끄는 다섯 가지만(fields·visibleSkip은 발주오라 동기화 화면 맨 위 칸에서만 씀)
+  const toggle = (key: ProductToggle) => setOptions((current) => ({ ...current, [key]: !current[key] }));
   const none = !options.updates && !options.creates && !options.hides && !options.categories && !options.bundles;
   const samples = (list: Sample[], total: number) => list.length > 0 ? <small className="osync-samples">예: {list.map((item) => item.name).join(", ")}{total > list.length ? ` 외 ${count(total - list.length)}개` : ""}</small> : null;
   const left = leftoverText(preview.leftovers);
-  const choices: Array<{ key: keyof ProductOptions; title: string; amount: string; text: string; extra?: React.ReactNode }> = [
+  const choices: Array<{ key: ProductToggle; title: string; amount: string; text: string; extra?: React.ReactNode }> = [
     {
       key: "updates",
       title: "바뀐 상품 보내기",

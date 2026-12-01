@@ -42,7 +42,8 @@ import {
   weekStartOf,
   weekdayOf,
   type SupplierSettlementCycle,
-  type SupplierSettlementType
+  type SupplierSettlementType,
+  type SupplierWeekStart
 } from "@repo/shared/supplier-portal";
 import { maskAccountNumber } from "@repo/shared/supplier-profile";
 import { DatabaseError, executeSql, getDb } from "../_core/db";
@@ -347,16 +348,16 @@ export type FeeMailPlan = { month: string | null; dueFrom: string | null; dueTo:
 export type FeePeriodShare = { start: string; end: string; label: string; goodsAmount: number; commission: number };
 
 /**
- * 주 정산·매일 정산 공급사의 그 달 판매 수수료를 주(월~일)마다 나눔 — 달 밖 날은 뺌(11월 1일이 든 주 = 11.1, 11월 30일이 든 주 = 11.30).
+ * 주 정산·매일 정산 공급사의 그 달 판매 수수료를 주(월~일, 화~월 주 정산 공급사는 화~월)마다 나눔 — 달 밖 날은 뺌(11월 1일이 든 주 = 11.1, 11월 30일이 든 주 = 11.30).
  * 2026-12-01 관리자 요청 "주 정산이라고 하면 이 판매 수수료가 합산해서 익월 초에 10% 판매 수수료(영업 대행) 정산서를 보낸다".
  */
-export async function feePeriodShares(supplierName: string, month: string, rate: number): Promise<FeePeriodShare[]> {
+export async function feePeriodShares(supplierName: string, month: string, rate: number, weekStart: SupplierWeekStart = "mon"): Promise<FeePeriodShare[]> {
   const range = monthRange(month);
   const byDay = await supplierLedgerByDay(supplierName, range.start, range.end);
   const shares: FeePeriodShare[] = [];
-  for (let weekStart = weekStartOf(range.start); weekStart <= range.end; weekStart = addDays(weekStart, 7)) {
-    const start = weekStart < range.start ? range.start : weekStart;
-    const end = addDays(weekStart, 6) > range.end ? range.end : addDays(weekStart, 6);
+  for (let first = weekStartOf(range.start, weekStart); first <= range.end; first = addDays(first, 7)) {
+    const start = first < range.start ? range.start : first;
+    const end = addDays(first, 6) > range.end ? range.end : addDays(first, 6);
     const goodsAmount = settlementAmounts(ledgerBetween(byDay, start, end), { type: "commission", commissionRate: rate }).goodsAmount;
     if (goodsAmount === 0) continue;
     shares.push({ start, end, label: formatPeriodLabel({ start, end }), goodsAmount, commission: commissionShare(goodsAmount, rate) });
@@ -391,7 +392,7 @@ export async function planFeeMail(today = seoulDateKey(), log?: MailLog): Promis
   // 주 정산·매일 정산 공급사는 주별 판매 수수료(합산 내역)를 함께 — 못 읽으면 빈 목록(정산서는 그대로 나감)
   const periodsBySupplier = new Map<string, FeePeriodShare[]>();
   await Promise.all(rows.filter((row) => row.cycle !== "monthly").map(async (row) => {
-    periodsBySupplier.set(row.supplierName, await feePeriodShares(row.supplierName, month, row.commissionRate).catch(() => []));
+    periodsBySupplier.set(row.supplierName, await feePeriodShares(row.supplierName, month, row.commissionRate, row.cycle === "weekly" ? row.weekStart : "mon").catch(() => []));
   }));
   const targets: FeeMailTarget[] = rows.map((row) => {
     const emails = parseSupplierEmails(row.supplierId ? emailById.get(row.supplierId) : null);

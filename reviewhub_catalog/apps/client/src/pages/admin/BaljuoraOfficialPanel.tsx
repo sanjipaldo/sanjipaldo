@@ -6,10 +6,11 @@
 // 누구한테 어떻게 배송되는지"): 기간별 매출은 기간 탭 + 발주오라 월별 통계와 같은 줄(주문건수·취소/반품건수·매출·배송비·취소/반품·실매출·매입…·마진),
 // 최근 7일 주문 현황은 누르면 그 상태의 주문 목록 팝업(SalesOrdersModal)이 열리는 칸, 매출처·상품 TOP은 이름 줄 + 숫자 줄로 — 360px까지 가로 넘침 없음.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronRight, LayoutDashboard, RefreshCw } from "lucide-react";
-import type { BaljuoraDashboardView, DashboardCompare, DashboardPeriodKey, SalesBasis } from "@repo/shared/baljuora-dashboard";
-import { addDays } from "@repo/shared/supplier-portal";
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, LayoutDashboard, RefreshCw } from "lucide-react";
+import type { BaljuoraDashboardView, DashboardCompare, DashboardPeriodKey, OfficialRankPeriod, SalesBasis } from "@repo/shared/baljuora-dashboard";
+import { addDays, seoulDateKey } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
+import { dashboardPeriodRange, displayRange, koreanDate, koreanRange } from "@/lib/date-range-text";
 import { formatDateTime, readData } from "./sales-admin-shared";
 import { SalesOrdersModal, salesOrderTabFor, type SalesOrderTab } from "./sales-orders-modal";
 import { SalesThumb } from "./sales-widgets";
@@ -49,9 +50,10 @@ function amountText(value: number | null | undefined) {
   return value === null || value === undefined ? "-" : value.toLocaleString("ko-KR");
 }
 
-function shortDate(date: string) {
-  const [, month, day] = date.split("-").map(Number);
-  return `${month}.${day}`;
+// 2026-12-02 관리자 요청 "이번달이면 12월 1일 ~ 12월 31일처럼 정확하게": 매출처 TOP·상품별 매출 기간 글자
+function rankRangeText(period: OfficialRankPeriod) {
+  const range = displayRange(period.key, period.from, period.to);
+  return koreanRange(range.from, range.to, { year: true });
 }
 
 type StatementLine = { key: string; label: string; official: number | null | undefined; ours: number | null | undefined; tone: "count" | "sub" | "total" | "margin"; sign?: "+" | "−"; unit?: "건"; note?: string };
@@ -184,6 +186,9 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
   const periods = ours.periods;
   const selectedKey = periodKey && periods.some((row) => row.key === periodKey) ? periodKey : periods.find((row) => row.key === "thisMonth")?.key ?? periods[0]?.key ?? null;
   const selected = periods.find((row) => row.key === selectedKey) ?? null;
+  // 고른 기간의 정확한 날짜(이번달·저번달은 1일 ~ 마지막 날). 날짜는 발주오라 숫자를 읽은 날(data.today) 기준이라, 그날이 오늘이 아니면 알려 줍니다.
+  const selectedRange = selected ? dashboardPeriodRange(selected.key, data.today) : null;
+  const stale = data.today !== seoulDateKey();
   // 취소·반품 금액이 다르고 그 기간 줄을 예전 동기화로만 받았으면(발주오라 취소·반품 요청 금액 없음) 다음 주문 동기화 때 맞춘다고 알려 줍니다.
   const coverage = selected ? data.csCoverage?.[selected.key] : undefined;
   const csDiff = selected ? verdictOf(selected.csAmount, selected.ours.csAmount) === "diff" || verdictOf(selected.purchaseCs, selected.ours.purchaseCs) === "diff" : false;
@@ -205,7 +210,7 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
         <div className="bod-section bod-recent" aria-label="최근 7일간 주문 현황">
           <div className="bod-section-head">
             <h3>최근 7일간 주문 현황</h3>
-            <small>{shortDate(recentFrom)} ~ {shortDate(recentTo)} · 누르면 주문 목록</small>
+            <small>{koreanRange(recentFrom, recentTo)} · 누르면 주문 목록</small>
           </div>
           <div className="bod-tiles">
             {flowTiles.map((tile) => (
@@ -248,6 +253,13 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
                 );
               })}
             </div>
+            {selectedRange && (
+              <p className="bod-period-range">
+                <CalendarDays size={14} aria-hidden="true" />
+                <b>{koreanRange(selectedRange.from, selectedRange.to, { year: true })}</b>
+                {stale && <span>발주오라 숫자를 읽은 날({koreanDate(data.today)}) 기준</span>}
+              </p>
+            )}
             <Statement row={selected} />
             {csNote && <p className="bod-cs-note"><AlertTriangle size={13} aria-hidden="true" /> {csNote}</p>}
           </div>
@@ -256,7 +268,7 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
           <div className="bod-block">
             <div className="bod-section-head">
               <h3>매출처 TOP {view.topSellers.rows.length}</h3>
-              <small>{view.topSellers.period.label} · 실매출(배송비 포함)</small>
+              <small>{rankRangeText(view.topSellers.period)} · 실매출(배송비 포함)</small>
             </div>
             <ol className="bod-rank">
               {sellers.map((row, index) => (
@@ -278,7 +290,7 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
           <div className="bod-block">
             <div className="bod-section-head">
               <h3>상품별 매출</h3>
-              <small>{view.topProducts.period.label} · 실매출(배송비 포함)</small>
+              <small>{rankRangeText(view.topProducts.period)} · 실매출(배송비 포함)</small>
             </div>
             <ol className="bod-rank is-products">
               {products.map((row, index) => {

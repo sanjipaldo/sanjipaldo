@@ -4,7 +4,7 @@
 // - 펼쳤을 때만 서버에 묻고(GET /supplier/sales/day), 한 번 받은 날은 다시 묻지 않습니다. 펼친 채로 다른 날을 누르면 그날 내역을 바로 보여 줘요.
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, ReceiptText, Truck } from "lucide-react";
-import { formatPayoutLabel, formatPeriodLabel, settlementPeriodFor, type SupplierSettlementSettings } from "@repo/shared/supplier-portal";
+import { formatPayoutLabel, formatPeriodLabel, settlementPeriodFor, weekStartOfValue, type SupplierSettlementSettings } from "@repo/shared/supplier-portal";
 import { SalesThumb } from "../admin/sales-widgets";
 import { count, monthLabel, supplierGet, won, type SalesDayDetail } from "./supplier-api";
 
@@ -12,7 +12,7 @@ type DetailState = { date: string; status: "loading" | "ready" | "error"; detail
 
 /** 이 날 판매분이 들어가는 입금 안내 */
 function payoutText(date: string, settings: SupplierSettlementSettings) {
-  const period = settlementPeriodFor(date, settings.cycle);
+  const period = settlementPeriodFor(date, settings.cycle, weekStartOfValue(settings.weekStart));
   const payout = formatPayoutLabel(period);
   const when = settings.cycle === "daily"
     ? `매일 정산 · 이 날 판매분은 ${payout}에 입금해요.`

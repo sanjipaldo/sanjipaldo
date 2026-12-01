@@ -1,0 +1,123 @@
+/* 다크 모드 손질(2026-12-02 관리자 요청 "버튼만 누르면 다크 모드 / 기본 모드 — 첨부한 Sellio 다크 화면 참고").
+ * 나머지 색은 빌드 때 scripts/postcss-doogo-dark.mjs가 CSS 규칙마다 다크용 규칙을 저절로 만들고(남색 바탕·밝은 글자),
+ * 여기서는 화면 바탕(카드보다 한 단계 어둡게)·위 줄·옆 메뉴·아래 탭·입력 칸·강조 버튼처럼 눈에 먼저 띄는 곳만 다듬습니다.
+ * 이 파일은 자동 규칙을 만들지 않습니다(플러그인이 건너뜀). */
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --dk-page: #0b111b;
+  --dk-bar: #0f1622;
+  --dk-card: #141b26;
+  --dk-raised: #1a2331;
+  --dk-line: #243041;
+  --dk-line-strong: #33415a;
+  --dk-text: #e7ecf3;
+  --dk-body: #bcc5d2;
+  --dk-mute: #8b97a8;
+  --dk-green: #8fe06a;
+  --dk-green-deep: #5fbf47;
+
+  /* 두고 토큰(풀리지 않는 자리용) */
+  --w-canvas: var(--dk-card);
+  --w-soft: var(--dk-page);
+  --w-soft-2: var(--dk-raised);
+  --w-line: var(--dk-line);
+  --w-ink: var(--dk-text);
+  --w-body: var(--dk-body);
+  --w-mute: var(--dk-mute);
+  --w-card-border: var(--dk-line);
+
+  /* shadcn 토큰(알림 창·대화 상자) */
+  --background: var(--dk-page);
+  --foreground: var(--dk-text);
+  --card: var(--dk-card);
+  --card-foreground: var(--dk-text);
+  --popover: var(--dk-raised);
+  --popover-foreground: var(--dk-text);
+  --primary: var(--dk-green);
+  --primary-foreground: #0b111b;
+  --secondary: var(--dk-raised);
+  --secondary-foreground: var(--dk-text);
+  --muted: var(--dk-raised);
+  --muted-foreground: var(--dk-mute);
+  --accent: #1e2a3a;
+  --accent-foreground: var(--dk-text);
+  --border: var(--dk-line);
+  --input: var(--dk-line);
+  --ring: #5fbf47;
+}
+
+/* 화면 바탕: 카드(#141b26)보다 한 단계 어둡게 — Sellio처럼 카드가 떠 보이게 */
+html[data-theme="dark"] body,
+html[data-theme="dark"] .public-app,
+html[data-theme="dark"] .admin-shell,
+html[data-theme="dark"] .admin-main {
+  background: var(--dk-page) !important;
+  color: var(--dk-text);
+}
+
+/* 위 줄 · 옆 메뉴 · 아래 탭 */
+html[data-theme="dark"] .public-header,
+html[data-theme="dark"] .admin-topbar {
+  border-bottom-color: var(--dk-line) !important;
+  background: rgba(15, 22, 34, .96) !important;
+}
+html[data-theme="dark"] .admin-sidebar {
+  border-right-color: var(--dk-line) !important;
+  background: var(--dk-bar) !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] .app-tabbar {
+  border-top-color: var(--dk-line) !important;
+  background: var(--dk-bar) !important;
+  box-shadow: 0 -10px 28px rgba(0, 0, 0, .45) !important;
+}
+html[data-theme="dark"] .app-tabbar > a,
+html[data-theme="dark"] .app-tabbar > button { color: #7d8899; }
+html[data-theme="dark"] .app-tabbar > .is-active { color: var(--dk-text); }
+html[data-theme="dark"] .app-tabbar-badge { box-shadow: 0 0 0 2px var(--dk-bar); }
+
+/* 입력 칸 */
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+  border-color: var(--dk-line-strong);
+  color: var(--dk-text);
+  background-color: #101826;
+}
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder { color: #6f7b8d; }
+
+/* 스크롤 막대 */
+html[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #2a3546; }
+html[data-theme="dark"] ::-webkit-scrollbar-track { background: transparent; }
+
+/* 운영 홈 동기화 버튼·주 버튼은 다크 모드에서도 밝은 색 그대로(눈에 띄게, Sellio의 파란 버튼처럼) */
+html[data-theme="dark"] .osync-button.is-full { color: #2b2100; background: #ffd43b; box-shadow: 0 8px 20px -8px rgba(255, 212, 59, .55); }
+html[data-theme="dark"] .osync-button.is-full svg { color: #6b4e00; }
+html[data-theme="dark"] .osync-button.is-full:hover:not(:disabled) { background: #ffcb16; }
+html[data-theme="dark"] .osync-button.is-orders { color: #0b1a05; background: #9fe870; box-shadow: 0 8px 20px -8px rgba(159, 232, 112, .5); }
+html[data-theme="dark"] .osync-button.is-orders svg { color: #1f4d0c; }
+html[data-theme="dark"] .osync-button.is-working.is-full { background: #e9c93a; }
+html[data-theme="dark"] .osync-button.is-working.is-orders { background: #86c95e; }
+html[data-theme="dark"] .primary-action:not(:disabled) { color: #0b1a05 !important; background: #8fe06a !important; }
+html[data-theme="dark"] .primary-action:not(:disabled):hover { background: #a3ea80 !important; }
+html[data-theme="dark"] .primary-action:not(:disabled) svg { color: #0b1a05; }
+
+/* 선택된 기간·탭 알약(기본 모드의 검은 알약) → 밝은 남색 면 + 흰 글자 */
+html[data-theme="dark"] .sa-period button.is-active,
+html[data-theme="dark"] .public-nav a.active {
+  color: #fff !important;
+  background: #33415a !important;
+}
+
+/* 사진·상품 이미지는 그대로(밝기만 아주 살짝 낮춰 눈부심 줄임) */
+html[data-theme="dark"] .product-card img,
+html[data-theme="dark"] .sa-thumb:not(.is-empty) { filter: brightness(.96); }
+
+/* 알림 창(sonner) */
+html[data-theme="dark"] [data-sonner-toast] {
+  border-color: var(--dk-line-strong) !important;
+  color: var(--dk-text) !important;
+  background: var(--dk-raised) !important;
+}

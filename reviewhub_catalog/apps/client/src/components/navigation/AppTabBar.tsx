@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import { Link } from "react-router-dom";
+import { useBrandLogoSrc } from "@/lib/brand-logo";
 import "./app-tabbar.css";
 
 // 휴대폰(720px 이하) 관리자·공급사 센터 아래 앱 탭(2026-12-01 관리자 요청 "삼선(메뉴 버튼) 대신 쿠캣 앱처럼 화면 아래에 —
@@ -83,9 +84,10 @@ export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]
 
 /** 휴대폰 위 줄 왼쪽 로고 — 누르면 홈(관리자 운영 홈 · 공급사 대시보드). PC·태블릿에서는 보이지 않습니다. */
 export function TopbarHomeLogo({ to, label, onNavigate }: { to: string; label: string; onNavigate?: () => void }) {
+  const logo = useBrandLogoSrc();
   return (
     <Link to={to} className="app-topbar-logo" aria-label={label} onClick={onNavigate}>
-      <img className="doogo-logo" src="/assets/brand/doogo-food-logo-color.png" alt="" width="156" height="52" />
+      <img className="doogo-logo" src={logo} alt="" width="156" height="52" />
     </Link>
   );
 }

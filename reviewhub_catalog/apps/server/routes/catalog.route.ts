@@ -767,24 +767,26 @@ catalogRouter.delete("/admin/groups/:id", adminRoute, async (c) => {
 // 공급사 목록 + 공급사 센터 로그인 계정·연결된 상품 수(migration 032 전에는 계정 없이) + 정산 방식(공급사 id → 판매수수료/일반 도매·수수료율·주기)
 catalogRouter.get("/admin/suppliers", adminRoute, async (c) => {
   const [base, extras, directory] = await Promise.all([getSuppliers(), getSupplierAdminExtras(), loadSettlementDirectory()]);
-  const settlements = Object.fromEntries([...directory.byId.entries()].map(([id, item]) => [id, { type: item.type, commissionRate: item.commissionRate, cycle: item.cycle, explicit: item.explicit, updatedAt: item.updatedAt, updatedBy: item.updatedBy }]));
+  const settlements = Object.fromEntries([...directory.byId.entries()].map(([id, item]) => [id, { type: item.type, commissionRate: item.commissionRate, cycle: item.cycle, weekStart: item.weekStart ?? "mon", explicit: item.explicit, updatedAt: item.updatedAt, updatedBy: item.updatedBy }]));
   return c.json(apiSuccess({ ...base, ...extras, settlements }));
 });
 
-// 공급사 정산 방식 저장(2026-11-25): 판매수수료(수수료율) · 일반 도매(매입), 지급 주기(주 정산 · 월 정산 · 2026-11-26 매일 정산)
+// 공급사 정산 방식 저장(2026-11-25): 판매수수료(수수료율) · 일반 도매(매입), 지급 주기(주 정산 · 월 정산 · 2026-11-26 매일 정산),
+// 주 정산 기간(2026-12-02: 월~일 "mon" · 화~월 "tue" — 보내지 않으면 저장한 값 그대로)
 const SupplierSettlementSchema = z.object({
   type: z.enum(["commission", "wholesale"]),
   commissionRate: z.number().min(0).max(100).optional(),
-  cycle: z.enum(["weekly", "monthly", "daily"])
+  cycle: z.enum(["weekly", "monthly", "daily"]),
+  weekStart: z.enum(["mon", "tue"]).optional()
 });
 
 catalogRouter.put("/admin/suppliers/:id/settlement", adminRoute, async (c) => {
   const parsed = SupplierSettlementSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "정산 방식·수수료율(0~100%)·지급 주기를 확인해 주세요."), 400);
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "정산 방식·수수료율(0~100%)·지급 주기·주 정산 기간을 확인해 주세요."), 400);
   try {
     const user = c.var.currentUser;
     const saved = await saveSupplierSettlementSettings(c.req.param("id"), parsed.data, user.username || user.email || null);
-    return c.json(apiSuccess({ settlement: { type: saved.type, commissionRate: saved.commissionRate, cycle: saved.cycle, explicit: saved.explicit, updatedAt: saved.updatedAt, updatedBy: saved.updatedBy } }));
+    return c.json(apiSuccess({ settlement: { type: saved.type, commissionRate: saved.commissionRate, cycle: saved.cycle, weekStart: saved.weekStart ?? "mon", explicit: saved.explicit, updatedAt: saved.updatedAt, updatedBy: saved.updatedBy } }));
   } catch (error) {
     return errorResponse(c, error);
   }

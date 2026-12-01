@@ -1,5 +1,5 @@
 // 상품 정보 칸 화면(2026-11-26 관리자 요청 "발주오라 상품관리자 페이지와 빠지는 거 없이 양방향으로"):
-// 관리자 상품 창의 '발주오라 상품 정보' 묶음과, 동기화 화면 맞추기 카드의 방향(발주오라 → DB센터 · DB센터 → 발주오라)·칸 고르기.
+// 관리자 상품 창의 '발주오라 상품 정보' 묶음과, 동기화 화면 맨 위 '동기화' 칸의 방향(DB센터 → 발주오라 ⇄ 발주오라 → DB센터)·옮길 것 고르기.
 import React, { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), er
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
 
 import { ProductExtrasSection, type BaljuoraExtraHint, type ProductExtrasStatus } from "@/pages/admin/ProductExtrasSection";
-import { BaljuoraMasterPanel } from "@/pages/admin/BaljuoraMasterPanel";
+import { BaljuoraSimpleSync } from "@/pages/admin/BaljuoraSimpleSync";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -56,41 +56,43 @@ function diff(field: BaljuoraFieldDiff["field"], direction: BaljuoraFieldDiff["d
   return { field, doogo: "d", baljuora: "b", direction, ...extra };
 }
 
-describe("동기화 > 맞추기 카드(양방향)", () => {
+describe("동기화 칸(양방향, 2026-12-02 맨 위 '동기화' 칸)", () => {
   const items = [
     { productId: "p-1", kind: "update" as const, diffs: [diff("supplyPrice", "pull"), diff("origin", "initial", { doogoEmpty: false, baljuoraEmpty: false }), diff("barcode", "pull", { doogo: null, doogoEmpty: true, baljuoraEmpty: false }), diff("certification", "pull", { doogo: null, doogoEmpty: true, baljuoraEmpty: false }), diff("visible", "initial", { doogo: 0, baljuora: 1, doogoEmpty: false, baljuoraEmpty: false })] },
     { productId: "p-2", kind: "update" as const, diffs: [diff("soldOut", "push", { doogo: 1, baljuora: 0, doogoEmpty: false, baljuoraEmpty: false }), diff("tradeType", "initial", { doogo: "overseas", baljuora: null, doogoEmpty: false, baljuoraEmpty: false })] }
   ];
 
-  function show(onPush = vi.fn()) {
-    render(<BaljuoraMasterPanel items={items} baljuoraOnlyIds={[]} doogoOnlyCount={0} compared lastCompareAt={new Date().toISOString()} disabled={false} onCompare={vi.fn()} onDone={vi.fn(async () => undefined)} onPush={onPush} />);
-    return onPush;
+  function show(onStartPush = vi.fn(async () => true)) {
+    window.localStorage.clear();
+    render(<BaljuoraSimpleSync items={items} baljuoraOnly={[]} compared lastCompareAt={new Date().toISOString()} treeOps={0} disabled={false} finishedCompare={null} onStartPush={onStartPush} onStartCompare={vi.fn(async () => null)} onPulled={vi.fn(async () => undefined)} />);
+    return onStartPush;
   }
 
-  const count = (label: string) => {
-    const field = screen.getByText(label, { selector: ".bj-master-field span" }).closest("label") as HTMLElement;
+  const option = (label: string) => {
+    const field = screen.getByText(label, { selector: ".bjs-field b" }).closest("label") as HTMLElement;
     return { text: field.querySelector("em")?.textContent, checked: (field.querySelector("input") as HTMLInputElement).checked };
   };
 
-  it("발주오라 → DB센터: 가져올 수 있는 칸만 세고, 해외배송(보내기만)은 없으며, 도매몰 노출은 처음에 고르지 않음", () => {
+  it("DB센터 → 발주오라(기본): 보낼 수 있는 칸만 세요 — DB센터가 비어 있는 바코드·인증은 빼고 해외배송은 셈, 도매몰 노출은 처음에 고르지 않음", () => {
     show();
-    expect(screen.getByRole("heading", { name: "발주오라 기준으로 DB센터 맞추기" })).toBeTruthy();
-    expect(count("공급가")).toEqual({ text: "1", checked: true });
-    expect(count("바코드")).toEqual({ text: "1", checked: true });
-    expect(count("인증")).toEqual({ text: "1", checked: true });
-    expect(count("도매몰 노출")).toEqual({ text: "1", checked: false });
-    expect(screen.queryByText("해외배송", { selector: ".bj-master-field span" })).toBeNull();
+    expect(option("가격")).toEqual({ text: "1개 다름", checked: true });
+    expect(option("품절")).toEqual({ text: "1개 다름", checked: true });
+    // 상품 정보: p-1 원산지(DB센터 값 있음) · p-2 해외배송(보내기만)
+    expect(option("상품 정보")).toEqual({ text: "2개 다름", checked: true });
+    expect(option("도매몰 노출")).toEqual({ text: "1개 다름", checked: false });
+    expect(option("상품명").text).toBe("0개 다름");
   });
 
-  it("DB센터 → 발주오라: DB센터가 비어 있는 칸·인증은 보내지 않고, 고른 칸으로 동기화 작업을 만듭니다", () => {
-    vi.stubGlobal("confirm", vi.fn(() => true));
-    const onPush = show();
-    fireEvent.click(screen.getByRole("tab", { name: /DB센터 → 발주오라/ }));
-    expect(screen.getByRole("heading", { name: "DB센터 기준으로 발주오라 맞추기" })).toBeTruthy();
-    expect(screen.queryByText("인증", { selector: ".bj-master-field span" })).toBeNull();
-    expect(count("바코드").text).toBe("0");
-    expect(count("해외배송").text).toBe("1");
-    fireEvent.click(screen.getByRole("button", { name: /DB센터 기준으로 맞추기/ }));
-    expect(onPush).toHaveBeenCalledWith({ "p-1": ["supplyPrice", "origin"], "p-2": ["soldOut", "tradeType"] });
+  it("발주오라 → DB센터: 가져올 수 있는 칸만 세요 — 해외배송(보내기만)은 빼고 바코드·인증은 셈", () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: /방향 바꾸기/ }));
+    expect(option("가격").text).toBe("1개 다름");
+    // 상품 정보: p-1(원산지·바코드·인증)만 · p-2 해외배송은 가져오지 않음
+    expect(option("상품 정보").text).toBe("1개 다름");
+    expect(option("품절").text).toBe("1개 다름");
+    // 목록 일도 방향에 맞게
+    expect(screen.queryByText("신규 상품 등록", { selector: ".bjs-field b" })).toBeNull();
+    expect(screen.getByText("발주오라에만 있는 상품", { selector: ".bjs-field b" })).toBeTruthy();
+    expect(screen.getByText("매입처", { selector: ".bjs-field b" })).toBeTruthy();
   });
 });

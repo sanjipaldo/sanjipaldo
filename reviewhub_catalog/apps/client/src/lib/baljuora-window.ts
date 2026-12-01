@@ -8,7 +8,7 @@
 // 코드를 보내 주소의 # 뒤만 바뀌게 합니다(경로가 다르면 창이 새로 열려 책갈피를 다시 눌러야 함).
 // 책갈피는 이 창(DB센터)에 "켜져 있음 · 지금 경로 · 상태"만 postMessage로 알립니다(작업 코드·토큰·값 없음).
 import { useSyncExternalStore } from "react";
-import { BALJUORA_CONSOLE_ORIGIN } from "@repo/shared/baljuora-sync";
+import { BALJUORA_CONSOLE_ORIGIN, BALJUORA_DEFAULT_MERCHANT_SLUG } from "@repo/shared/baljuora-sync";
 
 export const BALJUORA_WINDOW_NAME = "doogo-baljuora";
 export const RUNNER_MESSAGE_TYPE = "doogo-runner";
@@ -128,8 +128,36 @@ export function baljuoraWindowUrl(consoleUrl: string, runner: BaljuoraRunnerBeat
 }
 
 // 발주오라 관리자 창 열기: 늘 같은 이름의 창으로(이미 열려 있으면 그 창에 코드만 보냄 → 책갈피가 켜진 창이면 바로 시작)
+// 관리자 위 줄 '발주오라' 버튼(2026-12-02 관리자 요청 "'오늘 운영' 대신 발주오라 두고푸드 관리자 페이지로 가는 버튼"):
+// 발주오라 관리자 주소 이름(동기화 설정, 기본 doogobiz24)은 작업 창을 열 때 받은 주소에서 기억해 둡니다(이 기기 브라우저에만).
+const SLUG_KEY = "doogo:baljuora-slug";
+const SLUG_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function rememberBaljuoraSlug(consoleUrl: string) {
+  try {
+    const url = new URL(consoleUrl);
+    const slug = url.pathname.split("/")[1] ?? "";
+    if (url.origin === BALJUORA_CONSOLE_ORIGIN && SLUG_PATTERN.test(slug)) window.localStorage.setItem(SLUG_KEY, slug);
+  } catch {
+    // 기억하지 못해도 기본 주소로 엽니다.
+  }
+}
+
+/** 발주오라 두고푸드 관리자 첫 화면(대시보드) 주소 */
+export function baljuoraHomeUrl() {
+  let slug = BALJUORA_DEFAULT_MERCHANT_SLUG;
+  try {
+    const saved = window.localStorage.getItem(SLUG_KEY);
+    if (saved && SLUG_PATTERN.test(saved)) slug = saved;
+  } catch {
+    // 저장소를 못 읽으면 기본 주소 이름
+  }
+  return `${BALJUORA_CONSOLE_ORIGIN}/${slug}/dashboard`;
+}
+
 export function openBaljuoraWindow(consoleUrl: string): Window | null {
   listenBaljuoraRunner();
+  rememberBaljuoraSlug(consoleUrl);
   let opened: Window | null = null;
   try {
     opened = window.open(baljuoraWindowUrl(consoleUrl), BALJUORA_WINDOW_NAME);
@@ -282,7 +310,7 @@ export function useUserscriptVersion() {
   return useSyncExternalStore(subscribeUserscript, userscriptVersion, () => null);
 }
 
-// 발주오라 주소를 파이어폭스로 여는 안드로이드 intent 주소. #doogo-sync=코드·#doogo-settle은 ?doogo-sync=코드·?doogo-settle로 옮깁니다.
+// 발주오라 주소를 파이어폭스로 여는 안드로이드 intent 주소. # 뒤(#doogo-sync=코드)는 ?doogo-sync=코드로 옮깁니다(인텐트가 # 뒤를 씀).
 export function firefoxIntentUrl(url: string, fallbackUrl?: string): string {
   let parsed: URL;
   try {

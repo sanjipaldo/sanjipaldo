@@ -92,7 +92,7 @@ export async function partnerSupplierLinksFor(requests: Array<{ id: string; comp
       isActive: supplier.isActive,
       hasAccount: Boolean(account),
       username: account?.username ?? null,
-      settlement: settlement ? { type: settlement.type, commissionRate: settlement.commissionRate, cycle: settlement.cycle, explicit: settlement.explicit } : null,
+      settlement: settlement ? { type: settlement.type, commissionRate: settlement.commissionRate, cycle: settlement.cycle, weekStart: settlement.weekStart ?? "mon", explicit: settlement.explicit } : null,
       taxProblems: hometaxBuyerProblems({ businessNumber: supplier.businessNumber ?? "", companyName: supplier.name, ceoName: supplier.representative ?? "" })
     });
   }

@@ -23,11 +23,13 @@
  *     기간 앞에 주문했지만 기간 안에 발주한 줄까지 보냅니다(공급사 정산 = 발주오라 매입처관리대장 '발주일' 기준).
  * 12) (1.17.1) 묶음상품 저장 칸 고침: 발주오라 묶음상품은 상품을 productIds(발주오라 상품 id 목록)로만 받고 모르는 칸은 오류 없이
  *     버립니다(2026-12-01 운영 '전체 동기화' 400 "productIds must contain at least 1 elements" — 1.16.0은 products 칸으로 보냄).
+ * 13) (1.18.0) 입금·정산 반영 도우미(입/출금 계좌 조회 화면 버튼 대신 누르기, 1.3.0~1.17.1)를 없앴습니다(2026-12-02 관리자 요청).
+ *     #doogo-settle 주소·입/출금 계좌 조회 화면에서도 이제 작업 코드 동기화만 합니다.
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.17.1";
+  var VERSION = "1.18.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -3324,356 +3326,6 @@
     return { api: api, refreshToken: refreshToken, runCompare: runCompare, runPush: runPush, runSales: runSales, listAll: listAll, pushItem: pushItem, readBundles: readBundles, pushBundle: pushBundle, learnBundleShape: learnBundleShape, diagnostics: diagnostics, state: state };
   }
 
-  // ─── 입금·정산 반영 도우미(2026-11-23 관리자 요청) ─────────────────────────────
-  // 발주오라 정산 관리 > 입/출금 계좌 조회 화면에서 관리자가 손으로 하던 순서를 그 화면의 버튼으로 그대로 합니다:
-  //   계좌내역 조회 → (수집 중…) → 업체구분·거래처명이 모두 들어간 '정산 대기' 건만 체크 → 정산 반영 처리 → 확인 창 "적용하기"
-  // 발주오라 내부 주소를 직접 부르지 않고 화면의 버튼을 누르므로, 발주오라 화면의 검사·확인 창(registerLedger
-  // "선택한 업체구분에 따라 매출처관리대장 / 매입처관리대장에 적용 됩니다")을 그대로 거칩니다.
-  // 반영 전에 패널에 반영할 건(일시·입금/출금·업체구분·거래처·예금주·금액)을 보여 주고 관리자가 한 번 더 눌러야 반영하며,
-  // 업체구분이나 거래처명이 비어 있는 건은 건드리지 않고 "직접 확인할 건"으로 알려 줍니다. 패널을 닫으면 반영하지 않습니다.
-
-  var SETTLE = {
-    pageTitle: "입/출금 계좌 조회",
-    menu: "정산 관리",
-    collect: "계좌내역 조회",
-    collecting: /^수집\s*중/,
-    apply: "정산 반영 처리",
-    confirm: /^(적용하기|적용)$/,
-    waiting: /정산\s*대기\s*([\d,]+)\s*건/
-  };
-  var SETTLE_HEADERS = {
-    at: ["입/출금 일시", "입출금 일시", "거래 일시", "일시"],
-    kind: ["구분"],
-    partnerType: ["업체구분"],
-    partnerName: ["거래처명", "거래처"],
-    depositor: ["상대계좌 예금주명", "예금주명"],
-    amount: ["금액"]
-  };
-  var SETTLE_TIMING = { poll: 300, page: 15000, start: 5000, collect: 180000, settle: 1500, enable: 5000, dialog: 6000, verify: 30000 };
-  var PLACEHOLDER_VALUE = /^(선택|선택하세요|선택해 ?주세요|-|없음|미지정)$/;
-
-  function cleanText(value) {
-    return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
-  }
-
-  // 발주오라 화면에 보이는 요소인지(숨김·우리 패널 안은 제외)
-  function isPageElement(win, element, allowHidden) {
-    if (!element || element.isConnected === false) return false;
-    for (var node = element; node && node.nodeType === 1; node = node.parentElement) {
-      if (node.id === "doogo-sync-panel") return false;
-      if (allowHidden) continue;
-      if (node.hidden || node.getAttribute("aria-hidden") === "true") return false;
-      var style = win.getComputedStyle ? win.getComputedStyle(node) : null;
-      if (style && (style.display === "none" || style.visibility === "hidden")) return false;
-    }
-    return true;
-  }
-
-  function textMatches(text, matcher) {
-    return typeof matcher === "string" ? text === matcher : matcher.test(text);
-  }
-
-  function findControl(win, matcher, selector, allowHidden) {
-    var nodes = win.document.querySelectorAll(selector || "button, [role='button'], a");
-    for (var index = 0; index < nodes.length; index += 1) {
-      var node = nodes[index];
-      if (textMatches(cleanText(node.textContent), matcher) && isPageElement(win, node, allowHidden)) return node;
-    }
-    return null;
-  }
-
-  function findControls(win, matcher) {
-    var found = [];
-    var nodes = win.document.querySelectorAll("button, [role='button']");
-    for (var index = 0; index < nodes.length; index += 1) {
-      if (textMatches(cleanText(nodes[index].textContent), matcher) && isPageElement(win, nodes[index])) found.push(nodes[index]);
-    }
-    return found;
-  }
-
-  function isEnabled(node) {
-    return Boolean(node) && !node.disabled && node.getAttribute("aria-disabled") !== "true";
-  }
-
-  function waitFor(check, timeoutMs, intervalMs) {
-    return new Promise(function (resolve) {
-      var started = Date.now();
-      (function tick() {
-        var value = null;
-        try { value = check(); } catch { value = null; }
-        if (value) return resolve(value);
-        if (Date.now() - started >= timeoutMs) return resolve(null);
-        setTimeout(tick, intervalMs || SETTLE_TIMING.poll);
-      })();
-    });
-  }
-
-  function pause(ms) {
-    return new Promise(function (resolve) { setTimeout(resolve, ms); });
-  }
-
-  // 표 칸의 선택값(업체구분·거래처명): 기본 선택칸 → 입력칸 값 → 콤보박스 글자 → 칸 글자
-  function controlValue(cell) {
-    if (!cell) return "";
-    var select = cell.querySelector("select");
-    if (select) {
-      var options = Array.prototype.slice.call(select.querySelectorAll("option"));
-      var option = options.filter(function (node) { return node.selected; })[0] || (typeof select.selectedIndex === "number" && select.selectedIndex >= 0 ? options[select.selectedIndex] : null);
-      return cleanText(option ? option.textContent : select.value);
-    }
-    var inputs = cell.querySelectorAll("input");
-    for (var index = 0; index < inputs.length; index += 1) {
-      var input = inputs[index];
-      if (input.type === "checkbox" || input.type === "hidden" || input.type === "radio") continue;
-      if (cleanText(input.value)) return cleanText(input.value);
-    }
-    var combo = cell.querySelector("[role='combobox'], button");
-    if (combo && cleanText(combo.textContent)) return cleanText(combo.textContent);
-    return cleanText(cell.textContent);
-  }
-
-  function hasValue(value) {
-    return Boolean(value) && !PLACEHOLDER_VALUE.test(value);
-  }
-
-  // 머리글은 "상대계좌<br>예금주명"처럼 줄을 바꿔 쓰면 글자가 붙어 읽히므로 띄어쓰기를 빼고 비교합니다.
-  function headerIndex(headers, names) {
-    var compact = headers.map(function (text) { return text.replace(/\s+/g, ""); });
-    for (var index = 0; index < names.length; index += 1) {
-      var found = compact.indexOf(names[index].replace(/\s+/g, ""));
-      if (found >= 0) return found;
-    }
-    return -1;
-  }
-
-  // 칸 글자: 줄바꿈(<br>)·블록 사이는 띄어 읽습니다("2026-11-23<br>14:11:08" → "2026-11-23 14:11:08").
-  function readableText(node) {
-    if (!node) return "";
-    var out = "";
-    Array.prototype.forEach.call(node.childNodes || [], function (child) {
-      if (child.nodeType === 3) out += child.nodeValue;
-      else if (child.nodeType === 1) {
-        if (child.tagName === "BR") out += " ";
-        else if (/^(DIV|P|LI|TR|TD|TH)$/.test(child.tagName)) out += " " + readableText(child) + " ";
-        else out += readableText(child);
-      }
-    });
-    return cleanText(out);
-  }
-
-  function rowCells(row) {
-    return Array.prototype.filter.call(row.children || [], function (cell) { return cell.tagName === "TD" || cell.tagName === "TH"; });
-  }
-
-  // 입/출금 표 읽기: 머리 줄 글자로 칸 위치를 찾고(업체구분·거래처명 필수), 체크칸이 있는 줄만 거래로 봅니다.
-  function readBankTable(win) {
-    var tables = win.document.querySelectorAll("table");
-    for (var tableIndex = 0; tableIndex < tables.length; tableIndex += 1) {
-      var table = tables[tableIndex];
-      if (!isPageElement(win, table)) continue;
-      var allRows = Array.prototype.filter.call(table.querySelectorAll("tr"), function (row) { return row.closest("table") === table; });
-      var headRow = table.querySelector("thead tr") || allRows[0];
-      if (!headRow) continue;
-      var headers = rowCells(headRow).map(function (cell) { return readableText(cell); });
-      var columns = {};
-      Object.keys(SETTLE_HEADERS).forEach(function (key) { columns[key] = headerIndex(headers, SETTLE_HEADERS[key]); });
-      if (columns.partnerType < 0 || columns.partnerName < 0) continue;
-      var rows = [];
-      allRows.forEach(function (row) {
-        if (row === headRow || row.closest("thead")) return;
-        var checkbox = row.querySelector("input[type='checkbox']");
-        if (!checkbox) return;
-        var cells = rowCells(row);
-        var text = function (key) { return columns[key] >= 0 && cells[columns[key]] ? readableText(cells[columns[key]]) : ""; };
-        var item = {
-          row: row,
-          checkbox: checkbox,
-          at: text("at"),
-          kind: text("kind"),
-          partnerType: controlValue(cells[columns.partnerType]),
-          partnerName: controlValue(cells[columns.partnerName]),
-          depositor: text("depositor"),
-          amount: toNumber(text("amount"))
-        };
-        item.signature = [item.at, item.kind, item.amount, item.depositor].join("|");
-        item.missing = [];
-        if (!hasValue(item.partnerType)) item.missing.push("업체구분");
-        if (!hasValue(item.partnerName)) item.missing.push("거래처명");
-        item.eligible = item.missing.length === 0 && !checkbox.disabled;
-        rows.push(item);
-      });
-      return { table: table, rows: rows, columns: columns };
-    }
-    return null;
-  }
-
-  // 위쪽 요약 칸 "정산 대기 N 건"(우리 패널 글자는 빼고 읽음)
-  function readWaitingCount(win) {
-    var body = win.document.body;
-    if (!body) return null;
-    var text = "";
-    Array.prototype.forEach.call(body.children, function (child) { if (child.id !== "doogo-sync-panel") text += " " + child.textContent; });
-    var match = SETTLE.waiting.exec(cleanText(text));
-    return match ? toNumber(match[1]) : null;
-  }
-
-  function isBankPage(win) {
-    return Boolean(findControl(win, SETTLE.collect) || findControl(win, SETTLE.collecting));
-  }
-
-  function formatWon(value) {
-    return typeof value === "number" ? value.toLocaleString("ko-KR") + "원" : "금액 확인";
-  }
-
-  function describeBankRow(item) {
-    return [item.at || "일시 없음", item.kind || "", hasValue(item.partnerType) ? item.partnerType : "업체구분 없음", hasValue(item.partnerName) ? item.partnerName : "거래처 없음"].filter(Boolean).join(" · ") + (item.depositor ? " (예금주 " + item.depositor + ")" : "") + " · " + formatWon(item.amount);
-  }
-
-  function summarizeBankRows(rows) {
-    var groups = {};
-    rows.forEach(function (item) {
-      var key = item.kind || "기타";
-      groups[key] = groups[key] || { count: 0, amount: 0 };
-      groups[key].count += 1;
-      groups[key].amount += item.amount || 0;
-    });
-    return Object.keys(groups).map(function (key) { return key + " " + groups[key].count + "건 " + formatWon(groups[key].amount); }).join(" · ");
-  }
-
-  function createSettlementHelper(win, timingOverride) {
-    var timing = Object.assign({}, SETTLE_TIMING, timingOverride || {});
-
-    // 입/출금 계좌 조회 화면이 아니면 왼쪽 메뉴의 링크를 눌러 이동합니다(발주오라는 화면 안에서 이동해 이 스크립트가 유지됨).
-    async function openBankPage() {
-      if (isBankPage(win)) return true;
-      var link = findControl(win, SETTLE.pageTitle, "a[href], [role='link'], button") || findControl(win, SETTLE.pageTitle, "a[href], [role='link'], button", true);
-      if (!link) {
-        var menu = findControl(win, SETTLE.menu, "a, button, [role='button']");
-        if (menu) {
-          menu.click();
-          link = await waitFor(function () { return findControl(win, SETTLE.pageTitle, "a[href], [role='link'], button", true); }, 2000, timing.poll);
-        }
-      }
-      if (!link) return false;
-      link.click();
-      return Boolean(await waitFor(function () { return isBankPage(win); }, timing.page, timing.poll));
-    }
-
-    // 계좌내역 조회 → "수집 중…"이 끝나 버튼이 다시 눌리는 상태가 될 때까지 기다립니다.
-    async function collect() {
-      var button = await waitFor(function () { return findControl(win, SETTLE.collect) || findControl(win, SETTLE.collecting); }, timing.page, timing.poll);
-      if (!button) throw SyncError("'계좌내역 조회' 버튼을 찾지 못했습니다. 발주오라 정산 관리 > 입/출금 계좌 조회 화면에서 책갈피를 다시 눌러 주세요.");
-      if (textMatches(cleanText(button.textContent), SETTLE.collect) && isEnabled(button)) {
-        var before = findControls(win, "확인");
-        var newConfirm = function () { return findControls(win, "확인").filter(function (node) { return before.indexOf(node) < 0; })[0] || null; };
-        button.click();
-        // "수집 중…"으로 바뀌거나, 발주오라가 확인 창을 띄우면 새로 생긴 '확인'만 누릅니다(화면에 원래 있던 버튼은 건드리지 않음).
-        var started = await waitFor(function () {
-          var ok = newConfirm();
-          if (ok) return { ok: ok };
-          return findControl(win, SETTLE.collecting) ? { collecting: true } : null;
-        }, timing.start, timing.poll);
-        if (started && started.ok) {
-          started.ok.click();
-          await waitFor(function () { return findControl(win, SETTLE.collecting); }, timing.start, timing.poll);
-        }
-      }
-      var finished = await waitFor(function () {
-        var node = findControl(win, SETTLE.collect);
-        return isEnabled(node) && !findControl(win, SETTLE.collecting) ? node : null;
-      }, timing.collect, timing.poll);
-      if (!finished) throw SyncError("계좌내역 수집이 " + Math.max(1, Math.round(timing.collect / 60000)) + "분 안에 끝나지 않았습니다. 발주오라 화면에서 수집이 끝난 뒤 책갈피를 다시 눌러 주세요.");
-      await pause(timing.settle);
-    }
-
-    // 고른 건만 체크 → 정산 반영 처리 → 확인 창 '적용하기' → 정산 대기 목록에서 사라졌는지 확인
-    async function apply(rows) {
-      var wanted = {};
-      rows.forEach(function (item) { wanted[item.signature] = true; });
-      var table = readBankTable(win);
-      if (!table) throw SyncError("입/출금 목록 표를 찾지 못했습니다.");
-      table.rows.forEach(function (item) {
-        var shouldCheck = Boolean(wanted[item.signature]) && item.eligible;
-        if (Boolean(item.checkbox.checked) !== shouldCheck) item.checkbox.click();
-      });
-      await pause(timing.poll);
-      var checked = (readBankTable(win) || { rows: [] }).rows.filter(function (item) { return item.checkbox.checked; });
-      if (checked.some(function (item) { return !wanted[item.signature]; })) throw SyncError("반영하지 않을 건이 함께 선택돼 멈췄습니다. 발주오라 화면을 새로고침한 뒤 다시 실행해 주세요.");
-      if (checked.length < rows.length) throw SyncError("반영할 건을 모두 선택하지 못했습니다(" + checked.length + " / " + rows.length + "). 발주오라 화면을 새로고침한 뒤 다시 실행해 주세요.");
-      var applyButton = await waitFor(function () { var node = findControl(win, SETTLE.apply); return isEnabled(node) ? node : null; }, timing.enable, timing.poll);
-      if (!applyButton) throw SyncError("'정산 반영 처리' 버튼이 눌리지 않습니다. 발주오라 화면을 확인해 주세요.");
-      applyButton.click();
-      var confirmButton = await waitFor(function () { return findControl(win, SETTLE.confirm); }, timing.dialog, timing.poll);
-      if (confirmButton) confirmButton.click();
-      await waitFor(function () {
-        var now = readBankTable(win);
-        return now && !now.rows.some(function (item) { return wanted[item.signature]; });
-      }, timing.verify, timing.poll);
-      var after = readBankTable(win);
-      var left = after ? after.rows.filter(function (item) { return wanted[item.signature]; }) : [];
-      var leftKeys = {};
-      left.forEach(function (item) { leftKeys[item.signature] = true; });
-      return { applied: rows.filter(function (item) { return !leftKeys[item.signature]; }), left: left, confirmed: Boolean(confirmButton) };
-    }
-
-    return { openBankPage: openBankPage, collect: collect, apply: apply, read: function () { return readBankTable(win); }, waitingCount: function () { return readWaitingCount(win); }, timing: timing };
-  }
-
-  // 패널과 함께 전체 순서를 진행합니다. options.confirm(rows)가 없으면 패널 버튼으로 관리자에게 묻습니다.
-  async function runSettlement(win, panel, options) {
-    var settings = options || {};
-    var helper = createSettlementHelper(win, settings.timing);
-    var result = { applied: [], left: [], skipped: [], rounds: 0, collected: false, stopped: false };
-    panel.status("입/출금 계좌 조회 화면을 확인하는 중…");
-    panel.progress(1, 10);
-    if (!(await helper.openBankPage())) throw SyncError("입/출금 계좌 조회 화면을 열지 못했습니다. 발주오라 왼쪽 메뉴 정산 관리 > 입/출금 계좌 조회를 연 뒤 책갈피를 다시 눌러 주세요.");
-    panel.status("계좌내역을 조회(수집)하는 중… 1~2분 걸릴 수 있어요.");
-    panel.progress(3, 10);
-    await helper.collect();
-    result.collected = true;
-    panel.log("계좌내역 조회(수집)를 마쳤습니다.");
-    var seen = {};
-    for (var round = 0; round < 10; round += 1) {
-      if (panel.closed) { result.stopped = true; break; }
-      var table = helper.read();
-      if (!table) throw SyncError("입/출금 목록 표(업체구분·거래처명 칸)를 찾지 못했습니다. 발주오라 화면이 바뀌었으면 DB센터에 알려 주세요.");
-      var waiting = helper.waitingCount();
-      if (waiting !== null && table.rows.length > waiting) throw SyncError("지금 표에 정산 대기가 아닌 건도 보입니다(표 " + table.rows.length + "건 · 정산 대기 " + waiting + "건). 위쪽 '정산 대기' 칸을 눌러 대기 건만 보이게 한 뒤 다시 실행해 주세요.");
-      var fresh = table.rows.filter(function (item) { return !seen[item.signature]; });
-      fresh.forEach(function (item) { seen[item.signature] = true; });
-      var eligible = fresh.filter(function (item) { return item.eligible; });
-      var skipped = fresh.filter(function (item) { return !item.eligible; });
-      result.skipped = result.skipped.concat(skipped);
-      skipped.forEach(function (item) { panel.log("직접 확인: " + describeBankRow(item) + " — " + (item.missing.length ? item.missing.join("·") + " 비어 있음" : "선택할 수 없는 건"), true); });
-      if (eligible.length === 0) break;
-      result.rounds += 1;
-      panel.progress(6, 10);
-      panel.status("정산 반영할 건 " + eligible.length + "개 · " + summarizeBankRows(eligible));
-      eligible.forEach(function (item) { panel.log("반영 예정: " + describeBankRow(item)); });
-      var go = settings.confirm ? await settings.confirm(eligible) : (await panel.ask([{ key: "apply", label: eligible.length + "건 정산 반영하기", primary: true }, { key: "stop", label: "그만두기" }])) === "apply";
-      if (!go || panel.closed) { result.stopped = true; panel.log("정산 반영을 하지 않았습니다."); break; }
-      panel.status(eligible.length + "건 정산 반영 처리 중…");
-      panel.progress(8, 10);
-      var applied = await helper.apply(eligible);
-      result.applied = result.applied.concat(applied.applied);
-      result.left = result.left.concat(applied.left);
-      applied.applied.forEach(function (item) { panel.log("✓ 반영됨: " + describeBankRow(item)); });
-      applied.left.forEach(function (item) { panel.log("✕ 반영 안 됨: " + describeBankRow(item), true); });
-      if (applied.left.length > 0) break;
-      // 한 쪽(기본 20개)보다 대기 건이 많으면 반영 후 다음 건이 보이므로 한 번 더 확인합니다.
-      var remaining = helper.waitingCount();
-      if (remaining === null || remaining === 0) break;
-    }
-    panel.progress(10, 10);
-    var parts = [];
-    parts.push(result.applied.length ? "정산 반영 " + result.applied.length + "건(" + summarizeBankRows(result.applied) + ")" : "정산 반영한 건 없음");
-    if (result.left.length) parts.push("반영 안 됨 " + result.left.length + "건 — 발주오라 화면 안내를 확인해 주세요");
-    if (result.skipped.length) parts.push("직접 확인할 건 " + result.skipped.length + "개(업체구분·거래처명을 고른 뒤 정산 반영)");
-    panel.status((result.stopped ? "멈춤: " : "완료: ") + parts.join(" · "));
-    if (result.applied.some(function (item) { return /매출/.test(item.partnerType); })) panel.log("매출처 입금 건은 발주오라가 매출처관리대장에 반영해 그 매출처의 주문대기 주문을 주문접수로 넘깁니다.");
-    return result;
-  }
-
   // ─── 화면(발주오라 창 오른쪽 아래 작은 패널) ─────────────────────────────────
 
   // 1.12.0: 이 창에 남는 동기화 버튼(아래 installResident)이 켜져 있으면 패널이 보이는 동안 버튼을 숨기고,
@@ -3785,9 +3437,9 @@
   // 2026-11-27 관리자 요청 "휴대폰(삼성 인터넷)에서는 책갈피를 누르기 어렵다 — DB센터가 연 발주오라 창 오른쪽 아래에 동기화 아이콘이 있으면".
   // DB센터(다른 사이트)는 브라우저 보안 때문에 발주오라 창 안에서 아무것도 실행할 수 없어, 책갈피(또는 확장 프로그램)를 그 창에서 처음 한 번은
   // 눌러야 합니다. 한 번 누른 창에는 이 파일이 남아:
-  //  ① 오른쪽 아래 '동기화' 버튼 — 작업 중이면 진행률(누르면 진행 패널), 쉬는 중이면 할 일 고르기(작업 코드로 동기화 · 입금·정산 반영)
+  //  ① 오른쪽 아래 '동기화' 버튼 — 작업 중이면 진행률(누르면 진행 패널), 쉬는 중이면 할 일 고르기(마지막 작업 결과 · 작업 코드로 동기화)
   //  ② DB센터가 같은 창(창 이름 doogo-baljuora)에 주소 뒤 #doogo-sync=코드만 바꿔 보내면(# 뒤만 바뀌면 창이 새로 열리지 않음) 바로 시작
-  //     (작업 중이면 끝난 뒤 이어서, #doogo-settle이면 입금·정산 반영 도우미)
+  //     (작업 중이면 끝난 뒤 이어서)
   //  ③ 이 창을 연 DB센터 창에 "켜져 있음 · 지금 주소 경로 · 상태"만 알립니다(postMessage, DB센터 주소로만 — 값·토큰 없음).
   //     DB센터는 그 경로로 코드를 보내 발주오라 화면을 옮겨 다닌 뒤에도 창이 새로 열리지 않게 합니다.
   // 책갈피를 다시 누르면 새로 받은 파일이 예전 버튼을 치우고 다시 켭니다(작업 중이면 진행 패널만 다시 보여 줌).
@@ -3895,7 +3547,7 @@
       startCode(state.loginCode);
     }
 
-    // 주소 뒤 #doogo-sync=코드(DB센터가 같은 창으로 보낸 새 작업) 또는 #doogo-settle을 봅니다.
+    // 주소 뒤 #doogo-sync=코드(DB센터가 같은 창으로 보낸 새 작업)를 봅니다.
     function checkLocation() {
       if (state.disposed) return;
       var hash = "";
@@ -3917,9 +3569,7 @@
           return;
         }
         startCode(code);
-        return;
       }
-      if (settleRequested(win) && !win.__doogoSyncRunning && !win.__doogoSyncChoosing) void runSettlementMode(win);
     }
 
     // 발주오라 화면 오른쪽 아래에 고정된 다른 버튼(상담 버튼·아래 메뉴 등)이 있으면 그 위로 올려 가리지 않게 합니다.
@@ -3956,7 +3606,7 @@
       if (state.ticks % 5 === 0) placeFab();
       var hash = "";
       try { hash = String(win.location.hash || ""); } catch { hash = ""; }
-      if (/doogo-sync=|doogo-settle/.test(hash)) checkLocation();
+      if (/doogo-sync=/.test(hash)) checkLocation();
       else if (state.job === "login" && (where.path !== state.loginPath || state.ticks % 15 === 0)) retryLogin(false);
     }
 
@@ -3965,9 +3615,7 @@
       win.__doogoSyncChoosing = true;
       var picked;
       try { picked = await chooseMode(win, { fromFab: true, last: state.lastResult }); } finally { win.__doogoSyncChoosing = false; }
-      if (state.disposed || !picked) return;
-      if (picked.mode === "settle") return runSettlementMode(win, picked.panel);
-      if (picked.mode !== "sync") return;
+      if (state.disposed || !picked || picked.mode !== "sync") return;
       var code = readCode(win);
       if (code) startCode(code);
     }
@@ -4121,59 +3769,23 @@
     return typed ? typed.trim() : null;
   }
 
-  // DB센터 "발주오라 정산 화면 열기"로 연 창(#doogo-settle)이거나 입/출금 계좌 조회 화면이면 정산 반영 도우미로 시작합니다.
-  function settleRequested(win) {
-    return /(^|[#&?])doogo-settle(\b|$)/.test((win.location.hash || "") + "&" + (win.location.search || ""));
-  }
-
-  function clearSettleHash(win) {
-    if (!/doogo-settle/.test(win.location.hash || "")) return;
-    try { win.history.replaceState(win.history.state === undefined ? null : win.history.state, "", win.location.pathname + win.location.search); } catch { /* 무시 */ }
-  }
-
+  // 책갈피를 눌렀는데 작업 코드가 없을 때(또는 쉬는 중에 오른쪽 아래 버튼을 누를 때) 보여 주는 패널.
+  // 1.18.0: 입금·정산 반영 도우미를 없애 '작업 코드로 동기화' 하나만 남았지만, 패널이 열려 있는 동안 DB센터가 이 창으로 작업을 보내면
+  // 패널을 닫고 바로 시작하므로(installResident checkLocation) 코드 입력창을 먼저 띄우지 않고 이 패널부터 보여 줍니다.
   async function chooseMode(win, options) {
     var settings = options || {};
     var panel = createPanel(win.document, {
       title: "두고푸드 책갈피",
       note: settings.fromFab
-        ? "DB센터에서 '주문 동기화'·'상품 동기화'(또는 발주오라 상품 불러오기·동기화)를 누르면 이 창에서 바로 시작돼요. 이 창을 닫지 않으면 책갈피를 다시 누르지 않아도 돼요."
-        : "상품 동기화는 DB센터 '발주오라 동기화'에서 작업을 만든 뒤 이 책갈피를 누르면 바로 시작됩니다."
+        ? "DB센터에서 '주문 동기화'·'상품 동기화'(또는 발주오라 동기화 화면의 '동기화')를 누르면 이 창에서 바로 시작돼요. 이 창을 닫지 않으면 책갈피를 다시 누르지 않아도 돼요."
+        : "DB센터에서 동기화를 누르면 이 창에서 바로 시작돼요. 작업이 이 창으로 오지 않았다면 DB센터 화면의 작업 코드로 시작해 주세요."
     });
     panel.status("무엇을 할까요?");
     if (settings.last) panel.log("마지막 작업 · " + settings.last);
-    if (settings.fromFab) {
-      panel.log("작업 코드로 동기화: DB센터 화면의 작업 코드 10글자로 시작(작업이 이 창으로 오지 않았을 때)");
-      panel.log("입금·정산 반영: 입/출금 계좌 조회 → 업체구분·거래처가 들어간 정산 대기 건 정산 반영");
-    } else {
-      panel.log("입금·정산 반영: 입/출금 계좌 조회 → 업체구분·거래처가 들어간 정산 대기 건 정산 반영");
-      panel.log("상품 동기화: DB센터에서 받은 작업 코드 10글자로 비교·보내기");
-    }
-    var mode = await panel.ask(settings.fromFab
-      ? [{ key: "sync", label: "작업 코드로 동기화", primary: true }, { key: "settle", label: "입금·정산 반영" }]
-      : [{ key: "settle", label: "입금·정산 반영", primary: true }, { key: "sync", label: "상품 동기화(작업 코드)" }]);
-    if (mode && mode !== "settle") panel.close();
+    panel.log("작업 코드로 동기화: DB센터 화면의 작업 코드 10글자로 시작(작업이 이 창으로 오지 않았을 때)");
+    var mode = await panel.ask([{ key: "sync", label: "작업 코드로 동기화", primary: true }]);
+    if (mode) panel.close();
     return { mode: mode, panel: panel };
-  }
-
-  async function runSettlementMode(win, panel) {
-    win.__doogoSyncRunning = true;
-    clearSettleHash(win);
-    var view = panel || createPanel(win.document, { title: "두고푸드 · 입금·정산 반영", note: "발주오라 화면의 버튼을 대신 누릅니다. 반영 전에 목록을 확인하고, 이 창을 닫으면 반영하지 않습니다." });
-    if (panel) {
-      view.element.querySelector("[data-title]").textContent = "두고푸드 · 입금·정산 반영";
-      view.element.querySelector("[data-note]").textContent = "발주오라 화면의 버튼을 대신 누릅니다. 반영 전에 목록을 확인하고, 이 창을 닫으면 반영하지 않습니다.";
-    }
-    try {
-      return await runSettlement(win, view, win.__doogoSettleOptions);
-    } catch (error) {
-      var message = describeError(error);
-      view.status("중단: " + message);
-      view.log(message, true);
-      return null;
-    } finally {
-      win.__doogoSyncRunning = false;
-      if (activeResident) activeResident.flushQueue();
-    }
   }
 
   // 책갈피 시험(1.12.1, 2026-11-28 관리자 신고 "삼성 인터넷에서는 발주오라 창에 동기화 버튼이 안 생긴다"):
@@ -4222,28 +3834,25 @@
     }
     // 1.12.0: 이 창 오른쪽 아래에 동기화 버튼을 켜 둡니다(예전 버튼은 새 버전으로). 다음 작업은 DB센터가 이 창으로 보내면 바로 시작돼요.
     installResident(win, doogoOrigin);
-    // 작업 코드가 주소에 있으면 동기화, 없으면 정산 반영 도우미(정산 화면·#doogo-settle) 또는 고르기
+    // 작업 코드가 주소에 있으면 동기화, 없으면 할 일 고르기(작업 코드 넣기)
     // (자동 동기화 스크립트가 넘긴 코드: 발주오라가 로그인 화면 등으로 주소를 바꿔 주소에서 코드가 사라졌어도 시작)
     var code = codeFromLocation(win) || handoff.code || null;
     if (code && handoff.code === code) {
       try { win.sessionStorage.setItem("doogo-sync-code", code); } catch { /* 저장이 막힌 브라우저 */ }
     }
     if (!code) {
-      // 확장 프로그램·사용자 스크립트가 발주오라 창을 열 때마다 불러온 경우(autoload): 버튼만 켜 둡니다(#doogo-settle이면 정산 도우미).
+      // 확장 프로그램·사용자 스크립트가 발주오라 창을 열 때마다 불러온 경우(autoload): 버튼만 켜 둡니다.
       // 로그인을 기다리던 작업이 있으면(로그인 뒤 페이지가 새로 열림) 그 작업을 이어서 시작합니다.
       if (autoload) {
-        if (settleRequested(win)) return runSettlementMode(win);
         var waitingAuto = loginWaitCode(win);
         if (waitingAuto) return runSyncJob(win, doogoOrigin, waitingAuto);
         return;
       }
-      if (settleRequested(win) || isBankPage(win)) return runSettlementMode(win);
       var waitingCode = loginWaitCode(win);
       if (waitingCode) return runSyncJob(win, doogoOrigin, waitingCode);
       win.__doogoSyncChoosing = true;
       var picked;
       try { picked = await chooseMode(win); } finally { win.__doogoSyncChoosing = false; }
-      if (picked.mode === "settle") return runSettlementMode(win, picked.panel);
       if (picked.mode !== "sync") return;
       code = readCode(win);
       if (!code) return;
@@ -4480,13 +4089,7 @@
     createRunner: createRunner,
     readCode: readCode,
     codeFromLocation: codeFromLocation,
-    settleRequested: settleRequested,
     loginWaitCode: loginWaitCode,
-    readBankTable: readBankTable,
-    readableText: readableText,
-    readWaitingCount: readWaitingCount,
-    createSettlementHelper: createSettlementHelper,
-    runSettlement: runSettlement,
     createPanel: createPanel,
     installResident: installResident,
     bookmarkletTest: bookmarkletTest,

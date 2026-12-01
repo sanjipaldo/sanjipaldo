@@ -3,8 +3,11 @@
 // 순서: ① 발주오라 상품 불러오기(비교) → 두 쪽 상품을 상품코드로 연결 ② 변경 목록에서 고르고 "동기화" → 작업 코드 + 발주오라 창 열기
 //       → 그 창에서 책갈피 누르기 → 이 화면에 진행 상황·결과가 보입니다.
 // 탭: 보낼 변경(DB센터에서 바뀐 값) · 신규 등록(발주오라에 없는 DB센터 상품) · 발주오라에서 바뀜(가져오기/이대로 두기) · 발주오라에만 있음(가져오기)
+// 2026-12-02 관리자 요청 "동기화 메뉴가 엄청 헷갈려 — 맨 위에 DB센터 > 발주오라 방향(화살표 한 번에 <로), 밑에 옮길 것 체크(전체 선택), 그 밑에 동기화 버튼":
+//   맨 위 '동기화' 칸(BaljuoraSimpleSync)만 보면 되게 하고, 예전 도구(숫자 카드·상품별 목록·카테고리·상품 수 맞춰 보기·설정·최근 작업)는 '자세히'에 접어 둠.
+//   처음 한 번 책갈피 만들기(휴대폰·파이어폭스 포함)도 접어 둠(#bookmarklet-mobile·#firefox-auto로 오면 펼침). 입금·정산 반영 도우미는 없앰.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowDownToLine, Bookmark, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Landmark, Link2, Loader2, RefreshCw, Search, Send, Settings2, X } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, Bookmark, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Link2, Loader2, RefreshCw, Search, Send, Settings2, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
@@ -22,7 +25,8 @@ import {
   type BaljuoraSyncField
 } from "@repo/shared/baljuora-sync";
 import { certificationLabel, formatContent, formatShippingUnit } from "@repo/shared/product-extras";
-import { BaljuoraMasterPanel } from "./BaljuoraMasterPanel";
+import { BaljuoraSimpleSync, type FinishedCompare } from "./BaljuoraSimpleSync";
+import { OpsSyncPanel, useOpsSync, type ProductOptions } from "./OpsSync";
 import { BaljuoraCategoryTreeCard, type CategoryTreeView } from "./BaljuoraCategoryTreeCard";
 import { BaljuoraAlignSettings, type BaljuoraPolicyOption, type DoogoPolicyOption } from "./BaljuoraAlignSettings";
 import { BaljuoraJobCode, type ReissuedJobCode } from "./BaljuoraJobCode";
@@ -30,7 +34,7 @@ import { BaljuoraStatModal, type StatKind } from "./BaljuoraStatModals";
 import { BaljuoraReconcileCard } from "./BaljuoraReconcileCard";
 import { BaljuoraCategoryAlignCard } from "./BaljuoraCategoryAlignCard";
 import { clearJobCode, loadJobCode, saveJobCode } from "@/lib/baljuora-job-code";
-import { bookmarkletHref, runnerOpenMessage } from "@/lib/baljuora-window";
+import { bookmarkletHref, runnerOpenMessage, useSyncDeviceReady } from "@/lib/baljuora-window";
 import { detectInstallPlatform } from "@/lib/app-install";
 import { BaljuoraRunnerHint, BaljuoraWindowLink, MobileBookmarkletGuide, useBaljuoraOpener } from "./baljuora-window-ui";
 import "./baljuora-sync-admin.css";
@@ -222,6 +226,27 @@ export function BaljuoraSyncAdmin() {
   const mobileDevice = useMemo(() => detectInstallPlatform().mobile, []);
   // 휴대폰이고 책갈피가 켜진 발주오라 창이 없으면 '발주오라 창에서 할 일'을 먼저 보여 주고 그 창의 버튼으로 엽니다(2026-11-28).
   const opener = useBaljuoraOpener();
+  // 맨 위 '동기화' 칸의 DB센터 → 발주오라 = 운영 홈 상품 동기화와 같은 흐름(읽고 → 같은 창에서 보내기, 진행·결과는 아래 상품 동기화 칸)
+  const loadRef = useRef<() => Promise<void>>(async () => undefined);
+  const ops = useOpsSync(() => { void loadRef.current(); });
+  // 이 기기에서 동기화(책갈피·자동 동기화) 준비가 됐는지 — '처음 한 번' 칸 제목에 표시
+  const deviceReady = useSyncDeviceReady();
+  // 방금 끝난 읽기 작업(발주오라 → DB센터: 끝나면 맨 위 칸이 저절로 반영)
+  const [finishedCompare, setFinishedCompare] = useState<FinishedCompare>(null);
+  // '처음 한 번: 책갈피 만들기'·'자세히'는 접어 두고, 책갈피 안내 주소(#bookmarklet-mobile·#firefox-auto)로 오면 펼칩니다.
+  const [guideOpen, setGuideOpen] = useState(() => typeof window !== "undefined" && ["#bookmarklet-mobile", "#firefox-auto"].includes(window.location.hash));
+  const [moreOpen, setMoreOpen] = useState(() => {
+    try { return window.localStorage.getItem("doogo:baljuora-sync-more") === "open"; } catch { return false; }
+  });
+  useEffect(() => {
+    const onHash = () => { if (["#bookmarklet-mobile", "#firefox-auto"].includes(window.location.hash)) setGuideOpen(true); };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  const toggleMore = (open: boolean) => {
+    setMoreOpen(open);
+    try { window.localStorage.setItem("doogo:baljuora-sync-more", open ? "open" : "closed"); } catch { /* 이 기기에 기억하지 못해도 지금은 펼침 */ }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -248,6 +273,7 @@ export function BaljuoraSyncAdmin() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  loadRef.current = load;
 
   // 진행 중인 작업은 2초마다 새로 봅니다. 끝나면 변경 목록을 다시 불러옵니다.
   const jobId = job?.view.id;
@@ -263,6 +289,7 @@ export function BaljuoraSyncAdmin() {
         setJob((current) => current && current.view.id === next.id ? { ...current, view: next } : current);
         if (next.status !== "waiting" && next.status !== "running") {
           clearJobCode(next.id);
+          if (next.type === "compare") setFinishedCompare({ id: next.id, status: next.status, summary: next.summary });
           if (next.status === "done") toast.success(next.type === "compare" ? "발주오라 상품을 불러왔습니다." : next.type === "sales" ? "발주오라 판매·매출처를 불러왔습니다." : "동기화를 마쳤습니다.");
           void load();
         }
@@ -334,7 +361,7 @@ export function BaljuoraSyncAdmin() {
   });
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(rows.map(rowId)));
 
-  const startJob = async (body: unknown, kind: "compare" | "push") => {
+  const startJob = async (body: unknown, kind: "compare" | "push"): Promise<string | null> => {
     setBusy(kind);
     try {
       const created = await readData<{ job: JobView; code: string; consoleUrl: string }>(await apiFetch("/baljuora/admin/jobs", jsonInit("POST", body)));
@@ -343,8 +370,10 @@ export function BaljuoraSyncAdmin() {
       const message = runnerOpenMessage("발주오라 관리자 창을 열었습니다. 그 창에서 책갈피 '두고푸드 동기화'를 눌러 주세요.");
       if (opener.open(created.consoleUrl)) toast.success(message);
       setSelected(new Set());
+      return created.job.id;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "작업을 만들지 못했습니다.");
+      return null;
     } finally {
       setBusy("");
     }
@@ -543,67 +572,39 @@ export function BaljuoraSyncAdmin() {
   const view = job?.view;
   const jobDone = view && !["waiting", "running"].includes(view.status);
   const progressPercent = view?.progress && view.progress.total > 0 ? Math.min(100, Math.round((view.progress.done / view.progress.total) * 100)) : view?.status === "done" ? 100 : 6;
+  // 운영 홈·맨 위 칸의 상품·주문·전체 동기화 작업은 아래 진행 칸(OpsSyncPanel)이 보여 주므로 작업 칸에서는 뺍니다.
+  const opsJobIds = new Set([ops.status?.orders.job?.id, ops.status?.products.compareJob?.id, ops.status?.products.pushJob?.id, ops.status?.full?.compareJob?.id, ops.status?.full?.pushJob?.id].filter((id): id is string => Boolean(id)));
 
   return (
     <div className="bj-sync">
       {opener.sheet}
+      {ops.openerSheet}
       <div className="admin-page-heading">
         <div>
           <span>BALJUORA SYNC</span>
           <h1>발주오라 동기화</h1>
-          <p>DB센터와 발주오라 도매몰의 상품·가격·썸네일·카테고리·배송비 정책·판매 상태(품절·도매몰 노출)·상품 정보(과세·원산지·관리코드·바코드·내용량 등)를 양쪽 같게 맞춥니다. DB센터에서 고친 값은 발주오라로 보내고(보낼 변경), 발주오라에서 먼저 고친 값은 발주오라 기준으로 가져옵니다.</p>
+          <p>방향(DB센터 → 발주오라 / 발주오라 → DB센터)을 고르고, 옮길 것을 체크한 뒤 <b>동기화</b>를 누르면 끝이에요. 상품별로 보거나 카테고리·상품 수를 맞추는 도구는 아래 <b>자세히</b>에 있어요.</p>
         </div>
         <button type="button" className="outline-button" onClick={() => { setLoading(true); void load(); }}><RefreshCw size={15} /> 새로고침</button>
       </div>
 
-      {/* 입금·정산 반영 도우미(2026-11-23 관리자 요청): 발주오라 정산 관리 > 입/출금 계좌 조회의 버튼을 책갈피가 대신 누름 */}
-      <section className="admin-card bj-settle" aria-labelledby="bj-settle-title">
-        <div className="bj-settle-copy">
-          <h2 id="bj-settle-title"><Landmark size={18} aria-hidden="true" /> 입금·정산 반영 도우미</h2>
-          <p>발주오라 <b>정산 관리 › 입/출금 계좌 조회</b>에서 손으로 하던 정산 반영을 책갈피 한 번으로 대신 눌러 드려요.</p>
-          <ol>
-            <li>발주오라 입/출금 계좌 조회 화면(또는 <b>발주오라 정산 화면 열기</b>로 연 창)에서 즐겨찾기의 <b>두고푸드 동기화</b>를 누릅니다.</li>
-            <li><b>계좌내역 조회</b>로 새 입출금을 모은 뒤, <b>업체구분·거래처명이 모두 들어간 정산 대기 건</b>만 골라 목록을 보여 줍니다.</li>
-            <li>목록을 확인하고 <b>N건 정산 반영하기</b>를 누르면 <b>정산 반영 처리 → 적용하기</b>까지 눌러 줍니다. 매출처 입금 건은 발주오라가 주문대기 주문을 주문접수로 넘겨요.</li>
-          </ol>
-          <small>거래처가 비어 있는 건은 건드리지 않고 "직접 확인할 건"으로 알려 줘요. 발주오라 <b>자동 매칭 관리</b>에서 매칭마다 <b>자동 정산완료</b>를 켜 두면, 그 거래처의 새 계좌내역은 발주오라가 확인 없이 바로 정산완료 처리합니다.</small>
-        </div>
-        <div className="bj-settle-action">
-          <BaljuoraWindowLink className="bj-settle-open" href={`${BALJUORA_CONSOLE_ORIGIN}/${overview?.settings.merchantSlug || BALJUORA_DEFAULT_MERCHANT_SLUG}/dashboard#doogo-settle`}><ExternalLink size={15} aria-hidden="true" /> 발주오라 정산 화면 열기</BaljuoraWindowLink>
-          <small>열린 창에서 책갈피를 누르면 입/출금 계좌 조회로 이동해 시작해요(오른쪽 아래 동기화 버튼이 켜진 창이면 바로 시작).</small>
-        </div>
-      </section>
+      <BaljuoraSimpleSync
+        items={changes?.items ?? []}
+        baljuoraOnly={changes?.baljuoraOnly ?? []}
+        compared={compared}
+        lastCompareAt={changes?.lastCompareAt ?? overview?.lastCompareAt ?? null}
+        treeOps={treeOps}
+        disabled={Boolean(busy) || jobActive || ops.productsActive || ops.ordersActive || ops.fullActive || ops.busy !== ""}
+        finishedCompare={finishedCompare}
+        onStartPush={async (options: ProductOptions) => { await ops.startProducts(options); return true; }}
+        onStartCompare={(body) => startJob(body, "compare")}
+        onPulled={load}
+      />
 
-      <section className="admin-card bj-howto">
-        <div className="bj-howto-copy">
-          <h2><Bookmark size={18} aria-hidden="true" /> 처음 한 번: 책갈피 만들기</h2>
-          <p>발주오라는 API가 없고 로그인에 사람 확인이 있어서, <b>로그인해 둔 발주오라 관리자 창</b>에서 책갈피를 눌러 실행합니다. {mobileDevice ? <>휴대폰은 아래 <b>휴대폰에서 책갈피 쓰기</b> 순서대로 북마크를 하나 만들어 두세요.</> : "아래 버튼을 브라우저 즐겨찾기(북마크) 막대로 끌어다 놓으세요."}</p>
-          <ol>
-            <li>DB센터에서 <b>발주오라 상품 불러오기</b> 또는 <b>동기화</b>를 누르면 발주오라 관리자 창이 열립니다.</li>
-            <li>열린 창에서 로그인돼 있는지 확인하고, {mobileDevice ? "북마크" : "즐겨찾기 막대"}의 <b>두고푸드 동기화</b>를 누릅니다.</li>
-            <li>발주오라 창 오른쪽 아래에 진행 상황이 나오고, 이 화면에도 결과가 보입니다.</li>
-          </ol>
-          <p className="bj-howto-fab"><b>한 번 누른 발주오라 창에는 오른쪽 아래 '동기화' 버튼이 남아요.</b> 그 창을 닫지 않으면 다음부터는 DB센터 버튼만 눌러도 그 창에서 바로 시작돼요(책갈피를 다시 누르지 않아도 돼요). 버튼을 누르면 작업 코드로 시작하거나 입금·정산 반영을 고를 수 있어요.</p>
-        </div>
-        {!mobileDevice && (
-          <div className="bj-howto-action">
-            <BookmarkletLink origin={origin} />
-            <small>즐겨찾기 막대가 안 보이면 Ctrl+Shift+B(맥은 ⌘+Shift+B)</small>
-          </div>
-        )}
-        <MobileBookmarkletGuide origin={origin} open={mobileDevice} consoleHome={`${BALJUORA_CONSOLE_ORIGIN}/${overview?.settings.merchantSlug || BALJUORA_DEFAULT_MERCHANT_SLUG}/dashboard`} />
-      </section>
+      {/* DB센터 → 발주오라 진행·결과(운영 홈 상품 동기화와 같은 칸) · 운영 홈에서 시작한 주문·전체 동기화도 진행 중이면 보임 */}
+      <OpsSyncPanel state={ops} />
 
-      {/* 숫자 카드를 누르면 그 상품 목록 팝업(2026-11-27 관리자 요청 "누르면 어떤 상품인지 팝업으로, 20개씩 1/2/3 페이지") */}
-      <div className="bj-stats">
-        <button type="button" className="bj-stat-card" onClick={() => setStat("linked")} aria-label={`연결된 상품 ${(changes?.linkedCount ?? 0).toLocaleString("ko-KR")}개 목록 보기`}><span>연결된 상품</span><strong>{(changes?.linkedCount ?? 0).toLocaleString("ko-KR")}</strong><small>DB센터 상품 {(changes?.productCount ?? 0).toLocaleString("ko-KR")}개 중</small><em className="bj-stat-more">목록 보기 ›</em></button>
-        <button type="button" className={`bj-stat-card${counts.push > 0 ? " is-attention" : ""}`} onClick={() => setStat("push")} aria-label={`보낼 변경 ${counts.push.toLocaleString("ko-KR")}개 상세 보기`}><span>보낼 변경</span><strong>{counts.push.toLocaleString("ko-KR")}</strong><small>DB센터에서 바뀐 상품</small><em className="bj-stat-more">무엇을 보내는지 ›</em></button>
-        <button type="button" className={`bj-stat-card${counts.new > 0 ? " is-attention" : ""}`} onClick={() => setStat("new")} disabled={!compared} aria-label={`신규 등록 ${compared ? counts.new.toLocaleString("ko-KR") : ""}개 목록 보기`}><span>신규 등록</span><strong>{compared ? counts.new.toLocaleString("ko-KR") : "-"}</strong><small>발주오라에 없는 노출 상품</small>{compared && <em className="bj-stat-more">목록 보기 ›</em>}</button>
-        <button type="button" className="bj-stat-card" onClick={() => setStat("only")} disabled={!compared} aria-label={`발주오라에만 있음 ${compared ? counts.only.toLocaleString("ko-KR") : ""}개 목록 보기`}><span>발주오라에만 있음</span><strong>{compared ? counts.only.toLocaleString("ko-KR") : "-"}</strong><small>DB센터에 없는 발주오라 상품</small>{compared && <em className="bj-stat-more">목록 보기 ›</em>}</button>
-        <article><span>마지막 비교 · 동기화</span><strong className="bj-stat-time">{formatDateTime(overview?.lastCompareAt ?? null)}</strong><small>동기화 {formatDateTime(overview?.lastPushAt ?? null)}</small></article>
-      </div>
-
-      {view && (
+      {view && !opsJobIds.has(view.id) && (
         <section className={`admin-card bj-job is-${view.status}`} aria-live="polite">
           <div className="bj-job-head">
             <div>
@@ -644,74 +645,299 @@ export function BaljuoraSyncAdmin() {
         </section>
       )}
 
-      <section className="admin-card bj-actions">
-        <div>
-          <span className="bj-direction is-push">DB센터 → 발주오라</span>
-          <h2>{compared ? "변경 목록" : "먼저 발주오라 상품을 불러와 주세요"}</h2>
-          <p>{compared ? "고른 상품만 동기화합니다. 처음에는 1~2개로 먼저 해 보고 발주오라에서 확인한 뒤 나머지를 보내 주세요." : "두 쪽 상품을 상품코드로 연결해야 무엇이 다른지 정확히 보입니다. 발주오라 상품은 바뀌지 않습니다(읽기만 함)."}</p>
+      {/* 처음 한 번: 책갈피 만들기(휴대폰·파이어폭스 자동 동기화 포함) — 접어 두고, 안내 링크(#bookmarklet-mobile·#firefox-auto)로 오면 펼침 */}
+      <details className="bj-more bj-guide" open={guideOpen} onToggle={(event) => setGuideOpen((event.currentTarget as HTMLDetailsElement).open)}>
+        <summary><Bookmark size={17} aria-hidden="true" /> 처음 한 번: 책갈피 만들기 <small>발주오라 창에서 동기화를 실행하는 버튼 · 휴대폰·파이어폭스</small>{deviceReady && <span className="bj-more-ready">이 기기 준비됨</span>}</summary>
+        <div className="bj-more-body">
+          <section className="admin-card bj-howto">
+            <div className="bj-howto-copy">
+              <h2><Bookmark size={18} aria-hidden="true" /> 처음 한 번: 책갈피 만들기</h2>
+              <p>발주오라는 API가 없고 로그인에 사람 확인이 있어서, <b>로그인해 둔 발주오라 관리자 창</b>에서 책갈피를 눌러 실행합니다. {mobileDevice ? <>휴대폰은 아래 <b>휴대폰에서 책갈피 쓰기</b> 순서대로 북마크를 하나 만들어 두세요.</> : "아래 버튼을 브라우저 즐겨찾기(북마크) 막대로 끌어다 놓으세요."}</p>
+              <ol>
+                <li>DB센터에서 <b>발주오라 상품 불러오기</b> 또는 <b>동기화</b>를 누르면 발주오라 관리자 창이 열립니다.</li>
+                <li>열린 창에서 로그인돼 있는지 확인하고, {mobileDevice ? "북마크" : "즐겨찾기 막대"}의 <b>두고푸드 동기화</b>를 누릅니다.</li>
+                <li>발주오라 창 오른쪽 아래에 진행 상황이 나오고, 이 화면에도 결과가 보입니다.</li>
+              </ol>
+              <p className="bj-howto-fab"><b>한 번 누른 발주오라 창에는 오른쪽 아래 '동기화' 버튼이 남아요.</b> 그 창을 닫지 않으면 다음부터는 DB센터 버튼만 눌러도 그 창에서 바로 시작돼요(책갈피를 다시 누르지 않아도 돼요). 버튼을 누르면 마지막 작업 결과를 보거나 작업 코드로 시작할 수 있어요.</p>
+            </div>
+            {!mobileDevice && (
+              <div className="bj-howto-action">
+                <BookmarkletLink origin={origin} />
+                <small>즐겨찾기 막대가 안 보이면 Ctrl+Shift+B(맥은 ⌘+Shift+B)</small>
+              </div>
+            )}
+            <MobileBookmarkletGuide origin={origin} open={mobileDevice} consoleHome={`${BALJUORA_CONSOLE_ORIGIN}/${overview?.settings.merchantSlug || BALJUORA_DEFAULT_MERCHANT_SLUG}/dashboard`} />
+          </section>
         </div>
-        <button type="button" className={compared ? "outline-button" : "primary-action"} onClick={() => void startJob({ type: "compare" }, "compare")} disabled={Boolean(busy) || jobActive}>
-          {busy === "compare" ? <Loader2 className="bj-spin" size={15} /> : <Link2 size={15} />} 발주오라 상품 불러오기(비교)
-        </button>
-      </section>
+      </details>
 
-      <BaljuoraMasterPanel
-        items={changes?.items ?? []}
-        baljuoraOnlyIds={(changes?.baljuoraOnly ?? []).filter((snapshot) => !snapshot.sameNameProduct).map((snapshot) => snapshot.id)}
-        restoreCount={(changes?.baljuoraOnly ?? []).filter((snapshot) => snapshot.deletedMatch && !snapshot.sameNameProduct).length}
-        sameNameOnlyCount={(changes?.baljuoraOnly ?? []).filter((snapshot) => snapshot.sameNameProduct).length}
-        doogoOnlyCount={lists.new.length}
-        compared={compared}
-        lastCompareAt={changes?.lastCompareAt ?? overview?.lastCompareAt ?? null}
-        disabled={Boolean(busy) || jobActive}
-        onCompare={() => void startJob({ type: "compare" }, "compare")}
-        onDone={load}
-        onPush={(fieldsByProduct) => void startJob({ type: "push", productIds: Object.keys(fieldsByProduct), fieldsByProduct }, "push")}
-      />
-      {changes?.compared && changes.extrasReady === false && (
-        <p className="bj-notice"><AlertTriangle size={15} aria-hidden="true" /> 상품 정보 칸(과세 여부·관리코드·바코드·내용량 등)은 DB 업데이트(037)가 적용된 뒤(운영 배포 후)부터 비교·동기화돼요. 지금은 판매 상태(품절·노출)·원산지·택배사·과세만 비교해요.</p>
-      )}
-
-      {changes?.compared && changes.groupPriceReadable === false && (
-        <p className="bj-notice"><AlertTriangle size={15} aria-hidden="true" /> 지금 목록은 수강생 단가(‘{overview?.settings.groupKeyword || "황금농부"}’ 매출처 그룹 공급가)를 읽기 전 비교 결과예요. <b>발주오라 상품 불러오기(비교)</b>를 한 번 다시 하면 수강생 단가·매입원가·카테고리를 새로 읽어 진짜 차이만 남아요(그 전에 보내는 상품도 수강생 단가를 함께 맞춥니다).</p>
-      )}
-      {changes && changes.unmappedCategories.length > 0 && overview && overview.baljuoraCategories.length > 0 && (
-        <p className="bj-notice"><AlertTriangle size={15} aria-hidden="true" /> 발주오라 카테고리와 연결되지 않은 DB센터 카테고리 {changes.unmappedCategories.length}개: {changes.unmappedCategories.slice(0, 4).map((category) => category.name).join(", ")}{changes.unmappedCategories.length > 4 ? " 등" : ""} · <button type="button" onClick={() => setSettingsOpen(true)}>카테고리 연결하기</button></p>
-      )}
-
-      {compared && (counts.changed > 0 || treeOps > 0) && (
-        <section className="bj-changed-strip" aria-label="DB센터에서 바꾼 것">
-          <div className="bj-changed-text">
-            <span className="bj-direction is-push">DB센터 → 발주오라</span>
-            <strong>DB센터에서 바꾼 것 · 발주오라에 보낼 것</strong>
-            <span>
-              {counts.changed > 0 && <>상품 <b>{counts.changed.toLocaleString("ko-KR")}개</b> — {changedFieldCounts.map(([field, count]) => `${BALJUORA_FIELD_SHORT_LABELS[field]} ${count.toLocaleString("ko-KR")}`).join(" · ")}</>}
-              {counts.changed > 0 && treeOps > 0 && <> · </>}
-              {treeOps > 0 && <>카테고리 <b>{treeOps}건</b>(추가·이름 변경)</>}
-            </span>
+      {/* 자세히: 예전 화면 도구(숫자 카드·상품별 목록·카테고리 맞추기·상품 수 맞춰 보기·설정·최근 작업) */}
+      <details className="bj-more bj-advanced" open={moreOpen} onToggle={(event) => toggleMore((event.currentTarget as HTMLDetailsElement).open)}>
+        <summary><Settings2 size={17} aria-hidden="true" /> 자세히 <small>상품별 목록 · 카테고리 · 상품 수 맞춰 보기 · 동기화 설정 · 최근 작업</small></summary>
+        <div className="bj-more-body">
+          {/* 숫자 카드를 누르면 그 상품 목록 팝업(2026-11-27 관리자 요청 "누르면 어떤 상품인지 팝업으로, 20개씩 1/2/3 페이지") */}
+          <div className="bj-stats">
+            <button type="button" className="bj-stat-card" onClick={() => setStat("linked")} aria-label={`연결된 상품 ${(changes?.linkedCount ?? 0).toLocaleString("ko-KR")}개 목록 보기`}><span>연결된 상품</span><strong>{(changes?.linkedCount ?? 0).toLocaleString("ko-KR")}</strong><small>DB센터 상품 {(changes?.productCount ?? 0).toLocaleString("ko-KR")}개 중</small><em className="bj-stat-more">목록 보기 ›</em></button>
+            <button type="button" className={`bj-stat-card${counts.push > 0 ? " is-attention" : ""}`} onClick={() => setStat("push")} aria-label={`보낼 변경 ${counts.push.toLocaleString("ko-KR")}개 상세 보기`}><span>보낼 변경</span><strong>{counts.push.toLocaleString("ko-KR")}</strong><small>DB센터에서 바뀐 상품</small><em className="bj-stat-more">무엇을 보내는지 ›</em></button>
+            <button type="button" className={`bj-stat-card${counts.new > 0 ? " is-attention" : ""}`} onClick={() => setStat("new")} disabled={!compared} aria-label={`신규 등록 ${compared ? counts.new.toLocaleString("ko-KR") : ""}개 목록 보기`}><span>신규 등록</span><strong>{compared ? counts.new.toLocaleString("ko-KR") : "-"}</strong><small>발주오라에 없는 노출 상품</small>{compared && <em className="bj-stat-more">목록 보기 ›</em>}</button>
+            <button type="button" className="bj-stat-card" onClick={() => setStat("only")} disabled={!compared} aria-label={`발주오라에만 있음 ${compared ? counts.only.toLocaleString("ko-KR") : ""}개 목록 보기`}><span>발주오라에만 있음</span><strong>{compared ? counts.only.toLocaleString("ko-KR") : "-"}</strong><small>DB센터에 없는 발주오라 상품</small>{compared && <em className="bj-stat-more">목록 보기 ›</em>}</button>
+            <article><span>마지막 비교 · 동기화</span><strong className="bj-stat-time">{formatDateTime(overview?.lastCompareAt ?? null)}</strong><small>동기화 {formatDateTime(overview?.lastPushAt ?? null)}</small></article>
           </div>
-          <div className="bj-changed-actions">
-            {counts.changed > 0 && <button type="button" className="outline-button" onClick={() => chooseTab("changed")}>목록 보기</button>}
-            <button type="button" className="primary-action" onClick={pushAllChanged} disabled={Boolean(busy) || jobActive}>{busy === "push" ? <Loader2 className="bj-spin" size={15} /> : <Send size={15} />} 바꾼 것 모두 보내기</button>
-          </div>
-        </section>
-      )}
 
-      {/* 발주오라 카테고리와 똑같이 맞추기(2026-11-30, 발주오라 → DB센터: 브랜드별 포함 트리·상품 여러 카테고리) */}
-      <BaljuoraCategoryAlignCard key={overview?.lastCompareAt ?? "none"} disabled={Boolean(busy) || jobActive} onDone={load} />
+          <section className="admin-card bj-actions">
+            <div>
+              <span className="bj-direction is-push">DB센터 → 발주오라</span>
+              <h2>{compared ? "변경 목록" : "먼저 발주오라 상품을 불러와 주세요"}</h2>
+              <p>{compared ? "고른 상품만 동기화합니다. 처음에는 1~2개로 먼저 해 보고 발주오라에서 확인한 뒤 나머지를 보내 주세요." : "두 쪽 상품을 상품코드로 연결해야 무엇이 다른지 정확히 보입니다. 발주오라 상품은 바뀌지 않습니다(읽기만 함)."}</p>
+            </div>
+            <button type="button" className={compared ? "outline-button" : "primary-action"} onClick={() => void startJob({ type: "compare" }, "compare")} disabled={Boolean(busy) || jobActive}>
+              {busy === "compare" ? <Loader2 className="bj-spin" size={15} /> : <Link2 size={15} />} 발주오라 상품 불러오기(비교)
+            </button>
+          </section>
 
-      <BaljuoraCategoryTreeCard
-        tree={overview?.categoryTree}
-        doogoCategories={overview?.doogoCategories ?? []}
-        baljuoraCategories={overview?.baljuoraCategories ?? []}
-        disabled={Boolean(busy) || jobActive}
-        sending={busy === "push"}
-        onSend={pushCategoryTree}
-        onChanged={load}
-      />
+          {changes?.compared && changes.extrasReady === false && (
+            <p className="bj-notice"><AlertTriangle size={15} aria-hidden="true" /> 상품 정보 칸(과세 여부·관리코드·바코드·내용량 등)은 DB 업데이트(037)가 적용된 뒤(운영 배포 후)부터 비교·동기화돼요. 지금은 판매 상태(품절·노출)·원산지·택배사·과세만 비교해요.</p>
+          )}
 
-      {/* DB센터 ↔ 발주오라 상품 수 맞춰 보기(2026-11-27 관리자 요청 "발주오라 2,998개인데 DB센터 2,143개 — 왜 안 맞아?") */}
-      <BaljuoraReconcileCard stamp={changes} disabled={Boolean(busy) || jobActive} onChanged={load} onCompare={() => startJob({ type: "compare" }, "compare")} />
+          {changes?.compared && changes.groupPriceReadable === false && (
+            <p className="bj-notice"><AlertTriangle size={15} aria-hidden="true" /> 지금 목록은 수강생 단가(‘{overview?.settings.groupKeyword || "황금농부"}’ 매출처 그룹 공급가)를 읽기 전 비교 결과예요. <b>발주오라 상품 불러오기(비교)</b>를 한 번 다시 하면 수강생 단가·매입원가·카테고리를 새로 읽어 진짜 차이만 남아요(그 전에 보내는 상품도 수강생 단가를 함께 맞춥니다).</p>
+          )}
+          {changes && changes.unmappedCategories.length > 0 && overview && overview.baljuoraCategories.length > 0 && (
+            <p className="bj-notice"><AlertTriangle size={15} aria-hidden="true" /> 발주오라 카테고리와 연결되지 않은 DB센터 카테고리 {changes.unmappedCategories.length}개: {changes.unmappedCategories.slice(0, 4).map((category) => category.name).join(", ")}{changes.unmappedCategories.length > 4 ? " 등" : ""} · <button type="button" onClick={() => setSettingsOpen(true)}>카테고리 연결하기</button></p>
+          )}
+
+          {compared && (counts.changed > 0 || treeOps > 0) && (
+            <section className="bj-changed-strip" aria-label="DB센터에서 바꾼 것">
+              <div className="bj-changed-text">
+                <span className="bj-direction is-push">DB센터 → 발주오라</span>
+                <strong>DB센터에서 바꾼 것 · 발주오라에 보낼 것</strong>
+                <span>
+                  {counts.changed > 0 && <>상품 <b>{counts.changed.toLocaleString("ko-KR")}개</b> — {changedFieldCounts.map(([field, count]) => `${BALJUORA_FIELD_SHORT_LABELS[field]} ${count.toLocaleString("ko-KR")}`).join(" · ")}</>}
+                  {counts.changed > 0 && treeOps > 0 && <> · </>}
+                  {treeOps > 0 && <>카테고리 <b>{treeOps}건</b>(추가·이름 변경)</>}
+                </span>
+              </div>
+              <div className="bj-changed-actions">
+                {counts.changed > 0 && <button type="button" className="outline-button" onClick={() => chooseTab("changed")}>목록 보기</button>}
+                <button type="button" className="primary-action" onClick={pushAllChanged} disabled={Boolean(busy) || jobActive}>{busy === "push" ? <Loader2 className="bj-spin" size={15} /> : <Send size={15} />} 바꾼 것 모두 보내기</button>
+              </div>
+            </section>
+          )}
+
+          {/* 발주오라 카테고리와 똑같이 맞추기(2026-11-30, 발주오라 → DB센터: 브랜드별 포함 트리·상품 여러 카테고리) */}
+          <BaljuoraCategoryAlignCard key={overview?.lastCompareAt ?? "none"} disabled={Boolean(busy) || jobActive} onDone={load} />
+
+          <BaljuoraCategoryTreeCard
+            tree={overview?.categoryTree}
+            doogoCategories={overview?.doogoCategories ?? []}
+            baljuoraCategories={overview?.baljuoraCategories ?? []}
+            disabled={Boolean(busy) || jobActive}
+            sending={busy === "push"}
+            onSend={pushCategoryTree}
+            onChanged={load}
+          />
+
+          {/* DB센터 ↔ 발주오라 상품 수 맞춰 보기(2026-11-27 관리자 요청 "발주오라 2,998개인데 DB센터 2,143개 — 왜 안 맞아?") */}
+          <BaljuoraReconcileCard stamp={changes} disabled={Boolean(busy) || jobActive} onChanged={load} onCompare={async () => { await startJob({ type: "compare" }, "compare"); }} />
+
+          <section className="admin-card bj-list">
+            <div className="bj-tabs" role="tablist" aria-label="변경 종류">
+              {([
+                ["changed", "DB센터에서 바꿈", counts.changed],
+                ["push", "보낼 변경(전체)", counts.push],
+                ["new", "신규 등록", counts.new],
+                ["pull", "발주오라에서 바뀜", counts.pull],
+                ["only", "발주오라에만 있음", counts.only]
+              ] as Array<[Tab, string, number]>).map(([key, label, count]) => (
+                <button key={key} type="button" role="tab" aria-selected={tab === key} className={`${tab === key ? "active" : ""}${key === "changed" ? " is-changed" : ""}`} onClick={() => chooseTab(key)}>{label}<b>{count.toLocaleString("ko-KR")}</b></button>
+              ))}
+            </div>
+            <div className="bj-toolbar">
+              <div className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="상품코드·상품명·매입처 검색" /></div>
+              {tab === "new" && <label className="bj-check"><input type="checkbox" checked={includeHidden} onChange={(event) => setIncludeHidden(event.target.checked)} /> 숨긴 상품도 보기</label>}
+              <div className="bj-toolbar-actions">
+                <span>{selected.size > 0 ? `${selected.size}개 선택` : `${rows.length.toLocaleString("ko-KR")}개`}</span>
+                {tab === "new" && sameNameRows.length > 0 && <button type="button" className="outline-button bj-same-all" onClick={() => void linkSameName(sameNameRows)} disabled={Boolean(busy)}>{busy === "link" ? <Loader2 className="bj-spin" size={15} /> : <Link2 size={15} />} 이름 같은 상품 연결 {sameNameRows.length}개</button>}
+                {(tab === "changed" || tab === "push" || tab === "new") && <button type="button" className="primary-action" onClick={pushSelected} disabled={!compared || selected.size === 0 || Boolean(busy) || jobActive}>{busy === "push" ? <Loader2 className="bj-spin" size={15} /> : <Send size={15} />} 선택 {selected.size}개 {tab === "changed" ? "바꾼 칸 보내기" : "동기화"}</button>}
+                {(tab === "pull" || tab === "only") && <button type="button" className="primary-action" onClick={() => void pullSelected()} disabled={selected.size === 0 || Boolean(busy)}>{busy === "pull" ? <Loader2 className="bj-spin" size={15} /> : <ArrowDownToLine size={15} />} {busy === "pull" && pullProgress ? `가져오는 중 ${pullProgress.done.toLocaleString("ko-KR")} / ${pullProgress.total.toLocaleString("ko-KR")}` : tab === "only" ? "DB센터로 가져오기" : "발주오라 값 가져오기"}</button>}
+                {(tab === "changed" || tab === "push" || tab === "pull") && <button type="button" className="outline-button" onClick={() => void ignoreSelected()} disabled={selected.size === 0 || Boolean(busy)}>이대로 두기</button>}
+              </div>
+            </div>
+            {!compared && tab !== "push" && tab !== "changed" ? (
+              <div className="empty-admin">먼저 <b>발주오라 상품 불러오기(비교)</b>를 해 주세요.</div>
+            ) : rows.length === 0 ? (
+              <div className="empty-admin">{tab === "changed" ? "마지막으로 맞춘 뒤 DB센터에서 바꾼 값이 없습니다. (처음부터 다른 값은 '보낼 변경(전체)' 탭에 있습니다.)" : tab === "push" ? "보낼 변경이 없습니다. DB센터와 발주오라 값이 같습니다." : tab === "new" ? "발주오라에 새로 등록할 상품이 없습니다." : tab === "pull" ? "발주오라에서 따로 바뀐 값이 없습니다." : "발주오라에만 있는 상품이 없습니다."}</div>
+            ) : (
+              <>
+                <div className="bj-rows" role="list">
+                  <label className="bj-row bj-row-head"><input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="전체 선택" /><span>전체 {rows.length.toLocaleString("ko-KR")}개 선택</span></label>
+                  {pagedRows.map((row) => {
+                    if (!("productId" in row)) {
+                      const snapshot = row;
+                      return (
+                        <label key={snapshot.id} className="bj-row" role="listitem">
+                          <input type="checkbox" checked={selected.has(snapshot.id)} onChange={() => toggle(snapshot.id)} />
+                          {snapshot.imageUrls[0] ? <img className="bj-row-thumb" src={snapshot.imageUrls[0]} alt="" loading="lazy" /> : <span className="bj-row-thumb is-empty" />}
+                          <div className="bj-row-main">
+                            <strong>{snapshot.name || "(이름 없음)"}</strong>
+                            <small>{snapshot.code ?? "상품코드 없음"} · 공급가 {won(snapshot.supplyPrice)}{snapshot.isVisible === false ? " · 발주오라 미노출" : ""}</small>
+                            {(snapshot.deletedMatch || snapshot.sameNameProduct) && (
+                              <div className="bj-diffs">
+                                {snapshot.deletedMatch && <span className="bj-diff is-restore" title={`DB센터에서 지운 상품 '${snapshot.deletedMatch.name}'이 같은 상품코드(${snapshot.deletedMatch.code})를 갖고 있어요. 'DB센터로 가져오기'를 하면 새로 만들지 않고 그 상품을 숨김으로 되살려 발주오라 값으로 채우고 연결해요.`}>DB센터에서 지운 상품 · 가져오면 숨김으로 되살려요</span>}
+                                {snapshot.sameNameProduct && <span className="bj-diff is-supplier">DB센터에 이름이 같은 상품({snapshot.sameNameProduct.code ?? "상품코드 없음"}) · 같은 상품이면 '신규 등록' 탭에서 연결해 주세요</span>}
+                              </div>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    }
+                    const item = row;
+                    const shown = tab === "pull" ? item.diffs.filter((diff) => canPullDiff(diff, false)) : tab === "changed" ? item.diffs.filter(isDoogoChange) : item.diffs.filter((diff) => canPushDiff(diff, false));
+                    return (
+                      <label key={item.productId} className={`bj-row${item.syncStatus === "failed" ? " is-failed" : ""}`} role="listitem">
+                        <input type="checkbox" checked={selected.has(item.productId)} onChange={() => toggle(item.productId)} />
+                        {item.imageUrl ? <img className="bj-row-thumb" src={item.imageUrl} alt="" loading="lazy" /> : <span className="bj-row-thumb is-empty" />}
+                        <div className="bj-row-main">
+                          <strong>{item.name}{!item.isVisible && <em className="bj-tag">숨김</em>}{item.syncStatus === "failed" && <em className="bj-tag is-danger">지난 동기화 실패</em>}</strong>
+                          <small>{item.code ?? "상품코드 없음(발주오라가 새 코드를 만듭니다)"} · {doogoCategoryName(item.categoryId)}{item.supplierName ? ` · ${item.supplierName}` : ""}</small>
+                          {item.kind === "new" && item.sameName ? (
+                            <div className="bj-diffs bj-same">
+                              <span className={`bj-diff is-same${item.sameName.blocked ? " is-blocked" : ""}`}>
+                                <b>발주오라에 같은 이름 상품</b>
+                                <span>{item.sameName.code ?? "상품코드 없음"}</span>
+                                <i>{item.sameName.holder
+                                  ? item.sameName.holder.deleted
+                                    ? "DB센터에서 지운 상품과 연결돼 있었어요"
+                                    : item.sameName.holder.isVisible
+                                      ? `DB센터 공개 상품 '${item.sameName.holder.name}'과 연결됨`
+                                      : `DB센터 숨김 상품(${item.sameName.holder.code ?? "상품코드 없음"})과 연결됨 · 연결하면 그 중복 상품은 삭제`
+                                  : "아직 DB센터 상품과 연결 안 됨"}</i>
+                              </span>
+                              {item.sameName.blocked
+                                ? <small className="bj-same-note">{item.sameName.blocked}</small>
+                                : <button type="button" className="bj-same-link" onClick={(event) => { event.preventDefault(); event.stopPropagation(); void linkSameName([item]); }} disabled={Boolean(busy)}><Link2 size={13} aria-hidden="true" /> 같은 상품으로 연결</button>}
+                            </div>
+                          ) : item.kind === "new" ? (
+                            <div className="bj-diffs">
+                              <span className="bj-diff is-new">발주오라에 새로 등록</span>
+                              {/* 새 상품은 복사한 상품의 매입처로 등록돼서, 같은 매입처 상품이 발주오라에 없으면 책갈피가 등록을 멈춥니다(1.8.0). */}
+                              {item.newSupplier && <span className="bj-diff is-supplier" title="새 상품은 같은 매입처의 발주오라 상품을 복사해 등록합니다. 발주오라에 이 매입처 상품이 하나도 없으면 다른 매입처로 등록되지 않게 멈춥니다 — 발주오라에서 매입처를 만들고 첫 상품을 1개 직접 등록한 뒤 '발주오라 상품 불러오기(비교)'를 하고 동기화해 주세요.">새 매입처 · 발주오라에 같은 매입처 상품이 있어야 등록돼요</span>}
+                            </div>
+                          ) : (
+                            <div className="bj-diffs">
+                              {shown.map((diff) => {
+                                // DB센터 배송 정책과 연결한 발주오라 매출배송정책이 없으면 이 칸은 보내지 않습니다(보내기에서 빠짐).
+                                const needsPolicyLink = tab !== "pull" && diff.field === "shippingPolicy" && Boolean(diff.doogo) && !overview?.settings.shippingPolicyMap?.[String(diff.doogo)];
+                                return (
+                                  <span key={diff.field} className={`bj-diff is-${diff.direction}${needsPolicyLink ? " is-blocked" : ""}`} title={needsPolicyLink ? "이 DB센터 배송 정책과 연결한 발주오라 매출배송정책이 없어 보내지 않습니다. 동기화 설정 > 배송비 정책 맞추기에서 연결해 주세요." : `${BALJUORA_FIELD_LABELS[diff.field]} · ${BALJUORA_DIRECTION_LABELS[diff.direction]}`}>
+                                    <b>{BALJUORA_FIELD_SHORT_LABELS[diff.field]}</b>
+                                    {tab === "pull"
+                                      ? <><DiffValue field={diff.field} value={diff.doogo} categoryPath={categoryPath} policyName={policyName} auto={diff.doogoEmpty} /><ChevronLeft size={12} aria-hidden="true" /><DiffValue field={diff.field} value={diff.baljuora} categoryPath={categoryPath} policyName={policyName} /></>
+                                      : <><DiffValue field={diff.field} value={diff.baljuora} categoryPath={categoryPath} policyName={policyName} /><ChevronRight size={12} aria-hidden="true" /><DiffValue field={diff.field} value={diff.doogo} categoryPath={categoryPath} policyName={policyName} auto={diff.doogoEmpty} /></>}
+                                    {needsPolicyLink ? <i className="bj-diff-need">연결 필요 · 보내지 않음</i> : diff.direction !== "push" && <i>{diff.direction === "pull" && diff.doogoEmpty ? "DB센터에 없음" : BALJUORA_DIRECTION_LABELS[diff.direction]}</i>}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+                {pageCount > 1 && (
+                  <div className="bj-pager">
+                    <button type="button" onClick={() => setPage(Math.max(1, currentPage - 1))} disabled={currentPage <= 1} aria-label="이전 쪽"><ChevronLeft size={16} /></button>
+                    <span>{currentPage} / {pageCount}</span>
+                    <button type="button" onClick={() => setPage(Math.min(pageCount, currentPage + 1))} disabled={currentPage >= pageCount} aria-label="다음 쪽"><ChevronRight size={16} /></button>
+                  </div>
+                )}
+              </>
+            )}
+            <p className="bj-legend">{tab === "pull" ? "표시: DB센터 값 ← 발주오라 값. '발주오라 값 가져오기'는 DB센터 상품을 발주오라 값으로 바꿉니다(비어 있는 발주오라 값으로 DB센터 값을 지우지 않음)." : "표시: 지금 발주오라 값 → 보낼 DB센터 값. 공급가 ← 일반공급가 · 그룹 공급가 ← 수강생 단가 · 소비자가 ← 지정 판매가 · 매입원가 ← 원가 · 품절 ← 판매 상태 · 노출 ← 공개 노출. 처음부터 다른 상품 정보 칸은 위 맞추기 카드에서 방향을 골라 맞춥니다."}</p>
+          </section>
+
+          <section className="admin-card bj-settings">
+            <button type="button" className="bj-settings-toggle" onClick={() => setSettingsOpen((open) => !open)} aria-expanded={settingsOpen}>
+              <Settings2 size={17} aria-hidden="true" /> 동기화 설정 <small>카테고리·배송비 정책 맞추기 · 수강생 그룹 · 신규 상품 기본 설정</small><ChevronDown size={16} className={settingsOpen ? "is-open" : ""} aria-hidden="true" />
+            </button>
+            {settingsOpen && settingsDraft && overview && (
+              <div className="bj-settings-body">
+                <div className="bj-settings-grid">
+                  <label><span>발주오라 관리자 주소 이름</span><input value={settingsDraft.merchantSlug} onChange={(event) => setSettingsDraft({ ...settingsDraft, merchantSlug: event.target.value })} placeholder="doogobiz24" /><small>console.baljuora.com/<b>{settingsDraft.merchantSlug || "doogobiz24"}</b>/dashboard</small></label>
+                  <label><span>수강생 단가 = 이 이름이 들어간 매출처 그룹의 공급가</span><input value={settingsDraft.groupKeyword} onChange={(event) => setSettingsDraft({ ...settingsDraft, groupKeyword: event.target.value })} placeholder="황금농부" /><small>{overview.group ? `찾은 그룹: ${overview.group.name}` : "발주오라 상품 불러오기 후 찾은 그룹이 보입니다."}</small></label>
+                  <label><span>신규 상품 설정 복사용 발주오라 상품코드</span><input value={settingsDraft.templateCode ?? ""} onChange={(event) => setSettingsDraft({ ...settingsDraft, templateCode: event.target.value || null })} placeholder="예: PD1794971213122" /><small>새 상품의 매입처·매입/매출 배송정책을 이 상품에서 복사합니다. 같은 매입처의 연결 상품이 있으면 그 상품을 먼저 쓰고, 이 상품의 매입처가 새 상품의 매입처와 다르면 발주오라에서 같은 매입처 상품을 찾아 씁니다(없으면 다른 매입처로 등록되지 않게 멈춤).</small></label>
+                  <label>
+                    <span>상품 불러오기(비교) 때 판매·매출처도 함께</span>
+                    <select value={settingsDraft.salesOnCompare === false ? "off" : String(settingsDraft.salesMonths ?? 2)} onChange={(event) => setSettingsDraft(event.target.value === "off" ? { ...settingsDraft, salesOnCompare: false } : { ...settingsDraft, salesOnCompare: true, salesMonths: Number(event.target.value) })}>
+                      <option value="1">함께 불러오기 · 이번 달</option>
+                      <option value="2">함께 불러오기 · 최근 2개월</option>
+                      <option value="3">함께 불러오기 · 최근 3개월</option>
+                      <option value="6">함께 불러오기 · 최근 6개월</option>
+                      <option value="off">불러오지 않기</option>
+                    </select>
+                    <small>주문(주문일 기준)과 매출처 회원을 읽어 판매 현황·매출처·세금계산서·공급사 정산에 씁니다. 판매만 따로 불러오려면 <a href="/admin/sales">판매 현황</a>에서 하세요.</small>
+                  </label>
+                  <label className="bj-settings-check">
+                    <span>운영 홈 아침 동기화(발주오라 → DB센터)</span>
+                    <span className="bj-check"><input type="checkbox" checked={settingsDraft.dailyRegisterNew !== false} onChange={(event) => setSettingsDraft({ ...settingsDraft, dailyRegisterNew: event.target.checked })} /> 발주오라에만 있는 새 상품도 DB센터에 숨김으로 등록</span>
+                    <small>아침 동기화는 판매·주문·매출처를 늘 함께 읽고(위 기간), 발주오라에서 바뀐 칸만 DB센터에 반영해요. 양쪽에서 바뀐 칸·처음부터 다른 칸은 이 화면에서 골라 맞춰요.</small>
+                  </label>
+                </div>
+                <h3>카테고리 연결 <small>DB센터 카테고리 → 발주오라 카테고리 (보낼 곳 · 이름이 같으면 자동으로 연결)</small></h3>
+                {overview.baljuoraCategories.length === 0 ? <p className="bj-muted">발주오라 상품 불러오기를 하면 발주오라 카테고리 목록이 보입니다.</p> : (
+                  <div className="bj-category-map">
+                    {overview.doogoCategories.map((category) => (
+                      <label key={category.id} className={settingsDraft.categoryMap[category.id] ? "" : "is-unmapped"}>
+                        <span>{category.name}<small>{category.shippingType === "overseas" ? "해외배송" : "국내배송"}</small></span>
+                        <select value={settingsDraft.categoryMap[category.id] ?? ""} onChange={(event) => {
+                          const next = { ...settingsDraft.categoryMap };
+                          if (event.target.value) next[category.id] = event.target.value; else delete next[category.id];
+                          setSettingsDraft({ ...settingsDraft, categoryMap: next });
+                        }}>
+                          <option value="">연결 안 함</option>
+                          {overview.baljuoraCategories.map((option) => <option key={option.id} value={option.id}>{option.path}</option>)}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <BaljuoraAlignSettings
+                  baljuoraCategories={overview.baljuoraCategories}
+                  doogoCategories={overview.doogoCategories}
+                  savedCategoryMap={overview.settings.categoryMap}
+                  savedReverseMap={overview.settings.baljuoraCategoryMap ?? {}}
+                  reverseMap={settingsDraft.baljuoraCategoryMap ?? {}}
+                  onReverseMapChange={(next) => setSettingsDraft({ ...settingsDraft, baljuoraCategoryMap: next })}
+                  doogoPolicies={overview.doogoShippingPolicies ?? []}
+                  baljuoraPolicies={overview.baljuoraShippingPolicies ?? []}
+                  policyMap={settingsDraft.shippingPolicyMap ?? {}}
+                  onPolicyMapChange={(next) => setSettingsDraft({ ...settingsDraft, shippingPolicyMap: next })}
+                  onCategoriesCreated={load}
+                  excludeNames={overview.categoryTree?.excludeNames}
+                />
+                <div className="bj-settings-actions"><button type="button" className="primary-action" onClick={() => void saveSettings()} disabled={busy === "settings"}>{busy === "settings" ? <Loader2 className="bj-spin" size={15} /> : <CheckCircle2 size={15} />} 설정 저장</button></div>
+              </div>
+            )}
+          </section>
+
+          {overview && overview.jobs.length > 0 && (
+            <section className="admin-card bj-history">
+              <h2>최근 작업</h2>
+              <div className="bj-history-list">
+                {overview.jobs.map((entry) => (
+                  <button key={entry.id} type="button" onClick={() => void openJobDetail(entry.id)}>
+                    <span>{formatDateTime(entry.createdAt)}</span>
+                    <strong>{entry.type === "compare" ? "불러오기(비교)" : `동기화 ${entry.total ?? 0}개`}</strong>
+                    <em className={`status-pill ${entry.status === "done" ? "active" : entry.status === "failed" ? "danger" : ""}`}>{STATUS_LABELS[entry.status]}</em>
+                    <small>{entry.type === "push" && entry.summary ? `성공 ${Number(entry.summary.succeeded ?? 0)} · 실패 ${Number(entry.summary.failed ?? 0)}` : entry.summary ? `연결 ${Number(entry.summary.linked ?? 0).toLocaleString("ko-KR")}` : entry.progress?.message ?? ""}</small>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      </details>
 
       {stat && (
         <BaljuoraStatModal
@@ -728,203 +954,6 @@ export function BaljuoraSyncAdmin() {
           helpers={statHelpers}
           lastCompareAt={changes?.lastCompareAt ?? overview?.lastCompareAt ?? null}
         />
-      )}
-
-      <section className="admin-card bj-list">
-        <div className="bj-tabs" role="tablist" aria-label="변경 종류">
-          {([
-            ["changed", "DB센터에서 바꿈", counts.changed],
-            ["push", "보낼 변경(전체)", counts.push],
-            ["new", "신규 등록", counts.new],
-            ["pull", "발주오라에서 바뀜", counts.pull],
-            ["only", "발주오라에만 있음", counts.only]
-          ] as Array<[Tab, string, number]>).map(([key, label, count]) => (
-            <button key={key} type="button" role="tab" aria-selected={tab === key} className={`${tab === key ? "active" : ""}${key === "changed" ? " is-changed" : ""}`} onClick={() => chooseTab(key)}>{label}<b>{count.toLocaleString("ko-KR")}</b></button>
-          ))}
-        </div>
-        <div className="bj-toolbar">
-          <div className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="상품코드·상품명·매입처 검색" /></div>
-          {tab === "new" && <label className="bj-check"><input type="checkbox" checked={includeHidden} onChange={(event) => setIncludeHidden(event.target.checked)} /> 숨긴 상품도 보기</label>}
-          <div className="bj-toolbar-actions">
-            <span>{selected.size > 0 ? `${selected.size}개 선택` : `${rows.length.toLocaleString("ko-KR")}개`}</span>
-            {tab === "new" && sameNameRows.length > 0 && <button type="button" className="outline-button bj-same-all" onClick={() => void linkSameName(sameNameRows)} disabled={Boolean(busy)}>{busy === "link" ? <Loader2 className="bj-spin" size={15} /> : <Link2 size={15} />} 이름 같은 상품 연결 {sameNameRows.length}개</button>}
-            {(tab === "changed" || tab === "push" || tab === "new") && <button type="button" className="primary-action" onClick={pushSelected} disabled={!compared || selected.size === 0 || Boolean(busy) || jobActive}>{busy === "push" ? <Loader2 className="bj-spin" size={15} /> : <Send size={15} />} 선택 {selected.size}개 {tab === "changed" ? "바꾼 칸 보내기" : "동기화"}</button>}
-            {(tab === "pull" || tab === "only") && <button type="button" className="primary-action" onClick={() => void pullSelected()} disabled={selected.size === 0 || Boolean(busy)}>{busy === "pull" ? <Loader2 className="bj-spin" size={15} /> : <ArrowDownToLine size={15} />} {busy === "pull" && pullProgress ? `가져오는 중 ${pullProgress.done.toLocaleString("ko-KR")} / ${pullProgress.total.toLocaleString("ko-KR")}` : tab === "only" ? "DB센터로 가져오기" : "발주오라 값 가져오기"}</button>}
-            {(tab === "changed" || tab === "push" || tab === "pull") && <button type="button" className="outline-button" onClick={() => void ignoreSelected()} disabled={selected.size === 0 || Boolean(busy)}>이대로 두기</button>}
-          </div>
-        </div>
-        {!compared && tab !== "push" && tab !== "changed" ? (
-          <div className="empty-admin">먼저 <b>발주오라 상품 불러오기(비교)</b>를 해 주세요.</div>
-        ) : rows.length === 0 ? (
-          <div className="empty-admin">{tab === "changed" ? "마지막으로 맞춘 뒤 DB센터에서 바꾼 값이 없습니다. (처음부터 다른 값은 '보낼 변경(전체)' 탭에 있습니다.)" : tab === "push" ? "보낼 변경이 없습니다. DB센터와 발주오라 값이 같습니다." : tab === "new" ? "발주오라에 새로 등록할 상품이 없습니다." : tab === "pull" ? "발주오라에서 따로 바뀐 값이 없습니다." : "발주오라에만 있는 상품이 없습니다."}</div>
-        ) : (
-          <>
-            <div className="bj-rows" role="list">
-              <label className="bj-row bj-row-head"><input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="전체 선택" /><span>전체 {rows.length.toLocaleString("ko-KR")}개 선택</span></label>
-              {pagedRows.map((row) => {
-                if (!("productId" in row)) {
-                  const snapshot = row;
-                  return (
-                    <label key={snapshot.id} className="bj-row" role="listitem">
-                      <input type="checkbox" checked={selected.has(snapshot.id)} onChange={() => toggle(snapshot.id)} />
-                      {snapshot.imageUrls[0] ? <img className="bj-row-thumb" src={snapshot.imageUrls[0]} alt="" loading="lazy" /> : <span className="bj-row-thumb is-empty" />}
-                      <div className="bj-row-main">
-                        <strong>{snapshot.name || "(이름 없음)"}</strong>
-                        <small>{snapshot.code ?? "상품코드 없음"} · 공급가 {won(snapshot.supplyPrice)}{snapshot.isVisible === false ? " · 발주오라 미노출" : ""}</small>
-                        {(snapshot.deletedMatch || snapshot.sameNameProduct) && (
-                          <div className="bj-diffs">
-                            {snapshot.deletedMatch && <span className="bj-diff is-restore" title={`DB센터에서 지운 상품 '${snapshot.deletedMatch.name}'이 같은 상품코드(${snapshot.deletedMatch.code})를 갖고 있어요. 'DB센터로 가져오기'를 하면 새로 만들지 않고 그 상품을 숨김으로 되살려 발주오라 값으로 채우고 연결해요.`}>DB센터에서 지운 상품 · 가져오면 숨김으로 되살려요</span>}
-                            {snapshot.sameNameProduct && <span className="bj-diff is-supplier">DB센터에 이름이 같은 상품({snapshot.sameNameProduct.code ?? "상품코드 없음"}) · 같은 상품이면 '신규 등록' 탭에서 연결해 주세요</span>}
-                          </div>
-                        )}
-                      </div>
-                    </label>
-                  );
-                }
-                const item = row;
-                const shown = tab === "pull" ? item.diffs.filter((diff) => canPullDiff(diff, false)) : tab === "changed" ? item.diffs.filter(isDoogoChange) : item.diffs.filter((diff) => canPushDiff(diff, false));
-                return (
-                  <label key={item.productId} className={`bj-row${item.syncStatus === "failed" ? " is-failed" : ""}`} role="listitem">
-                    <input type="checkbox" checked={selected.has(item.productId)} onChange={() => toggle(item.productId)} />
-                    {item.imageUrl ? <img className="bj-row-thumb" src={item.imageUrl} alt="" loading="lazy" /> : <span className="bj-row-thumb is-empty" />}
-                    <div className="bj-row-main">
-                      <strong>{item.name}{!item.isVisible && <em className="bj-tag">숨김</em>}{item.syncStatus === "failed" && <em className="bj-tag is-danger">지난 동기화 실패</em>}</strong>
-                      <small>{item.code ?? "상품코드 없음(발주오라가 새 코드를 만듭니다)"} · {doogoCategoryName(item.categoryId)}{item.supplierName ? ` · ${item.supplierName}` : ""}</small>
-                      {item.kind === "new" && item.sameName ? (
-                        <div className="bj-diffs bj-same">
-                          <span className={`bj-diff is-same${item.sameName.blocked ? " is-blocked" : ""}`}>
-                            <b>발주오라에 같은 이름 상품</b>
-                            <span>{item.sameName.code ?? "상품코드 없음"}</span>
-                            <i>{item.sameName.holder
-                              ? item.sameName.holder.deleted
-                                ? "DB센터에서 지운 상품과 연결돼 있었어요"
-                                : item.sameName.holder.isVisible
-                                  ? `DB센터 공개 상품 '${item.sameName.holder.name}'과 연결됨`
-                                  : `DB센터 숨김 상품(${item.sameName.holder.code ?? "상품코드 없음"})과 연결됨 · 연결하면 그 중복 상품은 삭제`
-                              : "아직 DB센터 상품과 연결 안 됨"}</i>
-                          </span>
-                          {item.sameName.blocked
-                            ? <small className="bj-same-note">{item.sameName.blocked}</small>
-                            : <button type="button" className="bj-same-link" onClick={(event) => { event.preventDefault(); event.stopPropagation(); void linkSameName([item]); }} disabled={Boolean(busy)}><Link2 size={13} aria-hidden="true" /> 같은 상품으로 연결</button>}
-                        </div>
-                      ) : item.kind === "new" ? (
-                        <div className="bj-diffs">
-                          <span className="bj-diff is-new">발주오라에 새로 등록</span>
-                          {/* 새 상품은 복사한 상품의 매입처로 등록돼서, 같은 매입처 상품이 발주오라에 없으면 책갈피가 등록을 멈춥니다(1.8.0). */}
-                          {item.newSupplier && <span className="bj-diff is-supplier" title="새 상품은 같은 매입처의 발주오라 상품을 복사해 등록합니다. 발주오라에 이 매입처 상품이 하나도 없으면 다른 매입처로 등록되지 않게 멈춥니다 — 발주오라에서 매입처를 만들고 첫 상품을 1개 직접 등록한 뒤 '발주오라 상품 불러오기(비교)'를 하고 동기화해 주세요.">새 매입처 · 발주오라에 같은 매입처 상품이 있어야 등록돼요</span>}
-                        </div>
-                      ) : (
-                        <div className="bj-diffs">
-                          {shown.map((diff) => {
-                            // DB센터 배송 정책과 연결한 발주오라 매출배송정책이 없으면 이 칸은 보내지 않습니다(보내기에서 빠짐).
-                            const needsPolicyLink = tab !== "pull" && diff.field === "shippingPolicy" && Boolean(diff.doogo) && !overview?.settings.shippingPolicyMap?.[String(diff.doogo)];
-                            return (
-                              <span key={diff.field} className={`bj-diff is-${diff.direction}${needsPolicyLink ? " is-blocked" : ""}`} title={needsPolicyLink ? "이 DB센터 배송 정책과 연결한 발주오라 매출배송정책이 없어 보내지 않습니다. 동기화 설정 > 배송비 정책 맞추기에서 연결해 주세요." : `${BALJUORA_FIELD_LABELS[diff.field]} · ${BALJUORA_DIRECTION_LABELS[diff.direction]}`}>
-                                <b>{BALJUORA_FIELD_SHORT_LABELS[diff.field]}</b>
-                                {tab === "pull"
-                                  ? <><DiffValue field={diff.field} value={diff.doogo} categoryPath={categoryPath} policyName={policyName} auto={diff.doogoEmpty} /><ChevronLeft size={12} aria-hidden="true" /><DiffValue field={diff.field} value={diff.baljuora} categoryPath={categoryPath} policyName={policyName} /></>
-                                  : <><DiffValue field={diff.field} value={diff.baljuora} categoryPath={categoryPath} policyName={policyName} /><ChevronRight size={12} aria-hidden="true" /><DiffValue field={diff.field} value={diff.doogo} categoryPath={categoryPath} policyName={policyName} auto={diff.doogoEmpty} /></>}
-                                {needsPolicyLink ? <i className="bj-diff-need">연결 필요 · 보내지 않음</i> : diff.direction !== "push" && <i>{diff.direction === "pull" && diff.doogoEmpty ? "DB센터에 없음" : BALJUORA_DIRECTION_LABELS[diff.direction]}</i>}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-            {pageCount > 1 && (
-              <div className="bj-pager">
-                <button type="button" onClick={() => setPage(Math.max(1, currentPage - 1))} disabled={currentPage <= 1} aria-label="이전 쪽"><ChevronLeft size={16} /></button>
-                <span>{currentPage} / {pageCount}</span>
-                <button type="button" onClick={() => setPage(Math.min(pageCount, currentPage + 1))} disabled={currentPage >= pageCount} aria-label="다음 쪽"><ChevronRight size={16} /></button>
-              </div>
-            )}
-          </>
-        )}
-        <p className="bj-legend">{tab === "pull" ? "표시: DB센터 값 ← 발주오라 값. '발주오라 값 가져오기'는 DB센터 상품을 발주오라 값으로 바꿉니다(비어 있는 발주오라 값으로 DB센터 값을 지우지 않음)." : "표시: 지금 발주오라 값 → 보낼 DB센터 값. 공급가 ← 일반공급가 · 그룹 공급가 ← 수강생 단가 · 소비자가 ← 지정 판매가 · 매입원가 ← 원가 · 품절 ← 판매 상태 · 노출 ← 공개 노출. 처음부터 다른 상품 정보 칸은 위 맞추기 카드에서 방향을 골라 맞춥니다."}</p>
-      </section>
-
-      <section className="admin-card bj-settings">
-        <button type="button" className="bj-settings-toggle" onClick={() => setSettingsOpen((open) => !open)} aria-expanded={settingsOpen}>
-          <Settings2 size={17} aria-hidden="true" /> 동기화 설정 <small>카테고리·배송비 정책 맞추기 · 수강생 그룹 · 신규 상품 기본 설정</small><ChevronDown size={16} className={settingsOpen ? "is-open" : ""} aria-hidden="true" />
-        </button>
-        {settingsOpen && settingsDraft && overview && (
-          <div className="bj-settings-body">
-            <div className="bj-settings-grid">
-              <label><span>발주오라 관리자 주소 이름</span><input value={settingsDraft.merchantSlug} onChange={(event) => setSettingsDraft({ ...settingsDraft, merchantSlug: event.target.value })} placeholder="doogobiz24" /><small>console.baljuora.com/<b>{settingsDraft.merchantSlug || "doogobiz24"}</b>/dashboard</small></label>
-              <label><span>수강생 단가 = 이 이름이 들어간 매출처 그룹의 공급가</span><input value={settingsDraft.groupKeyword} onChange={(event) => setSettingsDraft({ ...settingsDraft, groupKeyword: event.target.value })} placeholder="황금농부" /><small>{overview.group ? `찾은 그룹: ${overview.group.name}` : "발주오라 상품 불러오기 후 찾은 그룹이 보입니다."}</small></label>
-              <label><span>신규 상품 설정 복사용 발주오라 상품코드</span><input value={settingsDraft.templateCode ?? ""} onChange={(event) => setSettingsDraft({ ...settingsDraft, templateCode: event.target.value || null })} placeholder="예: PD1794971213122" /><small>새 상품의 매입처·매입/매출 배송정책을 이 상품에서 복사합니다. 같은 매입처의 연결 상품이 있으면 그 상품을 먼저 쓰고, 이 상품의 매입처가 새 상품의 매입처와 다르면 발주오라에서 같은 매입처 상품을 찾아 씁니다(없으면 다른 매입처로 등록되지 않게 멈춤).</small></label>
-              <label>
-                <span>상품 불러오기(비교) 때 판매·매출처도 함께</span>
-                <select value={settingsDraft.salesOnCompare === false ? "off" : String(settingsDraft.salesMonths ?? 2)} onChange={(event) => setSettingsDraft(event.target.value === "off" ? { ...settingsDraft, salesOnCompare: false } : { ...settingsDraft, salesOnCompare: true, salesMonths: Number(event.target.value) })}>
-                  <option value="1">함께 불러오기 · 이번 달</option>
-                  <option value="2">함께 불러오기 · 최근 2개월</option>
-                  <option value="3">함께 불러오기 · 최근 3개월</option>
-                  <option value="6">함께 불러오기 · 최근 6개월</option>
-                  <option value="off">불러오지 않기</option>
-                </select>
-                <small>주문(주문일 기준)과 매출처 회원을 읽어 판매 현황·매출처·세금계산서·공급사 정산에 씁니다. 판매만 따로 불러오려면 <a href="/admin/sales">판매 현황</a>에서 하세요.</small>
-              </label>
-              <label className="bj-settings-check">
-                <span>운영 홈 아침 동기화(발주오라 → DB센터)</span>
-                <span className="bj-check"><input type="checkbox" checked={settingsDraft.dailyRegisterNew !== false} onChange={(event) => setSettingsDraft({ ...settingsDraft, dailyRegisterNew: event.target.checked })} /> 발주오라에만 있는 새 상품도 DB센터에 숨김으로 등록</span>
-                <small>아침 동기화는 판매·주문·매출처를 늘 함께 읽고(위 기간), 발주오라에서 바뀐 칸만 DB센터에 반영해요. 양쪽에서 바뀐 칸·처음부터 다른 칸은 이 화면에서 골라 맞춰요.</small>
-              </label>
-            </div>
-            <h3>카테고리 연결 <small>DB센터 카테고리 → 발주오라 카테고리 (보낼 곳 · 이름이 같으면 자동으로 연결)</small></h3>
-            {overview.baljuoraCategories.length === 0 ? <p className="bj-muted">발주오라 상품 불러오기를 하면 발주오라 카테고리 목록이 보입니다.</p> : (
-              <div className="bj-category-map">
-                {overview.doogoCategories.map((category) => (
-                  <label key={category.id} className={settingsDraft.categoryMap[category.id] ? "" : "is-unmapped"}>
-                    <span>{category.name}<small>{category.shippingType === "overseas" ? "해외배송" : "국내배송"}</small></span>
-                    <select value={settingsDraft.categoryMap[category.id] ?? ""} onChange={(event) => {
-                      const next = { ...settingsDraft.categoryMap };
-                      if (event.target.value) next[category.id] = event.target.value; else delete next[category.id];
-                      setSettingsDraft({ ...settingsDraft, categoryMap: next });
-                    }}>
-                      <option value="">연결 안 함</option>
-                      {overview.baljuoraCategories.map((option) => <option key={option.id} value={option.id}>{option.path}</option>)}
-                    </select>
-                  </label>
-                ))}
-              </div>
-            )}
-            <BaljuoraAlignSettings
-              baljuoraCategories={overview.baljuoraCategories}
-              doogoCategories={overview.doogoCategories}
-              savedCategoryMap={overview.settings.categoryMap}
-              savedReverseMap={overview.settings.baljuoraCategoryMap ?? {}}
-              reverseMap={settingsDraft.baljuoraCategoryMap ?? {}}
-              onReverseMapChange={(next) => setSettingsDraft({ ...settingsDraft, baljuoraCategoryMap: next })}
-              doogoPolicies={overview.doogoShippingPolicies ?? []}
-              baljuoraPolicies={overview.baljuoraShippingPolicies ?? []}
-              policyMap={settingsDraft.shippingPolicyMap ?? {}}
-              onPolicyMapChange={(next) => setSettingsDraft({ ...settingsDraft, shippingPolicyMap: next })}
-              onCategoriesCreated={load}
-              excludeNames={overview.categoryTree?.excludeNames}
-            />
-            <div className="bj-settings-actions"><button type="button" className="primary-action" onClick={() => void saveSettings()} disabled={busy === "settings"}>{busy === "settings" ? <Loader2 className="bj-spin" size={15} /> : <CheckCircle2 size={15} />} 설정 저장</button></div>
-          </div>
-        )}
-      </section>
-
-      {overview && overview.jobs.length > 0 && (
-        <section className="admin-card bj-history">
-          <h2>최근 작업</h2>
-          <div className="bj-history-list">
-            {overview.jobs.map((entry) => (
-              <button key={entry.id} type="button" onClick={() => void openJobDetail(entry.id)}>
-                <span>{formatDateTime(entry.createdAt)}</span>
-                <strong>{entry.type === "compare" ? "불러오기(비교)" : `동기화 ${entry.total ?? 0}개`}</strong>
-                <em className={`status-pill ${entry.status === "done" ? "active" : entry.status === "failed" ? "danger" : ""}`}>{STATUS_LABELS[entry.status]}</em>
-                <small>{entry.type === "push" && entry.summary ? `성공 ${Number(entry.summary.succeeded ?? 0)} · 실패 ${Number(entry.summary.failed ?? 0)}` : entry.summary ? `연결 ${Number(entry.summary.linked ?? 0).toLocaleString("ko-KR")}` : entry.progress?.message ?? ""}</small>
-              </button>
-            ))}
-          </div>
-        </section>
       )}
 
       {openJob && (

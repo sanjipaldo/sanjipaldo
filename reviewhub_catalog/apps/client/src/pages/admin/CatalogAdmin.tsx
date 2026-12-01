@@ -87,9 +87,12 @@ import { editorCategoryChips, linksFromEditorChips } from "@repo/shared/category
 import { DEFAULT_MARKUP, costMarkupPrice, isValidMarkupPercent, markupPercentOf } from "@repo/shared/price-markup";
 import { ProductCategoryLinksField } from "./product-category-links";
 import { AutoDisplayOrderCard } from "./AutoDisplayOrderCard";
-import { listenBaljuoraRunner, whenBookmarkletTested } from "@/lib/baljuora-window";
+import { baljuoraHomeUrl, listenBaljuoraRunner, whenBookmarkletTested } from "@/lib/baljuora-window";
+import { ThemeToggle } from "@/components/theme/ThemeToggle";
+import { useBrandLogoSrc } from "@/lib/brand-logo";
+import "./admin-topbar.css";
 import { NEW_PRODUCT_DEFAULT_DAYS, NEW_PRODUCT_MAX_DAYS, NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, seoulDayKey, shortDayLabel } from "@/lib/new-products";
-import type { AdminCatalogData, AdminHomeData, Category, GuideContent, Notice, OperationsOverview, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
+import type { AdminCatalogData, AdminHomeData, Category, GuideContent, Notice, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
 
 type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "buyers" | "taxInvoices" | "settlements" | "settlementMails" | "admins" | "settings";
 
@@ -552,21 +555,10 @@ function buildPageNumbers(total: number, current: number) {
   return result;
 }
 
-function formatSeoulOperationTime(value: Date) {
-  return new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).format(value);
-}
 
 function DoogoLogo({ light = false }: { light?: boolean }) {
-  return <img data-image-slot={light ? "brand.doogo-food.logo-white" : "brand.doogo-food.logo-color"} className={`doogo-logo ${light ? "light" : ""}`} src={light ? "/assets/brand/doogo-food-logo-white.png" : "/assets/brand/doogo-food-logo-color.png"} alt="두고푸드" width="156" height="52" />;
+  const logo = useBrandLogoSrc();
+  return <img data-image-slot={light ? "brand.doogo-food.logo-white" : "brand.doogo-food.logo-color"} className={`doogo-logo ${light ? "light" : ""}`} src={light ? "/assets/brand/doogo-food-logo-white.png" : logo} alt="두고푸드" width="156" height="52" />;
 }
 
 export function AdminLoginPage() {
@@ -788,9 +780,6 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
   const [homeData, setHomeData] = useState<AdminHomeData | null>(section === "home" ? adminHomeCache : null);
   const [loading, setLoading] = useState(() => section === "home" ? !adminHomeCache : !cachedData);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [operationsOpen, setOperationsOpen] = useState(false);
-  const [operations, setOperations] = useState<OperationsOverview | null>(null);
-  const [clock, setClock] = useState(() => new Date());
   // 공급사 변경 요청 중 승인 대기 건수(왼쪽 메뉴 "변경 요청" 옆 숫자, 1분마다 새로 확인)
   const [supplierPending, setSupplierPending] = useState(0);
   // 공급사가 사업자등록번호·정산 계좌를 등록·변경했는데 아직 확인하지 않은 알림 수(2026-11-27)
@@ -948,29 +937,6 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     return startVisibleInterval(() => void refreshSupplierPending(), 60 * 1000);
   }, [refreshSupplierPending]);
 
-  useEffect(() => {
-    let active = true;
-    const loadOperations = async () => {
-      try {
-        const response = await apiFetch("/catalog/operations", { auth: false, silent: true });
-        if (!response.ok) return;
-        const payload = (await response.json()) as { ok?: boolean; data?: OperationsOverview };
-        if (active && payload.ok && payload.data) setOperations(payload.data);
-      } catch {
-        if (active) setOperations(null);
-      }
-    };
-    void loadOperations();
-    // 운영 현황은 서버가 5분 동안 같은 값을 다시 쓰므로 화면도 보일 때만 5분마다 받습니다.
-    const stopOperations = startVisibleInterval(() => void loadOperations(), 5 * 60 * 1000);
-    const clockTimer = window.setInterval(() => setClock(new Date()), 1000);
-    return () => {
-      active = false;
-      stopOperations();
-      window.clearInterval(clockTimer);
-    };
-  }, []);
-
   const signOut = async () => {
     await authClient.signOut();
     clearAuthToken();
@@ -1017,7 +983,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
       </aside>
       {sidebarOpen && <button className="admin-sidebar-backdrop" type="button" onClick={() => setSidebarOpen(false)} aria-label="관리자 메뉴 닫기" />}
       <main className="admin-main">
-        <header className="admin-topbar"><TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setSidebarOpen(false)} /><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{adminNav.find((item) => item.section === section)?.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools"><AppInstallChip area="admin" /><button type="button" className="today-chip" onClick={() => setOperationsOpen(true)}><CalendarDays size={14} /> 오늘 운영</button><Link to="/admin/settings" className="admin-chip" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><ShieldCheck size={15} /> {adminName}</Link></div></header>
+        <header className="admin-topbar"><TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setSidebarOpen(false)} /><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{adminNav.find((item) => item.section === section)?.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools"><AppInstallChip area="admin" /><a className="baljuora-chip" href={baljuoraHomeUrl()} target="_blank" rel="noopener noreferrer" title="발주오라 두고푸드 관리자 페이지(새 창)" aria-label="발주오라 두고푸드 관리자 페이지 새 창으로 열기"><span>발주오라</span><ExternalLink size={13} aria-hidden="true" /></a><ThemeToggle /><Link to="/admin/settings" className="admin-chip" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><ShieldCheck size={15} /> {adminName}</Link></div></header>
         <div className="admin-content">
           {loading ? <div className="admin-loading inline"><div className="spinner" /><span>데이터 불러오는 중…</span></div> : (
             <>
@@ -1068,35 +1034,6 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
       />
       {/* 공급사가 사업자등록번호·정산 계좌를 바꾸면 오른쪽 아래 알림 창(2026-11-27) — 공급사 관리 화면에서는 아래 기록 칸이 대신 */}
       {section !== "suppliers" && <SupplierProfileAlert count={profileChanges} onChecked={() => void refreshSupplierPending()} />}
-      {operationsOpen && (
-        <div className="editor-overlay operation-overlay" role="presentation" onMouseDown={() => setOperationsOpen(false)}>
-          <section className="operation-detail-modal" role="dialog" aria-modal="true" aria-labelledby="operation-detail-title" onMouseDown={(event) => event.stopPropagation()}>
-            <div className="editor-header">
-              <div><span>DAILY OPERATION</span><h2 id="operation-detail-title">오늘 운영 현황</h2></div>
-              <button type="button" onClick={() => setOperationsOpen(false)} aria-label="오늘 운영 팝업 닫기"><X size={21} /></button>
-            </div>
-            <p className="operation-current-time"><CalendarDays size={17} /> {formatSeoulOperationTime(clock)}</p>
-            <div className="operation-detail-grid">
-              <article className={operations?.operation.isClosed ? "closed" : "open"}>
-                <span>두고푸드 선과장</span>
-                <strong>{operations?.operation.status ?? "운영정보 확인 중"}</strong>
-                <small>{operations?.operation.reason ?? "대한민국 공휴일 여부를 확인하고 있습니다."}</small>
-              </article>
-              <Link className="operation-detail-link" to="/admin/newProducts" onClick={() => setOperationsOpen(false)}>
-                <span>이번 달 신규 상품</span>
-                <strong>{operations?.monthlyStats.newProducts ?? 0}<small>개</small></strong>
-                <small>현재 월에 추가된 상품 · 눌러서 신규상품 관리 보기</small>
-              </Link>
-              <Link className="operation-detail-link" to="/admin/products?status=soldout" onClick={() => setOperationsOpen(false)}>
-                <span>이번 달 품절 전환 (시즌완료)</span>
-                <strong>{operations?.monthlyStats.soldOutChanges ?? 0}<small>개</small></strong>
-                <small>현재 월에 품절로 바뀐 상품 · 눌러서 품절 상품 보기</small>
-              </Link>
-            </div>
-            <button className="operation-modal-close" type="button" onClick={() => setOperationsOpen(false)}>확인</button>
-          </section>
-        </div>
-      )}
     </div>
   );
 }

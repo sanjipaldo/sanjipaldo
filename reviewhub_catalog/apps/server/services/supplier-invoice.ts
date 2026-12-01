@@ -25,7 +25,7 @@ import {
   type SupplierInvoiceDay,
   type SupplierInvoiceLine
 } from "@repo/shared/supplier-invoice";
-import { commissionShare, isSettlementPeriod, seoulDateKey, settlementAmounts, settlementRecordKey } from "@repo/shared/supplier-portal";
+import { SUPPLIER_WEEK_START_LABELS, commissionShare, isSettlementPeriod, seoulDateKey, settlementAmounts, settlementRecordKey, weekStartOfPeriod, weekStartOfValue } from "@repo/shared/supplier-portal";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSyncStore, suppliers } from "../db/schema";
 import { getHometaxSettings, isMissingSalesTable } from "./baljuora-sales";
@@ -214,7 +214,7 @@ async function fromParty(): Promise<InvoiceParty> {
 }
 
 /**
- * 공급사 거래명세서. kind = weekly(period = 판매 주 월요일) · monthly(YYYY-MM) · daily(판매일).
+ * 공급사 거래명세서. kind = weekly(period = 판매 주 첫날 — 월~일 공급사는 월요일, 화~월 공급사는 화요일) · monthly(YYYY-MM) · daily(판매일).
  * 줄 금액을 모두 더하면 공급사 정산 화면의 물품 대금·배송비·지급 합계와 같습니다.
  */
 export async function getSupplierInvoice(input: { kind: InvoiceKind; period: string; supplier: string }): Promise<SupplierInvoice> {
@@ -229,6 +229,12 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
     const settings = directory.resolve(supplierName);
     const wholesale = settings.type === "wholesale";
     const key = settlementRecordKey(input.kind, input.period);
+    // 주 정산: 기간 첫날 요일이 이 공급사의 주 정산 기간(월~일 = 월요일 · 화~월 = 화요일)과 같아야 해요.
+    // 다르면 주 정산 기간을 바꾸기 전에 기록을 남긴 기간만(그때 기간 그대로) 만들어요.
+    if (input.kind === "weekly" && weekStartOfPeriod(input.period) !== weekStartOfValue(settings.weekStart)
+      && !(await settlementRecords([key], supplierName)).has(`${supplierName}|${key}`)) {
+      fail(`이 공급사의 주 정산 기간은 ${SUPPLIER_WEEK_START_LABELS[weekStartOfValue(settings.weekStart)]}이에요. 정산 화면에서 다시 열어 주세요.`);
+    }
     const [lines, byDay, records, from, bankStore, profileRows] = await Promise.all([
       invoiceLines(supplierName, window.start, window.end, wholesale),
       supplierLedgerByDay(supplierName, window.start, window.end),
@@ -280,7 +286,9 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
     }
     if (totals.costMissing > 0) warnings.push(`공급가(원가)를 모르는 줄 ${totals.costMissing}개는 0원으로 셌어요. 상품 원가를 채운 뒤 다시 받아 주세요.`);
     if (!matches) warnings.push("정산 화면 금액과 줄 합계가 달라요. 화면을 새로 고친 뒤 다시 열어 주세요.");
-    const base = { kind: input.kind, period: input.period, ...window, settings: { type: settings.type, commissionRate: settings.commissionRate, cycle: settings.cycle } };
+    // 주 정산 기간: 기간 첫날 요일로(월요일 = 월~일, 화요일 = 화~월 — 2026-12-02 공급사마다 고름)
+    const weekStart = input.kind === "weekly" ? weekStartOfPeriod(input.period) : weekStartOfValue(settings.weekStart);
+    const base = { kind: input.kind, period: input.period, ...window, settings: { type: settings.type, commissionRate: settings.commissionRate, cycle: settings.cycle, weekStart } };
     // 판매수수료 몫(마이너스 기간은 마이너스 — 월초 판매 수수료(영업 대행) 정산서에서 더해짐, 2026-12-01)
     const commission = settings.type === "commission" ? { rate: settings.commissionRate, amount: commissionShare(totals.goodsAmount, settings.commissionRate) } : null;
     return {

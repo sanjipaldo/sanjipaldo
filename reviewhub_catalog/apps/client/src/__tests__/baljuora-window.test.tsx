@@ -435,10 +435,9 @@ describe("파이어폭스 자동 동기화(2026-11-29, 삼성 인터넷은 책�
   beforeEach(() => document.addEventListener("click", preventNavigation));
   afterEach(() => document.removeEventListener("click", preventNavigation));
 
-  it("발주오라 주소를 파이어폭스로 여는 intent 주소: #doogo-sync=코드·#doogo-settle은 ?로 옮기고, https가 아니면 그대로", () => {
+  it("발주오라 주소를 파이어폭스로 여는 intent 주소: #doogo-sync=코드는 ?로 옮기고, https가 아니면 그대로", () => {
     expect(firefoxIntentUrl(consoleUrl)).toBe("intent://console.baljuora.com/doogobiz24/dashboard?doogo-sync=ABCDE23456#Intent;scheme=https;package=org.mozilla.firefox;end");
     expect(firefoxIntentUrl(`${CONSOLE}/doogobiz24/products?page=2#doogo-sync=ABCDE23456`)).toBe("intent://console.baljuora.com/doogobiz24/products?page=2&doogo-sync=ABCDE23456#Intent;scheme=https;package=org.mozilla.firefox;end");
-    expect(firefoxIntentUrl(`${CONSOLE}/doogobiz24/dashboard#doogo-settle`)).toBe("intent://console.baljuora.com/doogobiz24/dashboard?doogo-settle#Intent;scheme=https;package=org.mozilla.firefox;end");
     expect(firefoxIntentUrl("https://doogofood.site/doogo-sync.user.js", "https://play.google.com/store/apps/details?id=org.mozilla.firefox")).toBe("intent://doogofood.site/doogo-sync.user.js#Intent;scheme=https;package=org.mozilla.firefox;S.browser_fallback_url=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dorg.mozilla.firefox;end");
     expect(firefoxIntentUrl("javascript:alert(1)")).toBe("javascript:alert(1)");
   });

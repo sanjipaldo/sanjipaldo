@@ -1,0 +1,31 @@
+/* 다크 모드 / 기본 모드 버튼(2026-12-02): 위 줄 오른쪽 둥근 네모 버튼. 기본 모드 = 달(먹색), 다크 모드 = 해(노랑). */
+.theme-toggle {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #dfe3dc;
+  border-radius: 11px;
+  color: #2b3128;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .06);
+  cursor: pointer;
+  transition: background-color .15s, border-color .15s, color .15s, transform .12s;
+  -webkit-tap-highlight-color: transparent;
+}
+.theme-toggle:hover { border-color: #b9c2b3; background: #f5f7f3; }
+.theme-toggle:active { transform: scale(.94); }
+.theme-toggle:focus-visible { outline: 3px solid #7cc94a; outline-offset: 2px; }
+.theme-toggle svg { display: block; }
+html[data-theme="dark"] .theme-toggle { border-color: #2a3548; color: #ffd75e; background: #172131; box-shadow: none; }
+html[data-theme="dark"] .theme-toggle:hover { border-color: #3a475d; background: #1d2839; }
+@media (max-width: 720px) {
+  .theme-toggle { width: 36px; height: 36px; border-radius: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-toggle { transition: none; }
+  .theme-toggle:active { transform: none; }
+}

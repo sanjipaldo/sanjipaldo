@@ -73,6 +73,7 @@ import {
 import {
   COMMISSION_INVOICE_ITEM,
   SETTLEMENT_START_DATE,
+  SUPPLIER_WEEK_START_LABELS,
   addDays,
   cleanApprovalNo,
   commissionInvoiceAmounts,
@@ -87,6 +88,9 @@ import {
   settlementPeriodFor,
   settlementRecordKey,
   weekStartOf,
+  weekStartOfPeriod,
+  weekStartOfValue,
+  weeklyPeriodFor,
   type GoodsInvoiceView,
   type SettlementRecordKind,
   type SupplierSettlementCycle,
@@ -1547,6 +1551,14 @@ export function defaultSettlementPeriod(kind: SettlementRecordKind, today = seou
   return nextMonthKey(today.slice(0, 7), -1);
 }
 
+/**
+ * 주 정산(2026-12-02 "공급사마다 월~일 / 화~월"): 관리자 화면이 고른 주(월요일) → 그 공급사의 기간 첫날
+ * (화~월 공급사는 다음 날 화요일 — 화~월 판매분, 다음 주 화요일 지급). 다른 종류는 그대로.
+ */
+function periodForSupplier(kind: SettlementRecordKind, period: string, settings: { weekStart?: string | null } | null | undefined) {
+  return kind === "weekly" ? weeklyPeriodFor(period, weekStartOfValue(settings?.weekStart)) : period;
+}
+
 function settlementWindow(kind: SettlementRecordKind, period: string) {
   // 정산 시작일(2026-11-01)이 든 기간은 그날부터(11월 1일이 든 주 10.26~11.1 → 11.1) — 그 전 판매분은 정산에 넣지 않음
   const clamp = (start: string) => (start < settlementStartDate() ? settlementStartDate() : start);
@@ -1577,14 +1589,15 @@ function beforeSettlementStart(kind: SettlementRecordKind, period: string) {
  * 아직 지급 대기면 다음 지급에서 뺄 금액으로 셉니다(발주오라 잔액처럼). 그 기간을 0원 입금으로 지급 완료 기록해도 입금 차이(+)로 똑같이 빠집니다.
  * dayRows = 공급사·날짜별 장부, 지급일이 today 뒤인 기간과 endBefore 이후 기간은 뺍니다. 돌려주는 값: 공급사 → 뺄 금액(양수) 합
  */
-async function pendingMinusBySupplier(dayRows: Array<LedgerRow & { supplierName: string; date: string }>, directory: SettlementDirectory, options: { today: string; endBefore?: string }) {
+async function pendingMinusBySupplier(dayRows: Array<LedgerRow & { supplierName: string; date: string }>, directory: SettlementDirectory, options: { today: string; endBefore?: string | ((settings: SupplierSettlementSettings) => string) }) {
   const groups = new Map<string, { supplierName: string; kind: SettlementRecordKind; start: string; rows: LedgerRow[] }>();
   for (const row of dayRows) {
     if (row.supplierName === "(공급사 미지정)") continue;
     const settings = directory.resolve(row.supplierName);
-    const period = settlementPeriodFor(row.date, settings.cycle);
+    const period = settlementPeriodFor(row.date, settings.cycle, weekStartOfValue(settings.weekStart));
     if (period.payoutStart > options.today) continue;
-    if (options.endBefore && period.end >= options.endBefore) continue;
+    const endBefore = typeof options.endBefore === "function" ? options.endBefore(settings) : options.endBefore;
+    if (endBefore && period.end >= endBefore) continue;
     const key = `${row.supplierName}|${settings.cycle}|${period.start}`;
     const entry = groups.get(key) ?? { supplierName: row.supplierName, kind: settings.cycle, start: period.start, rows: [] };
     entry.rows.push(row);
@@ -1613,22 +1626,40 @@ function belongsTo(kind: SettlementRecordKind, settings: SupplierSettlementSetti
 async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
   const window = settlementWindow(kind, period);
   const key = settlementRecordKey(kind, period);
+  // 주 정산 화~월 공급사(2026-12-02): 같은 주 묶음의 화요일 기간(화~월 · 다음 주 화요일 지급)
+  const tuePeriod = kind === "weekly" ? weeklyPeriodFor(period, "tue") : null;
+  const tueWindow = tuePeriod ? settlementWindow(kind, tuePeriod) : null;
+  const tueKey = tuePeriod ? settlementRecordKey(kind, tuePeriod) : null;
+  const keys = tueKey ? [key, tueKey] : [key];
   const start = settlementStartDate();
-  const [ledgers, directory, records, paidInfos, goodsInvoices, accounts, earlierDays] = await Promise.all([
+  const [ledgers, tueLedgers, directory, records, paidInfos, goodsInvoices, accounts, earlierDays] = await Promise.all([
     ledgerBySupplier(window.start, window.end),
+    tueWindow ? ledgerBySupplier(tueWindow.start, tueWindow.end) : Promise.resolve(new Map() as Awaited<ReturnType<typeof ledgerBySupplier>>),
     loadSettlementDirectory(),
-    settlementRecords(kind === "fee" ? [key, period, feeInvoiceKey(period)] : [key]),
+    settlementRecords(kind === "fee" ? [key, period, feeInvoiceKey(period)] : keys),
     // 지급 탭: 실제로 보낸 금액(이 기간) + 지난 정산까지 쌓인 차이(모든 입금 기록)
     kind === "fee" ? Promise.resolve(new Map<string, SupplierPaidRow>()) : readPaidInfos(),
     // 지급 탭: 물품 대금 세금계산서(공급사 → 두고푸드) 발행 상태(2026-11-30)
-    kind === "fee" ? Promise.resolve(new Map<string, GoodsInvoiceInfo>()) : readGoodsInvoices([key]),
+    kind === "fee" ? Promise.resolve(new Map<string, GoodsInvoiceInfo>()) : readGoodsInvoices(keys),
     // 지급 탭: 공급사 입금 계좌('송금 진행' 창, 관리자만)
     kind === "fee" ? Promise.resolve(new Map<string, SupplierBankAccount>()) : readSupplierBankAccounts(),
     // 지급 탭: 이 기간 앞(정산 시작일부터)의 공급사·날짜별 장부 — 취소·반품만 있어 0원보다 작았던 지급 대기 기간(다음 지급에서 뺌)
-    kind === "fee" || window.start <= start ? Promise.resolve([]) : ledgerBySupplierDay(start, addDays(window.start, -1))
+    // (화~월 공급사의 바로 앞 기간은 이 주 월요일에 끝나므로 월요일까지 읽음)
+    kind === "fee" || window.start <= start ? Promise.resolve([]) : ledgerBySupplierDay(start, tueWindow ? window.start : addDays(window.start, -1))
   ]);
-  const minusBefore = kind === "fee" ? new Map<string, number>() : await pendingMinusBySupplier(earlierDays, directory, { today: seoulDateKey(), endBefore: window.start });
-  const savedNames = [...records.values()].filter((row) => row.month === key).map((row) => row.supplierName);
+  // 공급사 → 이 묶음에서 그 공급사의 기간(열쇠·장부·기간)
+  const ownOf = (supplierName: string) => {
+    const settings = directory.resolve(supplierName);
+    const tue = Boolean(tueKey && settings.cycle === "weekly" && weekStartOfValue(settings.weekStart) === "tue");
+    return tue
+      ? { period: tuePeriod as string, key: tueKey as string, window: tueWindow as ReturnType<typeof settlementWindow>, ledgers: tueLedgers }
+      : { period, key, window, ledgers };
+  };
+  const minusBefore = kind === "fee" ? new Map<string, number>() : await pendingMinusBySupplier(earlierDays, directory, {
+    today: seoulDateKey(),
+    endBefore: (settings) => (tueWindow && settings.cycle === "weekly" && weekStartOfValue(settings.weekStart) === "tue" ? tueWindow.start : window.start)
+  });
+  const savedNames = [...records.values()].filter((row) => keys.includes(row.month) && ownOf(row.supplierName).key === row.month).map((row) => row.supplierName);
   const names = new Set<string>([...savedNames]);
   // 이 탭에 안 나오는 다른 지급 주기 공급사(이 기간 판매분) — 주기별로도 세어 '○○ 탭에서 봐요' 안내에 씁니다.
   const otherCycle = { suppliers: 0, payoutAmount: 0, byCycle: {} as Partial<Record<SupplierSettlementCycle, { suppliers: number; payoutAmount: number }>> };
@@ -1636,7 +1667,9 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
     // 발주·취소·반품이 하나라도 있는 공급사(취소·반품만 있는 기간도 0원보다 작은 금액으로 보임)
     if (!ledgerHasActivity(ledger)) continue;
     const settings = directory.resolve(name);
-    if (belongsTo(kind, settings)) names.add(name);
+    // 화~월 주 정산 공급사는 아래에서 화요일 기간 장부로 봅니다.
+    if (belongsTo(kind, settings) && ownOf(name).ledgers === ledgers) names.add(name);
+    else if (belongsTo(kind, settings)) continue;
     else if (kind !== "fee") {
       const payoutAmount = settlementAmounts(ledger, settings).payoutAmount;
       otherCycle.suppliers += 1;
@@ -1647,11 +1680,24 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       otherCycle.byCycle[settings.cycle] = entry;
     }
   }
+  for (const [name, ledger] of tueLedgers) {
+    if (!ledgerHasActivity(ledger)) continue;
+    const settings = directory.resolve(name);
+    if (belongsTo(kind, settings) && ownOf(name).ledgers === tueLedgers) names.add(name);
+  }
   const rows = [...names].map((supplierName) => {
-    const ledger = ledgers.get(supplierName) ?? emptyLedgerRow();
+    const own = ownOf(supplierName);
+    const key = own.key;
+    const ledger = own.ledgers.get(supplierName) ?? emptyLedgerRow();
     const settings = directory.resolve(supplierName);
     const amounts = settlementAmounts(ledger, settings);
     const row = records.get(`${supplierName}|${key}`);
+    // 주 정산 기간을 바꾸기 전(월~일 ↔ 화~월) 같은 주에 남긴 지급 기록 — 이 기간 기록이 없을 때 화면에 알려 줌(두 번 보내지 않게)
+    const otherKey = tueKey && kind === "weekly" ? (key === tueKey ? settlementRecordKey(kind, period) : tueKey) : null;
+    const otherRow = otherKey && !row ? records.get(`${supplierName}|${otherKey}`) : undefined;
+    const otherWeek = otherRow && otherRow.status !== "pending"
+      ? { weekStart: otherKey === tueKey ? "tue" as const : "mon" as const, period: otherKey!.slice(2), status: otherRow.status, paidAt: otherRow.paidAt ?? null }
+      : null;
     const paidInfo = kind === "fee" ? null : paidInfos.get(`${supplierName}|${key}`) ?? null;
     const state = kind === "fee" ? feeState(row, records.get(`${supplierName}|${period}`)) : payoutState(row, paidInfo);
     const recorded = state && state.status !== "pending" ? { saleAmount: state.saleAmount, commission: state.commission, payoutAmount: state.payoutAmount } : null;
@@ -1662,7 +1708,7 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
     // 지난 정산까지 계산보다 더(+)·덜(−) 보낸 금액의 합(이번 정산에서 함께 정리할 수 있게 알려 줌)
     // + 취소·반품만 있어 0원보다 작았던 앞 지급 대기 기간(공급사가 돌려줄 금액 → 이번에 뺌, carryMinus로도 따로 알려 줌)
     const carryMinus = minusBefore.get(supplierName) ?? 0;
-    const carryBefore = kind === "fee" ? 0 : paidCarryBefore(paidInfos.values(), supplierName, window.start) + carryMinus;
+    const carryBefore = kind === "fee" ? 0 : paidCarryBefore(paidInfos.values(), supplierName, own.window.start) + carryMinus;
     return {
       supplierName,
       supplierId: settings.supplierId,
@@ -1670,6 +1716,13 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       hasAccount: settings.hasAccount,
       type: settings.type,
       cycle: settings.cycle,
+      weekStart: weekStartOfValue(settings.weekStart),
+      // 이 공급사의 정산 기간(주 정산 화~월 공급사는 화요일 기간 — 화면이 줄마다 기간·지급일을 보여 주고 기록할 때 이 값으로 보냄)
+      period: own.period,
+      periodStart: own.window.start,
+      periodEnd: own.window.end,
+      payoutFrom: own.window.payoutStart,
+      payoutTo: own.window.payoutEnd,
       commissionRate: settings.commissionRate,
       explicit: settings.explicit,
       saleAmount: ledger.saleAmount,
@@ -1696,6 +1749,7 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       carryBefore,
       carryMinus,
       changedAfterRecord: Boolean(recorded && (kind === "fee" ? recorded.commission !== amounts.commission : recorded.payoutAmount !== amounts.payoutAmount)),
+      otherWeek,
       // 판매 수수료 세금계산서(두고푸드 → 공급사) 발행 기록 — 수수료 탭에서만
       invoice: kind === "fee" ? invoiceState(records.get(`${supplierName}|${feeInvoiceKey(period)}`)) : null,
       // 물품 대금 세금계산서(공급사 → 두고푸드): 지급 완료한 기간만 — 발행 대기 · 공급사 발행 알림 · 발행 완료
@@ -1734,7 +1788,9 @@ async function dailyPendingDays(today: string, directory: SettlementDirectory) {
 export async function listSupplierSettlements(input: SettlementListInput) {
   return guarded(async () => {
     const kind = settlementKind(input.kind);
-    const period = input.period ?? input.month ?? defaultSettlementPeriod(kind);
+    const rawPeriod = input.period ?? input.month ?? defaultSettlementPeriod(kind);
+    // 주 정산 화면은 월요일 기준 주 묶음(월~일 공급사 + 다음 날부터인 화~월 공급사) — 화요일을 받으면 그 주 월요일로
+    const period = kind === "weekly" && isSettlementPeriod(kind, rawPeriod) ? weekStartOf(rawPeriod) : rawPeriod;
     if (!isSettlementPeriod(kind, period)) {
       const message = kind === "weekly" ? "정산할 주를 월요일 날짜(YYYY-MM-DD)로 골라 주세요." : kind === "daily" ? "정산할 날짜를 YYYY-MM-DD 형식으로 골라 주세요." : "정산할 달을 YYYY-MM 형식으로 골라 주세요.";
       throw new DatabaseError("DATABASE_QUERY_FAILED", message, 400);
@@ -1833,11 +1889,12 @@ export async function updateGoodsInvoice(input: GoodsInvoiceInput, updatedBy: st
   return guarded(async () => {
     if (input.kind === "fee") throw new DatabaseError("DATABASE_QUERY_FAILED", "판매 수수료 세금계산서는 '판매 수수료 청구' 탭에서 표시해요.", 400);
     if (!isSettlementPeriod(input.kind, input.period)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 기간을 확인해 주세요.", 400);
-    assertSettlementOpen(input.kind, input.period);
+    const ownPeriod = periodForSupplier(input.kind, input.period, input.kind === "weekly" ? (await loadSettlementDirectory()).resolve(input.supplierName) : null);
+    assertSettlementOpen(input.kind, ownPeriod);
     const approval = cleanApprovalNo(input.approvalNo);
     if (approval.error) throw new DatabaseError("DATABASE_QUERY_FAILED", approval.error, 400);
     if (input.issuedOn && !isDateKey(input.issuedOn)) throw new DatabaseError("DATABASE_QUERY_FAILED", "발행일을 YYYY-MM-DD 형식으로 적어 주세요.", 400);
-    const key = settlementRecordKey(input.kind, input.period);
+    const key = settlementRecordKey(input.kind, ownPeriod);
     const [records, paidInfos, invoices] = await Promise.all([settlementRecords([key], input.supplierName), readPaidInfos([key]), readGoodsInvoices([key])]);
     const state = payoutState(records.get(`${input.supplierName}|${key}`), paidInfos.get(`${input.supplierName}|${key}`) ?? null);
     if (!state || state.status === "pending") throw new DatabaseError("DATABASE_QUERY_FAILED", "지급 완료로 기록한 뒤에 세금계산서를 확인할 수 있어요.", 409);
@@ -1909,7 +1966,7 @@ export async function listDuePayouts(today = seoulDateKey()) {
       if (row.supplierName === "(공급사 미지정)") continue;
       const settings = directory.resolve(row.supplierName);
       const cycle = settings.cycle;
-      const period = settlementPeriodFor(row.date, cycle);
+      const period = settlementPeriodFor(row.date, cycle, weekStartOfValue(settings.weekStart));
       if (period.payoutStart > today) continue; // 아직 지급일 전(이번 주·이번 달 판매분)
       if (cycle === "daily" && period.start < dailyFrom) continue;
       if (cycle === "weekly" && period.start < weeklyFrom) continue;
@@ -1926,8 +1983,12 @@ export async function listDuePayouts(today = seoulDateKey()) {
       return { ...entry, settings, ledger, amounts: settlementAmounts(ledger, settings), recordKey: settlementRecordKey(entry.kind, periodParam(entry.kind, entry.period.start)) };
     }).filter((entry) => entry.amounts.payoutAmount > 0);
     if (candidates.length === 0) return { today, items: [] as DuePayoutItem[], totals: { today: { count: 0, amount: 0, suggested: 0 }, overdue: { count: 0, amount: 0, suggested: 0 } } };
+    // 주 정산 기간을 바꾸기 전(월~일 ↔ 화~월) 같은 주에 지급 완료한 기록이 있으면 다시 지급할 것으로 띄우지 않습니다(두 번 보내지 않게).
+    const otherWeekKey = (entry: (typeof candidates)[number]) => entry.kind === "weekly"
+      ? settlementRecordKey("weekly", weekStartOfPeriod(entry.period.start) === "tue" ? addDays(entry.period.start, -1) : addDays(entry.period.start, 1))
+      : null;
     const [records, paidInfos, minusBySupplier] = await Promise.all([
-      settlementRecords([...new Set(candidates.map((entry) => entry.recordKey))]),
+      settlementRecords([...new Set(candidates.flatMap((entry) => [entry.recordKey, otherWeekKey(entry)].filter((key): key is string => Boolean(key))))]),
       readPaidInfos(),
       // 취소·반품만 있어 0원보다 작은 지급 대기 기간(공급사가 돌려줄 금액) — 다음 지급에서 뺌
       pendingMinusBySupplier(dayRows, directory, { today })
@@ -1941,7 +2002,10 @@ export async function listDuePayouts(today = seoulDateKey()) {
     const pending = candidates
       .filter((entry) => {
         const record = records.get(`${entry.supplierName}|${entry.recordKey}`);
-        return !record || record.status === "pending";
+        if (record) return record.status === "pending";
+        const otherKey = otherWeekKey(entry);
+        const other = otherKey ? records.get(`${entry.supplierName}|${otherKey}`) : undefined;
+        return !other || other.status === "pending";
       })
       .sort((first, second) => first.period.start.localeCompare(second.period.start));
     const carryTaken = new Set<string>();
@@ -2070,8 +2134,20 @@ export async function updateSupplierSettlement(
   return guarded(async () => {
     const supplierName = cleanText(input.supplierName, 120);
     const kind = settlementKind(input.kind);
-    const period = input.period ?? input.month ?? "";
-    if (!supplierName || !isSettlementPeriod(kind, period)) throw new DatabaseError("DATABASE_QUERY_FAILED", "공급사와 정산 기간을 확인해 주세요.", 400);
+    const rawPeriod = input.period ?? input.month ?? "";
+    if (!supplierName || !isSettlementPeriod(kind, rawPeriod)) throw new DatabaseError("DATABASE_QUERY_FAILED", "공급사와 정산 기간을 확인해 주세요.", 400);
+    // 주 정산은 그 공급사의 주(월~일 / 화~월) 기간으로 맞춥니다(화면이 월요일을 보내도 화~월 공급사는 화요일 기간).
+    // 화요일 기간(화~월)은 화~월 공급사 것이라, 월~일 공급사에게 오면 주 정산 기간을 바꾸기 전에 남긴 그 기간 기록이 있을 때만 그 기록을 고칩니다
+    // (거래명세서·세금계산서와 같은 규칙 — 없으면 400, 월요일 기간으로 몰래 바꾸지 않음).
+    let period = rawPeriod;
+    if (kind === "weekly") {
+      const own = weekStartOfValue((await loadSettlementDirectory()).resolve(supplierName).weekStart);
+      const legacyTue = weekStartOfPeriod(rawPeriod) === "tue" && own === "mon";
+      if (legacyTue && !(await settlementRecords([settlementRecordKey(kind, rawPeriod)], supplierName)).has(`${supplierName}|${settlementRecordKey(kind, rawPeriod)}`)) {
+        throw new DatabaseError("DATABASE_QUERY_FAILED", `이 공급사의 주 정산 기간은 ${SUPPLIER_WEEK_START_LABELS[own]}이에요. 정산 화면에서 다시 골라 주세요.`, 400);
+      }
+      if (!legacyTue) period = weeklyPeriodFor(rawPeriod, own);
+    }
     assertSettlementOpen(kind, period);
     if (!PAYOUT_STATUSES[kind].includes(input.status)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 상태가 올바르지 않습니다.", 400);
     if (input.paidOn && !isDateKey(input.paidOn)) throw new DatabaseError("DATABASE_QUERY_FAILED", "입금일을 YYYY-MM-DD 형식으로 적어 주세요.", 400);
@@ -2097,10 +2173,15 @@ export async function updateSupplierSettlementsBulk(
     if (!PAYOUT_STATUSES[kind].includes(input.status)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 상태가 올바르지 않습니다.", 400);
     const names = [...new Set(input.supplierNames.map((name) => cleanText(name, 120)).filter((name): name is string => Boolean(name)))].slice(0, 300);
     if (names.length === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", "바꿀 공급사를 골라 주세요.", 400);
-    const context = await settlementContext(kind, period);
-    const key = settlementRecordKey(kind, period);
+    // 주 정산: 공급사마다 자기 주(월~일 / 화~월) 기간 — 기간마다 장부를 한 번만 계산합니다.
+    const directory = kind === "weekly" ? await loadSettlementDirectory() : null;
+    const contexts = new Map<string, SettlementContext>();
     const states = [];
     for (const name of names) {
+      const ownPeriod = periodForSupplier(kind, period, directory?.resolve(name));
+      if (!contexts.has(ownPeriod)) contexts.set(ownPeriod, await settlementContext(kind, ownPeriod));
+      const context = contexts.get(ownPeriod) as SettlementContext;
+      const key = settlementRecordKey(kind, ownPeriod);
       const saved = await writeSettlementRecord(context, name, key, input.status, undefined, updatedBy);
       // 지급 대기로 되돌리면 그 기간 입금 기록도 지웁니다(지급 완료로 바꿀 때는 계산한 지급 합계를 보낸 것으로 봄).
       if (kind !== "fee" && input.status === "pending") {

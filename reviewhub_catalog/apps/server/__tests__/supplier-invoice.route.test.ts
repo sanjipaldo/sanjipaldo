@@ -90,7 +90,7 @@ describe("공급사 거래명세서", () => {
     const invoice = res.data;
     expect(invoice).toMatchObject({ kind: "weekly", period: "2026-11-16", start: "2026-11-16", end: "2026-11-22", payoutStart: "2026-11-23", payoutEnd: "2026-11-23", supplierName: WHOLESALE, status: "pending", bank: null });
     expect(invoice.number).toMatch(/^DF-W261116-[0-9A-Z]{5}$/);
-    expect(invoice.settings).toEqual({ type: "wholesale", commissionRate: 10, cycle: "weekly" });
+    expect(invoice.settings).toEqual({ type: "wholesale", commissionRate: 10, cycle: "weekly", weekStart: "mon" });
     // From: 세금계산서 신고 화면 정보가 없으면 (주) 두고홀딩스 기본 정보
     expect(invoice.from).toMatchObject({ name: "(주) 두고홀딩스", brand: "DOOGO FOOD", businessNumber: "726-87-03167", ceoName: "문원오" });
     expect(invoice.to).toMatchObject({ name: WHOLESALE, supplierId: "sup-w", registered: true, businessNumber: "", ceoName: "도대표", phone: "010-1111-2222", email: "w@example.com", address: "경북 청송군 1" });

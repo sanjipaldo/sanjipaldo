@@ -1,5 +1,5 @@
 // 2026-11-27 직원(MD) 신고 화면: 신규 등록의 '같은 상품으로 연결' · 발주오라에만 있음의 'DB센터에서 지운 상품' 표시 ·
-// 맞추기 카드의 도매몰 노출 두 묶음(발주오라 노출·DB센터 숨김 / 발주오라 미노출·DB센터 공개)과 상품별 고르기.
+// 도매몰 노출 두 묶음(발주오라 노출·DB센터 숨김 / 발주오라 미노출·DB센터 공개)과 상품별 고르기 — 2026-12-02부터 맨 위 '동기화' 칸(방향 화살표·전체 선택).
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
 const apiFetch = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }));
 
-import { BaljuoraMasterPanel } from "@/pages/admin/BaljuoraMasterPanel";
+import { BaljuoraSimpleSync } from "@/pages/admin/BaljuoraSimpleSync";
 import { BaljuoraSyncAdmin } from "@/pages/admin/BaljuoraSyncAdmin";
 
 function json(data: unknown, status = 200) {
@@ -27,74 +27,129 @@ afterEach(() => {
   apiFetch.mockReset();
   toastMock.success.mockReset();
   toastMock.info.mockReset();
+  toastMock.error.mockReset();
 });
 
-describe("맞추기 카드: 도매몰 노출 두 묶음", () => {
+describe("동기화 칸: 도매몰 노출 두 묶음(2026-12-02 맨 위 '동기화' 칸으로 옮김)", () => {
   const visible = (doogo: number, baljuora: number) => diff("visible", "initial", { doogo, baljuora, doogoEmpty: false, baljuoraEmpty: false });
   const items = [
     { productId: "p-on-1", kind: "update" as const, name: "청도 반시 5kg", code: "PD-1", diffs: [visible(0, 1)] },
     { productId: "p-on-2", kind: "update" as const, name: "레드키위 3kg", code: "PD-2", diffs: [visible(0, 1), diff("supplyPrice", "initial")] },
     { productId: "p-off-1", kind: "update" as const, name: "단감 10kg", code: "PD-3", diffs: [visible(1, 0), diff("supplyPrice", "initial")] }
   ];
+  const only = [
+    { id: "bj-a", isVisible: true, isSoldOut: false, deletedMatch: { id: "p-del", name: "지운 상품", code: "PD-D" } },
+    { id: "bj-b", isVisible: true, isSoldOut: false },
+    { id: "bj-c", isVisible: true, isSoldOut: false, sameNameProduct: { id: "p-same", name: "이름 같은 상품", code: null } }
+  ];
 
   const chooseVisible = () => {
-    const label = screen.getByText("도매몰 노출", { selector: ".bj-master-field span" }).closest("label") as HTMLElement;
+    const label = screen.getByText("도매몰 노출", { selector: ".bjs-field b" }).closest("label") as HTMLElement;
     fireEvent.click(label.querySelector("input") as HTMLInputElement);
   };
 
-  function show(onPush = vi.fn()) {
-    render(<BaljuoraMasterPanel items={items} baljuoraOnlyIds={["bj-a", "bj-b"]} restoreCount={1} sameNameOnlyCount={1} doogoOnlyCount={0} compared lastCompareAt={new Date().toISOString()} disabled={false} onCompare={vi.fn()} onDone={vi.fn(async () => undefined)} onPush={onPush} />);
-    return onPush;
-  }
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
 
-  it("발주오라 → DB센터: 숨김 → 공개 2개 · 공개 → 숨김 1개로 나눠 보이고, 고르지 않은 상품은 도매몰 노출 없이 가져옵니다", async () => {
+  it("발주오라 → DB센터: 동기화를 누르면 먼저 읽고, 다 읽으면 저절로 반영 — 숨김 → 공개 2개 · 고르지 않은 상품은 도매몰 노출 없이 가져와요", async () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
-    const bodies: unknown[] = [];
-    apiFetch.mockImplementation(async (_path: string, init?: RequestInit) => {
-      bodies.push(JSON.parse(String(init?.body)));
-      return json({ updated: 1, created: 0, unchanged: 0, failed: [], skipped: [] });
+    const bodies: Array<{ path: string; body: unknown }> = [];
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      bodies.push({ path, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (path === "/baljuora/admin/categories/align/run") return json({ done: true, busy: false, preview: { last: { totals: { createdCategories: 2, linksChanged: 5, failed: 0 } } } });
+      return json({ updated: 1, created: 1, restored: 1, unchanged: 0, failed: [], skipped: [] });
     });
-    show();
+    const onStartCompare = vi.fn(async () => "job-read");
+    const onPulled = vi.fn(async () => undefined);
+    const props = { items, baljuoraOnly: only, compared: true, treeOps: 0, disabled: false, onStartPush: vi.fn(async () => true), onStartCompare, onPulled };
+    const view = render(<BaljuoraSimpleSync {...props} lastCompareAt="2026-12-01T00:00:00Z" finishedCompare={null} />);
+    // 방향 바꾸기: DB센터 → 발주오라(기본) → 발주오라 → DB센터
+    expect(screen.getByText(/DB센터 값으로/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /방향 바꾸기/ }));
+    expect(screen.getByText(/발주오라 값으로/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /동기화.*발주오라 → DB센터/ })).toBeTruthy();
+    // 도매몰 노출 고르기 → 두 묶음 · '단감 10kg'(공개 → 숨김)만 빼기
+    chooseVisible();
     const split = screen.getByLabelText("도매몰 노출이 다른 상품");
     expect(within(split).getByText("DB센터 숨김 → 공개")).toBeTruthy();
     expect(within(split).getByText("DB센터 공개 → 숨김")).toBeTruthy();
     expect(within(split).getByText("2 / 2")).toBeTruthy();
-    expect(within(split).getByText("1 / 1")).toBeTruthy();
-    // 지운 상품 되살림·이름 같은 상품 빼 둠 안내
-    expect(screen.getByText(/지운 상품 1개는 되살림/)).toBeTruthy();
-    expect(screen.getByText(/이름이 같은 상품이 있는 1개는 빼 두었어요/)).toBeTruthy();
-
-    // 도매몰 노출 고르기 → '단감 10kg'(공개 → 숨김)만 빼기
-    chooseVisible();
     fireEvent.click(within(split).getByRole("checkbox", { name: /단감 10kg/ }));
     expect(within(split).getByText("0 / 1")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /발주오라 기준으로 맞추기/ }));
+    fireEvent.click(screen.getByRole("button", { name: /동기화.*발주오라 → DB센터/ }));
     const message = String((window.confirm as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]);
+    expect(message).toContain("발주오라 → DB센터로 동기화할까요?");
     expect(message).toContain("도매몰 노출: DB센터 숨김 → 공개 2개 · 공개 → 숨김 0개");
-    expect(message).toContain("DB센터에서 지운 상품 1개는 새로 만들지 않고 숨김으로 되살림");
-    await waitFor(() => expect(bodies).toHaveLength(3));
-    const pulls = bodies as Array<{ productIds?: string[]; fields?: string[]; baljuoraIds?: string[] }>;
+    expect(message).toContain("발주오라에만 있는 상품 2개 — DB센터에 숨김으로 등록");
+    await waitFor(() => expect(onStartCompare).toHaveBeenCalledWith({ type: "compare", sales: false, suppliers: false }));
+    // 아직 읽는 중: 반영하지 않음
+    expect(bodies).toHaveLength(0);
+    expect(screen.getByText(/발주오라 값을 읽고 있어요/)).toBeTruthy();
+    // 읽기가 끝나면(마지막으로 읽은 때가 누른 뒤) 저절로: 카테고리 맞추기 → 고른 칸 → 발주오라에만 있는 상품
+    view.rerender(<BaljuoraSimpleSync {...props} lastCompareAt={new Date(Date.now() + 1000).toISOString()} finishedCompare={{ id: "job-read", status: "done", summary: null }} />);
+    await waitFor(() => expect(onPulled).toHaveBeenCalled());
+    expect(bodies.map((entry) => entry.path)).toEqual(["/baljuora/admin/categories/align/run", "/baljuora/admin/pull", "/baljuora/admin/pull", "/baljuora/admin/pull"]);
+    const pulls = bodies.slice(1).map((entry) => entry.body) as Array<{ productIds?: string[]; fields?: string[]; baljuoraIds?: string[] }>;
     expect(pulls[0]).toMatchObject({ productIds: ["p-on-1", "p-on-2"] });
     expect(pulls[0]?.fields).toContain("visible");
+    expect(pulls[0]?.fields).not.toContain("category");
+    expect(pulls[0]?.fields).not.toContain("tradeType");
     // '단감 10kg'은 도매몰 노출만 빼고 공급가는 그대로 가져옴
     expect(pulls[1]).toMatchObject({ productIds: ["p-off-1"] });
     expect(pulls[1]?.fields).not.toContain("visible");
     expect(pulls[1]?.fields).toContain("supplyPrice");
+    // 이름 같은 상품(bj-c)은 빼고 가져옴
     expect(pulls[2]).toEqual({ baljuoraIds: ["bj-a", "bj-b"] });
+    expect(await screen.findByText(/카테고리: 새 카테고리 2개 · 상품 5개/)).toBeTruthy();
+    expect(window.sessionStorage.getItem("doogo:baljuora-simple-pull")).toBeNull();
   });
 
-  it("DB센터 → 발주오라: 묶음 이름이 바뀌고(노출 → 미노출 / 미노출 → 노출), 뺀 묶음의 상품은 도매몰 노출을 보내지 않습니다", () => {
+  it("발주오라 → DB센터: 읽기가 실패하면 반영하지 않고 알려요", async () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
-    const onPush = show();
-    fireEvent.click(screen.getByRole("tab", { name: /DB센터 → 발주오라/ }));
+    window.localStorage.setItem("doogo:baljuora-sync-direction", "pull");
+    const props = { items, baljuoraOnly: only, compared: true, treeOps: 0, disabled: false, onStartPush: vi.fn(async () => true), onStartCompare: vi.fn(async () => "job-x"), onPulled: vi.fn(async () => undefined) };
+    const view = render(<BaljuoraSimpleSync {...props} lastCompareAt="2026-12-01T00:00:00Z" finishedCompare={null} />);
+    fireEvent.click(screen.getByRole("button", { name: /동기화.*발주오라 → DB센터/ }));
+    await waitFor(() => expect(props.onStartCompare).toHaveBeenCalled());
+    view.rerender(<BaljuoraSimpleSync {...props} lastCompareAt="2026-12-01T00:00:00Z" finishedCompare={{ id: "job-x", status: "expired", summary: null }} />);
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("책갈피를 누르지 않아")));
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+
+  it("DB센터 → 발주오라: 고른 칸·목록 일과 도매몰 노출에서 뺀 상품으로 상품 동기화(읽고 → 이어서 보내기)를 시작해요 · 전체 선택", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    const onStartPush = vi.fn<(options: Record<string, unknown>) => Promise<boolean>>(async () => true);
+    render(<BaljuoraSimpleSync items={items} baljuoraOnly={only} compared lastCompareAt="2026-12-01T00:00:00Z" treeOps={3} disabled={false} finishedCompare={null} onStartPush={onStartPush} onStartCompare={vi.fn(async () => null)} onPulled={vi.fn(async () => undefined)} />);
+    expect(screen.getByRole("button", { name: /동기화.*DB센터 → 발주오라/ })).toBeTruthy();
+    chooseVisible();
     const split = screen.getByLabelText("도매몰 노출이 다른 상품");
     expect(within(split).getByText("발주오라 노출 → 미노출")).toBeTruthy();
     expect(within(split).getByText("발주오라 미노출 → 노출")).toBeTruthy();
-    chooseVisible();
     // '발주오라 노출 → 미노출' 묶음 통째로 빼기
     fireEvent.click(within(split).getByRole("checkbox", { name: /발주오라 노출 → 미노출/ }));
-    fireEvent.click(screen.getByRole("button", { name: /DB센터 기준으로 맞추기/ }));
-    expect(onPush).toHaveBeenCalledWith({ "p-on-2": ["supplyPrice"], "p-off-1": ["visible", "supplyPrice"] });
+    // 묶음상품은 빼고 보내기
+    fireEvent.click(screen.getByText("묶음상품", { selector: ".bjs-field b" }).closest("label")!.querySelector("input")!);
+    fireEvent.click(screen.getByRole("button", { name: /동기화.*DB센터 → 발주오라/ }));
+    const message = String((window.confirm as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]);
+    expect(message).toContain("DB센터 → 발주오라로 동기화할까요?");
+    expect(message).toContain("카테고리 목록 3건(추가·이름 변경)도 먼저 보내요.");
+    expect(message).toContain("도매몰 노출: 발주오라 노출 → 미노출 0개");
+    await waitFor(() => expect(onStartPush).toHaveBeenCalledTimes(1));
+    const options = onStartPush.mock.calls[0]![0] as unknown as { fields: string[]; visibleSkip: string[] } & Record<string, unknown>;
+    expect(options).toMatchObject({ updates: true, creates: true, hides: true, categories: true, bundles: false, visibleSkip: ["p-on-1", "p-on-2"] });
+    expect(options.fields).toEqual(expect.arrayContaining(["name", "supplyPrice", "groupPrice", "consumerPrice", "purchaseCost", "image", "category", "shippingPolicy", "soldOut", "visible", "origin", "tradeType"]));
+    // 인증은 발주오라에서 가져오기만 해요
+    expect(options.fields).not.toContain("certification");
+
+    // 전체 선택: 모두 끄면 동기화 버튼이 막히고, 다시 누르면 모두 켜짐
+    const all = screen.getByRole("checkbox", { name: "옮길 것 전체 선택" }) as HTMLInputElement;
+    fireEvent.click(all);
+    expect(all.checked).toBe(true);
+    fireEvent.click(all);
+    expect(all.checked).toBe(false);
+    expect((screen.getByRole("button", { name: /동기화.*DB센터 → 발주오라/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

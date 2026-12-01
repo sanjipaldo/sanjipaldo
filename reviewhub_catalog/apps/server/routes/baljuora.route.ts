@@ -180,8 +180,8 @@ baljuoraRouter.put("/admin/settings", adminRoute, async (c) => {
 
 baljuoraRouter.post("/admin/jobs", adminRoute, async (c) => {
   const parsed = z.discriminatedUnion("type", [
-    // sales: 비교 때 판매·매출처도 함께 읽을지(없으면 동기화 설정을 따름)
-    z.object({ type: z.literal("compare"), sales: z.boolean().optional(), daily: z.boolean().optional() }),
+    // sales: 비교 때 판매·매출처도 함께 읽을지(없으면 동기화 설정을 따름) · suppliers: 발주오라 매입처 목록도 읽어 DB센터 공급사 관리에 없는 곳을 등록(판매도 함께)
+    z.object({ type: z.literal("compare"), sales: z.boolean().optional(), daily: z.boolean().optional(), suppliers: z.boolean().optional() }),
     // 판매·매출처만 읽기(이번 달 포함 최근 months개월)
     z.object({ type: z.literal("sales"), months: z.number().int().min(1).max(12).optional() }),
     z.object({
@@ -196,7 +196,7 @@ baljuoraRouter.post("/admin/jobs", adminRoute, async (c) => {
   try {
     const user = c.var.currentUser;
     const input = parsed.data.type === "compare"
-      ? { type: "compare" as const, sales: parsed.data.sales, daily: parsed.data.daily }
+      ? { type: "compare" as const, sales: parsed.data.sales, daily: parsed.data.daily, suppliers: parsed.data.suppliers }
       : parsed.data.type === "sales"
         ? { type: "sales" as const, months: parsed.data.months }
         : { type: "push" as const, productIds: parsed.data.productIds, fieldsByProduct: parsed.data.fieldsByProduct as Record<string, Array<(typeof BALJUORA_SYNC_FIELDS)[number]>> | undefined, categoryTree: parsed.data.categoryTree };
@@ -265,14 +265,24 @@ baljuoraRouter.get("/admin/ops-sync/products/preview", adminRoute, async (c) => 
   }
 });
 
-const ProductSyncOptionsSchema = z.object({ updates: z.boolean(), creates: z.boolean(), hides: z.boolean(), categories: z.boolean(), bundles: z.boolean() }).partial();
+// fields·visibleSkip(2026-12-02 발주오라 동기화 화면 'DB센터 → 발주오라' + 고른 칸): 고른 칸만 DB센터 값으로 · 도매몰 노출을 맞추지 않을 상품
+const ProductSyncOptionsSchema = z.object({
+  updates: z.boolean(),
+  creates: z.boolean(),
+  hides: z.boolean(),
+  categories: z.boolean(),
+  bundles: z.boolean(),
+  fields: z.array(FieldSchema).max(BALJUORA_SYNC_FIELDS.length).nullable(),
+  visibleSkip: z.array(z.string().trim().min(1).max(120)).max(5000).nullable()
+}).partial();
 
 baljuoraRouter.post("/admin/ops-sync/products/start", adminRoute, async (c) => {
   const parsed = z.object({ options: ProductSyncOptionsSchema.optional() }).safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "보낼 것을 확인해 주세요."), 400);
   try {
     const user = c.var.currentUser;
-    return c.json(apiSuccess(await startProductSync(parsed.data.options ?? null, user?.username || user?.email || null)));
+    // fields는 FieldSchema(발주오라 동기화 칸 이름)로 검사했어요.
+    return c.json(apiSuccess(await startProductSync((parsed.data.options ?? null) as Parameters<typeof startProductSync>[0], user?.username || user?.email || null)));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -356,7 +366,7 @@ baljuoraRouter.post("/admin/ops-sync/all/start", adminRoute, async (c) => {
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "보낼 것을 확인해 주세요."), 400);
   try {
     const user = c.var.currentUser;
-    return c.json(apiSuccess(await startAllSync(parsed.data.options ?? null, user?.username || user?.email || null)));
+    return c.json(apiSuccess(await startAllSync((parsed.data.options ?? null) as Parameters<typeof startAllSync>[0], user?.username || user?.email || null)));
   } catch (error) {
     return errorResponse(c, error);
   }
