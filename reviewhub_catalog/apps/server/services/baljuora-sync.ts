@@ -163,7 +163,8 @@ export type PushPlanItem = {
 // suppliers = 발주오라 매입처 목록도 읽어 DB센터 공급사 관리에 없는 곳을 등록(운영 홈 '주문 동기화'만, 2026-11-27).
 // dashboard = 발주오라 대시보드 숫자(statistics/…)도 읽어 DB센터 판매 숫자와 맞춰 봄(책갈피 1.11.0, 2026-11-27).
 // priorCs(1.13.1): 기간 앞 달 주문 중 취소·반품 요청이 있는 줄만 따로 읽음(처리일 기준 취소·반품 규칙용, 판매 줄 표에는 넣지 않음)
-export type SalesStep = { start: string; end: string; buyers: boolean; knownTax: string[]; suppliers?: boolean; dashboard?: boolean; priorCs?: { start: string; end: string } | null };
+// purchases(책갈피 1.17.0, 2026-12-01 '발주일 기준 주 정산'): 발주일 기준으로도 한 번 더 읽어 기간 앞에 주문했지만 기간 안에 발주한 줄까지 받음
+export type SalesStep = { start: string; end: string; buyers: boolean; knownTax: string[]; suppliers?: boolean; dashboard?: boolean; priorCs?: { start: string; end: string } | null; purchases?: boolean };
 // 운영 홈 동기화 버튼(2026-11-27): orders = 주문 동기화(발주오라 → DB센터 주문·매출처·매입처), products = 상품 동기화(비교 → DB센터 변경 보내기)
 // full = 전체 동기화(2026-11-30): 비교 + 주문·매출처·매입처를 한 번에 읽고 → 발주오라 변경을 DB센터에 반영 → 같은 창에서 DB센터 변경 보내기
 export type OpsSyncKind = "orders" | "products" | "full";
@@ -761,7 +762,8 @@ async function buildSalesStep(months: number): Promise<SalesStep | null> {
     // dashboard: 발주오라 대시보드 숫자(statistics/…)도 함께 읽어 DB센터 판매 숫자와 맞춰 봅니다(책갈피 1.11.0).
     // priorCs: 앞 달 1일 ~ 기간 시작 전날 주문의 취소·반품 요청(책갈피 1.13.1, 처리일 기준 취소·반품 규칙용)
     const priorCs = { start: `${nextMonthKey(range.start.slice(0, 7), -1)}-01`, end: addDays(range.start, -1) };
-    return { ...range, buyers: true, knownTax: await knownTaxProductIds(), dashboard: true, priorCs };
+    // purchases: 공급사 정산은 발주오라 매입처관리대장처럼 발주일 기준 — 기간 앞에 주문하고 기간 안에 발주한 줄도 받습니다(책갈피 1.17.0).
+    return { ...range, buyers: true, knownTax: await knownTaxProductIds(), dashboard: true, priorCs, purchases: true };
   } catch (error) {
     if (isMissingSalesTable(error)) return null;
     throw error;

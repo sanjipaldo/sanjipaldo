@@ -102,6 +102,8 @@ export type PriorCsLine = {
   unitPrice: number;
   unitCost: number | null;
   cs: BaljuoraCsRequest[];
+  // 발주 시각(2026-12-01, 책갈피 1.17.0 — 예전 기록은 없음): 아직 발주 전('none')인 줄은 정산 장부에 넣지 않음
+  purchasedAt?: string | null;
 };
 export type PriorCsStore = { at: string; jobId: string | null; from: string; to: string; lines: PriorCsLine[] };
 

@@ -10,8 +10,8 @@
 // - 실제로 보낸 금액(2026-11-30 관리자 요청 "우리가 입금한 금액과 DB센터 지급 합계가 다르다 — 재무 회계를 맞춰 주면 지급 완료를 누르겠다"):
 //   지급 완료 때 관리자가 적은 입금액·입금일을 마이그레이션 없이 baljuora_sync_store "supplier_paid:<기록 열쇠>|<공급사 이름>"에 둡니다
 //   (그때 계산한 지급 합계·기간 첫날도 함께 — 차이와 지난 정산까지 쌓인 차이를 셈). 지급 대기로 되돌리면 지웁니다.
-import { and, eq, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
-import { SALES_EXCLUDED_STATUSES, cleanCsRequests, csRequestAmounts, csRequestDone, isRevenueStatus, seoulDateOf, type BaljuoraCsRequest } from "@repo/shared/baljuora-sales";
+import { and, eq, gte, inArray, like, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { SALES_EXCLUDED_STATUSES, cleanCsRequests, csRequestAmounts, csRequestDone, isRevenueStatus, purchaseEntryDate, seoulDateOf, seoulDayStartIso, type BaljuoraCsRequest } from "@repo/shared/baljuora-sales";
 import type { SettlementShippingMode } from "@repo/shared/baljuora-dashboard";
 import {
   DEFAULT_SETTLEMENT_SETTINGS,
@@ -40,7 +40,7 @@ import {
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncStore, products, supplierAccounts, supplierSettlements, suppliers } from "../db/schema";
 import { readPriorCs, settlementShippingMode } from "./sales-basis";
-import { salesCsColumnsReady } from "./sales-line-columns";
+import { salesCsColumnsReady, salesPurchaseColumnReady } from "./sales-line-columns";
 
 export const SETTLEMENT_SETTINGS_KEY = "supplier_settlement_settings";
 
@@ -191,7 +191,9 @@ export async function syncStoredSettlementFromAccount(supplierId: string, input:
 // '취소'·'반품'(마이너스 = 상품 금액 + 배송비 환불 − 회수비)으로 적습니다. 예전 DB센터는 주문한 날에 남은 수량으로만 세어
 // 10월 주문을 11월 5일에 반품한 금액(봄패밀리 광동메모리365 16,500원 + 배송비 3,500원)이 11월에서 빠지지 않았습니다.
 // 이제 판매 줄 하나를 기록 여러 개로 나눕니다:
-//  - 발주: 주문일(saleDate)에 주문 수량 그대로 — 판매 금액(공급가 × 수량)·원가 × 수량·매입 배송비·매출처가 낸 배송비
+//  - 발주: 발주일(2026-12-01 두 번째 요청 "발주일 기준으로 주 정산" — 발주오라 매입처관리대장 '발주일자'·회계코드처럼 발주한 때,
+//    책갈피 1.17.0이 읽은 발주 시각 purchasedAt, migration 042)에 주문 수량 그대로 — 판매 금액(공급가 × 수량)·원가 × 수량·매입 배송비·매출처가 낸 배송비.
+//    아직 발주 전(발주 시각 칸이 비어 있고 상태가 주문접수)인 줄은 장부에 넣지 않고(취소돼도 없음), 발주 시각을 모르는 예전 줄은 주문일로 셉니다.
 //  - 취소·반품·교환: 발주오라 요청(csJson, 완료된 요청만)마다 처리일(confirmedAt, 없으면 접수일 at — 한국 날짜)에 마이너스
 //    (상품 금액은 발주오라 요청 금액, 없으면 단가 × 수량 · 배송비 = 취소는 환불만, 반품·교환은 환불 − 회수비 — 발주오라 화면 규칙)
 //  - 요청을 읽지 못한 예전 줄(csJson 없음, 책갈피 1.13.0 전): 주문일에 남은 수량만큼 뺌(예전 계산, 배송비는 settlementShippingMode)
@@ -204,6 +206,8 @@ const unitCost = sql`coalesce(nullif(${L.unitCost}, 0), nullif(${products.costPr
 const UNNAMED_SUPPLIER = "(공급사 미지정)";
 // 처리일이 이 기간 안인 취소·반품을 찾을 때 볼 앞쪽 주문 기간(발주오라 반품은 보통 몇 주 안 — 넉넉히 1년 남짓)
 const CS_LOOKBACK_DAYS = 400;
+// 기간 앞에 주문했지만 이 기간에 발주한 줄을 찾을 때 볼 앞쪽 주문 기간(주말 주문은 월요일 발주 — 예약 주문까지 넉넉히 4달)
+const PURCHASE_LOOKBACK_DAYS = 120;
 
 export const revenueLines = (): SQL => sql`(${L.status} IS NULL OR lower(${L.status}) NOT IN (${sql.join(SALES_EXCLUDED_STATUSES.map((status) => sql`${status}`), sql`, `)}))`;
 
@@ -237,11 +241,12 @@ export function setSettlementStartForTest(date: string | null) {
 export type LedgerEntryKind = "order" | "cancel" | "return" | "exchange" | "cs" | "legacy";
 export type LedgerEntry = {
   kind: LedgerEntryKind;
-  date: string; // 이 기록이 들어가는 날(발주 = 주문일, 취소·반품 = 처리일 — 한국 날짜)
+  date: string; // 이 기록이 들어가는 날(발주 = 발주일(모르면 주문일), 취소·반품 = 처리일 — 한국 날짜)
   lineId: string;
   orderId: string | null;
   saleDate: string; // 주문일
   orderedAt: string | null;
+  purchasedAt: string | null; // 발주 시각(ISO, 모르면 null)
   csAt: string | null; // 취소·반품 처리 시각(ISO)
   supplierName: string;
   sellerName: string | null;
@@ -284,6 +289,7 @@ type EntryLine = {
   purchaseShippingFee: number;
   cs: BaljuoraCsRequest[] | null; // null = 요청을 읽지 못한 예전 줄
   updatedAt: string | null;
+  purchasedAt: string | null; // 발주 시각(ISO) · 'none' = 아직 발주 전 · null = 모름(예전 줄 · 042 전 DB)
 };
 
 function csRequestsOfJson(value: string | null | undefined): BaljuoraCsRequest[] | null {
@@ -314,15 +320,21 @@ function csKindOf(type: string | null | undefined): LedgerEntryKind {
   return value === "cancel" || value === "return" || value === "exchange" ? value : "cs";
 }
 
-type EntryRange = { from: string; to: string; mode: SettlementShippingMode };
+// basis: purchase = 공급사 정산(발주 = 발주일) · order = 판매 분석('두고푸드 수익 나눠 보기', 판매 현황처럼 발주 = 주문일)
+type EntryRange = { from: string; to: string; mode: SettlementShippingMode; basis: "purchase" | "order" };
 
 /** 판매 줄 하나 → 기간 안 기록(발주는 withOrder일 때만) */
 function entriesOfLine(line: EntryLine, range: EntryRange, withOrder: boolean): LedgerEntry[] {
+  // 발주가 들어가는 날: 공급사 정산은 발주일(아직 발주 전이면 장부에 아무것도 없음 — 발주 전에 취소된 줄도), 판매 분석은 주문일
+  const orderDate = range.basis === "order" ? line.saleDate : purchaseEntryDate(line);
+  if (orderDate === null) return [];
+  const purchasedAt = line.purchasedAt && seoulDateOf(line.purchasedAt) ? line.purchasedAt : null;
   const base = {
     lineId: line.id,
     orderId: line.orderId,
     saleDate: line.saleDate,
     orderedAt: line.orderedAt,
+    purchasedAt,
     supplierName: line.supplierName,
     sellerName: line.sellerName,
     productKey: productKeyOf(line),
@@ -335,11 +347,11 @@ function entriesOfLine(line: EntryLine, range: EntryRange, withOrder: boolean): 
   };
   const inRangeDate = (date: string) => date >= range.from && date <= range.to;
   const entries: LedgerEntry[] = [];
-  if (withOrder && inRangeDate(line.saleDate) && (line.quantity > 0 || line.purchaseShippingFee !== 0 || line.salesShippingFee !== 0)) {
+  if (withOrder && inRangeDate(orderDate) && (line.quantity > 0 || line.purchaseShippingFee !== 0 || line.salesShippingFee !== 0)) {
     entries.push({
       ...base,
       kind: "order",
-      date: line.saleDate,
+      date: orderDate,
       csAt: null,
       quantity: line.quantity,
       saleAmount: line.unitPrice * line.quantity,
@@ -376,14 +388,14 @@ function entriesOfLine(line: EntryLine, range: EntryRange, withOrder: boolean): 
       });
     }
   } else {
-    // 예전 줄: 주문일에 남은 수량만큼 뺌(배송비는 예전 규칙 — refund면 전량 취소·반품 줄의 배송비를 모두 뺌)
+    // 예전 줄: 발주가 들어간 날(주문일·발주일)에 남은 수량만큼 뺌(배송비는 예전 규칙 — refund면 전량 취소·반품 줄의 배송비를 모두 뺌)
     const returned = Math.max(0, line.quantity - line.netQuantity);
     const refundShipping = range.mode === "refund" && line.netQuantity <= 0;
-    if (inRangeDate(line.saleDate) && (returned > 0 || refundShipping)) {
+    if (inRangeDate(orderDate) && (returned > 0 || refundShipping)) {
       entries.push({
         ...base,
         kind: "legacy",
-        date: line.saleDate,
+        date: orderDate,
         csAt: null,
         quantity: returned,
         saleAmount: 0,
@@ -399,17 +411,18 @@ function entriesOfLine(line: EntryLine, range: EntryRange, withOrder: boolean): 
   return entries;
 }
 
-type EntryQuery = { start: string; end: string; supplierName?: string; cutoff?: boolean };
+type EntryQuery = { start: string; end: string; supplierName?: string; cutoff?: boolean; basis?: "purchase" | "order" };
 
 /**
  * 정산 장부 기록(발주·취소·반품) — start~end에 들어가는 것만. cutoff(기본 켬)면 정산 시작일 전 기록은 뺍니다.
- * 판매 현황의 '두고푸드 수익 나눠 보기'는 cutoff 없이 씁니다(판매 분석은 정산 시작일과 상관없음).
+ * 판매 현황의 '두고푸드 수익 나눠 보기'는 cutoff 없이 · basis "order"(발주 = 주문일)로 씁니다(판매 분석은 정산 시작일·발주일과 상관없음).
  */
 export async function loadLedgerEntries(query: EntryQuery): Promise<LedgerEntry[]> {
   const from = query.cutoff === false ? query.start : query.start < settlementStartDate() ? settlementStartDate() : query.start;
   const to = query.end;
   if (from > to) return [];
-  const [mode, csReady] = await Promise.all([settlementShippingMode(), salesCsColumnsReady()]);
+  const [mode, csReady, purchaseReady] = await Promise.all([settlementShippingMode(), salesCsColumnsReady(), salesPurchaseColumnReady()]);
+  const basis = query.basis ?? "purchase";
   const supplier = query.supplierName === undefined ? null : query.supplierName.trim();
   const fields = {
     id: L.id,
@@ -432,14 +445,23 @@ export async function loadLedgerEntries(query: EntryQuery): Promise<LedgerEntry[
     salesShippingFee: L.salesShippingFee,
     purchaseShippingFee: L.purchaseShippingFee,
     updatedAt: L.updatedAt,
-    ...(csReady ? { csJson: L.csJson } : {})
+    ...(csReady ? { csJson: L.csJson } : {}),
+    ...(purchaseReady ? { purchasedAt: L.purchasedAt } : {})
   };
   const supplierWhere = supplier === null ? [] : [sql`trim(coalesce(${L.supplierName}, '')) = ${supplier}`];
   const db = getDb();
-  const [periodRows, earlierRows, prior] = await Promise.all([
-    // 이 기간에 주문한 줄(발주 + 같은 줄의 취소·반품)
+  // 발주 시각 칸은 ISO(UTC)로 저장해 글자 비교로 기간을 거릅니다('none'은 숫자보다 뒤라 끝 시각 조건에서 빠짐).
+  const purchaseFrom = seoulDayStartIso(from);
+  const purchaseTo = seoulDayStartIso(addDays(to, 1));
+  const [periodRows, purchasedRows, earlierRows, prior] = await Promise.all([
+    // 이 기간에 주문한 줄(발주 + 같은 줄의 취소·반품 — 발주가 기간 뒤면 발주는 다음 기간에)
     db.select(fields).from(L).leftJoin(products, eq(products.id, L.productId))
       .where(and(gte(L.saleDate, from), lte(L.saleDate, to), revenueLines(), ...supplierWhere)),
+    // 기간 앞에 주문했지만 이 기간에 발주한 줄(예: 10월 31일(토) 주문 → 11월 2일(월) 발주)
+    purchaseReady && basis === "purchase"
+      ? db.select(fields).from(L).leftJoin(products, eq(products.id, L.productId))
+        .where(and(gte(L.saleDate, addDays(from, -PURCHASE_LOOKBACK_DAYS)), lt(L.saleDate, from), revenueLines(), gte(L.purchasedAt, purchaseFrom), lt(L.purchasedAt, purchaseTo), ...supplierWhere))
+      : Promise.resolve([]),
     // 앞서 주문했는데 이 기간에 처리했을 수 있는 취소·반품이 있는 줄(요청을 읽은 줄만)
     csReady
       ? db.select(fields).from(L).leftJoin(products, eq(products.id, L.productId))
@@ -468,7 +490,8 @@ export async function loadLedgerEntries(query: EntryQuery): Promise<LedgerEntry[
     salesShippingFee: Number(row.salesShippingFee ?? 0),
     purchaseShippingFee: Number(row.purchaseShippingFee ?? 0),
     cs: csReady ? csRequestsOfJson((row as { csJson?: string | null }).csJson) : null,
-    updatedAt: row.updatedAt ?? null
+    updatedAt: row.updatedAt ?? null,
+    purchasedAt: purchaseReady ? (row as { purchasedAt?: string | null }).purchasedAt ?? null : null
   });
   // 앞 달 취소·반품 기록(주문 동기화 기간 앞 달, 판매 줄 표의 예전 기록보다 새것이면 그 요청으로)
   const priorById = new Map((prior?.lines ?? []).map((line) => [line.id, line]));
@@ -477,19 +500,15 @@ export async function loadLedgerEntries(query: EntryQuery): Promise<LedgerEntry[
     if (!item || !prior || (line.updatedAt && prior.at <= line.updatedAt)) return line;
     return { ...line, cs: cleanCsRequests(item.cs) ?? line.cs };
   };
-  const range: EntryRange = { from, to, mode };
+  const range: EntryRange = { from, to, mode, basis };
   const entries: LedgerEntry[] = [];
   const seen = new Set<string>();
-  for (const row of periodRows) {
-    const line = freshCs(toLine(row));
-    seen.add(line.id);
-    entries.push(...entriesOfLine(line, range, true));
-  }
-  for (const row of earlierRows) {
+  // 앞서 주문한 줄도 발주는 발주일로 거릅니다(발주가 기간 안이면 넣음 — 주문일로 세는 예전 줄은 기간 앞이라 빠짐).
+  for (const row of [...periodRows, ...purchasedRows, ...earlierRows]) {
     if (seen.has(row.id)) continue;
     const line = freshCs(toLine(row));
     seen.add(line.id);
-    entries.push(...entriesOfLine(line, range, false));
+    entries.push(...entriesOfLine(line, range, true));
   }
   // 판매 줄 표에서 못 찾은 앞 달 줄(표의 요청 기록이 비어 있던 줄 등): 취소·반품 기록만
   const priorOnly = (prior?.lines ?? []).filter((item) => !seen.has(item.id) && item.saleDate < from && isRevenueStatus(item.status)
@@ -523,13 +542,15 @@ export async function loadLedgerEntries(query: EntryQuery): Promise<LedgerEntry[
         salesShippingFee: 0,
         purchaseShippingFee: 0,
         cs: cleanCsRequests(item.cs) ?? [],
-        updatedAt: prior?.at ?? null
+        updatedAt: prior?.at ?? null,
+        purchasedAt: item.purchasedAt ?? null
       }, range, false));
     }
   }
+  const timeOf = (entry: LedgerEntry) => String(entry.kind === "order" ? entry.purchasedAt ?? entry.orderedAt ?? "" : entry.csAt ?? "");
   return entries.sort((first, second) => first.date.localeCompare(second.date)
     || (first.kind === "order" ? 0 : 1) - (second.kind === "order" ? 0 : 1)
-    || String(first.kind === "order" ? first.orderedAt ?? "" : first.csAt ?? "").localeCompare(String(second.kind === "order" ? second.orderedAt ?? "" : second.csAt ?? ""))
+    || timeOf(first).localeCompare(timeOf(second))
     || first.lineId.localeCompare(second.lineId));
 }
 
@@ -693,9 +714,9 @@ export async function supplierDayLines(supplierName: string, date: string, type:
   }).sort((first, second) => second.netAmount - first.netAmount || second.quantity - first.quantity || first.productName.localeCompare(second.productName, "ko"));
 }
 
-/** 공급사별 장부(이름 없는 판매는 "(공급사 미지정)") */
-export async function ledgerBySupplier(start: string, end: string, options: { cutoff?: boolean } = {}) {
-  const entries = await loadLedgerEntries({ start, end, cutoff: options.cutoff });
+/** 공급사별 장부(이름 없는 판매는 "(공급사 미지정)") — 판매 분석(cutoff false)은 basis "order"로 */
+export async function ledgerBySupplier(start: string, end: string, options: { cutoff?: boolean; basis?: "purchase" | "order" } = {}) {
+  const entries = await loadLedgerEntries({ start, end, cutoff: options.cutoff, basis: options.basis });
   return groupLedger(entries, (entry) => entry.supplierName);
 }
 

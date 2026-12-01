@@ -52,6 +52,7 @@ import {
   hometaxSupplierProblems,
   lastDayOfMonth,
   normalizeBusinessNumber,
+  purchaseColumnValue,
   seoulDateOf,
   supplierNameKey,
   truncateHometax,
@@ -119,7 +120,7 @@ import {
   type SupplierPaidRow,
   type SupplierTaxProfile
 } from "./supplier-settlement";
-import { salesCsColumnsReady } from "./sales-line-columns";
+import { salesCsColumnsReady, salesPurchaseColumnReady } from "./sales-line-columns";
 import type { SupplierBankAccount } from "@repo/shared/supplier-invoice";
 import { readSupplierBankAccounts } from "./supplier-invoice";
 import { autoArrangeAfterSalesSync } from "./auto-display-order";
@@ -127,6 +128,7 @@ import {
   baljuoraBuyers,
   baljuoraSalesLines,
   baljuoraSalesLinesBefore039,
+  baljuoraSalesLinesBefore042,
   baljuoraSyncStore,
   categories,
   externalProductLinks,
@@ -245,7 +247,10 @@ export function sanitizeSalesLine(raw: unknown): BaljuoraSalesLineInput | null {
     purchaseShippingFee: cleanInt(record.purchaseShippingFee, 0, 100_000_000) ?? 0,
     // 책갈피 1.13.0(2026-11-29 3차): 주문 상태 · 취소·반품·교환 요청(없으면 = 예전 책갈피 → 저장 칸을 비워 둠)
     orderStatus: cleanText(record.orderStatus, 40)?.toLowerCase() ?? null,
-    cs: cleanCsRequests(record.cs)
+    cs: cleanCsRequests(record.cs),
+    // 책갈피 1.17.0(2026-12-01 '발주일 기준 주 정산'): 발주 시각 · 발주오라가 발주 시각 칸을 줬는지(예전 책갈피면 둘 다 없음)
+    purchasedAt: cleanText(record.purchasedAt, 40),
+    purchaseKnown: record.purchaseKnown === true
   };
 }
 
@@ -361,7 +366,9 @@ function lineRow(line: BaljuoraSalesLineInput, context: LineContext, jobId: stri
     taxSource: tax.source,
     syncJobId: jobId,
     updatedAt: nowIso(),
-    ...csColumnsOf(line)
+    ...csColumnsOf(line),
+    // migration 042: 발주 시각(ISO) · 'none' = 아직 발주 전 · null = 모름(예전 책갈피)
+    purchasedAt: purchaseColumnValue(line.purchasedAt, line.purchaseKnown)
   };
 }
 
@@ -399,17 +406,29 @@ export async function ingestSalesLines(jobId: string, rawLines: unknown[]) {
       }
       return unique.size;
     }
+    const csSet = {
+      orderStatus: sql`excluded.orderStatus`,
+      csJson: sql`excluded.csJson`,
+      csSalesAmount: sql`excluded.csSalesAmount`,
+      csSalesShipping: sql`excluded.csSalesShipping`,
+      csPurchaseAmount: sql`excluded.csPurchaseAmount`,
+      csPurchaseShipping: sql`excluded.csPurchaseShipping`
+    };
+    // migration 042 전 DB(이 배포 전 운영 DB를 쓰는 미리보기)면 발주 시각 없이 저장합니다(공급사 정산은 주문일로 셈).
+    if (!(await salesPurchaseColumnReady())) {
+      for (const part of chunk([...unique.values()], 40)) {
+        await db.insert(baljuoraSalesLinesBefore042).values(part.map(withoutPurchaseColumn)).onConflictDoUpdate({ target: baljuoraSalesLinesBefore042.id, set: { ...salesLineUpdateSet(), ...csSet } });
+      }
+      return unique.size;
+    }
     for (const part of chunk([...unique.values()], 40)) {
       await db.insert(baljuoraSalesLines).values(part).onConflictDoUpdate({
         target: baljuoraSalesLines.id,
         set: {
           ...salesLineUpdateSet(),
-          orderStatus: sql`excluded.orderStatus`,
-          csJson: sql`excluded.csJson`,
-          csSalesAmount: sql`excluded.csSalesAmount`,
-          csSalesShipping: sql`excluded.csSalesShipping`,
-          csPurchaseAmount: sql`excluded.csPurchaseAmount`,
-          csPurchaseShipping: sql`excluded.csPurchaseShipping`
+          ...csSet,
+          // 발주 시각: 이번에 모르면(예전 책갈피) 저장된 값을 그대로 둡니다
+          purchasedAt: sql`coalesce(excluded.purchasedAt, ${baljuoraSalesLines.purchasedAt})`
         }
       });
     }
@@ -448,7 +467,8 @@ export async function ingestPriorCsLines(jobId: string, range: { start: string; 
         netQuantity: row.netQuantity ?? 0,
         unitPrice: row.unitPrice ?? 0,
         unitCost: row.unitCost ?? null,
-        cs: line.cs
+        cs: line.cs,
+        purchasedAt: row.purchasedAt ?? null
       });
     }
     await writePriorCs({ at: nowIso(), jobId, from: range.start, to: range.end, lines });
@@ -458,11 +478,19 @@ export async function ingestPriorCsLines(jobId: string, range: { start: string; 
 
 const CS_COLUMN_KEYS = ["orderStatus", "csJson", "csSalesAmount", "csSalesShipping", "csPurchaseAmount", "csPurchaseShipping"] as const;
 
-/** 039 전 DB에 저장할 줄(새 칸 6개를 뺌) */
+/** 039 전 DB에 저장할 줄(새 칸 6개와 042 발주 시각 칸을 뺌) */
 function withoutCsColumns(row: typeof baljuoraSalesLines.$inferInsert): typeof baljuoraSalesLinesBefore039.$inferInsert {
   const copy: Record<string, unknown> = { ...row };
   for (const key of CS_COLUMN_KEYS) delete copy[key];
+  delete copy.purchasedAt;
   return copy as typeof baljuoraSalesLinesBefore039.$inferInsert;
+}
+
+/** 042 전 DB에 저장할 줄(발주 시각 칸을 뺌) */
+function withoutPurchaseColumn(row: typeof baljuoraSalesLines.$inferInsert): typeof baljuoraSalesLinesBefore042.$inferInsert {
+  const copy: Record<string, unknown> = { ...row };
+  delete copy.purchasedAt;
+  return copy as typeof baljuoraSalesLinesBefore042.$inferInsert;
 }
 
 /** 같은 줄 id를 다시 받으면 덮어쓸 칸(036 칸 — 039 칸은 따로) */
@@ -1155,8 +1183,8 @@ export async function getSalesDashboard(input: { from?: string | null; to?: stri
     const buyerRows = adjustGroups(buyers10.map((row) => ({ key: row.key, name: row.name, amount: Number(row.amount), orders: Number(row.orders), quantity: Number(row.quantity) })), (row) => row.key, deltas, (delta) => delta.sellerId ?? delta.sellerName ?? "(매출처 미지정)", { limit: 10, sort: true });
     const dailyRows = adjustGroups(daily.map((row) => ({ date: row.date, amount: Number(row.amount), orders: Number(row.orders), quantity: Number(row.quantity) })), (row) => row.date, deltas, (delta) => delta.date);
     // 두고푸드 수익 나눠 보기(판매수수료 예상 · 일반 도매 마진 · 배송비 차익 · 공급사에 줄 배송비)
-    // (판매 분석이라 정산 시작일(2026-11-01)과 상관없이 고른 기간 그대로 — 발주는 주문일, 취소·반품은 처리일)
-    const [ledgers, directory] = await Promise.all([ledgerBySupplier(from, to, { cutoff: false }), loadSettlementDirectory()]);
+    // (판매 분석이라 정산 시작일(2026-11-01)과 상관없이 고른 기간 그대로 — 발주는 주문일(판매 현황과 같게, 공급사 정산은 발주일), 취소·반품은 처리일)
+    const [ledgers, directory] = await Promise.all([ledgerBySupplier(from, to, { cutoff: false, basis: "order" }), loadSettlementDirectory()]);
     return {
       from,
       to,

@@ -12,6 +12,7 @@ import {
   invoiceDate,
   invoiceDayLabel,
   invoiceLineCsLabel,
+  invoiceLineOrderNote,
   invoicePayoutLabel,
   invoicePeriodLabel,
   invoiceReference,
@@ -106,6 +107,8 @@ function LineRow({ line, wholesale }: { line: SupplierInvoiceLine; wholesale: bo
   const [, month, day] = line.date.split("-").map(Number);
   // 취소·반품 줄(2026-12-01): 발주오라에서 처리한 날 마이너스 줄 — "반품 · 10.27 주문분"
   const cs = invoiceLineCsLabel(line);
+  // 발주 줄 날짜는 발주일(2026-12-01 '발주일 기준 주 정산') — 주문일이 다르면 "11.1 주문"
+  const orderNote = invoiceLineOrderNote(line);
   return (
     <tr className={`inv-line${cs ? " is-cs" : ""}`}>
       <td className="inv-c-date"><span>{month}.{day}</span><small>{invoiceDayLabel(line.date).replace(/^[^(]*/, "")}</small></td>
@@ -113,7 +116,7 @@ function LineRow({ line, wholesale }: { line: SupplierInvoiceLine; wholesale: bo
       <td className="inv-c-product">
         <span>{line.productName}</span>
         {/* 2026-11-27: 긴 주문 코드·상품 코드 대신 "주문번호 : 6자리"(긴 코드는 마우스를 올리면 관리자만 봄) */}
-        {line.orderNumber && <small className="inv-order-number" title={line.orderId ? `주문 코드 ${line.orderId}` : undefined}>{orderNumberLabel(line)}</small>}
+        {(line.orderNumber || orderNote) && <small className="inv-order-number" title={line.orderId ? `주문 코드 ${line.orderId}` : undefined}>{[line.orderNumber ? orderNumberLabel(line) : "", orderNote ?? ""].filter(Boolean).join(" · ")}</small>}
         {cs && <small className="inv-cs-label">{cs}</small>}
       </td>
       <td className="inv-c-num inv-c-qty" data-label="수량">{num(line.quantity)}{!cs && line.returnQuantity > 0 && <small className="is-return">반품 {num(line.returnQuantity)}</small>}</td>

@@ -45,7 +45,48 @@ export type BaljuoraSalesLineInput = {
   // 2026-11-29 3차(책갈피 1.13.0): 주문(order)의 상태와 취소·반품·교환 요청(csRequests). 예전 책갈피면 없음(undefined).
   orderStatus?: string | null;
   cs?: BaljuoraCsRequest[] | null;
+  // 2026-12-01(책갈피 1.17.0): 발주 시각(ISO)과 발주오라가 발주 시각 칸을 줬는지(칸이 있는데 비어 있으면 아직 발주 전). 예전 책갈피면 없음.
+  purchasedAt?: string | null;
+  purchaseKnown?: boolean;
 };
+
+// ─── 발주 시각(2026-12-01 관리자 요청 "발주일 기준으로 주 정산 맞추는 것도 진행해줘", migration 042, 책갈피 1.17.0) ──────────
+// 발주오라 매입처관리대장은 '발주'를 주문한 때가 아니라 발주한 때(상세내역 '발주일자' · 회계코드)에 적습니다
+// (예: 11월 1일(일) 주문 → 11월 2일(월) 오전 9시 발주 → 11월 2일 · 11월 2일이 든 주). 공급사 정산 장부도 같은 날로 셉니다.
+// 판매 줄 칸 purchasedAt: ISO 시각 = 발주한 때 · "none" = 발주오라가 발주 시각 칸을 줬는데 비어 있음(아직 발주 전) · null = 모름(예전 동기화 줄)
+export const PURCHASE_NOT_YET = "none";
+// 발주 전 상태(발주오라 주문대기·주문접수)
+const PRE_PURCHASE_STATUSES = ["pending", "accepted"];
+
+/** 책갈피가 보낸 발주 시각 → 판매 줄에 저장할 값(ISO로 맞춤 — 기간 거르기를 글자 비교로 함) */
+export function purchaseColumnValue(purchasedAt: unknown, known: unknown): string | null {
+  if (typeof purchasedAt === "string" && purchasedAt.trim()) {
+    const time = Date.parse(purchasedAt.trim());
+    if (Number.isFinite(time)) return new Date(time).toISOString();
+  }
+  return known === true ? PURCHASE_NOT_YET : null;
+}
+
+/** 아직 발주하지 않은 줄인지: 발주오라가 발주 시각 칸을 줬는데 비어 있고 상태도 발주 전(주문대기·주문접수) */
+export function notYetPurchased(line: { purchasedAt?: string | null; status?: string | null }) {
+  return line.purchasedAt === PURCHASE_NOT_YET && PRE_PURCHASE_STATUSES.includes(String(line.status ?? "").trim().toLowerCase());
+}
+
+/**
+ * 정산 장부 '발주'가 들어가는 날(한국 날짜): 발주 시각 → 아직 발주 전이면 null(발주오라 매입처관리대장에 아직 없음)
+ * → 모르면 주문일(예전 동기화 줄 · 발주 시각 칸이 비었는데 상태는 발주 뒤인 줄). 발주 시각이 주문일보다 앞이면(있을 수 없음) 주문일.
+ */
+export function purchaseEntryDate(line: { purchasedAt?: string | null; status?: string | null; saleDate: string }): string | null {
+  const date = line.purchasedAt && line.purchasedAt !== PURCHASE_NOT_YET ? seoulDateOf(line.purchasedAt) : null;
+  if (date) return date < line.saleDate ? line.saleDate : date;
+  if (notYetPurchased(line)) return null;
+  return line.saleDate;
+}
+
+/** 한국 날짜 하루의 시작 시각(ISO, UTC) — 발주 시각 칸을 기간으로 거를 때 */
+export function seoulDayStartIso(date: string) {
+  return new Date(Date.parse(`${date}T00:00:00+09:00`)).toISOString();
+}
 
 /**
  * 발주오라 취소·반품·교환 요청(2026-11-29 3차, 관리자 신고 "DB센터 취소·반품 1,424,395 · 발주오라 −1,402,725 — 동기화가 발주오라 DB를

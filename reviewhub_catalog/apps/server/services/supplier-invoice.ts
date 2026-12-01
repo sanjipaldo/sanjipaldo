@@ -110,7 +110,7 @@ function isoTime(value: string | null) {
 
 /**
  * 거래명세서 줄(2026-12-01, 발주오라 매입처관리대장 상세내역과 같게): 정산 장부 기록(loadLedgerEntries)을 그대로 줄로 —
- * 발주 = 주문한 날 주문 수량 그대로 · 취소·반품·교환 = 처리한 날 마이너스 줄. 요청을 읽지 못한 예전 줄(cs 기록)은 같은 날 발주 줄에서
+ * 발주 = 발주한 날(발주 시각을 모르는 예전 줄은 주문한 날) 주문 수량 그대로 · 취소·반품·교환 = 처리한 날 마이너스 줄. 요청을 읽지 못한 예전 줄(cs 기록)은 같은 날 발주 줄에서
  * 남은 수량으로 셉니다(예전 거래명세서 그대로). 줄을 모두 더하면 정산 장부(공급사 정산 화면)와 같습니다.
  * 일반 도매는 공급가(원가)만 씁니다(두고푸드 판매가·판매 금액은 넣지 않음).
  */
@@ -129,6 +129,8 @@ async function invoiceLines(supplierName: string, start: string, end: string, wh
     const common = {
       id: entry.kind === "order" ? entry.lineId : `${entry.lineId}:${entry.kind}:${entry.date}:${lines.length}`,
       orderedAt: isoTime(entry.orderedAt),
+      // 발주 시각(2026-12-01 '발주일 기준 주 정산' — 발주 줄의 날짜는 발주일, 모르면 주문일)
+      purchasedAt: isoTime(entry.purchasedAt),
       orderId,
       // 문서용 주문번호: 긴 주문 코드로 만든 6자리(코드가 없는 줄은 줄 번호로) — 2026-11-27
       orderNumber: orderNumberOf(orderId ?? entry.lineId),

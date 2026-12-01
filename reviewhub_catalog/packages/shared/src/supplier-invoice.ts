@@ -93,7 +93,7 @@ export type InvoiceParty = {
 };
 
 /**
- * 거래명세서 줄 종류(2026-12-01, 발주오라 매입처관리대장 상세내역과 같게): 발주 = 주문한 날 주문 수량 그대로,
+ * 거래명세서 줄 종류(2026-12-01, 발주오라 매입처관리대장 상세내역과 같게): 발주 = 발주한 날(발주 시각을 모르는 예전 줄은 주문한 날) 주문 수량 그대로,
  * 취소·반품·교환 = 발주오라에서 처리한 날 마이너스 줄(수량·금액·배송비 −). 요청을 읽지 못한 예전 줄은 발주 줄에서 남은 수량으로 셉니다.
  */
 export type InvoiceLineKind = "order" | "cancel" | "return" | "exchange" | "cs";
@@ -103,9 +103,11 @@ export type SupplierInvoiceLine = {
   id: string;
   /** 줄 종류(없으면 발주 — 예전 서버 응답) */
   kind?: InvoiceLineKind;
-  date: string; // 발주 = 판매(주문)일, 취소·반품 = 처리일(한국 날짜)
-  /** 취소·반품 줄의 원래 주문일(발주 줄은 date와 같음) */
+  date: string; // 발주 = 발주일(2026-12-01부터, 발주 시각을 모르는 예전 줄은 주문일), 취소·반품 = 처리일(한국 날짜)
+  /** 주문일(취소·반품 줄은 원래 주문일 · 발주 줄은 발주일과 다를 수 있음 — 주말 주문은 월요일 발주) */
   orderDate?: string | null;
+  /** 발주 시각(ISO, 2026-12-01 '발주일 기준 주 정산' — 모르면 없음) */
+  purchasedAt?: string | null;
   /** 취소·반품 처리 시각(ISO, 취소·반품 줄만) */
   processedAt?: string | null;
   orderedAt: string | null; // 주문 시각(ISO)
@@ -229,6 +231,14 @@ export function orderNumberLabel(line: Pick<SupplierInvoiceLine, "orderNumber">)
   return line.orderNumber ? `주문번호 : ${line.orderNumber}` : "";
 }
 
+/** 발주 줄인데 주문일이 발주일과 다르면 "11.1 주문"(2026-12-01 '발주일 기준 주 정산' — 주말 주문은 월요일 발주), 아니면 null */
+export function invoiceLineOrderNote(line: Pick<SupplierInvoiceLine, "kind" | "orderDate" | "date">) {
+  if (line.kind && line.kind !== "order") return null;
+  if (!line.orderDate || line.orderDate === line.date) return null;
+  const [, month, day] = line.orderDate.split("-").map(Number);
+  return `${month}.${day} 주문`;
+}
+
 /** 취소·반품 줄 표시(발주 줄은 null): "반품 · 10.27 주문분" · 같은 날 주문이면 "취소" */
 export function invoiceLineCsLabel(line: Pick<SupplierInvoiceLine, "kind" | "orderDate" | "date">) {
   if (!line.kind || line.kind === "order") return null;
@@ -301,7 +311,7 @@ export function invoiceNotes(invoice: Pick<SupplierInvoice, "settings" | "start"
     const sum = settings.cycle === "weekly" ? "주마다 쌓인 판매 수수료를 합산해 " : settings.cycle === "daily" ? "날마다 쌓인 판매 수수료를 한 달 치 합산해 " : "";
     notes.push(`${COMMISSION_APPLIED_LABEL} ${settings.commissionRate}%: 지급 합계 = 물품 대금(판매 금액 100%) + 배송비 100%. 판매 수수료 ${settings.commissionRate}%(물품 대금만, 배송비 제외)${fee} 이 금액에서 빼지 않고, ${sum}다음 달 1~3일에 '${settings.commissionRate}% ${COMMISSION_STATEMENT_NAME}'로 따로 청구합니다.`);
   }
-  notes.push("발주는 주문한 날 주문 수량 그대로, 취소·반품은 처리한 날 마이너스(−) 줄로 적습니다(금액 = 단가 × 수량, 합계 = 금액 + 배송비).");
+  notes.push("발주는 발주한 날(주문일이 다르면 비고에 주문일) 주문 수량 그대로, 취소·반품은 처리한 날 마이너스(−) 줄로 적습니다(금액 = 단가 × 수량, 합계 = 금액 + 배송비).");
   return notes;
 }
 

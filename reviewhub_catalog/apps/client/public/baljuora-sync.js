@@ -19,11 +19,13 @@
  *     반영하는 동안(/next가 wait를 주는 동안) 기다렸다가 같은 창에서 이어서 DB센터 변경을 발주오라로 보냅니다(책갈피는 한 번만).
  * 10) (1.16.0) 발주오라 묶음상품: 비교 때 묶음 목록·묶음마다 든 상품을 읽어 보내고, 보내기 때 DB센터 저장한 옵션 묶음을 묶음상품으로
  *     새로 등록·고칩니다(카테고리·상품명·상품 선택·이미지까지 — 상세페이지·간략설명은 건드리지 않음). 같은 작업에서 새로 등록한 상품도 묶습니다.
+ * 11) (1.17.0) 발주 시각: 주문 상품 줄의 발주 시각(발주오라 칸 purhcasedAt)도 보내고, 발주일 기준으로도 한 번 더 읽어
+ *     기간 앞에 주문했지만 기간 안에 발주한 줄까지 보냅니다(공급사 정산 = 발주오라 매입처관리대장 '발주일' 기준).
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.16.0";
+  var VERSION = "1.17.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -388,10 +390,22 @@
     });
   }
 
+  // 발주 시각(1.17.0, 2026-12-01 관리자 요청 "발주일 기준으로 주 정산"): 발주오라 매입처관리대장은 '발주'를 발주한 때(발주일자·회계코드) 적어요.
+  // 주문 상품 줄의 발주 시각 칸 이름은 발주오라 철자 그대로 purhcasedAt(운영 진단 structure.orderItem에서 확인 — 고쳐지면 purchasedAt).
+  // 칸이 있으면 purchaseKnown(비어 있으면 아직 발주 전), 칸이 아예 없으면 DB센터는 예전처럼 주문일로 셉니다.
+  var PURCHASE_TIME_KEYS = ["purhcasedAt", "purchasedAt"];
+  function purchaseTimeOf(record) {
+    var key = PURCHASE_TIME_KEYS.find(function (name) { return Object.prototype.hasOwnProperty.call(record, name); });
+    if (!key) return { known: false, at: null };
+    var value = record[key];
+    return { known: true, at: typeof value === "string" && value.trim() && isFinite(Date.parse(value)) ? value.trim() : null };
+  }
+
   function normalizeOrderItem(record) {
     if (!isObject(record)) return null;
     var id = pickString(record, ["id", "orderItemId", "itemId"]);
     if (!id) return null;
+    var purchase = purchaseTimeOf(record);
     var product = isObject(record.product) ? record.product : {};
     var seller = isObject(record.seller) ? record.seller : isObject(record.sellerTarget) ? record.sellerTarget : {};
     var supplier = isObject(record.supplier) ? record.supplier : {};
@@ -421,8 +435,23 @@
       purchaseShippingFee: Math.max(0, toNumber(record.purchaseShippingFee) || 0),
       // 1.13.0: 주문(order)의 상태 — 발주오라 '최근 7일간 주문 현황'은 전량 취소된 상품 줄을 주문 상태로 셉니다
       orderStatus: (pickString(order, ["status", "orderStatus"]) || "").toLowerCase() || null,
-      cs: csRequestsOf(record)
+      cs: csRequestsOf(record),
+      // 1.17.0: 발주 시각(ISO) · 발주오라가 발주 시각 칸을 주는지(칸이 있는데 비어 있으면 아직 발주 전)
+      purchasedAt: purchase.at,
+      purchaseKnown: purchase.known
     };
+  }
+
+  // 1.17.0 진단(값 없음): 발주 시각 칸을 받은 줄 · 발주 시각이 있는 줄 · 발주 시각이 없는 줄의 상태별 수 · 발주일 기준으로 더 읽은 줄
+  function purchaseStats(lines, extra) {
+    var stats = { known: 0, withTime: 0, withoutTime: {}, extra: extra };
+    lines.forEach(function (line) {
+      if (!line.purchaseKnown) return;
+      stats.known += 1;
+      if (line.purchasedAt) stats.withTime += 1;
+      else stats.withoutTime[line.status || "-"] = (stats.withoutTime[line.status || "-"] || 0) + 1;
+    });
+    return stats;
   }
 
   // 발주오라 매출처(셀러) 회원(GET merchant/sellers, 매출처 상세 화면과 같은 칸). 계좌·비밀번호·사업자등록증 파일·설정은 보내지 않습니다.
@@ -2030,6 +2059,28 @@
         state.errors.push({ path: "GET orders/items", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
         report.log("주문을 끝까지 읽지 못했습니다: " + result.error, true);
       }
+      // 발주일 기준 읽기(1.17.0, step.purchases): 기간 앞에 주문했지만 기간 안에 발주한 줄(예: 10월 31일(토) 주문 → 11월 2일(월) 발주)도
+      // 보내야 공급사 정산이 발주오라 매입처관리대장(발주일 기준)과 같아요. 이미 읽은 줄은 건너뜁니다. 못 읽어도 주문 동기화는 그대로.
+      var purchaseExtra = null;
+      if (step.purchases && result.complete) {
+        report.progress(0, 0, "발주일 기준(" + step.start + " ~ " + step.end + ")으로 발주한 주문을 확인하는 중…");
+        try {
+          var readIds = {};
+          lines.forEach(function (line) { readIds[line.id] = true; });
+          var purchaseRaw = await listAll("orders/items", { rangeType: "purchase", startDate: step.start, endDate: step.end }, {
+            limit: 100,
+            maxPages: 3000,
+            optionalParams: ["rangeType"],
+            onPage: function (count) { report.progress(count, 0, "발주한 주문 " + count + "줄 확인"); }
+          });
+          var extra = purchaseRaw.map(normalizeOrderItem).filter(function (line) { return line && line.orderedAt && !readIds[line.id] && (readIds[line.id] = true); });
+          lines = lines.concat(extra);
+          purchaseExtra = extra.length;
+        } catch (error) {
+          state.errors.push({ path: "GET orders/items (purchase)", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+          report.log("발주일 기준 주문을 확인하지 못했습니다(주문 동기화는 그대로): " + describeError(error), true);
+        }
+      }
       var seen = {};
       var unknown = [];
       lines.forEach(function (line) {
@@ -2083,7 +2134,7 @@
       await sendResults(report, {
         final: isFinal,
         salesDone: { complete: result.complete, error: result.error },
-        diagnostics: isFinal ? diagnostics({ sales: { start: step.start, end: step.end, lines: result.lines, buyers: result.buyers, suppliers: result.suppliers, taxRead: unknown.length, complete: result.complete, csLines: lines.filter(function (line) { return line.cs && line.cs.length > 0; }).length, priorCsLines: priorCount, statusPairs: statusPairs } }) : undefined
+        diagnostics: isFinal ? diagnostics({ sales: { start: step.start, end: step.end, lines: result.lines, buyers: result.buyers, suppliers: result.suppliers, taxRead: unknown.length, complete: result.complete, csLines: lines.filter(function (line) { return line.cs && line.cs.length > 0; }).length, priorCsLines: priorCount, statusPairs: statusPairs, purchase: purchaseStats(lines, purchaseExtra) } }) : undefined
       });
       return result;
     }

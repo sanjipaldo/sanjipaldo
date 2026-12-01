@@ -1698,7 +1698,7 @@ describe("입금·정산 반영 도우미(입/출금 계좌 조회 화면 버튼
 
 // ─── 판매·매출처 읽기(1.7.0, 2026-11-23 관리자 요청 "1차 개발") ─────────────────
 // 발주오라 주문 목록 화면 공용 코드(GET orders/items, 커서 meta.nextCursor)와 매출처 상세 화면 칸(merchant/sellers)을 흉내 냅니다.
-function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCursor?: string; suppliers?: any[] | "fail"; priorStart?: string; priorItems?: any[] | "fail" } = {}) {
+function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCursor?: string; suppliers?: any[] | "fail"; priorStart?: string; priorItems?: any[] | "fail"; purchaseItems?: any[] | "fail" } = {}) {
   const sellers: any[] = [
     {
       id: "s-1", merchantId: "m-1", groupId: "grp-1", username: "greenmarket", name: "박담당", phone: "010-1111-2222", email: "green@example.com",
@@ -1750,7 +1750,10 @@ function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCurso
       // 앞 달 취소·반품(1.13.1): 그 달 1일부터 읽으면 앞 달 주문
       const prior = Boolean(options.priorStart && url.searchParams.get("startDate") === options.priorStart);
       if (prior && options.priorItems === "fail") return jsonResponse(500, { statusCode: 500, message: "Internal Server Error" });
-      const source = prior && Array.isArray(options.priorItems) ? options.priorItems : orderItems;
+      // 발주일 기준(1.17.0): rangeType=purchase면 그 기간에 발주한 줄(기간 앞에 주문한 줄 포함)
+      const purchaseRange = url.searchParams.get("rangeType") === "purchase";
+      if (purchaseRange && options.purchaseItems === "fail") return jsonResponse(500, { statusCode: 500, message: "Internal Server Error" });
+      const source = purchaseRange && Array.isArray(options.purchaseItems) ? options.purchaseItems : prior && Array.isArray(options.priorItems) ? options.priorItems : orderItems;
       if (options.failOrdersAtCursor && cursor === options.failOrdersAtCursor) return jsonResponse(500, { statusCode: 500, message: "Internal Server Error" });
       const start = cursor ? Number(cursor.slice(1)) : 0;
       const limit = Math.min(Number(url.searchParams.get("limit")) || 20, 2);
@@ -1836,7 +1839,7 @@ describe("판매·매출처 읽기(1.7.0)", () => {
 
   it("주문 상품 줄 정리: 취소·반품 처리 수량을 뺀 수량, 받는 사람 이름·연락처는 넣지 않습니다", () => {
     const line = internals.normalizeOrderItem({ id: "i-9", orderId: "o-9", createdAt: "2026-11-01T00:00:00Z", status: "DELIVERED", productId: "bj-a", productName: " 사과  5kg ", quantity: 5, csProcessedQuantity: 2, supplyPrice: "1,000", purchaseCost: 700, sellerName: "그린마켓", recipientName: "홍길동", recipientPhone: "010" });
-    expect(line).toEqual({ id: "i-9", orderId: "o-9", orderedAt: "2026-11-01T00:00:00Z", status: "delivered", productId: "bj-a", productCode: null, productName: "사과 5kg", supplierId: null, supplierName: null, sellerId: null, sellerName: "그린마켓", quantity: 5, netQuantity: 3, supplyPrice: 1000, purchaseCost: 700, salesShippingFee: 0, purchaseShippingFee: 0, orderStatus: null, cs: null });
+    expect(line).toEqual({ id: "i-9", orderId: "o-9", orderedAt: "2026-11-01T00:00:00Z", status: "delivered", productId: "bj-a", productCode: null, productName: "사과 5kg", supplierId: null, supplierName: null, sellerId: null, sellerName: "그린마켓", quantity: 5, netQuantity: 3, supplyPrice: 1000, purchaseCost: 700, salesShippingFee: 0, purchaseShippingFee: 0, orderStatus: null, cs: null, purchasedAt: null, purchaseKnown: false });
     expect(internals.normalizeOrderItem({ id: "i-10", createdAt: "2026-11-01", quantity: 2, effectiveQuantity: 5, supplyPrice: 10 }).netQuantity).toBe(2);
   });
 
@@ -1932,6 +1935,55 @@ describe("판매·매출처 읽기(1.7.0)", () => {
     expect(failed).toMatchObject({ complete: true, lines: 5 });
     expect(failReport.posted.some((body) => body.priorCs)).toBe(false);
     expect(failReport.posted[failReport.posted.length - 1]).toMatchObject({ final: true, salesDone: { complete: true } });
+  });
+
+  // 2026-12-01 관리자 요청 "발주일 기준으로 주 정산 맞추는 것도 진행해줘": 발주오라 매입처관리대장은 '발주'를 발주한 때 적습니다.
+  // 주문 상품 줄의 발주 시각 칸은 발주오라 철자 그대로 purhcasedAt(운영 진단 structure.orderItem에서 확인).
+  it("발주 시각(1.17.0): purhcasedAt(발주오라 철자)·purchasedAt을 읽고, 칸이 있는데 비면 아직 발주 전, 칸이 없으면 모름", () => {
+    const base = { id: "i-20", createdAt: "2026-11-01T11:00:00.000Z", status: "purchased", quantity: 1, supplyPrice: 1000 };
+    expect(internals.normalizeOrderItem({ ...base, purhcasedAt: "2026-11-02T00:01:23.443Z", acceptedAt: "2026-11-01T11:05:00.000Z", accountingCode: "20261102-09-01234438" })).toMatchObject({ purchasedAt: "2026-11-02T00:01:23.443Z", purchaseKnown: true, orderedAt: "2026-11-01T11:00:00.000Z" });
+    expect(internals.normalizeOrderItem({ ...base, purchasedAt: "2026-11-03T00:00:00.000Z" })).toMatchObject({ purchasedAt: "2026-11-03T00:00:00.000Z", purchaseKnown: true });
+    expect(internals.normalizeOrderItem({ ...base, status: "accepted", purhcasedAt: null })).toMatchObject({ purchasedAt: null, purchaseKnown: true });
+    expect(internals.normalizeOrderItem({ ...base, purhcasedAt: "발주 전" })).toMatchObject({ purchasedAt: null, purchaseKnown: true });
+    expect(internals.normalizeOrderItem(base)).toMatchObject({ purchasedAt: null, purchaseKnown: false });
+  });
+
+  it("발주일 기준 읽기(step.purchases): 주문을 다 읽은 뒤 발주일로 한 번 더 읽어 기간 앞에 주문한 줄만 더 보냅니다(이미 읽은 줄은 건너뜀)", async () => {
+    const early = { id: "e-1", orderId: "o-e-1", createdAt: "2026-09-30T06:00:00.000Z", purhcasedAt: "2026-10-01T00:01:00.000Z", status: "delivered", productId: "bj-a", productName: "봄날 사과 5kg", quantity: 1, csProcessedQuantity: 0, supplyPrice: 26000, purchaseCost: 20000, salesShippingFee: 3000, purchaseShippingFee: 2500, supplierName: "봄날농원", sellerName: "그린마켓", recipientName: "홍길동", csRequests: [] };
+    const purchaseFake = createSalesFake();
+    purchaseFake.orderItems[0].purhcasedAt = "2026-11-04T00:01:00.000Z";
+    purchaseFake.orderItems[1].purhcasedAt = "2026-11-04T00:01:00.000Z";
+    purchaseFake.orderItems[3].purhcasedAt = null; // 주문대기(아직 발주 전)
+    // 발주일 기준 목록: 기간 앞에 주문한 줄(e-1) + 이미 읽은 줄(i-1, 두 번 보내지 않음) + 같은 줄이 두 번
+    const purchaseItems = [early, { ...purchaseFake.orderItems[0] }, early];
+    const listed = createSalesFake({ purchaseItems });
+    Object.assign(listed.orderItems, purchaseFake.orderItems);
+    const report = createReport();
+    const result = await salesRunner(listed).runSales({ ...step, buyers: false, purchases: true }, report, { final: true });
+    expect(result).toMatchObject({ complete: true, lines: 6 });
+    const purchaseCalls = listed.calls.filter((call) => call.url.pathname === "/orders/items" && call.url.searchParams.get("rangeType") === "purchase");
+    expect(purchaseCalls.length).toBeGreaterThan(0);
+    expect([purchaseCalls[0].url.searchParams.get("startDate"), purchaseCalls[0].url.searchParams.get("endDate")]).toEqual(["2026-10-01", "2026-11-23"]);
+    const lines = report.posted.filter((body) => body.salesLines).flatMap((body) => body.salesLines);
+    expect(lines.map((line: any) => line.id)).toEqual(["i-1", "i-2", "i-3", "i-4", "i-5", "e-1"]);
+    expect(lines.find((line: any) => line.id === "e-1")).toMatchObject({ orderedAt: "2026-09-30T06:00:00.000Z", purchasedAt: "2026-10-01T00:01:00.000Z", purchaseKnown: true });
+    expect(lines.find((line: any) => line.id === "i-1")).toMatchObject({ purchasedAt: "2026-11-04T00:01:00.000Z", purchaseKnown: true });
+    expect(lines.find((line: any) => line.id === "i-4")).toMatchObject({ status: "pending", purchasedAt: null, purchaseKnown: true });
+    expect(JSON.stringify(lines)).not.toMatch(/홍길동/);
+    // 진단(값 없음): 발주 시각 칸을 받은 줄 · 시각이 있는 줄 · 시각 없는 줄의 상태 · 더 읽은 줄
+    expect(report.posted[report.posted.length - 1].diagnostics.extra.sales.purchase).toEqual({ known: 4, withTime: 3, withoutTime: { pending: 1 }, extra: 1 });
+  });
+
+  it("발주일 기준 읽기가 실패해도(500) 주문 동기화는 끝까지, step.purchases가 없으면(예전 작업) 발주일로 읽지 않음", async () => {
+    const failing = createSalesFake({ purchaseItems: "fail" });
+    const report = createReport();
+    const result = await salesRunner(failing).runSales({ ...step, buyers: false, purchases: true }, report, { final: true });
+    expect(result).toMatchObject({ complete: true, lines: 5 });
+    expect(report.logs.some((text) => text.includes("발주일 기준 주문을 확인하지 못했습니다"))).toBe(true);
+    expect(report.posted[report.posted.length - 1]).toMatchObject({ final: true, salesDone: { complete: true } });
+    const old = createSalesFake({ purchaseItems: [] });
+    await salesRunner(old).runSales({ ...step, buyers: false }, createReport(), { final: true });
+    expect(old.calls.some((call) => call.url.searchParams.get("rangeType") === "purchase")).toBe(false);
   });
 
   it("발주오라가 rangeType을 받지 않으면 빼고 다시 읽습니다", async () => {
@@ -2343,7 +2395,7 @@ describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보�
     expect(panelText).toContain("발주오라에서 바뀐 상품 반영 25 / 60");
     expect(panelText).toContain("DB센터 반영을 마쳤습니다");
     expect(panelText).toContain("성공 1개");
-    expect(internals.VERSION).toBe("1.16.0");
+    expect(internals.VERSION).toBe("1.17.0");
   }, 10_000);
 
   it("보낼 변경이 없으면 보내지 않고 그 안내로 끝냅니다", async () => {

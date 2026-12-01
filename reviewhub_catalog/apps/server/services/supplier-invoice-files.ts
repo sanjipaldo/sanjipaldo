@@ -15,6 +15,7 @@ import {
   invoiceDayLabel,
   invoicePayoutLabel,
   invoiceLineCsLabel,
+  invoiceLineOrderNote,
   invoicePeriodLabel,
   invoiceReference,
   invoiceSettingsLabel,
@@ -264,8 +265,9 @@ function prepareRow(pdf: InvoicePdf, line: SupplierInvoiceLine, columns: PlacedC
   const buyer = pdf.wrap(line.buyer, TEXT, width("buyer"), 2);
   const product = pdf.wrap(line.productName, TEXT, width("product"), 2);
   // 상품명 아래 한 줄: "주문번호 : 7K2Q9M"(2026-11-27 — 긴 주문 코드·상품 코드는 넣지 않음) · 취소·반품 줄은 "· 반품 · 10.27 주문분"(2026-12-01)
+  // · 주문일이 발주일과 다른 발주 줄은 "· 11.1 주문"(2026-12-01 '발주일 기준 주 정산')
   const cs = invoiceLineCsLabel(line);
-  const label = pdf.clean([orderNumberLabel(line), cs].filter(Boolean).join(" · "));
+  const label = pdf.clean([orderNumberLabel(line), cs ?? invoiceLineOrderNote(line)].filter(Boolean).join(" · "));
   const meta = label ? [pdf.ellipsize(label, META, width("product"))] : [];
   const content = Math.max(LINE + META_LINE, buyer.length * LINE, product.length * LINE + meta.length * META_LINE, line.returnQuantity > 0 && !cs ? LINE + META_LINE : LINE);
   return { line, height: content + 11, buyer, product, meta };
@@ -554,6 +556,7 @@ function lineNote(line: SupplierInvoiceLine) {
   const cs = invoiceLineCsLabel(line);
   if (cs) return cs;
   return [
+    invoiceLineOrderNote(line) ?? "",
     line.returnQuantity > 0 ? (line.quantity === 0 ? `전량 반품(주문 ${line.orderedQuantity}개)` : `반품 ${line.returnQuantity}개(주문 ${line.orderedQuantity}개)`) : "",
     line.costMissing ? "공급가 확인 필요" : ""
   ].filter(Boolean).join(" · ");
@@ -620,8 +623,8 @@ export async function buildSupplierInvoiceXlsx(invoice: SupplierInvoice) {
     const formulaAmount = (unit ?? 0) * line.quantity === line.amount;
     row.values = [
       index + 1,
-      // 발주 = 주문 시각, 취소·반품 줄 = 처리 시각
-      seoulDateTimeLabel(line.kind && line.kind !== "order" ? line.processedAt ?? null : line.orderedAt, line.date),
+      // 발주 = 발주 시각(모르면 주문 시각 — 2026-12-01 '발주일 기준 주 정산'), 취소·반품 줄 = 처리 시각
+      seoulDateTimeLabel(line.kind && line.kind !== "order" ? line.processedAt ?? null : line.purchasedAt ?? line.orderedAt, line.date),
       line.buyer,
       line.productName,
       line.quantity,
