@@ -7,6 +7,8 @@ import "./app-tabbar.css";
 // 공급사랑 마스터 모두"). 탭 4개는 자주 쓰는 화면으로 바로 가고, '전체'는 예전 왼쪽 메뉴(모든 메뉴)를 화면 전체로 엽니다.
 // 같은 날 두 번째 요청 "메뉴는 왼쪽, 홈은 가운데": '전체'를 맨 왼쪽에 두고, 탭은 받은 순서대로(홈을 두 번째로 주면 다섯 칸 가운데).
 // PC·태블릿(721px 이상)에서는 보이지 않습니다(왼쪽 메뉴 그대로).
+// 2026-12-02 관리자 요청 "아래 메뉴 아이콘을 컬러감 있게 — 너무 밋밋": 탭마다 색(data-tab: 전체 남색·상품 주황·홈 초록·판매 파랑·정산 보라·요청 청록),
+// 아이콘은 그 색 옅은 칸 안에, 지금 탭은 진한 색 입체 칸 + 흰 아이콘(app-tabbar.css). '전체' 메뉴는 화면 2/3 폭 서랍으로 열립니다.
 
 type TabIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
 
@@ -36,7 +38,7 @@ function TabContent({ label, icon: Icon, active, badge }: { label: string; icon:
   return (
     <>
       <span className="app-tabbar-icon" aria-hidden="true">
-        <Icon size={23} strokeWidth={active ? 2.25 : 1.8} />
+        <Icon size={20} strokeWidth={active ? 2.3 : 2} />
         {badge ? <b className="app-tabbar-badge">{badge > 99 ? "99+" : badge}</b> : null}
       </span>
       <span className="app-tabbar-label">{label}</span>
@@ -50,6 +52,7 @@ export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]
     <nav className="app-tabbar" aria-label={label}>
       <button
         type="button"
+        data-tab="menu"
         className={menuActive ? "is-active" : undefined}
         aria-expanded={menu.open}
         aria-controls={menu.controls}
@@ -65,6 +68,7 @@ export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]
           <Link
             key={tab.key}
             to={tab.to}
+            data-tab={tab.key}
             className={active ? "is-active" : undefined}
             aria-current={active ? "page" : undefined}
             aria-label={tab.badge ? `${tab.label} · 확인할 것 ${tab.badge}건` : undefined}

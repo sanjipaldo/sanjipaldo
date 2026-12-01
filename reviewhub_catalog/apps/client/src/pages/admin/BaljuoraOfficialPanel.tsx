@@ -5,6 +5,8 @@
 // 2026-11-29 다시 그림(관리자 신고 "휴대폰에서 기간별 매출 표의 마진 칸이 잘리고 DB센터 숫자가 넘친다 — 깔끔하게, 7일 주문 현황을 누르면 어떤 상품이
 // 누구한테 어떻게 배송되는지"): 기간별 매출은 기간 탭 + 발주오라 월별 통계와 같은 줄(주문건수·취소/반품건수·매출·배송비·취소/반품·실매출·매입…·마진),
 // 최근 7일 주문 현황은 누르면 그 상태의 주문 목록 팝업(SalesOrdersModal)이 열리는 칸, 매출처·상품 TOP은 이름 줄 + 숫자 줄로 — 360px까지 가로 넘침 없음.
+// 2026-12-02 관리자 요청 "너무 밋밋해 — 조금 더 3D 느낌으로 깔끔하게": 상태 칸마다 색 + 운영 홈과 같은 3D 그림(public/assets/icons3d),
+// 입체 카드·알약(baljuora-official.css). 숫자·누르는 곳·✓ 규칙은 그대로.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, LayoutDashboard, RefreshCw } from "lucide-react";
 import type { BaljuoraDashboardView, DashboardCompare, DashboardPeriodKey, OfficialRankPeriod, SalesBasis } from "@repo/shared/baljuora-dashboard";
@@ -32,6 +34,13 @@ const count = (value: number) => value.toLocaleString("ko-KR");
 const FLOW_KEYS = ["total", "pending", "accepted", "purchased", "preparing", "shipping", "delivered"] as const;
 const CS_KEYS = ["cancelled", "returned", "exchanged"] as const;
 const FLOW_LABELS: Record<(typeof FLOW_KEYS)[number], string> = { total: "전체주문", pending: "주문대기", accepted: "주문접수", purchased: "발주완료", preparing: "배송준비중", shipping: "배송중", delivered: "배송완료" };
+// 상태 칸 3D 그림(운영 홈 칸과 같은 Fluent Emoji 3D — public/assets/icons3d/LICENSE.txt)
+export const FLOW_ICONS: Record<(typeof FLOW_KEYS)[number], string> = { total: "shopping-cart", pending: "hourglass", accepted: "inbox-tray", purchased: "memo", preparing: "package", shipping: "delivery-truck", delivered: "house-garden" };
+export const CS_ICONS: Record<(typeof CS_KEYS)[number], string> = { cancelled: "cross-mark", returned: "return-arrow", exchanged: "repeat" };
+
+function Icon3d({ name, size }: { name: string; size: number }) {
+  return <img className="bod-3d" src={`/assets/icons3d/${name}.webp`} alt="" width={size} height={size} loading="lazy" decoding="async" draggable={false} aria-hidden="true" />;
+}
 const PERIOD_ORDER: DashboardPeriodKey[] = ["today", "yesterday", "thisMonth", "lastMonth"];
 
 function verdictOf(official: number | null | undefined, ours: number | null | undefined): Verdict {
@@ -215,7 +224,8 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false, icon }: { st
           </div>
           <div className="bod-tiles">
             {flowTiles.map((tile) => (
-              <button key={tile.key} type="button" className={`bod-tile${tile.key === "total" ? " is-total" : ""}`} onClick={() => setOrdersTab(salesOrderTabFor(tile.key))} title={`${tile.label} 주문 목록 보기`}>
+              <button key={tile.key} type="button" className={`bod-tile is-${tile.key}${tile.key === "total" ? " is-total" : ""}`} onClick={() => setOrdersTab(salesOrderTabFor(tile.key))} title={`${tile.label} 주문 목록 보기`}>
+                <span className="bod-tile-icon"><Icon3d name={FLOW_ICONS[tile.key]} size={tile.key === "total" ? 30 : 24} /></span>
                 <em>{tile.label}</em>
                 <b>{count(tile.official ?? tile.ours ?? 0)}</b>
                 {tile.official !== null ? <Check official={tile.official} ours={tile.ours} /> : <span className="bod-check is-muted">DB센터</span>}
@@ -227,8 +237,8 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false, icon }: { st
             <div className="bod-cs">
               <span className="bod-cs-title">취소·반품·교환 접수</span>
               {csTiles.map((tile) => (
-                <button key={tile.key} type="button" className="bod-cs-chip" onClick={() => setOrdersTab("cs")} title="취소·반품 처리된 주문 목록 보기">
-                  {tile.label}<b>{count(tile.value ?? 0)}</b>
+                <button key={tile.key} type="button" className={`bod-cs-chip is-${tile.key}`} onClick={() => setOrdersTab("cs")} title="취소·반품 처리된 주문 목록 보기">
+                  <Icon3d name={CS_ICONS[tile.key]} size={16} />{tile.label}<b>{count(tile.value ?? 0)}</b>
                 </button>
               ))}
               {recentOurs && recentOurs.csLines !== undefined && <span className="bod-cs-ours">DB센터 취소·반품 처리 {count(recentOurs.csLines)}줄</span>}

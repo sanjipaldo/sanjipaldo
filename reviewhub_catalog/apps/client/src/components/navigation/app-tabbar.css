@@ -7,6 +7,9 @@
   .admin-shell {
     --app-tabbar-h: 60px;
     --app-tabbar-space: calc(var(--app-tabbar-h) + env(safe-area-inset-bottom, 0px));
+    /* 위 줄 높이(catalog.css 720px 이하 .admin-topbar 68px) — 전체 메뉴 서랍은 그 아래부터 */
+    --app-topbar-h: 68px;
+    --app-drawer-w: min(70vw, 300px);
   }
 
   /* ── 아래 탭 ─────────────────────────────────────────── */
@@ -49,17 +52,55 @@
     touch-action: manipulation;
   }
   .app-tabbar > .is-active { color: #10140e; font-weight: 800; }
-  .app-tabbar > a:active .app-tabbar-icon,
-  .app-tabbar > button:active .app-tabbar-icon { transform: scale(.92); }
   .app-tabbar > a:focus-visible,
   .app-tabbar > button:focus-visible { outline: 2px solid #7cc94a; outline-offset: -5px; border-radius: 14px; }
-  .app-tabbar-icon { position: relative; display: grid; place-items: center; width: 30px; height: 27px; transition: transform .12s ease; }
-  .app-tabbar-icon svg { display: block; width: 23px; height: 23px; }
-  .app-tabbar-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 14px; }
+
+  /* 탭마다 색(2026-12-02 관리자 요청 "아래 메뉴 아이콘을 조금 컬러감 있게 — 지금은 너무 밋밋"):
+     아이콘은 그 색 옅은 칸(--tab-soft) 안에 진한 글자색(--tab-ink), 지금 탭은 진한 색 입체 칸 + 흰 아이콘 + 색 글자. */
+  .app-tabbar > [data-tab] { --tab-tone: #16a34a; --tab-tone-2: #4ade80; --tab-ink: #15803d; --tab-soft: #e7f7ec; --tab-ring: rgba(22, 163, 74, .16); --tab-glow: rgba(22, 163, 74, .5); }
+  .app-tabbar > [data-tab="menu"] { --tab-tone: #4f46e5; --tab-tone-2: #818cf8; --tab-ink: #4338ca; --tab-soft: #eef0ff; --tab-ring: rgba(79, 70, 229, .16); --tab-glow: rgba(79, 70, 229, .5); }
+  .app-tabbar > [data-tab="products"] { --tab-tone: #ea580c; --tab-tone-2: #fb923c; --tab-ink: #c2410c; --tab-soft: #fff1e6; --tab-ring: rgba(234, 88, 12, .16); --tab-glow: rgba(234, 88, 12, .5); }
+  .app-tabbar > [data-tab="home"] { --tab-tone: #16a34a; --tab-tone-2: #4ade80; --tab-ink: #15803d; --tab-soft: #e7f7ec; --tab-ring: rgba(22, 163, 74, .16); --tab-glow: rgba(22, 163, 74, .5); }
+  .app-tabbar > [data-tab="sales"] { --tab-tone: #2563eb; --tab-tone-2: #60a5fa; --tab-ink: #1d4ed8; --tab-soft: #e8f0ff; --tab-ring: rgba(37, 99, 235, .16); --tab-glow: rgba(37, 99, 235, .5); }
+  .app-tabbar > [data-tab="settlements"] { --tab-tone: #7c3aed; --tab-tone-2: #a78bfa; --tab-ink: #6d28d9; --tab-soft: #f2ecff; --tab-ring: rgba(124, 58, 237, .16); --tab-glow: rgba(124, 58, 237, .5); }
+  .app-tabbar > [data-tab="requests"] { --tab-tone: #0d9488; --tab-tone-2: #2dd4bf; --tab-ink: #0f766e; --tab-soft: #e1f6f3; --tab-ring: rgba(13, 148, 136, .18); --tab-glow: rgba(13, 148, 136, .5); }
+  .app-tabbar-icon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 30px;
+    border-radius: 11px;
+    color: var(--tab-ink);
+    background: var(--tab-soft);
+    box-shadow: inset 0 0 0 1px var(--tab-ring);
+    transition: transform .14s ease, background .14s ease, box-shadow .14s ease, color .14s ease;
+  }
+  .app-tabbar-icon svg { display: block; width: 20px; height: 20px; }
+  .app-tabbar > .is-active .app-tabbar-icon {
+    color: #fff;
+    background: linear-gradient(180deg, var(--tab-tone-2) 0%, var(--tab-tone) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), inset 0 -2px 0 rgba(0, 0, 0, .14), 0 6px 12px -5px var(--tab-glow);
+    transform: translateY(-1px);
+  }
+  .app-tabbar > a:active .app-tabbar-icon,
+  .app-tabbar > button:active .app-tabbar-icon { transform: scale(.92); }
+  .app-tabbar-label { max-width: 100%; overflow: hidden; color: #6f766b; text-overflow: ellipsis; white-space: nowrap; line-height: 14px; }
+  .app-tabbar > .is-active .app-tabbar-label { color: var(--tab-ink); font-weight: 800; }
+  /* 다크: 자동 다크 규칙(postcss-doogo-dark)이 색 값을 어둡게 바꾸지 않게 탭 색을 모두 다시 적음 */
+  html[data-theme="dark"] .app-tabbar > [data-tab] { --tab-tone: #16a34a; --tab-tone-2: #4ade80; --tab-ink: #86efac; --tab-soft: rgba(74, 222, 128, .13); --tab-ring: rgba(74, 222, 128, .22); --tab-glow: rgba(0, 0, 0, .6); }
+  html[data-theme="dark"] .app-tabbar > [data-tab="menu"] { --tab-tone: #4f46e5; --tab-tone-2: #818cf8; --tab-ink: #a5b4fc; --tab-soft: rgba(129, 140, 248, .15); --tab-ring: rgba(129, 140, 248, .26); --tab-glow: rgba(0, 0, 0, .6); }
+  html[data-theme="dark"] .app-tabbar > [data-tab="products"] { --tab-tone: #ea580c; --tab-tone-2: #fb923c; --tab-ink: #fdba74; --tab-soft: rgba(251, 146, 60, .14); --tab-ring: rgba(251, 146, 60, .26); --tab-glow: rgba(0, 0, 0, .6); }
+  html[data-theme="dark"] .app-tabbar > [data-tab="home"] { --tab-tone: #16a34a; --tab-tone-2: #4ade80; --tab-ink: #86efac; --tab-soft: rgba(74, 222, 128, .13); --tab-ring: rgba(74, 222, 128, .22); --tab-glow: rgba(0, 0, 0, .6); }
+  html[data-theme="dark"] .app-tabbar > [data-tab="sales"] { --tab-tone: #2563eb; --tab-tone-2: #60a5fa; --tab-ink: #93c5fd; --tab-soft: rgba(96, 165, 250, .14); --tab-ring: rgba(96, 165, 250, .26); --tab-glow: rgba(0, 0, 0, .6); }
+  html[data-theme="dark"] .app-tabbar > [data-tab="settlements"] { --tab-tone: #7c3aed; --tab-tone-2: #a78bfa; --tab-ink: #c4b5fd; --tab-soft: rgba(167, 139, 250, .15); --tab-ring: rgba(167, 139, 250, .26); --tab-glow: rgba(0, 0, 0, .6); }
+  html[data-theme="dark"] .app-tabbar > [data-tab="requests"] { --tab-tone: #0d9488; --tab-tone-2: #2dd4bf; --tab-ink: #5eead4; --tab-soft: rgba(45, 212, 191, .13); --tab-ring: rgba(45, 212, 191, .24); --tab-glow: rgba(0, 0, 0, .6); }
+  html[data-theme="dark"] .app-tabbar .app-tabbar-label { color: #8b97a8; }
+  html[data-theme="dark"] .app-tabbar > .is-active .app-tabbar-label { color: var(--tab-ink); }
   .app-tabbar-badge {
     position: absolute;
-    top: -4px;
-    left: 18px;
+    top: -6px;
+    right: -6px;
     min-width: 18px;
     height: 18px;
     padding: 0 5px;
@@ -81,28 +122,50 @@
   .admin-shell .app-topbar-logo .doogo-logo { width: 104px; height: 36px; object-fit: contain; object-position: left center; }
   .admin-shell .app-topbar-logo:focus-visible { outline: 2px solid #7cc94a; outline-offset: 3px; }
 
-  /* ── '전체': 예전 왼쪽 메뉴를 화면 전체(아래 탭 위까지)로 ──────── */
+  /* ── '전체': 왼쪽에서 나오는 서랍(화면 폭의 약 2/3) — 위 줄·아래 탭은 그대로 보이고 나머지 화면은 어둡게(누르면 닫힘)
+     (2026-12-02 관리자 요청 "메뉴창이 화면 전체로 다 켜지지 말고 2/3 또는 1/2만"). 예전: 아래 탭 위까지 화면 전체 시트. ── */
   .admin-shell .admin-sidebar {
-    top: 0;
-    right: 0;
+    top: var(--app-topbar-h);
+    right: auto;
     bottom: var(--app-tabbar-space);
     left: 0;
-    width: auto;
+    width: var(--app-drawer-w);
     max-height: none;
-    padding: max(14px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 14px max(16px, env(safe-area-inset-left, 0px));
-    border-right: 0;
-    box-shadow: none;
+    padding: 12px 12px 12px max(12px, env(safe-area-inset-left, 0px));
+    border-right: 1px solid #e3e8df;
+    border-radius: 0 22px 22px 0;
+    box-shadow: 18px 0 40px -18px rgba(16, 24, 14, .45);
     visibility: hidden;
-    transform: translateY(calc(100% + 40px));
-    transition: transform .24s cubic-bezier(.2, .8, .2, 1), visibility 0s linear .24s;
+    transform: translateX(calc(-100% - 30px));
+    transition: transform .26s cubic-bezier(.2, .8, .2, 1), visibility 0s linear .26s;
   }
   .admin-shell .admin-sidebar.open {
     visibility: visible;
     transform: none;
-    transition: transform .24s cubic-bezier(.2, .8, .2, 1);
+    transition: transform .26s cubic-bezier(.2, .8, .2, 1);
   }
-  .admin-shell .admin-sidebar .admin-brand .doogo-logo { width: 120px; height: 42px; object-position: left center; }
-  .admin-shell .admin-sidebar-backdrop { display: none !important; }
+  /* 위 줄에 로고가 있어 서랍 안 로고 줄(로고 · ×)은 숨김 — 닫기는 어두운 곳이나 '전체' 탭을 다시 누름 */
+  .admin-shell .admin-sidebar .admin-brand { display: none; }
+  .admin-shell .admin-sidebar .sidebar-bottom a,
+  .admin-shell .admin-sidebar .sidebar-bottom button { justify-content: center; gap: 6px; padding-right: 6px; padding-left: 6px; white-space: nowrap; }
+  .admin-shell .admin-sidebar-backdrop {
+    position: fixed;
+    z-index: 39;
+    inset: var(--app-topbar-h) 0 var(--app-tabbar-space) 0;
+    display: block !important;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: rgba(14, 22, 12, .42);
+    cursor: pointer;
+    animation: app-drawer-dim .22s ease both;
+    -webkit-tap-highlight-color: transparent;
+  }
+  html[data-theme="dark"] .admin-shell .admin-sidebar { border-right-color: #243041; box-shadow: 18px 0 40px -18px rgba(0, 0, 0, .8); }
+  html[data-theme="dark"] .admin-shell .admin-sidebar-backdrop { background: rgba(3, 7, 14, .6); }
 
   /* ── 본문·화면 아래에 붙는 것들이 탭에 가리지 않게 ─────────── */
   .admin-shell .admin-content { padding-bottom: calc(var(--app-tabbar-space) + 28px); }
@@ -121,4 +184,11 @@
   .admin-shell .app-topbar-logo .doogo-logo { width: 88px; height: 31px; }
   .app-tabbar > a,
   .app-tabbar > button { font-size: 10.5px; }
+}
+
+@keyframes app-drawer-dim { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .admin-shell .admin-sidebar,
+  .admin-shell .admin-sidebar.open { transition: none; }
+  .admin-shell .admin-sidebar-backdrop { animation: none; }
 }

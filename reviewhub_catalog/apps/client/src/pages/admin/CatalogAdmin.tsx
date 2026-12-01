@@ -42,6 +42,7 @@ import {
   Eye,
   EyeOff,
   ExternalLink,
+  ArrowUpRight,
   BookOpen,
   FileText,
   Mail,
@@ -983,7 +984,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
       </aside>
       {sidebarOpen && <button className="admin-sidebar-backdrop" type="button" onClick={() => setSidebarOpen(false)} aria-label="관리자 메뉴 닫기" />}
       <main className="admin-main">
-        <header className="admin-topbar"><TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setSidebarOpen(false)} /><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{adminNav.find((item) => item.section === section)?.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools"><AppInstallChip area="admin" /><a className="baljuora-chip" href={baljuoraHomeUrl()} target="_blank" rel="noopener noreferrer" title="발주오라 두고푸드 관리자 페이지(새 창)" aria-label="발주오라 두고푸드 관리자 페이지 새 창으로 열기"><span>발주오라</span><ExternalLink size={13} aria-hidden="true" /></a><ThemeToggle /><Link to="/admin/settings" className="admin-chip" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><ShieldCheck size={15} /> {adminName}</Link></div></header>
+        <header className="admin-topbar"><TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setSidebarOpen(false)} /><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{adminNav.find((item) => item.section === section)?.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools"><AppInstallChip area="admin" /><a className="baljuora-chip" href={baljuoraHomeUrl()} target="_blank" rel="noopener noreferrer" title="발주오라 두고푸드 관리자 페이지(새 창)" aria-label="발주오라 두고푸드 관리자 페이지 새 창으로 열기"><span className="baljuora-chip-icon" aria-hidden="true"><img src="/assets/icons3d/shopping-cart.webp" alt="" width="22" height="22" decoding="async" draggable={false} /></span><span className="baljuora-chip-text">발주오라</span><ArrowUpRight size={15} strokeWidth={2.4} className="baljuora-chip-arrow" aria-hidden="true" /></a><ThemeToggle /><Link to="/admin/settings" className="admin-chip" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><ShieldCheck size={15} /> {adminName}</Link></div></header>
         <div className="admin-content">
           {loading ? <div className="admin-loading inline"><div className="spinner" /><span>데이터 불러오는 중…</span></div> : (
             <>

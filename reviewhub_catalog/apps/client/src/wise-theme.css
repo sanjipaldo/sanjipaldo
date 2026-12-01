@@ -848,7 +848,6 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
   .bj-disconnect { margin-left: 0; flex-basis: 100%; }
   .bj-status-main h2 { font-size: 19px; }
 }
-.bj-more { display: flex; margin: 14px auto 0; min-height: 44px; padding: 0 20px; border-radius: 999px; }
 .bj-actions button { white-space: nowrap; }
 .bj-actions button[type=submit] { border: 1px solid var(--w-ink); color: var(--w-ink); background: var(--w-canvas); }
 @media (max-width: 720px) {

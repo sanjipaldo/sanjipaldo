@@ -646,9 +646,9 @@ export function BaljuoraSyncAdmin() {
       )}
 
       {/* 처음 한 번: 책갈피 만들기(휴대폰·파이어폭스 자동 동기화 포함) — 접어 두고, 안내 링크(#bookmarklet-mobile·#firefox-auto)로 오면 펼침 */}
-      <details className="bj-more bj-guide" open={guideOpen} onToggle={(event) => setGuideOpen((event.currentTarget as HTMLDetailsElement).open)}>
-        <summary><Bookmark size={17} aria-hidden="true" /> 처음 한 번: 책갈피 만들기 <small>발주오라 창에서 동기화를 실행하는 버튼 · 휴대폰·파이어폭스</small>{deviceReady && <span className="bj-more-ready">이 기기 준비됨</span>}</summary>
-        <div className="bj-more-body">
+      <details className="bj-fold bj-guide" open={guideOpen} onToggle={(event) => setGuideOpen((event.currentTarget as HTMLDetailsElement).open)}>
+        <summary><Bookmark size={17} aria-hidden="true" /> 처음 한 번: 책갈피 만들기 <small>발주오라 창에서 동기화를 실행하는 버튼 · 휴대폰·파이어폭스</small>{deviceReady && <span className="bj-fold-ready">이 기기 준비됨</span>}</summary>
+        <div className="bj-fold-body">
           <section className="admin-card bj-howto">
             <div className="bj-howto-copy">
               <h2><Bookmark size={18} aria-hidden="true" /> 처음 한 번: 책갈피 만들기</h2>
@@ -672,9 +672,9 @@ export function BaljuoraSyncAdmin() {
       </details>
 
       {/* 자세히: 예전 화면 도구(숫자 카드·상품별 목록·카테고리 맞추기·상품 수 맞춰 보기·설정·최근 작업) */}
-      <details className="bj-more bj-advanced" open={moreOpen} onToggle={(event) => toggleMore((event.currentTarget as HTMLDetailsElement).open)}>
+      <details className="bj-fold bj-advanced" open={moreOpen} onToggle={(event) => toggleMore((event.currentTarget as HTMLDetailsElement).open)}>
         <summary><Settings2 size={17} aria-hidden="true" /> 자세히 <small>상품별 목록 · 카테고리 · 상품 수 맞춰 보기 · 동기화 설정 · 최근 작업</small></summary>
-        <div className="bj-more-body">
+        <div className="bj-fold-body">
           {/* 숫자 카드를 누르면 그 상품 목록 팝업(2026-11-27 관리자 요청 "누르면 어떤 상품인지 팝업으로, 20개씩 1/2/3 페이지") */}
           <div className="bj-stats">
             <button type="button" className="bj-stat-card" onClick={() => setStat("linked")} aria-label={`연결된 상품 ${(changes?.linkedCount ?? 0).toLocaleString("ko-KR")}개 목록 보기`}><span>연결된 상품</span><strong>{(changes?.linkedCount ?? 0).toLocaleString("ko-KR")}</strong><small>DB센터 상품 {(changes?.productCount ?? 0).toLocaleString("ko-KR")}개 중</small><em className="bj-stat-more">목록 보기 ›</em></button>

@@ -4,6 +4,8 @@
 import React, { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BarChart3, Boxes, HandCoins, LayoutDashboard, Menu } from "lucide-react";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
@@ -99,6 +101,27 @@ describe("휴대폰 아래 탭(2026-12-01)", () => {
     expect(scrollTo).not.toHaveBeenCalled();
     expect(document.getElementById("menu-sheet")?.dataset.open).toBe("no");
     vi.unstubAllGlobals();
+  });
+
+  it("탭마다 색(2026-12-02 \"아래 메뉴 아이콘을 컬러감 있게\"): 칸마다 data-tab이 있고 CSS가 탭 색을 모두 정해 둠", () => {
+    renderAt("/admin/home");
+    const keys = Array.from(nav().children).map((node) => node.getAttribute("data-tab"));
+    expect(keys).toEqual(["menu", "products", "home", "sales", "settlements"]);
+    const css = readFileSync(path.resolve(__dirname, "../components/navigation/app-tabbar.css"), "utf8");
+    for (const key of ["menu", "products", "home", "sales", "settlements", "requests"]) {
+      expect(css, key).toContain(`.app-tabbar > [data-tab="${key}"] { --tab-tone:`);
+      // 다크 모드에서도 탭 색이 어둡게 바뀌지 않게 다시 적어 둠
+      expect(css, `dark ${key}`).toContain(`html[data-theme="dark"] .app-tabbar > [data-tab="${key}"] { --tab-tone:`);
+    }
+    expect(css).toContain(".app-tabbar > .is-active .app-tabbar-icon {");
+  });
+
+  it("'전체' 메뉴는 화면 전체가 아니라 왼쪽에서 나오는 약 2/3 폭 서랍(위 줄·아래 탭은 그대로 · 나머지는 어둡게)", () => {
+    const css = readFileSync(path.resolve(__dirname, "../components/navigation/app-tabbar.css"), "utf8");
+    expect(css).toContain("--app-drawer-w: min(70vw, 300px);");
+    expect(css).toMatch(/\.admin-shell \.admin-sidebar \{[^}]*top: var\(--app-topbar-h\);[^}]*right: auto;[^}]*bottom: var\(--app-tabbar-space\);[^}]*width: var\(--app-drawer-w\);/);
+    expect(css).toMatch(/\.admin-shell \.admin-sidebar-backdrop \{[^}]*inset: var\(--app-topbar-h\) 0 var\(--app-tabbar-space\) 0;[^}]*display: block !important;/);
+    expect(css).not.toContain(".admin-shell .admin-sidebar-backdrop { display: none !important; }");
   });
 
   it("확인할 것 숫자(공급사 변경 요청 등)는 '전체'에 빨간 숫자, 100 이상은 99+", () => {

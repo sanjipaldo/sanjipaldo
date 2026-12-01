@@ -1,4 +1,4 @@
-운영 홈 칸 3D 아이콘(2026-12-02) — Fluent Emoji 3D
+운영 홈 칸·발주오라 대시보드 상태 칸·관리자 위 줄 '발주오라' 버튼 3D 아이콘(2026-12-02) — Fluent Emoji 3D
 원본: Microsoft Fluent Emoji (https://github.com/microsoft/fluentui-emoji)
 WebP 파일: @lobehub/fluent-emoji-3d 1.1.0 (https://github.com/lobehub/fluent-emoji)
 파일 이름만 바꿨고(예: 1f4b0.webp → money-bag.webp) 그림은 그대로입니다.

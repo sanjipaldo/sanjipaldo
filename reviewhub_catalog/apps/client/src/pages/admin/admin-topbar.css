@@ -1,40 +1,76 @@
-/* 관리자 위 줄 '발주오라' 버튼(2026-12-02 관리자 요청 "'오늘 운영'은 필요 없으니 발주오라 두고푸드 관리자 페이지 링크 버튼으로 —
-   색은 지금과 다르게 눈에 띄게"): 파란 그라데이션 알약 + 새 창 표시. 다크 모드에서도 같은 색. */
+/* 관리자 위 줄 '발주오라' 버튼(2026-12-02 관리자 요청 "'오늘 운영'은 필요 없으니 발주오라 두고푸드 관리자 페이지 링크 버튼으로 — 눈에 띄게").
+   같은 날 두 번째 요청 "파란 버튼이 너무 이상하다 — 홈 화면 디자인과 어울리게": 운영 홈 '상품 동기화'와 같은 짙은 초록(#163300) 입체 버튼 +
+   흰 칸 안 3D 장바구니(운영 홈 칸과 같은 Fluent 3D 그림) + 연두(#9fe870) ↗ 새 창 표시. */
 .admin-topbar-tools .baljuora-chip {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 5px;
-  height: 38px;
-  padding: 0 13px 0 14px;
-  border: 1px solid #2443d6;
-  border-radius: 11px;
+  gap: 7px;
+  height: 40px;
+  padding: 0 11px 0 4px;
+  border: 1px solid #102700;
+  border-radius: 13px;
   color: #fff;
-  background: linear-gradient(135deg, #4d78ff 0%, #2f55f0 55%, #2443d6 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .32), 0 6px 14px -6px rgba(36, 67, 214, .75);
-  font-size: 13px;
+  background: linear-gradient(180deg, #33621a 0%, #214810 48%, #163300 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .22),
+    inset 0 -2px 0 rgba(0, 0, 0, .2),
+    0 7px 16px -8px rgba(22, 51, 0, .75);
+  font-size: 13.5px;
   font-weight: 850;
   letter-spacing: -.01em;
   line-height: 1;
   text-decoration: none;
   white-space: nowrap;
-  transition: filter .15s, transform .12s;
+  transition: filter .15s, transform .12s, box-shadow .15s;
   -webkit-tap-highlight-color: transparent;
 }
 /* 위 줄 공용 글자 규칙(.admin-topbar span = 작은 회색 글자, 휴대폰에서는 숨김)이 버튼 글자에 닿지 않게 */
 .admin-topbar .admin-topbar-tools .baljuora-chip span { display: inline; color: inherit; font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
-.admin-topbar-tools .baljuora-chip:hover { filter: brightness(1.07); }
-.admin-topbar-tools .baljuora-chip:active { transform: translateY(1px); }
-.admin-topbar-tools .baljuora-chip:focus-visible { outline: 3px solid #9db4ff; outline-offset: 2px; }
-.admin-topbar-tools .baljuora-chip svg { flex: 0 0 auto; opacity: .92; }
-html[data-theme="dark"] .admin-topbar-tools .baljuora-chip { border-color: #4f73ff; color: #fff; background: linear-gradient(135deg, #5b82ff 0%, #3a5ff2 60%, #2c4be0 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 6px 16px -6px rgba(59, 95, 242, .8); }
+.admin-topbar .admin-topbar-tools .baljuora-chip .baljuora-chip-icon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #ffffff 0%, #e6f6d8 100%);
+  box-shadow: inset 0 -1px 0 rgba(22, 51, 0, .14), 0 1px 2px rgba(0, 0, 0, .22);
+}
+.admin-topbar-tools .baljuora-chip .baljuora-chip-icon img { display: block; width: 22px; height: 22px; object-fit: contain; pointer-events: none; }
+.admin-topbar-tools .baljuora-chip .baljuora-chip-arrow { flex: 0 0 auto; margin-left: -2px; color: #9fe870; }
+.admin-topbar-tools .baljuora-chip:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 -2px 0 rgba(0, 0, 0, .2), 0 10px 20px -9px rgba(22, 51, 0, .8);
+}
+.admin-topbar-tools .baljuora-chip:active { transform: translateY(1px); filter: brightness(.97); }
+.admin-topbar-tools .baljuora-chip:focus-visible { outline: 3px solid #9fe870; outline-offset: 2px; }
+html[data-theme="dark"] .admin-topbar-tools .baljuora-chip {
+  border-color: rgba(159, 232, 112, .38);
+  color: #fff;
+  background: linear-gradient(180deg, #3e7a1f 0%, #2a5c12 50%, #1f4a0b 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), inset 0 -2px 0 rgba(0, 0, 0, .25), 0 8px 18px -8px rgba(0, 0, 0, .7);
+}
+html[data-theme="dark"] .admin-topbar .admin-topbar-tools .baljuora-chip .baljuora-chip-icon { background: linear-gradient(180deg, #f4fbee 0%, #d5efc0 100%); }
+html[data-theme="dark"] .admin-topbar-tools .baljuora-chip .baljuora-chip-arrow { color: #b8f09a; }
 
 @media (max-width: 720px) {
-  .admin-topbar-tools .baljuora-chip { height: 36px; padding: 0 11px; border-radius: 10px; font-size: 12.5px; }
+  .admin-topbar-tools .baljuora-chip { gap: 6px; height: 38px; padding: 0 9px 0 4px; border-radius: 12px; font-size: 13px; }
+  .admin-topbar .admin-topbar-tools .baljuora-chip .baljuora-chip-icon { width: 28px; height: 28px; border-radius: 9px; }
+  .admin-topbar-tools .baljuora-chip .baljuora-chip-icon img { width: 20px; height: 20px; }
+}
+@media (max-width: 400px) {
+  /* 휴대폰은 자리가 좁아 ↗ 표시는 빼고(새 창으로 열리는 건 같음) 그림 + 글자만 */
+  .admin-topbar-tools .baljuora-chip { padding-right: 10px; }
+  .admin-topbar-tools .baljuora-chip .baljuora-chip-arrow { display: none; }
 }
 @media (max-width: 389px) {
-  .admin-topbar-tools .baljuora-chip { gap: 4px; padding: 0 9px; font-size: 12px; }
+  .admin-topbar-tools .baljuora-chip { gap: 5px; height: 36px; padding: 0 8px 0 3px; font-size: 12.5px; }
+  .admin-topbar .admin-topbar-tools .baljuora-chip .baljuora-chip-icon { width: 26px; height: 26px; }
+  .admin-topbar-tools .baljuora-chip .baljuora-chip-icon img { width: 18px; height: 18px; }
 }
-@media (max-width: 345px) {
-  .admin-topbar-tools .baljuora-chip svg { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .admin-topbar-tools .baljuora-chip { transition: none; }
+  .admin-topbar-tools .baljuora-chip:hover, .admin-topbar-tools .baljuora-chip:active { transform: none; }
 }

@@ -88,15 +88,18 @@
 .bjs-result li.is-failed { color: #b42318; }
 
 /* 자세히(예전 화면 도구들) · 처음 한 번 책갈피 */
-.bj-more { min-width: 0; border: 1px solid #e4e9e0; border-radius: 18px; background: #fff; }
-.bj-more > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 52px; padding: 12px 18px; color: var(--w-ink, #0e0f0c); font-size: 15px; font-weight: 850; list-style: none; cursor: pointer; }
-.bj-more > summary::-webkit-details-marker { display: none; }
-.bj-more > summary::after { content: "펼치기 ▾"; margin-left: auto; color: var(--w-mute, #868685); font-size: 12.5px; font-weight: 800; }
-.bj-more[open] > summary::after { content: "접기 ▴"; }
-.bj-more > summary small { color: var(--w-mute, #868685); font-size: 12.5px; font-weight: 600; }
-.bj-more > summary .bj-more-ready { padding: 2px 9px; border-radius: 999px; color: #054d28; background: #e2f6d5; font-size: 12px; font-weight: 800; }
-.bj-more-body { display: grid; gap: 16px; min-width: 0; padding: 0 14px 16px; }
-.bj-more-body > .admin-card { margin: 0; }
+/* 2026-12-02: 예전 '발주오라 연동' 화면의 .bj-more(display:flex) 규칙이 겹쳐 펼치면 제목줄·내용이 좌우로 갈라지던 문제 → 이름을 bj-fold로 바꾸고 block으로 */
+.bj-fold { display: block; min-width: 0; margin: 0; padding: 0; border: 1px solid #e4e9e0; border-radius: 18px; background: #fff; }
+.bj-fold > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 52px; padding: 12px 18px; color: var(--w-ink, #0e0f0c); font-size: 15px; font-weight: 850; list-style: none; cursor: pointer; }
+.bj-fold > summary::-webkit-details-marker { display: none; }
+.bj-fold > summary::after { content: "펼치기 ▾"; margin-left: auto; color: var(--w-mute, #868685); font-size: 12.5px; font-weight: 800; }
+.bj-fold[open] > summary::after { content: "접기 ▴"; }
+.bj-fold > summary small { color: var(--w-mute, #868685); font-size: 12.5px; font-weight: 600; }
+.bj-fold > summary .bj-fold-ready { padding: 2px 9px; border-radius: 999px; color: #054d28; background: #e2f6d5; font-size: 12px; font-weight: 800; }
+.bj-fold-body { display: grid; gap: 16px; min-width: 0; padding: 0 14px 16px; }
+.bj-fold-body > .admin-card { margin: 0; }
+/* 접기 칸 제목(summary)과 같은 글이라 안쪽 카드 제목은 숨김 */
+.bj-fold.bj-guide .bj-howto-copy > h2 { display: none; }
 
 @media (max-width: 1100px) {
   .bjs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -119,8 +122,8 @@
   .bjs-field { padding: 9px 9px; }
   .bjs-field-text b { font-size: 13.5px; }
   .bjs-run { min-height: 56px; font-size: 18px; }
-  .bj-more > summary { padding: 12px 14px; }
-  .bj-more-body { padding: 0 8px 12px; }
+  .bj-fold > summary { padding: 12px 14px; }
+  .bj-fold-body { padding: 0 8px 12px; }
 }
 
 @media (max-width: 380px) {
@@ -144,5 +147,5 @@ html[data-theme="dark"] .bjs-count.has-diff { color: #ffd38a; background: rgba(2
 html[data-theme="dark"] .bjs-run { color: #0b111b; background: linear-gradient(180deg, color-mix(in srgb, var(--bjs-accent) 80%, #fff) 0%, var(--bjs-accent) 100%); }
 html[data-theme="dark"] .bjs-run small { color: #0b111b; background: rgba(255, 255, 255, .7); }
 html[data-theme="dark"] .bjs-result { border-color: #2c4a2a; background: #15201a; color: #cdeebd; }
-html[data-theme="dark"] .bj-more { border-color: #243041; background: #141b26; }
-html[data-theme="dark"] .bj-more > summary .bj-more-ready { color: #b8f09a; background: rgba(143, 224, 106, .14); }
+html[data-theme="dark"] .bj-fold { border-color: #243041; background: #141b26; }
+html[data-theme="dark"] .bj-fold > summary .bj-fold-ready { color: #b8f09a; background: rgba(143, 224, 106, .14); }
