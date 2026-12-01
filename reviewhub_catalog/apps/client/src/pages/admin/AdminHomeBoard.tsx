@@ -4,11 +4,13 @@
 //   발주오라 동기화 · 최근 공지 · 매출처/공급사/카테고리 순위. 예전 "데이터센터가 오늘도 준비되어 있습니다" 띠는 뺐습니다.
 // - 칸에 마우스를 올리면 오른쪽 위에 손잡이(끌어서 옮기기)·↑↓·넓게/좁게·× 가 보이고, "화면 편집"을 누르면 늘 보입니다(휴대폰).
 // - 배치는 로그인한 아이디마다 서버(/api/catalog/admin/home-layout)에 저장되고, 이 기기에도 바로 그리려고 기억해 둡니다.
+// - 칸마다 색·3D 아이콘(2026-12-02 관리자 요청 "칸마다 색을 구분하고 3D 느낌 아이콘·카드로 가독성 있게"): 칸 색은 admin-home-board.css의
+//   data-widget별 --ahb-tone, 아이콘은 public/assets/icons3d(Microsoft Fluent Emoji 3D, MIT — 같은 폴더 LICENSE.txt).
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
-  ArrowDown, ArrowUp, BarChart3, Bell, Boxes, ChevronRight, ClipboardList, Crown, GripVertical, Info, LayoutGrid,
-  Maximize2, Minimize2, Minus, Package, Plus, RefreshCw, RotateCcw, Store, Tags, TrendingDown, TrendingUp, Users, X
+  ArrowDown, ArrowUp, ChevronRight, GripVertical, Info, LayoutGrid,
+  Maximize2, Minimize2, Minus, Plus, RotateCcw, TrendingDown, TrendingUp, X
 } from "lucide-react";
 import { seoulDateKey } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
@@ -48,6 +50,36 @@ export const HOME_WIDGETS: WidgetInfo[] = [
   { id: "baljuora-dashboard", title: "발주오라 대시보드", description: "주문 동기화 때 읽은 발주오라 대시보드 숫자(최근 7일 주문·기간별 매출·매출처 TOP·상품별 매출)와 DB센터 비교", size: "full", needs: "official" }
 ];
 const WIDGET_BY_ID = new Map(HOME_WIDGETS.map((widget) => [widget.id, widget]));
+
+// 칸 제목 옆 3D 아이콘(public/assets/icons3d/<이름>.webp, 256px — 화면에는 받침 안에 30px 안팎)
+type HomeIconName =
+  | "money-bag" | "bar-chart" | "handshake" | "package" | "fire" | "calendar" | "trophy" | "inbox-tray"
+  | "arrows-cycle" | "loudspeaker" | "shopping-bags" | "farmer" | "label";
+export const HOME_WIDGET_ICONS: Record<WidgetId, HomeIconName> = {
+  "sales-kpi": "money-bag",
+  "baljuora-dashboard": "bar-chart",
+  members: "handshake",
+  "catalog-stats": "package",
+  "sales-today": "fire",
+  "sales-daily": "calendar",
+  "sales-top10": "trophy",
+  sourcing: "inbox-tray",
+  baljuora: "arrows-cycle",
+  notices: "loudspeaker",
+  "rank-buyers": "shopping-bags",
+  "rank-suppliers": "farmer",
+  "rank-categories": "label"
+};
+
+export function HomeIcon({ name, small = false }: { name: HomeIconName; small?: boolean }) {
+  return (
+    <span className={`ahb-icon3d${small ? " is-small" : ""}`} aria-hidden="true">
+      <img src={`/assets/icons3d/${name}.webp`} alt="" width={small ? 24 : 30} height={small ? 24 : 30} loading="lazy" decoding="async" draggable={false} />
+    </span>
+  );
+}
+
+const widgetIcon = (id: WidgetId) => <HomeIcon name={HOME_WIDGET_ICONS[id]} />;
 export const DEFAULT_HOME_LAYOUT: WidgetId[] = ["sales-kpi", "baljuora-dashboard", "members", "catalog-stats", "sales-today", "sales-daily", "sales-top10", "sourcing", "baljuora", "notices", "rank-buyers"];
 const ALL_IDS = HOME_WIDGETS.map((widget) => widget.id);
 
@@ -150,7 +182,7 @@ function MembersWidget({ stats, error, onRetry }: { stats: MemberStats | null; e
     <div className="ahb-members">
       {stats.buyers ? (
         <MemberCard
-          icon={<Users size={18} />}
+          icon={<HomeIcon name="shopping-bags" small />}
           label="매출처(셀러)"
           stat={stats.buyers}
           unit="곳"
@@ -159,10 +191,10 @@ function MembersWidget({ stats, error, onRetry }: { stats: MemberStats | null; e
           lines={[`최근 30일 새로 가입 ${count(stats.buyers.recent)}곳 · 주문한 셀러 ${count(stats.buyers.activeBuyers)}곳`]}
         />
       ) : (
-        <article className="ahb-member-card is-empty"><div className="ahb-member-top"><span className="ahb-member-icon" aria-hidden="true"><Users size={18} /></span><span>매출처(셀러)</span></div><p>발주오라 매출처를 아직 불러오지 않았어요. 판매 현황에서 불러오기를 해 주세요.</p><Link className="ahb-inline-link" to="/admin/sales">판매 현황으로 <ChevronRight size={14} /></Link></article>
+        <article className="ahb-member-card is-empty"><div className="ahb-member-top"><span className="ahb-member-icon" aria-hidden="true"><HomeIcon name="shopping-bags" small /></span><span>매출처(셀러)</span></div><p>발주오라 매출처를 아직 불러오지 않았어요. 판매 현황에서 불러오기를 해 주세요.</p><Link className="ahb-inline-link" to="/admin/sales">판매 현황으로 <ChevronRight size={14} /></Link></article>
       )}
       <MemberCard
-        icon={<Store size={18} />}
+        icon={<HomeIcon name="farmer" small />}
         label="공급사"
         stat={stats.suppliers}
         unit="곳"
@@ -190,7 +222,7 @@ function SourcingWidget({ data }: { data: AdminHomeData }) {
   const { overview } = data;
   return (
     <section className="admin-card admin-home-panel">
-      <div className="card-heading"><ClipboardList size={19} /><div><h2>입점·소싱 요청</h2><p>새로 들어온 소싱 요청과 입점 신청 처리 현황입니다.</p></div><Link to="/admin/sourcing">전체 보기 <ChevronRight size={14} /></Link></div>
+      <div className="card-heading">{widgetIcon("sourcing")}<div><h2>입점·소싱 요청</h2><p>새로 들어온 소싱 요청과 입점 신청 처리 현황입니다.</p></div><Link to="/admin/sourcing">전체 보기 <ChevronRight size={14} /></Link></div>
       <div className="admin-home-request-stats">
         <Link to="/admin/sourcing?status=received"><span>접수</span><strong>{overview.sourcingCounts.received}</strong></Link>
         <Link to="/admin/sourcing?status=reviewing"><span>검토중</span><strong>{overview.sourcingCounts.reviewing}</strong></Link>
@@ -204,7 +236,7 @@ function BaljuoraWidget({ data }: { data: AdminHomeData }) {
   const { baljuora } = data;
   return (
     <section className="admin-card admin-home-panel">
-      <div className="card-heading"><RefreshCw size={19} /><div><h2>발주오라 동기화</h2><p>DB센터에서 고친 상품을 발주오라 도매몰에 반영합니다.</p></div><Link to="/admin/sync">동기화하기 <ChevronRight size={14} /></Link></div>
+      <div className="card-heading">{widgetIcon("baljuora")}<div><h2>발주오라 동기화</h2><p>DB센터에서 고친 상품을 발주오라 도매몰에 반영합니다.</p></div><Link to="/admin/sync">동기화하기 <ChevronRight size={14} /></Link></div>
       {baljuora.ready ? (
         <div className="admin-home-connection-meta"><div><span>연결 상품</span><b>{count(baljuora.linkedCount)}개</b></div><div><span>마지막 보내기(DB센터 → 발주오라)</span><b>{baljuora.lastPushAt ? formatStamp(baljuora.lastPushAt) : "아직 없음"}</b></div></div>
       ) : <div className="admin-home-unavailable"><Info size={18} /><span>DB 업데이트(034)가 적용되면 사용할 수 있습니다.</span></div>}
@@ -216,7 +248,7 @@ function NoticesWidget({ data }: { data: AdminHomeData }) {
   const { overview } = data;
   return (
     <section className="admin-card admin-home-panel admin-home-notice-panel">
-      <div className="card-heading"><Bell size={19} /><div><h2>최근 공지</h2><p>공개 공지사항에 표시되는 내용입니다.</p></div><Link to="/admin/notices">관리 <ChevronRight size={14} /></Link></div>
+      <div className="card-heading">{widgetIcon("notices")}<div><h2>최근 공지</h2><p>공개 공지사항에 표시되는 내용입니다.</p></div><Link to="/admin/notices">관리 <ChevronRight size={14} /></Link></div>
       <div className="admin-home-notices">{overview.recentNotices.length > 0 ? overview.recentNotices.map((notice) => <Link key={notice.id} to="/admin/notices"><span>{notice.isPinned ? "필독" : "공지"}</span><strong>{notice.title}</strong><small>{notice.updatedAt.slice(0, 10)}</small></Link>) : <div className="admin-home-unavailable"><Info size={18} /><span>등록된 공지가 없습니다.</span></div>}</div>
     </section>
   );
@@ -415,7 +447,7 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
       case "sales-kpi":
         return (
           <div className="ahb-block">
-            <div className="ahb-block-head"><BarChart3 size={18} aria-hidden="true" /><h2>판매 요약</h2><span>{salesSubtitle}</span><Link to="/admin/sales">판매 현황 자세히 <ChevronRight size={14} /></Link></div>
+            <div className="ahb-block-head">{widgetIcon("sales-kpi")}<h2>판매 요약</h2><span>{salesSubtitle}</span><Link to="/admin/sales">판매 현황 자세히 <ChevronRight size={14} /></Link></div>
             {salesGate((summary) => (
               <>
                 <SalesKpiCards summary={summary} />
@@ -428,31 +460,31 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
       case "members":
         return (
           <div className="ahb-block">
-            <div className="ahb-block-head"><Users size={18} aria-hidden="true" /><h2>매출처·공급사</h2><span>{members ? `${members.asOf} 기준 · 한 달 전(${members.since})과 비교` : "한 달 전과 비교"}</span></div>
+            <div className="ahb-block-head">{widgetIcon("members")}<h2>매출처·공급사</h2><span>{members ? `${members.asOf} 기준 · 한 달 전(${members.since})과 비교` : "한 달 전과 비교"}</span></div>
             <MembersWidget stats={members} error={membersError} onRetry={() => void loadMembers()} />
           </div>
         );
       case "catalog-stats":
         return overview ? (
           <div className="ahb-block">
-            <div className="ahb-block-head"><Boxes size={18} aria-hidden="true" /><h2>상품 현황</h2><span>DB센터 상품</span><Link to="/admin/products">상품 리스트 <ChevronRight size={14} /></Link></div>
+            <div className="ahb-block-head">{widgetIcon("catalog-stats")}<h2>상품 현황</h2><span>DB센터 상품</span><Link to="/admin/products">상품 리스트 <ChevronRight size={14} /></Link></div>
             <CatalogStatsWidget data={overview} />
           </div>
         ) : <WidgetLoading text="상품 현황을 불러오는 중…" />;
       case "sales-today":
-        return <SalesCard icon={<Crown size={19} aria-hidden="true" />} title="오늘 잘 팔린 상품" subtitle={sales ? `${sales.today} · 판매 ${won(sales.todaySales.totals.amount)} · 주문 ${count(sales.todaySales.totals.orders)}건` : today}>{salesGate((summary) => <TodayTopList summary={summary} />)}</SalesCard>;
+        return <SalesCard icon={widgetIcon("sales-today")} title="오늘 잘 팔린 상품" subtitle={sales ? `${sales.today} · 판매 ${won(sales.todaySales.totals.amount)} · 주문 ${count(sales.todaySales.totals.orders)}건` : today}>{salesGate((summary) => <TodayTopList summary={summary} />)}</SalesCard>;
       case "sales-daily":
-        return <SalesCard icon={<BarChart3 size={19} aria-hidden="true" />} title="날짜별 판매" subtitle={`${salesSubtitle} · 막대에 마우스를 올리면 금액`}>{salesGate((summary) => <DailySalesChart summary={summary} />)}</SalesCard>;
+        return <SalesCard icon={widgetIcon("sales-daily")} title="날짜별 판매" subtitle={`${salesSubtitle} · 막대에 마우스를 올리면 금액`}>{salesGate((summary) => <DailySalesChart summary={summary} />)}</SalesCard>;
       case "sales-top10":
-        return <SalesCard icon={<Package size={19} aria-hidden="true" />} title="상품 판매 TOP 10" subtitle={`판매 금액이 큰 순서 · ${salesSubtitle}`} link>{salesGate((summary) => <TopProductsTable summary={summary} />)}</SalesCard>;
+        return <SalesCard icon={widgetIcon("sales-top10")} title="상품 판매 TOP 10" subtitle={`판매 금액이 큰 순서 · ${salesSubtitle}`} link>{salesGate((summary) => <TopProductsTable summary={summary} />)}</SalesCard>;
       case "rank-buyers":
-        return <SalesCard icon={<Users size={19} aria-hidden="true" />} title="매출처(셀러) 순위" subtitle={`많이 주문한 셀러 · ${salesSubtitle}${sales?.basisText ? ` · ${sales.basisText.split(" · ").slice(0, 2).join(" · ")}` : ""}`}>{salesGate((summary) => <BuyerRankList summary={summary} />)}</SalesCard>;
+        return <SalesCard icon={widgetIcon("rank-buyers")} title="매출처(셀러) 순위" subtitle={`많이 주문한 셀러 · ${salesSubtitle}${sales?.basisText ? ` · ${sales.basisText.split(" · ").slice(0, 2).join(" · ")}` : ""}`}>{salesGate((summary) => <BuyerRankList summary={summary} />)}</SalesCard>;
       case "baljuora-dashboard":
-        return <BaljuoraOfficialPanel stamp={officialStamp} compact />;
+        return <BaljuoraOfficialPanel stamp={officialStamp} compact icon={widgetIcon("baljuora-dashboard")} />;
       case "rank-suppliers":
-        return <SalesCard icon={<Store size={19} aria-hidden="true" />} title="공급사 순위" subtitle={`공급사 제품 판매 금액 · ${salesSubtitle}`}>{salesGate((summary) => <SupplierRankList summary={summary} />)}</SalesCard>;
+        return <SalesCard icon={widgetIcon("rank-suppliers")} title="공급사 순위" subtitle={`공급사 제품 판매 금액 · ${salesSubtitle}`}>{salesGate((summary) => <SupplierRankList summary={summary} />)}</SalesCard>;
       case "rank-categories":
-        return <SalesCard icon={<Tags size={19} aria-hidden="true" />} title="카테고리 순위" subtitle={`DB센터 1차 카테고리 · ${salesSubtitle}`}>{salesGate((summary) => <CategoryRankList summary={summary} />)}</SalesCard>;
+        return <SalesCard icon={widgetIcon("rank-categories")} title="카테고리 순위" subtitle={`DB센터 1차 카테고리 · ${salesSubtitle}`}>{salesGate((summary) => <CategoryRankList summary={summary} />)}</SalesCard>;
       case "sourcing":
         return overview ? <SourcingWidget data={overview} /> : <WidgetLoading text="불러오는 중…" />;
       case "baljuora":

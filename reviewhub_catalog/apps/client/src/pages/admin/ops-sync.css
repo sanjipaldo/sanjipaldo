@@ -24,7 +24,7 @@
 /* width 0 + min-width 100%: 칸 폭(버튼 폭)을 늘리지 않고 그 안에서 줄을 바꿈 */
 .osync-last { width: 0; min-width: 100%; margin: 0; color: #454745; font-size: 12px; font-weight: 700; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
 .osync-last svg { display: inline-block; margin: 0 1px -1px 0; vertical-align: baseline; opacity: .8; }
-.osync-last small { color: #6a6c6a; font-size: 11.5px; font-weight: 600; }
+.osync-last small { color: #6a6c6a; font-size: 11.5px; font-weight: 600; white-space: nowrap; } /* "· 2시간 전"이 "전"만 따로 줄바꿈되지 않게(2026-12-02) */
 .osync-last.is-warn, .osync-last.is-warn small { color: #b45309; }
 .osync-last.is-active { color: #26302a; }
 

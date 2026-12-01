@@ -512,7 +512,11 @@ export function darkDeclarations(prop, value, resolve, tokenRole) {
     const target = name === "outline" ? "outline-color" : name === "column-rule" ? "column-rule-color" : name === "text-decoration" ? "text-decoration-color" : `${name}-color`;
     if (["inherit", "initial", "unset", "revert", "revert-layer"].includes(keyword)) return [[target, keyword]];
     const found = splitSpaces(substituteVars(value.trim(), resolve)).find((token) => isColorToken(token, resolve));
-    return [[target, found ? map(found) : "currentcolor"]];
+    if (found) return [[target, map(found)]];
+    // 풀 수 없는 토큰(여러 곳에서 다른 값으로 정의된 var)이나 color-mix(…)로 쓴 색은 currentcolor(다크에서는 밝은 글자색 →
+    // 하얀 선)로 바꾸지 않고 그 색 그대로 두되 안에 든 색 값만 다크로 바꿉니다(토큰 정의는 정의한 곳에서 따로 다크로 바뀜).
+    const colorish = splitSpaces(value.trim()).find((token) => /^(var|color-mix)\(/i.test(token));
+    return [[target, colorish ? map(colorish) : "currentcolor"]];
   }
   return [[prop, map(value)]];
 }

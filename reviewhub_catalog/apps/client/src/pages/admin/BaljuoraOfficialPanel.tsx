@@ -5,7 +5,7 @@
 // 2026-11-29 다시 그림(관리자 신고 "휴대폰에서 기간별 매출 표의 마진 칸이 잘리고 DB센터 숫자가 넘친다 — 깔끔하게, 7일 주문 현황을 누르면 어떤 상품이
 // 누구한테 어떻게 배송되는지"): 기간별 매출은 기간 탭 + 발주오라 월별 통계와 같은 줄(주문건수·취소/반품건수·매출·배송비·취소/반품·실매출·매입…·마진),
 // 최근 7일 주문 현황은 누르면 그 상태의 주문 목록 팝업(SalesOrdersModal)이 열리는 칸, 매출처·상품 TOP은 이름 줄 + 숫자 줄로 — 360px까지 가로 넘침 없음.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, LayoutDashboard, RefreshCw } from "lucide-react";
 import type { BaljuoraDashboardView, DashboardCompare, DashboardPeriodKey, OfficialRankPeriod, SalesBasis } from "@repo/shared/baljuora-dashboard";
 import { addDays, seoulDateKey } from "@repo/shared/supplier-portal";
@@ -111,7 +111,8 @@ function Statement({ row }: { row: PeriodRow }) {
 }
 
 /** 발주오라 대시보드 숫자 칸. stamp가 바뀌면(주문 동기화가 끝남) 다시 불러옵니다. */
-export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: number; compact?: boolean }) {
+// icon: 운영 홈 칸에서는 다른 칸과 같은 3D 아이콘(AdminHomeBoard HomeIcon)을 넘겨 줍니다(판매 현황 화면은 예전 아이콘).
+export function BaljuoraOfficialPanel({ stamp = 0, compact = false, icon }: { stamp?: number; compact?: boolean; icon?: ReactNode }) {
   const [data, setData] = useState<OfficialDashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -147,7 +148,7 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false }: { stamp?: 
 
   const head = (
     <div className="bod-head">
-      <span className="bod-head-icon"><LayoutDashboard size={18} aria-hidden="true" /></span>
+      {icon ?? <span className="bod-head-icon"><LayoutDashboard size={18} aria-hidden="true" /></span>}
       <div className="bod-head-text">
         <h2>발주오라 대시보드</h2>
         <p>{data?.available ? `${formatDateTime(data.view.at)} 업데이트 · 주문 동기화 때 발주오라에서 그대로 읽음` : "주문 동기화 때 발주오라 대시보드 숫자를 그대로 읽어 와요"}</p>

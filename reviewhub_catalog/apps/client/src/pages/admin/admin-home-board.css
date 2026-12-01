@@ -24,11 +24,78 @@
 .ahb-widget .admin-home-stat-grid, .ahb-widget .sales-kpi-grid { margin: 0 !important; }
 .ahb-widget .sa-notice { margin-top: 10px; }
 
-/* 칸 구분선(2026-12-01 관리자 요청 "그림자가 너무 약해 구분선이 안 보임 — 검정색이든 두고푸드에 어울리게 정확하게"):
- * 운영 홈의 모든 칸을 같은 또렷한 테두리(먹색 26%) 안에 — 테두리 없이 떠 있던 카드 묶음 칸(판매 요약·매출처·공급사·상품 현황)도 칸으로 감싸고 제목 줄 아래 구분선 */
-.ahb-widget > .admin-card, .ahb-widget > .ahb-block { border: 1px solid rgba(14, 15, 12, .26) !important; border-radius: 24px !important; background: var(--w-canvas, #fff); box-shadow: 0 1px 2px rgba(14, 15, 12, .05) !important; }
+/* 칸 색 구분 + 3D 카드(2026-12-02 관리자 요청 "운영 홈 칸마다 색을 구분하고 3D 느낌 아이콘·카드로 가독성 있게").
+ * 칸마다 색 하나(data-widget별 --ahb-tone)로 ① 위쪽 띠 ② 제목 쪽 옅은 바탕 ③ 테두리 ④ 색이 밴 그림자(떠 있는 느낌)
+ * ⑤ 3D 아이콘 받침 ⑥ 제목 줄 링크 글자(--ahb-ink, 흰 바탕 대비 4.5:1 이상)를 칠합니다.
+ * 2026-12-01 "구분선이 안 보임 — 정확하게"는 그대로: 테두리는 칸 색 46%(먹색 대신), 제목 줄 아래 선은 칸 색 20%.
+ * 카드에 transform·filter를 쓰지 않습니다(칸 안에서 여는 팝업의 position: fixed가 카드에 갇히지 않게).
+ * 다크 모드 값은 이 파일 맨 아래(손으로 정한 값 — 자동 다크 규칙보다 뒤라서 이깁니다). */
+.ahb-widget { --ahb-tone: #159565; --ahb-ink: #0f7a52; --ahb-soft: #eaf6f0; --ahb-soft-2: #d8eee3; --ahb-line: rgba(21, 149, 101, .46); --ahb-rule: rgba(21, 149, 101, .2); --ahb-glow: rgba(21, 149, 101, .3); }
+.ahb-widget[data-widget="sales-kpi"] { --ahb-tone: #16a34a; --ahb-ink: #107937; --ahb-soft: #ebf7f0; --ahb-soft-2: #daf0e2; --ahb-line: rgba(22, 163, 74, .46); --ahb-rule: rgba(22, 163, 74, .2); --ahb-glow: rgba(22, 163, 74, .3); }
+.ahb-widget[data-widget="baljuora-dashboard"] { --ahb-tone: #0f9b8e; --ahb-ink: #0b766c; --ahb-soft: #ebf7f5; --ahb-soft-2: #d9efed; --ahb-line: rgba(15, 155, 142, .46); --ahb-rule: rgba(15, 155, 142, .2); --ahb-glow: rgba(15, 155, 142, .3); }
+.ahb-widget[data-widget="members"] { --ahb-tone: #2f6fe4; --ahb-ink: #2a63cb; --ahb-soft: #edf3fd; --ahb-soft-2: #dee8fb; --ahb-line: rgba(47, 111, 228, .46); --ahb-rule: rgba(47, 111, 228, .2); --ahb-glow: rgba(47, 111, 228, .3); }
+.ahb-widget[data-widget="catalog-stats"] { --ahb-tone: #d68a0c; --ahb-ink: #925e08; --ahb-soft: #fcf5ea; --ahb-soft-2: #f8ecd8; --ahb-line: rgba(214, 138, 12, .46); --ahb-rule: rgba(214, 138, 12, .2); --ahb-glow: rgba(214, 138, 12, .3); }
+.ahb-widget[data-widget="sales-today"] { --ahb-tone: #ea580c; --ahb-ink: #b44409; --ahb-soft: #fdf1ea; --ahb-soft-2: #fce4d8; --ahb-line: rgba(234, 88, 12, .46); --ahb-rule: rgba(234, 88, 12, .2); --ahb-glow: rgba(234, 88, 12, .3); }
+.ahb-widget[data-widget="sales-daily"] { --ahb-tone: #5b5bd6; --ahb-ink: #5858d0; --ahb-soft: #f1f1fc; --ahb-soft-2: #e5e5f8; --ahb-line: rgba(91, 91, 214, .46); --ahb-rule: rgba(91, 91, 214, .2); --ahb-glow: rgba(91, 91, 214, .3); }
+.ahb-widget[data-widget="sales-top10"] { --ahb-tone: #c99a06; --ahb-ink: #836404; --ahb-soft: #faf6ea; --ahb-soft-2: #f6efd7; --ahb-line: rgba(201, 154, 6, .46); --ahb-rule: rgba(201, 154, 6, .2); --ahb-glow: rgba(201, 154, 6, .3); }
+.ahb-widget[data-widget="sourcing"] { --ahb-tone: #8b5cf6; --ahb-ink: #754dcf; --ahb-soft: #f5f1fe; --ahb-soft-2: #ece5fe; --ahb-line: rgba(139, 92, 246, .46); --ahb-rule: rgba(139, 92, 246, .2); --ahb-glow: rgba(139, 92, 246, .3); }
+.ahb-widget[data-widget="baljuora"] { --ahb-tone: #0891b2; --ahb-ink: #06718b; --ahb-soft: #eaf6f8; --ahb-soft-2: #d7edf3; --ahb-line: rgba(8, 145, 178, .46); --ahb-rule: rgba(8, 145, 178, .2); --ahb-glow: rgba(8, 145, 178, .3); }
+.ahb-widget[data-widget="notices"] { --ahb-tone: #e11d48; --ahb-ink: #c61a3f; --ahb-soft: #fcecef; --ahb-soft-2: #fadbe2; --ahb-line: rgba(225, 29, 72, .46); --ahb-rule: rgba(225, 29, 72, .2); --ahb-glow: rgba(225, 29, 72, .3); }
+.ahb-widget[data-widget="rank-buyers"] { --ahb-tone: #c026d3; --ahb-ink: #ab22bc; --ahb-soft: #faedfb; --ahb-soft-2: #f5dcf8; --ahb-line: rgba(192, 38, 211, .46); --ahb-rule: rgba(192, 38, 211, .2); --ahb-glow: rgba(192, 38, 211, .3); }
+.ahb-widget[data-widget="rank-suppliers"] { --ahb-tone: #5d9c0c; --ahb-ink: #467509; --ahb-soft: #f1f7ea; --ahb-soft-2: #e5efd8; --ahb-line: rgba(93, 156, 12, .46); --ahb-rule: rgba(93, 156, 12, .2); --ahb-glow: rgba(93, 156, 12, .3); }
+.ahb-widget[data-widget="rank-categories"] { --ahb-tone: #0284c7; --ahb-ink: #026ea5; --ahb-soft: #e9f5fa; --ahb-soft-2: #d7ebf6; --ahb-line: rgba(2, 132, 199, .46); --ahb-rule: rgba(2, 132, 199, .2); --ahb-glow: rgba(2, 132, 199, .3); }
+.ahb-widget > .admin-card, .ahb-widget > .ahb-block {
+  border: 1px solid var(--ahb-line) !important;
+  border-radius: 24px !important;
+  background:
+    linear-gradient(90deg, var(--ahb-tone), var(--ahb-soft-2)) top / 100% 4px no-repeat,
+    linear-gradient(180deg, var(--ahb-soft) 0, var(--w-canvas, #fff) 150px) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .95),
+    0 1px 2px rgba(14, 15, 12, .06),
+    0 14px 28px -16px var(--ahb-glow),
+    0 28px 48px -34px rgba(14, 15, 12, .34) !important;
+  transition: box-shadow .18s ease;
+}
+@media (hover: hover) {
+  .ahb-widget:hover > .admin-card, .ahb-widget:hover > .ahb-block {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .95),
+      0 2px 4px rgba(14, 15, 12, .07),
+      0 20px 36px -16px var(--ahb-glow),
+      0 34px 56px -36px rgba(14, 15, 12, .4) !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ahb-widget > .admin-card, .ahb-widget > .ahb-block { transition: none; }
+}
 .ahb-widget > .ahb-block { padding: 18px 20px 20px; }
-.ahb-widget > .ahb-block > .ahb-block-head { margin: 0 -2px; padding: 0 2px 12px; border-bottom: 1px solid rgba(14, 15, 12, .12); }
+.ahb-widget > .ahb-block > .ahb-block-head { margin: 0 -2px; padding: 0 2px 12px; border-bottom: 1px solid var(--ahb-rule); }
+
+/* 3D 아이콘 받침(HomeIcon): 칸 색이 밴 둥근 네모 + 위 빛·아래 그림자로 도톰하게 */
+.ahb-icon3d { display: inline-grid; flex: 0 0 auto; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: linear-gradient(150deg, #fff 0%, var(--ahb-soft-2) 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -3px 0 rgba(14, 15, 12, .05), 0 0 0 1px var(--ahb-line), 0 8px 16px -8px var(--ahb-glow); }
+.ahb-icon3d img { display: block; width: 30px; height: 30px; object-fit: contain; filter: drop-shadow(0 3px 3px rgba(14, 15, 12, .2)); user-select: none; -webkit-user-drag: none; }
+.ahb-icon3d.is-small { width: 36px; height: 36px; border-radius: 12px; }
+.ahb-icon3d.is-small img { width: 24px; height: 24px; }
+
+/* 제목 줄: 아이콘이 커져 가운데 맞춤 · 링크는 칸 색 */
+.ahb-widget[data-widget] .card-heading { align-items: center; gap: 12px; }
+.ahb-widget[data-widget] .card-heading h2, .ahb-widget[data-widget] .ahb-block-head h2, .ahb-widget[data-widget] .bod-head h2 { color: var(--w-ink, #0e0f0c); font-size: 17.5px; font-weight: 850; letter-spacing: -.02em; }
+.ahb-widget[data-widget] .bod-head { align-items: center; }
+.ahb-widget[data-widget] .card-heading > a, .ahb-widget[data-widget] .ahb-block-head > a, .ahb-widget[data-widget] .ahb-member-top a { color: var(--ahb-ink); }
+.ahb-widget[data-widget] .ahb-block-head { gap: 6px 12px; }
+
+/* 칸 안 강조도 칸 색으로: 순위 1(테두리 고리)·2·3 · 비중 막대 · 날짜별 막대(오늘 = 진한 칸 색) · 상품 현황 첫 카드.
+ * 색은 모두 --ahb-* 변수라 다크 모드에서는 아래 다크 값이 그대로 쓰입니다. */
+.ahb-widget[data-widget] .sa-rank.rank-1 { color: var(--ahb-ink); background: var(--ahb-soft-2); box-shadow: inset 0 0 0 1.5px var(--ahb-tone); }
+.ahb-widget[data-widget] .sa-rank.rank-2, .ahb-widget[data-widget] .sa-rank.rank-3 { color: var(--ahb-ink); background: var(--ahb-soft); box-shadow: inset 0 0 0 1px var(--ahb-rule); }
+.ahb-widget[data-widget] .sa-share i { background: linear-gradient(90deg, var(--ahb-tone), var(--ahb-line)); }
+.ahb-widget[data-widget] .sa-bar i { background: var(--ahb-line); }
+.ahb-widget[data-widget] .sa-bar:hover i, .ahb-widget[data-widget] .sa-bar.is-active i { background: var(--ahb-tone); }
+.ahb-widget[data-widget] .sa-bar.is-today i { background: var(--ahb-tone); }
+.ahb-widget[data-widget] .sa-bar.is-today:hover i, .ahb-widget[data-widget] .sa-bar.is-today.is-active i { background: var(--ahb-ink); }
+.ahb-widget[data-widget="catalog-stats"] .admin-home-stat.featured { background: var(--ahb-soft-2) !important; }
+.ahb-widget[data-widget="catalog-stats"] .admin-home-stat.featured span, .ahb-widget[data-widget="catalog-stats"] .admin-home-stat.featured small { color: var(--ahb-ink) !important; }
 
 /* 칸 도구: 마우스를 올리면(PC) 오른쪽 위에, "화면 편집" 중에는 늘 보입니다. */
 .ahb-tools { position: absolute; top: -15px; right: 16px; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; background: #fff; box-shadow: 0 6px 18px rgba(14, 15, 12, .13); opacity: 0; pointer-events: none; transform: translateY(4px); transition: opacity .15s, transform .15s; }
@@ -41,7 +108,7 @@
 .ahb-handle:active { cursor: grabbing; }
 @media (hover: hover) {
   .ahb-widget:hover > .ahb-tools { opacity: 1; pointer-events: auto; transform: none; }
-  .ahb-widget:hover { outline-color: rgba(159, 232, 112, .75); }
+  .ahb-widget:hover { outline-color: var(--ahb-rule); }
 }
 /* 마우스가 있는 기기에서 키보드로 칸 안을 다닐 때도(:focus-visible) 도구를 보입니다. 휴대폰(마우스 없음)은 막대·링크를 눌러도
    도구가 제목을 가리지 않고, "화면 편집"을 켜서 옮기기·빼기를 합니다. :has를 모르는 브라우저에서 아래 편집 규칙까지 버려지지 않게 따로 씁니다. */
@@ -72,9 +139,9 @@
 
 /* 매출처·공급사 */
 .ahb-members { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.ahb-member-card { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 18px 20px; border: 1px solid var(--w-card-border, #e6e9e3); border-radius: var(--w-radius-xl, 24px); background: var(--w-canvas, #fff); box-shadow: var(--w-card-shadow, none); }
+.ahb-member-card { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 18px 20px; border: 1px solid var(--ahb-rule, #e6e9e3); border-radius: var(--w-radius-xl, 24px); background: var(--w-canvas, #fff); box-shadow: 0 1px 2px rgba(14, 15, 12, .04), 0 12px 24px -20px var(--ahb-glow, rgba(14, 15, 12, .2)); }
 .ahb-member-top { display: flex; align-items: center; gap: 8px; color: var(--w-body, #454745); font-size: 14px; font-weight: 700; }
-.ahb-member-icon { display: grid; flex: 0 0 auto; place-items: center; width: 32px; height: 32px; border-radius: 10px; color: var(--w-ink-deep, #163300); background: var(--w-primary-pale, #e2f6d5); }
+.ahb-member-icon { display: inline-grid; flex: 0 0 auto; place-items: center; }
 .ahb-member-top a { display: inline-flex; align-items: center; margin-left: auto; color: var(--w-positive-deep, #054d28); font-size: 12px; font-weight: 800; text-decoration: none; white-space: nowrap; }
 .ahb-member-card > strong { color: var(--w-ink, #0e0f0c); font-size: 32px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .ahb-member-card > strong small { margin-left: 3px; font-size: 16px; font-weight: 700; }
@@ -131,4 +198,50 @@
 @media (max-width: 720px) {
   .ahb-widget > .ahb-block { padding: 14px 14px 16px; border-radius: 20px !important; }
   .ahb-widget > .admin-card { border-radius: 20px !important; }
+  .ahb-icon3d { width: 40px; height: 40px; border-radius: 13px; }
+  .ahb-icon3d img { width: 27px; height: 27px; }
+  .ahb-icon3d.is-small { width: 34px; height: 34px; border-radius: 11px; }
+  .ahb-icon3d.is-small img { width: 22px; height: 22px; }
+  .ahb-widget[data-widget] .card-heading h2, .ahb-widget[data-widget] .ahb-block-head h2, .ahb-widget[data-widget] .bod-head h2 { font-size: 16.5px; }
 }
+
+/* 다크 모드(2026-12-02): 칸 색을 밝게(어두운 바탕에서 읽히게) · 바탕은 칸 색이 살짝 밴 남색 카드(#141b26) · 그림자는 더 깊게.
+ * 자동 다크 규칙(postcss-doogo-dark)이 위 규칙마다 만든 다크 규칙보다 뒤에 있어 이 값이 쓰입니다. */
+html[data-theme="dark"] .ahb-widget { --ahb-tone: #5fd38d; --ahb-ink: #7ee2a8; --ahb-soft: #172a27; --ahb-soft-2: #1d3a31; --ahb-line: rgba(95, 211, 141, .34); --ahb-rule: rgba(95, 211, 141, .16); --ahb-glow: rgba(95, 211, 141, .18); }
+html[data-theme="dark"] .ahb-widget[data-widget="sales-kpi"] { --ahb-tone: #4ade80; --ahb-ink: #4ade80; --ahb-soft: #1b3432; --ahb-soft-2: #20463a; --ahb-line: rgba(74, 222, 128, .36); --ahb-rule: rgba(74, 222, 128, .18); --ahb-glow: rgba(74, 222, 128, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="baljuora-dashboard"] { --ahb-tone: #2dd4bf; --ahb-ink: #2dd4bf; --ahb-soft: #17333a; --ahb-soft-2: #1a4448; --ahb-line: rgba(45, 212, 191, .36); --ahb-rule: rgba(45, 212, 191, .18); --ahb-glow: rgba(45, 212, 191, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="members"] { --ahb-tone: #78a9ff; --ahb-ink: #78a9ff; --ahb-soft: #212d42; --ahb-soft-2: #2a3a56; --ahb-line: rgba(120, 169, 255, .36); --ahb-rule: rgba(120, 169, 255, .18); --ahb-glow: rgba(120, 169, 255, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="catalog-stats"] { --ahb-tone: #fbbf24; --ahb-ink: #fbbf24; --ahb-soft: #323026; --ahb-soft-2: #473f26; --ahb-line: rgba(251, 191, 36, .36); --ahb-rule: rgba(251, 191, 36, .18); --ahb-glow: rgba(251, 191, 36, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="sales-today"] { --ahb-tone: #fb923c; --ahb-ink: #fb923c; --ahb-soft: #322a29; --ahb-soft-2: #47352b; --ahb-line: rgba(251, 146, 60, .36); --ahb-rule: rgba(251, 146, 60, .18); --ahb-glow: rgba(251, 146, 60, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="sales-daily"] { --ahb-tone: #a5b4fc; --ahb-ink: #a5b4fc; --ahb-soft: #272f42; --ahb-soft-2: #343d55; --ahb-line: rgba(165, 180, 252, .36); --ahb-rule: rgba(165, 180, 252, .18); --ahb-glow: rgba(165, 180, 252, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="sales-top10"] { --ahb-tone: #facc15; --ahb-ink: #facc15; --ahb-soft: #323224; --ahb-soft-2: #474222; --ahb-line: rgba(250, 204, 21, .36); --ahb-rule: rgba(250, 204, 21, .18); --ahb-glow: rgba(250, 204, 21, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="sourcing"] { --ahb-tone: #c4b5fd; --ahb-ink: #c4b5fd; --ahb-soft: #2b2f42; --ahb-soft-2: #3b3d55; --ahb-line: rgba(196, 181, 253, .36); --ahb-rule: rgba(196, 181, 253, .18); --ahb-glow: rgba(196, 181, 253, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="baljuora"] { --ahb-tone: #22d3ee; --ahb-ink: #22d3ee; --ahb-soft: #163340; --ahb-soft-2: #174352; --ahb-line: rgba(34, 211, 238, .36); --ahb-rule: rgba(34, 211, 238, .18); --ahb-glow: rgba(34, 211, 238, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="notices"] { --ahb-tone: #fb7185; --ahb-ink: #fb7185; --ahb-soft: #322632; --ahb-soft-2: #472e3b; --ahb-line: rgba(251, 113, 133, .36); --ahb-rule: rgba(251, 113, 133, .18); --ahb-glow: rgba(251, 113, 133, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="rank-buyers"] { --ahb-tone: #f0abfc; --ahb-ink: #f0abfc; --ahb-soft: #312e42; --ahb-soft-2: #443b55; --ahb-line: rgba(240, 171, 252, .36); --ahb-rule: rgba(240, 171, 252, .18); --ahb-glow: rgba(240, 171, 252, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="rank-suppliers"] { --ahb-tone: #a3e635; --ahb-ink: #a3e635; --ahb-soft: #273528; --ahb-soft-2: #334829; --ahb-line: rgba(163, 230, 53, .36); --ahb-rule: rgba(163, 230, 53, .18); --ahb-glow: rgba(163, 230, 53, .2); }
+html[data-theme="dark"] .ahb-widget[data-widget="rank-categories"] { --ahb-tone: #38bdf8; --ahb-ink: #38bdf8; --ahb-soft: #193041; --ahb-soft-2: #1c3f54; --ahb-line: rgba(56, 189, 248, .36); --ahb-rule: rgba(56, 189, 248, .18); --ahb-glow: rgba(56, 189, 248, .2); }
+html[data-theme="dark"] .ahb-widget > .admin-card, html[data-theme="dark"] .ahb-widget > .ahb-block {
+  border-color: var(--ahb-line) !important;
+  background:
+    linear-gradient(90deg, var(--ahb-tone), transparent) top / 100% 3px no-repeat,
+    linear-gradient(180deg, var(--ahb-soft) 0, #141b26 150px) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .05),
+    0 1px 2px rgba(0, 0, 0, .4),
+    0 16px 32px -18px var(--ahb-glow),
+    0 30px 50px -34px rgba(0, 0, 0, .85) !important;
+}
+@media (hover: hover) {
+  html[data-theme="dark"] .ahb-widget:hover > .admin-card, html[data-theme="dark"] .ahb-widget:hover > .ahb-block {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .06),
+      0 2px 4px rgba(0, 0, 0, .45),
+      0 22px 40px -18px var(--ahb-glow),
+      0 36px 60px -36px rgba(0, 0, 0, .9) !important;
+  }
+}
+html[data-theme="dark"] .ahb-icon3d { background: linear-gradient(150deg, var(--ahb-soft-2) 0%, #101722 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 -3px 0 rgba(0, 0, 0, .25), 0 0 0 1px var(--ahb-line), 0 8px 18px -8px var(--ahb-glow); }
+html[data-theme="dark"] .ahb-icon3d img { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .45)); }
+html[data-theme="dark"] .ahb-widget[data-widget] .card-heading h2, html[data-theme="dark"] .ahb-widget[data-widget] .ahb-block-head h2, html[data-theme="dark"] .ahb-widget[data-widget] .bod-head h2 { color: #eef2f7; }
+html[data-theme="dark"] .ahb-member-card { border-color: var(--ahb-rule) !important; background: #18202c; box-shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 12px 24px -20px var(--ahb-glow); }
