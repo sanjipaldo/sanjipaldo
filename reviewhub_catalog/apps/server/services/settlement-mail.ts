@@ -18,6 +18,8 @@
 // - 한 번만: 같은 공급사 · 같은 정산 기간은 한 번만(기록 baljuora_sync_store settlement_mail_log). 실패하면 그 기간 안(월 정산 1~3일)
 //   다음 실행 때 3번까지 다시. 동시에 두 번 돌지 않게 잠금(settlement_mail_lock, 조건부 저장).
 // - 관리자: 공급사 정산 화면 '정산일 자동 메일'(켜기·끄기 · 오늘 보낼 곳 · 미리보기 · 지금 보내기). 서버 기록에는 수만 남깁니다(이름·주소 없음).
+// - 2026-12-01 정산서 발송내역: 메일을 한 통 보낼 때마다(보냄·실패) 받는 주소 · 제목 · 금액 · 기간 · 보낸 메일 그대로를 settlement_mail_history에
+//   남깁니다(services/settlement-mail-history.ts, 관리자 메뉴 '정산서 발송내역').
 import { eq, inArray } from "drizzle-orm";
 import { invoiceFileName, invoiceWindow, type SupplierInvoice } from "@repo/shared/supplier-invoice";
 import {
@@ -51,6 +53,7 @@ import {
   supplierSafeInvoice
 } from "./settlement-download";
 import { COLOR, MAIL_DIVIDER, SITE_URL, escapeHtml, mailButton, mailCard, mailDocument, mailRow, num, won } from "./mail-design";
+import { importLegacySettlementMailLogSafely, recordSettlementMailHistory, type SettlementMailHistoryPeriod } from "./settlement-mail-history";
 import { getSupplierInvoice } from "./supplier-invoice";
 import { buildSupplierInvoicePdf, buildSupplierInvoiceXlsx } from "./supplier-invoice-files";
 import { loadSettlementDirectory, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
@@ -130,6 +133,12 @@ export type SettlementMailTarget = {
 };
 
 const nowIso = () => new Date().toISOString();
+
+/** 보내지 못한 까닭(관리자 화면 · 발송내역) */
+function mailErrorText(result: MailResult) {
+  if (result === "sent") return null;
+  return result === "skipped" ? "메일 발송 설정이 없어요" : "메일 서버가 받지 않았어요(주소·발송 설정 확인)";
+}
 
 async function readStore<T>(key: string, fallback: T): Promise<T> {
   const rows = await getDb().select().from(baljuoraSyncStore).where(eq(baljuoraSyncStore.key, key)).limit(1);
@@ -871,6 +880,8 @@ export async function runSettlementMail(input: {
   const lock = await claimLock();
   if (!lock) return { ...run, busy: true, note: "다른 곳에서 정산 메일을 보내는 중이에요. 잠시 뒤 다시 확인해 주세요." };
   try {
+    // 정산서 발송내역: 이 표 전에 보낸 메일 기록을 먼저 옮김(한 번만 — 아래에서 기록이 바뀌기 전에)
+    await importLegacySettlementMailLogSafely();
     const log = await readLog();
     const plan = await planSettlementMail(today, log);
     // 판매 수수료 청구(1~3일) — 계산이 실패해도 정산서 메일은 보냄
@@ -929,9 +940,14 @@ export async function runSettlementMail(input: {
           amount,
           tries: (before?.status === "failed" ? before.tries : 0) + 1,
           trigger: input.trigger,
-          error: result === "sent" ? null : result === "skipped" ? "메일 발송 설정이 없어요" : "메일 서버가 받지 않았어요(주소·발송 설정 확인)"
+          error: mailErrorText(result)
         };
+        return log.entries[key].tries;
       };
+      // 정산서 발송내역(관리자 메뉴) — 기록이 실패해도 보내기는 계속
+      const fromAddress = mailSenderAddress();
+      const history = (entry: Omit<Parameters<typeof recordSettlementMailHistory>[0], "sentDate" | "fromAddress" | "trigger" | "sentBy" | "transport">) =>
+        recordSettlementMailHistory({ ...entry, sentDate: today, fromAddress, trigger: input.trigger, sentBy: input.trigger === "admin" ? input.by ?? null : null, transport });
       const sendSafely = async (message: ServiceMailMessage): Promise<MailResult> => {
         try {
           return await send(message);
@@ -946,9 +962,42 @@ export async function runSettlementMail(input: {
           if (job.mail === "fee") {
             // 판매 수수료 청구서(파일 없음) — 보내면 '판매 수수료 청구' 상태를 청구 전 → 청구함으로(아래에서 한 번에)
             const target = job.target;
-            const mail = buildCommissionMail(feeMailInput(target, feePlan, feeAccount));
+            const feeInput = feeMailInput(target, feePlan, feeAccount);
+            const mail = buildCommissionMail(feeInput);
             const result = await sendSafely({ to: target.emails, subject: mail.subject, html: mail.html, text: mail.text, replyTo: DEFAULT_PARTNER_NOTIFY_TO });
-            record(feeMailKey(target.supplierName, target.month), target.supplierName, target.emails, target.amounts.total, result);
+            const attempt = record(feeMailKey(target.supplierName, target.month), target.supplierName, target.emails, target.amounts.total, result);
+            const range = monthRange(target.month);
+            await history({
+              mailKind: "fee",
+              supplierName: target.supplierName,
+              supplierId: target.supplierId,
+              toEmails: target.emails,
+              subject: mail.subject,
+              amount: target.amounts.total,
+              periods: [{ kind: "fee", period: target.month, start: range.start, end: range.end, payoutFrom: feeInput.dueFrom, payoutTo: feeInput.dueTo, type: "commission", commissionRate: target.commissionRate }],
+              details: {
+                saleAmount: target.saleAmount,
+                returnAmount: target.returnAmount,
+                netAmount: target.netAmount,
+                commissionRate: target.commissionRate,
+                commission: target.commission,
+                supply: target.amounts.supply,
+                tax: target.amounts.tax,
+                total: target.amounts.total,
+                vatIncluded: feePlan.vatIncluded,
+                orders: target.orders,
+                quantity: target.quantity,
+                account: feeAccount ? `${feeAccount.bankName} ${maskAccountNumber(feeAccount.accountNumber)} (예금주 ${feeAccount.accountHolder})` : null,
+                feeStatus: target.feeStatus,
+                attempt
+              },
+              attachments: [],
+              status: result === "sent" ? "sent" : "failed",
+              error: mailErrorText(result),
+              resend: target.status === "sent",
+              html: mail.html,
+              text: mail.text
+            });
             if (result === "sent") {
               fee.sent += 1;
               if (target.feeStatus === "pending") billed.push(target.supplierName);
@@ -959,16 +1008,61 @@ export async function runSettlementMail(input: {
           const target = job.target;
           const items = input.resend ? target.items : target.items.filter((item) => log.entries[settlementMailKey(item)]?.status !== "sent");
           if (items.length === 0) continue;
+          const wasSent = items.some((item) => log.entries[settlementMailKey(item)]?.status === "sent");
           // 거래명세서(PDF·엑셀) 첨부 + 판매 요약 — 만들지 못해도 메일은 보냄(본문에 안내)
           const extras = await collectSettlementMailExtras(target.supplierName, items, { files: true }).catch(() => null);
-          const mail = buildSettlementMail({ supplierName: target.supplierName, today, items, account: target.items.find((item) => item.account)?.account ?? null, details: extras?.details ?? null });
+          const account = target.items.find((item) => item.account)?.account ?? null;
+          const mail = buildSettlementMail({ supplierName: target.supplierName, today, items, account, details: extras?.details ?? null });
           const attachments = extras?.attachments ?? [];
           const result = await sendSafely({ to: target.emails, subject: mail.subject, html: mail.html, text: mail.text, replyTo: DEFAULT_PARTNER_NOTIFY_TO, ...(attachments.length > 0 ? { attachments } : {}) });
           if (result === "sent") {
             run.files = (run.files ?? 0) + attachments.length;
             if (attachments.length === 0) run.withoutFiles = (run.withoutFiles ?? 0) + 1;
           }
-          for (const item of items) record(settlementMailKey(item), target.supplierName, target.emails, item.suggested, result);
+          let attempt = 1;
+          for (const item of items) attempt = Math.max(attempt, record(settlementMailKey(item), target.supplierName, target.emails, item.suggested, result));
+          const ordered = [...items].sort((first, second) => first.start.localeCompare(second.start));
+          await history({
+            mailKind: "settlement",
+            supplierName: target.supplierName,
+            supplierId: target.supplierId,
+            toEmails: target.emails,
+            subject: mail.subject,
+            amount: ordered.reduce((sum, item) => sum + item.suggested, 0),
+            periods: ordered.map((item): SettlementMailHistoryPeriod => ({
+              kind: item.kind,
+              period: item.period,
+              start: item.start,
+              end: item.end,
+              payoutFrom: item.payoutFrom,
+              payoutTo: item.payoutTo,
+              type: item.type,
+              commissionRate: item.commissionRate,
+              goodsAmount: item.goodsAmount,
+              shippingFee: item.shippingFee,
+              payoutAmount: item.payoutAmount,
+              carry: item.carry,
+              suggested: item.suggested
+            })),
+            details: {
+              orders: extras?.details.orders ?? null,
+              quantity: extras?.details.quantity ?? null,
+              returnQuantity: extras?.details.returnQuantity ?? null,
+              previousPayout: extras?.details.previousPayout ?? null,
+              products: (extras?.details.products ?? []).slice(0, 5),
+              productCount: extras?.details.products.length ?? 0,
+              attachmentsMissing: extras ? extras.details.attachmentsMissing : true,
+              downloadExpiresAt: extras?.details.download?.expiresAt ?? null,
+              account: account ? `${account.bankName} ${maskAccountNumber(account.accountNumber)} (예금주 ${account.accountHolder})` : null,
+              attempt
+            },
+            attachments: attachments.map((file) => file.filename),
+            status: result === "sent" ? "sent" : "failed",
+            error: mailErrorText(result),
+            resend: wasSent,
+            html: mail.html,
+            text: mail.text
+          });
           if (result === "sent") run.sent += 1;
           else run.failed += 1;
           await save();

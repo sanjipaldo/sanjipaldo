@@ -412,6 +412,7 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
             ) : (
               <p className="smail-sender"><span>보내는 주소 <b>{data.from}</b></span><span>답장 받는 주소 <b>{data.replyTo}</b></span></p>
             )}
+            <Link to="/admin/settlementMails" className="smail-history-link">지금까지 보낸 메일은 <b>정산서 발송내역</b>에서 볼 수 있어요 ›</Link>
           </section>
 
           <section className="smail-today" aria-label="오늘 보낼 정산 메일">

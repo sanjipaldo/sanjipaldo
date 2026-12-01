@@ -1,0 +1,213 @@
+/* 관리자 > 정산서 발송내역(2026-12-01): 찾기 칸 · 요약 4칸 · 보낸 메일 목록(PC 표 · 1100px 이하 카드) · 한 통 자세히 팝업 */
+.smh-page { display: grid; gap: 16px; min-width: 0; }
+.smh-page .admin-page-heading { margin-bottom: 4px; }
+.smh-settings-link { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px; text-decoration: none; white-space: nowrap; }
+
+/* 찾기 */
+.smh-filters { display: grid; gap: 12px; min-width: 0; }
+.smh-filters.admin-card + .smh-stats, .smh-page .admin-card + .admin-card { margin-top: 0; }
+.smh-period { display: flex; flex-wrap: wrap; gap: 8px; }
+.smh-period button { min-height: 38px; padding: 0 15px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; color: var(--w-ink, #0e0f0c); background: #fff; font-size: 13.5px; font-weight: 650; cursor: pointer; }
+.smh-period button:hover { border-color: #9fb3a4; }
+.smh-period button.is-active { border-color: var(--w-ink, #0e0f0c); color: #fff; background: var(--w-ink, #0e0f0c); }
+.smh-range { display: flex; align-items: center; min-height: 24px; }
+.smh-range-label { display: inline-flex; align-items: center; gap: 6px; color: var(--w-body, #454745); font-size: 13.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.smh-dates { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--w-body, #454745); }
+.smh-dates input { min-height: 40px; padding: 0 10px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 12px; color: var(--w-ink, #0e0f0c); background: #fff; font-size: 14px; font-variant-numeric: tabular-nums; }
+.smh-search-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.smh-search { position: relative; display: flex; flex: 1 1 280px; align-items: center; min-width: 0; }
+.smh-search > svg { position: absolute; left: 13px; color: #868685; pointer-events: none; }
+.smh-search input { width: 100%; min-height: 42px; padding: 0 38px 0 38px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 12px; color: var(--w-ink, #0e0f0c); background: #fff; font-size: 14px; }
+.smh-search input:focus { border-color: #159565; outline: 3px solid rgba(21, 149, 101, .16); }
+.smh-search input::-webkit-search-cancel-button { display: none; }
+.smh-search button { position: absolute; right: 6px; display: inline-grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 999px; color: #6a6c6a; background: #f2f5ef; cursor: pointer; }
+.smh-seg { display: inline-flex; flex: 0 0 auto; gap: 2px; padding: 3px; border-radius: 12px; background: #f1f4ef; }
+.smh-seg button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 9px; color: #454745; background: transparent; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.smh-seg button b { color: #868685; font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.smh-seg button.is-active { color: var(--w-ink, #0e0f0c); background: #fff; box-shadow: 0 1px 3px rgba(14, 15, 12, .12); }
+.smh-seg button.is-active b { color: #159565; }
+.smh-seg button.is-alert b { color: #d22c4b; }
+.smh-seg.is-small button { min-height: 32px; padding: 0 10px; font-size: 12.5px; }
+
+/* 요약 4칸 */
+.smh-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.smh-stats article { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 16px 18px; border-radius: var(--w-radius-xl, 18px); background: #fff; }
+.smh-stats span { display: inline-flex; align-items: center; gap: 6px; color: #6a6c6a; font-size: 13px; font-weight: 700; }
+.smh-stats strong { color: var(--w-ink, #0e0f0c); font-size: 26px; font-weight: 850; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.smh-stats strong small { margin-left: 3px; color: #868685; font-size: 14px; font-weight: 700; }
+.smh-stats strong.is-money { color: #0b7a43; font-size: 22px; }
+.smh-stats strong.is-fee { color: #5b3fc4; font-size: 22px; }
+.smh-stats em { color: #868685; font-size: 12.5px; font-style: normal; font-weight: 650; }
+.smh-stats em.is-alert { color: #d22c4b; font-weight: 800; }
+
+/* 목록 */
+.smh-list-card { min-width: 0; transition: opacity .15s ease; }
+.smh-list-card.is-loading { opacity: .65; }
+.smh-list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.smh-list-head h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; color: var(--w-ink, #0e0f0c); font-size: 18px; font-weight: 850; }
+.smh-list-head h2 b { color: #159565; }
+.smh-list-head h2 span { color: #868685; font-size: 13px; font-weight: 650; }
+.smh-list-head .outline-button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; }
+.smh-spin { animation: smh-spin .8s linear infinite; }
+@keyframes smh-spin { to { transform: rotate(360deg); } }
+.smh-cols, .smh-row { display: grid; grid-template-columns: 112px minmax(0, 1.3fr) minmax(0, 1.15fr) 124px 150px 136px 14px; align-items: center; gap: 12px; }
+.smh-cols { padding: 0 14px 8px; border-bottom: 1px solid #e6ece2; color: #868685; font-size: 12px; font-weight: 800; }
+.smh-cols .is-right { text-align: right; }
+.smh-rows { display: grid; margin: 0; padding: 0; list-style: none; }
+.smh-rows li + li { border-top: 1px solid #eef2eb; }
+.smh-row { width: 100%; padding: 12px 14px; border: 0; border-radius: 12px; color: inherit; background: transparent; text-align: left; font: inherit; cursor: pointer; }
+.smh-row:hover { background: #f6faf3; }
+.smh-row:focus-visible { outline: 3px solid #0e0f0c; outline-offset: -3px; }
+.smh-row.is-failed { background: linear-gradient(90deg, #fff6f7, transparent 55%); }
+.smh-row > span { display: grid; gap: 3px; min-width: 0; }
+.smh-row b { overflow: hidden; color: var(--w-ink, #0e0f0c); font-size: 14px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+.smh-row small { overflow: hidden; color: #6a6c6a; font-size: 12.5px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.smh-when small { font-variant-numeric: tabular-nums; }
+.smh-what { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 7px; }
+.smh-what small { grid-column: 1 / -1; }
+.smh-kind { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-style: normal; font-weight: 800; white-space: nowrap; }
+.smh-kind.is-settlement { color: #0b7a43; background: #e3f6ec; }
+.smh-kind.is-fee { color: #5b3fc4; background: #efeafd; }
+.smh-amount { justify-items: end; text-align: right; }
+.smh-amount b { font-size: 15px; font-weight: 850; font-variant-numeric: tabular-nums; }
+.smh-row.is-fee .smh-amount b { color: #5b3fc4; }
+.smh-how small { display: flex; flex-wrap: wrap; gap: 4px; overflow: visible; white-space: normal; }
+.smh-chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; color: #454745; background: #f1f4ef; font-size: 11.5px; font-style: normal; font-weight: 700; white-space: nowrap; }
+.smh-chip.is-resend { color: #8a4b00; background: #fff3dc; }
+.smh-chip.is-legacy { color: #5d6b78; background: #eef1f5; }
+.smh-status { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 3px 9px; border-radius: 999px; font-size: 12.5px; font-style: normal; font-weight: 800; white-space: nowrap; }
+.smh-status.is-sent { color: #0b7a43; background: #e3f6ec; }
+.smh-status.is-failed { color: #d22c4b; background: #fdecee; }
+.smh-result small { color: #b4233f; white-space: normal; font-size: 11.5px; line-height: 1.4; }
+.smh-open { color: #a3aaa3; font-size: 20px; font-weight: 700; }
+.smh-imported { display: flex; align-items: flex-start; gap: 6px; margin: 14px 0 0; color: #6a6c6a; font-size: 12.5px; line-height: 1.55; }
+.smh-imported svg { flex: 0 0 auto; margin-top: 3px; }
+
+.smh-empty, .smh-none { display: grid; justify-items: center; gap: 8px; padding: 36px 20px; color: #454745; text-align: center; }
+.smh-empty svg, .smh-none svg { color: #159565; }
+.smh-empty strong, .smh-none strong { color: var(--w-ink, #0e0f0c); font-size: 16px; }
+.smh-empty p, .smh-none p { max-width: 560px; margin: 0; font-size: 13.5px; line-height: 1.6; word-break: keep-all; }
+.smh-none > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+.smh-empty .outline-button, .smh-none .outline-button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; }
+
+/* 한 통 자세히(팝업) */
+.smh-modal .asm-body { background: #fbfcfa; }
+.smh-detail { display: grid; grid-template-columns: minmax(0, 410px) minmax(0, 1fr); align-items: start; gap: 16px; }
+.smh-detail-info { display: grid; gap: 14px; min-width: 0; }
+.smh-detail-info section, .smh-detail-mail { min-width: 0; padding: 14px 16px; border: 1px solid #e6ece2; border-radius: 16px; background: #fff; }
+.smh-detail h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 0 10px; color: var(--w-ink, #0e0f0c); font-size: 15px; font-weight: 850; }
+.smh-detail h3 b { color: #0b7a43; font-size: 17px; font-variant-numeric: tabular-nums; }
+.smh-modal.is-fee .smh-detail h3 b { color: #5b3fc4; }
+.smh-dl, .smh-amounts { display: grid; gap: 7px; margin: 0; }
+.smh-dl > div, .smh-amounts > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; font-size: 13.5px; line-height: 1.5; }
+.smh-dl dt, .smh-amounts dt { color: #6a6c6a; font-weight: 700; }
+.smh-dl dd, .smh-amounts dd { display: grid; gap: 2px; margin: 0; color: var(--w-ink, #0e0f0c); font-weight: 600; overflow-wrap: anywhere; word-break: keep-all; }
+.smh-dl dd.is-sent { color: #0b7a43; font-weight: 800; }
+.smh-dl dd.is-failed { color: #d22c4b; font-weight: 800; }
+.smh-muted { color: #868685; font-weight: 600; }
+.smh-emails { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.smh-emails span { padding: 1px 8px; border-radius: 999px; color: #26302a; background: #f1f4ef; font-size: 12.5px; font-weight: 650; }
+.smh-files { display: grid; gap: 4px; }
+.smh-files > span { display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; }
+.smh-files > span > span { min-width: 0; overflow-wrap: anywhere; }
+.smh-files i { flex: 0 0 auto; padding: 1px 6px; border-radius: 5px; color: #fff; font-size: 11px; font-style: normal; font-weight: 800; }
+.smh-files i.is-pdf { background: #e5484d; }
+.smh-files i.is-xlsx { background: #1f8a4c; }
+.smh-amounts { padding: 0; }
+.smh-amounts + .smh-amounts { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #dfe6da; }
+.smh-amounts > div { grid-template-columns: 104px minmax(0, 1fr); }
+.smh-amounts dd { justify-items: end; text-align: right; font-variant-numeric: tabular-nums; }
+.smh-amounts dd small { color: #868685; font-size: 12px; font-weight: 600; }
+.smh-amounts .is-strong { margin-top: 2px; padding-top: 8px; border-top: 1px solid #e6ece2; }
+.smh-amounts .is-strong dt { color: var(--w-ink, #0e0f0c); font-weight: 850; }
+.smh-amounts .is-strong dd { color: #0b7a43; font-size: 16px; font-weight: 850; }
+.smh-modal.is-fee .smh-amounts .is-strong dd { color: #5b3fc4; }
+.smh-amounts.is-sub dd { justify-items: start; text-align: left; }
+.smh-amounts-title { margin: 0 0 2px; color: #163300; font-size: 13px; font-weight: 850; }
+.smh-total { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; color: #0b7a43; background: #e3f6ec; font-size: 14px; font-weight: 800; }
+.smh-products { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #dfe6da; }
+.smh-products p { margin: 0 0 6px; color: #6a6c6a; font-size: 12.5px; font-weight: 800; }
+.smh-products ol { display: grid; gap: 5px; margin: 0; padding-left: 22px; list-style: decimal; }
+.smh-products li::marker { color: #868685; font-size: 12.5px; font-weight: 800; }
+.smh-products li { font-size: 13px; }
+.smh-products li span { display: inline; color: var(--w-ink, #0e0f0c); font-weight: 650; overflow-wrap: anywhere; }
+.smh-products li b { margin-left: 6px; color: #26302a; font-variant-numeric: tabular-nums; }
+.smh-products li small { margin-left: 5px; color: #868685; }
+.smh-legacy-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 10px 12px; border-radius: 12px; color: #5d6b78; background: #eef1f5; font-size: 12.5px; line-height: 1.55; }
+.smh-legacy-note svg { flex: 0 0 auto; margin-top: 3px; }
+.smh-mail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.smh-mail-head h3 { margin: 0; }
+.smh-detail-mail iframe { display: block; width: 100%; height: max(520px, calc(100dvh - 270px)); border: 1px solid #e3e8df; border-radius: 12px; background: #f2f4f1; }
+.smh-text { max-height: max(520px, calc(100dvh - 270px)); margin: 0; overflow: auto; padding: 14px; border-radius: 12px; color: #26302a; background: #f7f9f5; font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+.smh-mail-none { display: grid; justify-items: center; gap: 6px; padding: 40px 12px; color: #868685; text-align: center; }
+.smh-mail-none p { margin: 0; font-size: 13.5px; }
+.smh-modal-state { display: grid; justify-items: center; gap: 8px; padding: 40px 12px; color: #d22c4b; text-align: center; }
+
+/* 목록 칸이 좁으면(노트북 · 태블릿 · 휴대폰) 표 대신 카드 — 화면 폭이 아니라 목록 칸 폭으로(왼쪽 메뉴가 있는 노트북에서도 안 잘리게) */
+.smh-page { container: smh-page / inline-size; }
+.smh-list-card { container: smh-list / inline-size; }
+@container smh-page (max-width: 760px) {
+  .smh-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container smh-list (max-width: 940px) {
+  .smh-cols { display: none; }
+  .smh-rows { display: grid; gap: 8px; }
+  .smh-rows li + li { border-top: 0; }
+  .smh-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "what result" "who amount" "when when" "how how";
+    align-items: start;
+    gap: 6px 12px;
+    height: 100%;
+    padding: 13px 14px;
+    border: 1px solid #e6ece2;
+    background: #fff;
+  }
+  .smh-row.is-failed { border-color: #f3c6cf; background: #fff8f9; }
+  .smh-what { grid-area: what; }
+  .smh-result { grid-area: result; justify-items: end; }
+  .smh-result small { display: none; }
+  .smh-result .smh-status { justify-self: end; }
+  .smh-who { grid-area: who; }
+  .smh-amount { grid-area: amount; }
+  .smh-when { grid-area: when; display: flex !important; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .smh-when b, .smh-when small { color: #6a6c6a; font-size: 12.5px; font-weight: 650; }
+  .smh-how { grid-area: how; display: flex !important; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+  .smh-how b { color: #6a6c6a; font-size: 12.5px; font-weight: 650; }
+  .smh-how small { display: inline-flex; }
+  .smh-row > .smh-open { display: none; }
+  .smh-what b, .smh-what small, .smh-who b, .smh-who small { overflow: visible; white-space: normal; overflow-wrap: anywhere; word-break: keep-all; }
+}
+/* 카드가 넉넉하면 두 줄로 */
+@container smh-list (min-width: 640px) and (max-width: 940px) {
+  .smh-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 팝업: 좁으면 보낸 내용 · 금액 아래에 보낸 메일 */
+@media (max-width: 900px) {
+  .smh-detail { grid-template-columns: minmax(0, 1fr); }
+  .smh-detail-mail iframe { height: 72vh; height: 72dvh; }
+}
+
+@media (max-width: 720px) {
+  .smh-page { gap: 12px; }
+  .smh-heading-actions { display: flex !important; }
+  .smh-settings-link { width: 100%; justify-content: center; }
+  .smh-period { gap: 6px; }
+  .smh-period button { min-height: 36px; padding: 0 12px; font-size: 13px; }
+  .smh-dates { width: 100%; }
+  .smh-dates input { flex: 1 1 0; min-width: 0; }
+  .smh-search { flex-basis: 100%; }
+  .smh-seg { display: flex; flex: 1 1 100%; }
+  .smh-seg button { flex: 1 1 0; min-width: 0; padding: 0 6px; }
+  .smh-seg.is-small { flex: 0 0 auto; }
+  .smh-stats { gap: 8px; }
+  .smh-stats article { padding: 13px 14px; }
+  .smh-stats strong { font-size: 22px; }
+  .smh-stats strong.is-money, .smh-stats strong.is-fee { font-size: 17px; }
+  .smh-list-head h2 { font-size: 16px; }
+  .smh-row b { font-size: 13.5px; }
+  .smh-detail-info section, .smh-detail-mail { padding: 12px 13px; }
+  .smh-dl > div { grid-template-columns: 76px minmax(0, 1fr); }
+  .smh-amounts > div { grid-template-columns: 96px minmax(0, 1fr); }
+}

@@ -53,6 +53,7 @@ import {
   Users,
   Receipt,
   HandCoins,
+  MailCheck,
   UserCog,
   BadgePercent
 } from "lucide-react";
@@ -89,7 +90,7 @@ import { listenBaljuoraRunner, whenBookmarkletTested } from "@/lib/baljuora-wind
 import { NEW_PRODUCT_DEFAULT_DAYS, NEW_PRODUCT_MAX_DAYS, NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, seoulDayKey, shortDayLabel } from "@/lib/new-products";
 import type { AdminCatalogData, AdminHomeData, Category, GuideContent, Notice, OperationsOverview, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
 
-type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "buyers" | "taxInvoices" | "settlements" | "admins" | "settings";
+type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "buyers" | "taxInvoices" | "settlements" | "settlementMails" | "admins" | "settings";
 
 // 공급사 센터 관련 관리자 화면(변경 요청 검토 · 공급사 계정 창)은 처음 열 때만 불러옵니다.
 const SupplierRequestsAdmin = lazy(() => import("./SupplierPortalAdmin").then((module) => ({ default: module.SupplierRequestsAdmin })));
@@ -104,6 +105,7 @@ const SalesDashboardAdmin = lazy(() => import("./SalesDashboardAdmin").then((mod
 const BuyersAdmin = lazy(() => import("./BuyersAdmin").then((module) => ({ default: module.BuyersAdmin })));
 const TaxInvoiceAdmin = lazy(() => import("./TaxInvoiceAdmin").then((module) => ({ default: module.TaxInvoiceAdmin })));
 const SupplierSettlementsAdmin = lazy(() => import("./SupplierSettlementsAdmin").then((module) => ({ default: module.SupplierSettlementsAdmin })));
+const SettlementMailHistoryAdmin = lazy(() => import("./SettlementMailHistoryAdmin").then((module) => ({ default: module.SettlementMailHistoryAdmin })));
 // 운영 홈(2026-11-24: 판매 요약·매출처·공급사·칸 편집)과 관리자 계정(서브 마스터)은 처음 열 때 불러옵니다.
 const AdminHomeBoard = lazy(() => import("./AdminHomeBoard"));
 const AdminAccountsAdmin = lazy(() => import("./AdminAccountsAdmin").then((module) => ({ default: module.AdminAccountsAdmin })));
@@ -677,6 +679,8 @@ const adminNav: Array<{ section: AdminSection; label: string; icon: typeof Boxes
   { section: "taxInvoices", label: "세금계산서 신고", icon: Receipt, group: "baljuora" },
   { section: "suppliers", label: "공급사 관리", icon: Store, group: "supplier" },
   { section: "settlements", label: "공급사 정산", icon: HandCoins, group: "supplier" },
+  // 정산서 발송내역(2026-12-01): 정산일 자동 메일로 보낸 정산서·판매 수수료 청구서 기록(날짜·검색, 누르면 보낸 메일 그대로)
+  { section: "settlementMails", label: "정산서 발송내역", icon: MailCheck, group: "supplier" },
   { section: "supplierRequests", label: "변경 요청", icon: Inbox, group: "supplier" },
   { section: "sourcing", label: "입점·소싱 요청", icon: ClipboardList, group: "supplier" },
   { section: "notices", label: "공지·필독", icon: Bell, group: "operations" },
@@ -826,7 +830,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     // Bundles load only their group payload on demand. Fetching the complete
     // 2,347-product catalog here made the bundle list wait for data it never
     // renders.
-    const childOwnsData = new Set<AdminSection>(["bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "buyers", "taxInvoices", "settlements", "admins", "settings"]);
+    const childOwnsData = new Set<AdminSection>(["bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "buyers", "taxInvoices", "settlements", "settlementMails", "admins", "settings"]);
     if (childOwnsData.has(section)) {
       if (!silent) setLoading(false);
       return;
@@ -1023,6 +1027,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
               {section === "sourcing" && <SourcingAdmin data={data} refresh={refresh} />}
               {section === "sync" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>발주오라 동기화를 불러오는 중…</span></div>}><BaljuoraSyncAdmin /></Suspense>}
               {section === "backup" && <BackupAdmin />}
+              {section === "settlementMails" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>정산서 발송내역을 불러오는 중…</span></div>}><SettlementMailHistoryAdmin /></Suspense>}
               {section === "admins" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>관리자 계정을 불러오는 중…</span></div>}><AdminAccountsAdmin /></Suspense>}
               {section === "settings" && <AdminSettingsPage name={adminName} username={(adminSession?.user as { username?: string | null } | undefined)?.username ?? null} isPrimary={isPrimaryAdmin} onSignOut={() => void signOut()} />}
               {(section === "sales" || section === "buyers" || section === "taxInvoices" || section === "settlements") && (

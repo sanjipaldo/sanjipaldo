@@ -124,3 +124,8 @@
   .smail-foot > div > button { flex: 1 1 auto; }
   .smail-preview iframe { height: 58vh; }
 }
+
+/* 정산서 발송내역으로 가는 줄(2026-12-01) */
+.smail-history-link { display: inline-flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; color: #0b6b48; font-size: 13px; font-weight: 650; text-decoration: none; word-break: keep-all; }
+.smail-history-link b { font-weight: 850; }
+.smail-history-link:hover { text-decoration: underline; }

@@ -12,6 +12,7 @@ const { executeSql } = await import("../_core/db");
 const { applyMigrations, fetchWithAuth, resetDatabase, signUpAndGetToken } = await import("../_test/helpers");
 const { startFakeSmtp, decodeMailSubject } = await import("../_test/fake-smtp");
 const mail = await import("../services/settlement-mail");
+const history = await import("../services/settlement-mail-history");
 
 const MAIL_ENV = ["RESEND_API_KEY", "MAIL_FROM", "MAIL_NOTIFY_TO", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "CRON_SECRET"] as const;
 let savedEnv: Record<string, string | undefined> = {};
@@ -26,7 +27,9 @@ beforeEach(async () => {
   await resetDatabase();
   await executeSql("DELETE FROM baljuora_sales_lines");
   await executeSql("DELETE FROM supplier_settlements");
-  await executeSql("DELETE FROM baljuora_sync_store WHERE key IN ('supplier_settlement_settings', 'supplier_bank_accounts', 'settlement_mail_settings', 'settlement_mail_log', 'settlement_mail_lock') OR key LIKE 'supplier_paid:%'");
+  await executeSql("DELETE FROM baljuora_sync_store WHERE key IN ('supplier_settlement_settings', 'supplier_bank_accounts', 'settlement_mail_settings', 'settlement_mail_log', 'settlement_mail_lock', 'settlement_mail_history_imported', 'hometax_settings') OR key LIKE 'supplier_paid:%'");
+  await executeSql("DELETE FROM settlement_mail_history");
+  history.resetSettlementMailHistoryForTest();
   await executeSql("DELETE FROM suppliers WHERE id LIKE 'sm-%'");
   await executeSql(
     "INSERT INTO suppliers (id, name, email, isActive) VALUES ('sm-w', '주간농원(메일)', 'weekly@example.com; second@example.com, not-an-email', 1), ('sm-m', '월간상회(메일)', 'monthly@example.com', 1), ('sm-n', '주소없는농장(메일)', NULL, 1), ('sm-d', '매일농장(메일)', 'daily@example.com', 1)"
@@ -558,5 +561,222 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
     const off = await mail.runSettlementMail({ trigger: "cron", today: "2026-12-01", sender: fake.send });
     expect(off).toMatchObject({ sent: 1, fee: { sent: 0, leftover: 0 } });
     expect((await mail.getSettlementMailSettings())).toMatchObject({ enabled: true, feeEnabled: false });
+  });
+});
+
+// 정산서 발송내역(2026-12-01 관리자 요청 "메일로 보낸 정산서를 어드민에서 — 몇 월 며칠에 어떤 정산서를 누구한테, 어떻게, 금액은 어떻게 —
+// 누르면 팝업으로, 메뉴 '정산서 발송내역', 검색 · 날짜 지정"): 메일을 보낼 때마다 settlement_mail_history에 한 줄(migration 041).
+type HistoryRow = {
+  id: string; sentAt: string; sentDate: string; mailKind: string; supplierName: string; toEmails: string[]; subject: string; title: string; periodText: string;
+  amount: number; status: string; error: string | null; trigger: string; sentBy: string | null; resend: boolean; legacy: boolean; attachments: number; hasContent: boolean;
+};
+type HistoryList = { ready: boolean; total: number; suppliers: number; page: number; size: number; facets: Array<{ mailKind: string; status: string; count: number; amount: number }>; rows: HistoryRow[]; imported: { count: number } | null };
+type HistoryDetail = HistoryRow & { fromAddress: string | null; transport: string | null; periods: Array<Record<string, unknown>>; details: Record<string, unknown>; attachmentNames: string[]; html: string | null; text: string | null };
+
+describe("정산서 발송내역", () => {
+  const list = async (admin: string, query = "") => json<HistoryList>(await fetchWithAuth(app, admin, `/api/settlement-mail/admin/history${query ? `?${query}` : ""}`));
+  const detail = async (admin: string, id: string) => json<HistoryDetail>(await fetchWithAuth(app, admin, `/api/settlement-mail/admin/history/${encodeURIComponent(id)}`));
+
+  it("보낸 정산서가 남음: 언제 · 누구에게 · 어떤 정산서 · 금액 내역 · 보낸 메일 그대로 · 검색 · 날짜 · 종류 · 결과 거르기 · 관리자만", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+    const fake = fakeSender();
+    await mail.runSettlementMail({ trigger: "cron", today: "2026-11-30", sender: fake.send });
+    expect(fake.sent).toHaveLength(1);
+    const message = fake.sent[0];
+
+    const page = await list(admin, "from=2026-11-01&to=2026-11-30");
+    expect(page.data).toMatchObject({ ready: true, total: 1, suppliers: 1, page: 1, size: 20 });
+    const row = page.data.rows[0];
+    expect(row).toMatchObject({
+      sentDate: "2026-11-30",
+      mailKind: "settlement",
+      supplierName: "주간농원(메일)",
+      toEmails: ["weekly@example.com", "second@example.com"],
+      subject: message.subject,
+      title: "11.23 ~ 11.29 정산서",
+      periodText: "11월 23일(월) ~ 11월 29일(일) 판매분",
+      amount: 27000,
+      status: "sent",
+      error: null,
+      trigger: "cron",
+      sentBy: null,
+      resend: false,
+      legacy: false,
+      attachments: 2,
+      hasContent: true
+    });
+    expect(Date.parse(row.sentAt)).not.toBeNaN();
+    expect(page.data.facets).toEqual([{ mailKind: "settlement", status: "sent", count: 1, amount: 27000 }]);
+
+    // 누르면(상세): 받는 주소 · 금액 내역(판매 대금 + 배송비 = 정산 금액 → 입금 예정) · 판매 요약 · 첨부 · 보낸 메일 그대로
+    const item = await detail(admin, row.id);
+    expect(item.data.html).toBe(message.html);
+    expect(item.data.text).toBe(message.text);
+    expect(item.data.periods).toEqual([{
+      kind: "weekly", period: "2026-11-23", start: "2026-11-23", end: "2026-11-29", payoutFrom: "2026-11-30", payoutTo: "2026-11-30",
+      type: "commission", commissionRate: 10, goodsAmount: 24000, shippingFee: 3000, payoutAmount: 27000, carry: 0, suggested: 27000
+    }]);
+    expect(item.data.details).toMatchObject({
+      orders: 1, quantity: 2, returnQuantity: 0, previousPayout: null, productCount: 1, attachmentsMissing: false, attempt: 1,
+      account: "하나은행 ···1234 (예금주 주간농원)",
+      products: [{ name: "주간 사과 5kg", quantity: 2, amount: 24000 }]
+    });
+    expect(String(item.data.details.downloadExpiresAt)).toMatch(/^2027-/);
+    expect(item.data.attachmentNames).toEqual(["두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.pdf", "두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.xlsx"]);
+    // 공급사 계좌는 끝 4자리만(메일 본문과 같음)
+    expect(JSON.stringify(item.data.details)).not.toContain("123-456789-01234");
+
+    // 검색(공급사 · 받는 주소 · 제목) · 날짜 · 종류 · 결과
+    const total = async (query: string) => (await list(admin, query)).data.total;
+    expect(await total(`q=${encodeURIComponent("주간농원")}`)).toBe(1);
+    expect(await total("q=second%40example")).toBe(1);
+    expect(await total(`q=${encodeURIComponent("11.23 ~ 11.29 정산서")}`)).toBe(1);
+    expect(await total(`q=${encodeURIComponent("월간상회")}`)).toBe(0);
+    expect(await total("q=%25")).toBe(0);
+    expect(await total("q=_")).toBe(0);
+    expect(await total("from=2026-12-01")).toBe(0);
+    expect(await total("to=2026-11-29")).toBe(0);
+    expect(await total("from=2026-11-30&to=2026-11-30")).toBe(1);
+    expect(await total("kind=fee")).toBe(0);
+    expect(await total("kind=settlement&status=sent")).toBe(1);
+    expect(await total("status=failed")).toBe(0);
+    expect((await list(admin, "size=5&page=2")).data).toMatchObject({ total: 1, page: 2, size: 5, rows: [] });
+
+    // 잘못된 조건 400 · 없는 기록 404 · 로그인 없음 401 · 관리자 아님 403
+    for (const query of ["from=2026-13-01", "to=2026-02-30", "from=2026-12-01&to=2026-11-01", "kind=other", "status=pending", "size=500"]) {
+      expect((await fetchWithAuth(app, admin, `/api/settlement-mail/admin/history?${query}`)).status).toBe(400);
+    }
+    expect((await fetchWithAuth(app, admin, "/api/settlement-mail/admin/history/nope")).status).toBe(404);
+    expect((await app.fetch(new Request("http://localhost/api/settlement-mail/admin/history"))).status).toBe(401);
+    expect((await app.fetch(new Request(`http://localhost/api/settlement-mail/admin/history/${row.id}`))).status).toBe(401);
+    const user = await signUpAndGetToken(app);
+    expect((await fetchWithAuth(app, user.token, "/api/settlement-mail/admin/history")).status).toBe(403);
+    expect((await fetchWithAuth(app, user.token, `/api/settlement-mail/admin/history/${row.id}`)).status).toBe(403);
+  });
+
+  it("실패한 메일도 까닭과 함께 남고, 다시 보내면 새 줄(몇 번째 시도 · 다시 보냄 · 보낸 관리자)", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+    const fake = fakeSender(["failed"]);
+    await mail.runSettlementMail({ trigger: "cron", today: "2026-11-30", sender: fake.send });
+    await mail.runSettlementMail({ trigger: "cron", today: "2026-11-30", sender: fake.send });
+    await mail.runSettlementMail({ trigger: "admin", by: "master", today: "2026-11-30", suppliers: ["주간농원(메일)"], resend: true, sender: fake.send });
+    expect(fake.sent).toHaveLength(3);
+    const page = await list(admin);
+    expect(page.data.rows.map((row) => [row.status, row.trigger, row.sentBy, row.resend, row.error])).toEqual([
+      ["sent", "admin", "master", true, null],
+      ["sent", "cron", null, false, null],
+      ["failed", "cron", null, false, "메일 서버가 받지 않았어요(주소·발송 설정 확인)"]
+    ]);
+    const attempts = await Promise.all(page.data.rows.map(async (row) => (await detail(admin, row.id)).data.details.attempt));
+    expect(attempts).toEqual([1, 2, 1]);
+    expect(page.data.facets.sort((left, right) => left.status.localeCompare(right.status))).toEqual([
+      { mailKind: "settlement", status: "failed", count: 1, amount: 27000 },
+      { mailKind: "settlement", status: "sent", count: 2, amount: 54000 }
+    ]);
+    expect((await list(admin, "status=failed")).data.total).toBe(1);
+    expect((await list(admin, `q=master`)).data.total).toBe(1);
+  });
+
+  it("판매 수수료 청구서: 청구 금액 계산(판매 대금 × 10% · 공급가액 + 부가세) · 입금 계좌는 끝 4자리만 기록 · 월 정산서와 함께", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+    expect((await fetchWithAuth(app, admin, "/api/settlement-mail/admin/fee-account", jsonInit("PUT", { bankName: "테스트은행", accountNumber: "000-1111-2222-33", accountHolder: "(주) 두고홀딩스" }))).status).toBe(200);
+    const fake = fakeSender();
+    const result = await mail.runSettlementMail({ trigger: "cron", today: "2026-12-01", sender: fake.send });
+    expect(result).toMatchObject({ sent: 1, fee: { sent: 2 } });
+
+    const fees = await list(admin, "kind=fee");
+    expect(fees.data.total).toBe(2);
+    expect(fees.data.rows.map((row) => [row.supplierName, row.title, row.periodText, row.amount, row.attachments])).toEqual(expect.arrayContaining([
+      ["주간농원(메일)", "11월 판매 수수료 청구서", "11월 1일 ~ 11월 30일 판매분", 2400, 0],
+      ["매일농장(메일)", "11월 판매 수수료 청구서", "11월 1일 ~ 11월 30일 판매분", 500, 0]
+    ]));
+    const weekly = fees.data.rows.find((row) => row.supplierName === "주간농원(메일)")!;
+    const bill = fake.sent.find((message) => message.subject.includes("2,400원 입금 요청"))!;
+    expect(weekly.subject).toBe(bill.subject);
+    const item = await detail(admin, weekly.id);
+    expect(item.data.periods).toEqual([{ kind: "fee", period: "2026-11", start: "2026-11-01", end: "2026-11-30", payoutFrom: "2026-12-01", payoutTo: "2026-12-03", type: "commission", commissionRate: 10 }]);
+    expect(item.data.details).toMatchObject({
+      saleAmount: 24000, returnAmount: 0, netAmount: 24000, commissionRate: 10, commission: 2400, supply: 2182, tax: 218, total: 2400, vatIncluded: true,
+      account: "테스트은행 ···2233 (예금주 (주) 두고홀딩스)", feeStatus: "pending", attempt: 1
+    });
+    expect(JSON.stringify(item.data.details)).not.toContain("000-1111-2222-33");
+    expect(item.data.html).toBe(bill.html);
+
+    const settlement = await list(admin, "kind=settlement");
+    expect(settlement.data.rows.map((row) => [row.supplierName, row.title, row.periodText, row.amount])).toEqual([["월간상회(메일)", "11월 정산서", "11월 1일 ~ 11월 30일 판매분", 15000]]);
+    const facets = Object.fromEntries((await list(admin)).data.facets.map((facet) => [`${facet.mailKind}:${facet.status}`, [facet.count, facet.amount]]));
+    expect(facets).toEqual({ "settlement:sent": [1, 15000], "fee:sent": [2, 2900] });
+  });
+
+  it("이 기능 전에 보낸 메일(정산 메일 기록)은 한 번만 옮겨 옴(내용 없음) · 한 통에 담은 기간은 한 줄 · 새로 기록한 메일보다 늦은 기록은 빼고", async () => {
+    const admin = await adminToken();
+    const now = new Date().toISOString();
+    const saveLog = (entries: Record<string, unknown>) => executeSql(
+      "INSERT INTO baljuora_sync_store (key, value, updatedAt) VALUES ('settlement_mail_log', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      [JSON.stringify({ entries, runs: [] }), now]
+    );
+    await saveLog({
+      "주간농원(메일)|w:2026-11-16": { supplierName: "주간농원(메일)", date: "2026-11-23", status: "sent", at: "2026-11-22T23:05:01.120Z", to: ["weekly@example.com"], amount: 30000, tries: 1, trigger: "cron", error: null },
+      "주간농원(메일)|2026-10": { supplierName: "주간농원(메일)", date: "2026-11-23", status: "sent", at: "2026-11-22T23:05:01.180Z", to: ["weekly@example.com"], amount: 12000, tries: 1, trigger: "cron", error: null },
+      "월간상회(메일)|2026-10": { supplierName: "월간상회(메일)", date: "2026-11-02", status: "failed", at: "2026-11-02T00:10:00.000Z", to: ["monthly@example.com"], amount: 15000, tries: 2, trigger: "admin", error: "메일 서버가 받지 않았어요(주소·발송 설정 확인)" },
+      "매일농장(메일)|fee:2026-10": { supplierName: "매일농장(메일)", date: "2026-11-01", status: "sent", at: "2026-10-31T23:03:00.000Z", to: ["daily@example.com"], amount: 500, tries: 1, trigger: "cron", error: null },
+      "엉뚱한곳|inv:2026-10": { supplierName: "엉뚱한곳", date: "2026-11-01", status: "sent", at: "2026-10-31T23:03:00.000Z", to: [], amount: 1, tries: 1, trigger: "cron", error: null },
+      "깨진기록|w:2026-11-16": { supplierName: "깨진기록", status: "sent", at: "언제", amount: 1 }
+    });
+    const first = await list(admin);
+    expect(first.data.total).toBe(3);
+    expect(first.data.imported).toMatchObject({ count: 3 });
+    expect(first.data.rows.map((row) => [row.sentDate, row.mailKind, row.supplierName, row.title, row.periodText, row.amount, row.status, row.trigger, row.legacy, row.hasContent, row.subject])).toEqual([
+      ["2026-11-23", "settlement", "주간농원(메일)", "정산서 2건", "10.1 ~ 10.31 외 1건", 42000, "sent", "cron", true, false, ""],
+      ["2026-11-02", "settlement", "월간상회(메일)", "10월 정산서", "10월 1일 ~ 10월 31일 판매분", 15000, "failed", "admin", true, false, ""],
+      ["2026-11-01", "fee", "매일농장(메일)", "10월 판매 수수료 청구서", "10월 1일 ~ 10월 31일 판매분", 500, "sent", "cron", true, false, ""]
+    ]);
+    const merged = await detail(admin, first.data.rows[0].id);
+    expect(merged.data).toMatchObject({ html: null, text: null, toEmails: ["weekly@example.com"], sentAt: "2026-11-22T23:05:01.120Z" });
+    expect(merged.data.periods).toEqual([
+      { kind: "monthly", period: "2026-10", start: "2026-10-01", end: "2026-10-31", payoutFrom: "2026-11-01", payoutTo: "2026-11-03", suggested: 12000 },
+      { kind: "weekly", period: "2026-11-16", start: "2026-11-16", end: "2026-11-22", payoutFrom: "2026-11-23", payoutTo: "2026-11-23", suggested: 30000 }
+    ]);
+    // 한 번만(다시 열어도·서버를 다시 켜도 그대로)
+    history.resetSettlementMailHistoryForTest();
+    expect((await list(admin)).data.total).toBe(3);
+
+    // 새로 기록한 메일이 이미 있으면 그보다 늦은 기록은 옮기지 않음(같은 메일 두 번 방지)
+    await executeSql("DELETE FROM settlement_mail_history");
+    await executeSql("DELETE FROM baljuora_sync_store WHERE key = 'settlement_mail_history_imported'");
+    history.resetSettlementMailHistoryForTest();
+    await executeSql(
+      "INSERT INTO settlement_mail_history (id, sentAt, sentDate, mailKind, supplierName, toEmails, subject, amount, periods, status, sendTrigger) VALUES ('new-1', '2026-11-30T00:00:00.000Z', '2026-11-30', 'settlement', '주간농원(메일)', '[]', '새로 기록한 메일', 27000, '[]', 'sent', 'cron')"
+    );
+    await saveLog({
+      "주간농원(메일)|w:2026-11-16": { supplierName: "주간농원(메일)", date: "2026-11-23", status: "sent", at: "2026-11-22T23:05:01.120Z", to: [], amount: 30000, tries: 1, trigger: "cron", error: null },
+      "주간농원(메일)|w:2026-11-23": { supplierName: "주간농원(메일)", date: "2026-11-30", status: "sent", at: "2026-11-30T00:00:00.400Z", to: [], amount: 27000, tries: 1, trigger: "cron", error: null }
+    });
+    const after = await list(admin);
+    expect(after.data.rows.map((row) => [row.subject || row.title, row.legacy])).toEqual([["새로 기록한 메일", false], ["11.16 ~ 11.22 정산서", true]]);
+  });
+
+  it("041 전 DB(운영 DB를 같이 쓰는 미리보기)면 기록 없이 메일은 그대로 보내고 목록은 '운영 배포 뒤' · 상세 503", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+    await executeSql("DROP TABLE IF EXISTS settlement_mail_history");
+    history.resetSettlementMailHistoryForTest();
+    try {
+      const fake = fakeSender();
+      expect(await mail.runSettlementMail({ trigger: "cron", today: "2026-11-30", sender: fake.send })).toMatchObject({ sent: 1, failed: 0 });
+      expect(fake.sent).toHaveLength(1);
+      const page = await list(admin);
+      expect(page.data).toMatchObject({ ready: false, total: 0, rows: [] });
+      expect((await fetchWithAuth(app, admin, "/api/settlement-mail/admin/history/abc")).status).toBe(503);
+    } finally {
+      const { readFileSync } = await import("node:fs");
+      const sql = readFileSync(join(__dirname, "../migrations/041_settlement_mail_history.sql"), "utf8")
+        .split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+      for (const statement of sql.split(/;\s*(?:\n|$)/).map((part) => part.trim()).filter(Boolean)) await executeSql(statement);
+      history.resetSettlementMailHistoryForTest();
+    }
   });
 });

@@ -3,7 +3,9 @@ import { z } from "zod";
 import { apiFailure, apiSuccess } from "@repo/shared/http";
 import { DatabaseError } from "../_core/db";
 import { adminRoute } from "../_core/route-helpers";
+import { isDateKey } from "@repo/shared/supplier-portal";
 import { downloadProblemPage, settlementDownloadFile, settlementDownloadPage } from "../services/settlement-download";
+import { getSettlementMailHistoryItem, listSettlementMailHistory } from "../services/settlement-mail-history";
 import { getSettlementMailStatus, previewSettlementMail, runSettlementMail, saveFeeAccount, saveSettlementMailSettings } from "../services/settlement-mail";
 
 // 정산일 아침 8시 공급사 자동 메일 API (/api/settlement-mail) — services/settlement-mail.ts
@@ -13,6 +15,8 @@ import { getSettlementMailStatus, previewSettlementMail, runSettlementMail, save
 // - PUT  /admin/settings  : 관리자 — 자동 메일 켜기·끄기 {enabled?, feeEnabled?}(feeEnabled = 판매 수수료 청구 메일)
 // - PUT  /admin/fee-account : 관리자 — 판매 수수료 입금 계좌 {bankName, accountNumber, accountHolder} 또는 {clear: true}
 // - POST /admin/send      : 관리자 — 지금 보내기 {suppliers?, resend?, mail?}(아직 안 보낸 곳만, resend는 고른 공급사만 다시, mail = settlement|fee)
+// - GET  /admin/history   : 관리자 — 정산서 발송내역(?from&to=YYYY-MM-DD 보낸 날 · q 검색 · kind=all|settlement|fee · status=all|sent|failed · page · size)
+// - GET  /admin/history/:id : 관리자 — 발송내역 한 통(받는 주소 · 금액 내역 · 보낸 메일 그대로) — services/settlement-mail-history.ts
 // - GET  /download        : 공급사 — 메일의 '정산서 다운로드 받기'(?t=서명한 링크, 로그인 없음) → PDF·엑셀 고르는 화면 — services/settlement-download.ts
 // - GET  /download/file   : 공급사 — 거래명세서 파일(?t&n=정산 기간 순번&format=pdf|xlsx)
 export const settlementMailRouter = new Hono();
@@ -117,6 +121,43 @@ settlementMailRouter.post("/admin/send", adminRoute, async (c) => {
     const result = await runSettlementMail({ trigger: "admin", by: adminName(c), suppliers: parsed.data.suppliers, resend: parsed.data.resend, mail: parsed.data.mail });
     if (result.busy) return c.json(apiFailure("CONFLICT", result.note ?? "다른 곳에서 정산 메일을 보내는 중이에요."), 409);
     return c.json(apiSuccess(result));
+  } catch (error) {
+    return failure(c, error);
+  }
+});
+
+// ── 정산서 발송내역(관리자 메뉴 '정산서 발송내역', 2026-12-01) ─────────────────
+const HistoryQuery = z.object({
+  from: z.string().refine(isDateKey).optional(),
+  to: z.string().refine(isDateKey).optional(),
+  q: z.string().max(100).optional(),
+  kind: z.enum(["all", "settlement", "fee"]).optional(),
+  status: z.enum(["all", "sent", "failed"]).optional(),
+  page: z.coerce.number().int().min(1).max(100_000).optional(),
+  size: z.coerce.number().int().min(5).max(100).optional()
+});
+
+settlementMailRouter.get("/admin/history", adminRoute, async (c) => {
+  const raw = Object.fromEntries(Object.entries(c.req.query()).filter(([, value]) => value !== ""));
+  const parsed = HistoryQuery.safeParse(raw);
+  if (!parsed.success) return c.json(apiFailure("VALIDATION_ERROR", "날짜·검색 조건을 확인해 주세요."), 400);
+  if (parsed.data.from && parsed.data.to && parsed.data.from > parsed.data.to) {
+    return c.json(apiFailure("VALIDATION_ERROR", "시작 날짜가 끝 날짜보다 늦어요."), 400);
+  }
+  try {
+    c.header("Cache-Control", "no-store");
+    return c.json(apiSuccess(await listSettlementMailHistory(parsed.data)));
+  } catch (error) {
+    return failure(c, error);
+  }
+});
+
+settlementMailRouter.get("/admin/history/:id", adminRoute, async (c) => {
+  const id = c.req.param("id");
+  if (!id || id.length > 80) return c.json(apiFailure("VALIDATION_ERROR", "발송내역을 찾지 못했어요."), 400);
+  try {
+    c.header("Cache-Control", "no-store");
+    return c.json(apiSuccess(await getSettlementMailHistoryItem(id)));
   } catch (error) {
     return failure(c, error);
   }

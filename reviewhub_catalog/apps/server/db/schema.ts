@@ -854,3 +854,42 @@ export const supplierProfileChanges = sqliteTable(
 );
 
 export type SupplierProfileChangeRow = typeof supplierProfileChanges.$inferSelect;
+
+// 정산서 발송내역(migration 041, 2026-12-01): 정산일 자동 메일이 공급사에게 메일을 한 통 보낼 때마다(보냄·실패 모두) 1행.
+// mailKind = settlement(정산서) · fee(판매 수수료 청구서), sentDate = 보낸 날(한국 날짜), amount = 입금 예정 합계 · 입금 요청 금액,
+// periods·details·attachments·toEmails = JSON, sendTrigger = cron · admin, legacy 1 = 이 표 전에 보낸 메일(내용 없음), html·text = 보낸 메일 그대로.
+export const settlementMailHistory = sqliteTable(
+  "settlement_mail_history",
+  {
+    id: text("id").primaryKey(),
+    sentAt: text("sentAt").notNull(),
+    sentDate: text("sentDate").notNull(),
+    mailKind: text("mailKind").notNull(),
+    supplierName: text("supplierName").notNull(),
+    supplierId: text("supplierId"),
+    toEmails: text("toEmails").notNull().default("[]"),
+    fromAddress: text("fromAddress"),
+    subject: text("subject").notNull().default(""),
+    amount: integer("amount").notNull().default(0),
+    periods: text("periods").notNull().default("[]"),
+    details: text("details").notNull().default("{}"),
+    attachments: text("attachments").notNull().default("[]"),
+    status: text("status").notNull(),
+    error: text("error"),
+    sendTrigger: text("sendTrigger").notNull(),
+    sentBy: text("sentBy"),
+    transport: text("transport"),
+    resend: integer("resend").notNull().default(0),
+    legacy: integer("legacy").notNull().default(0),
+    html: text("html"),
+    text: text("text"),
+    createdAt: text("createdAt").notNull().default(sql`CURRENT_TIMESTAMP`)
+  },
+  (table) => [
+    index("idx_settlement_mail_history_sent").on(table.sentAt),
+    index("idx_settlement_mail_history_date").on(table.sentDate, table.sentAt),
+    index("idx_settlement_mail_history_supplier").on(table.supplierName, table.sentAt)
+  ]
+);
+
+export type SettlementMailHistoryRow = typeof settlementMailHistory.$inferSelect;
