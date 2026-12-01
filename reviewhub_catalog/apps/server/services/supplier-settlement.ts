@@ -11,10 +11,12 @@
 //   지급 완료 때 관리자가 적은 입금액·입금일을 마이그레이션 없이 baljuora_sync_store "supplier_paid:<기록 열쇠>|<공급사 이름>"에 둡니다
 //   (그때 계산한 지급 합계·기간 첫날도 함께 — 차이와 지난 정산까지 쌓인 차이를 셈). 지급 대기로 되돌리면 지웁니다.
 import { and, eq, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
-import { SALES_EXCLUDED_STATUSES } from "@repo/shared/baljuora-sales";
+import { SALES_EXCLUDED_STATUSES, cleanCsRequests, csRequestAmounts, csRequestDone, isRevenueStatus, seoulDateOf, type BaljuoraCsRequest } from "@repo/shared/baljuora-sales";
 import type { SettlementShippingMode } from "@repo/shared/baljuora-dashboard";
 import {
   DEFAULT_SETTLEMENT_SETTINGS,
+  SETTLEMENT_START_DATE,
+  addDays,
   DEFAULT_SUPPLIER_COMMISSION_RATE,
   SUPPLIER_PAID_KEY_PREFIX,
   SUPPLIER_GOODS_INVOICE_KEY_PREFIX,
@@ -37,7 +39,8 @@ import {
 } from "@repo/shared/supplier-portal";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncStore, products, supplierAccounts, supplierSettlements, suppliers } from "../db/schema";
-import { settlementShippingMode } from "./sales-basis";
+import { readPriorCs, settlementShippingMode } from "./sales-basis";
+import { salesCsColumnsReady } from "./sales-line-columns";
 
 export const SETTLEMENT_SETTINGS_KEY = "supplier_settlement_settings";
 
@@ -181,21 +184,36 @@ export async function syncStoredSettlementFromAccount(supplierId: string, input:
   await writeStore(stored);
 }
 
-// ── 정산 장부(판매 줄 모으기) ────────────────────────────────────────────────
+// ── 정산 장부(발주오라 매입처관리대장과 같은 기록) ─────────────────────────────────────
+// 2026-12-01 관리자 요청 "발주오라에서 받은 실제 매입 정산서(매입처관리대장)가 맞는 정산표 — 봄패밀리 11월 상품 292,300원 · 배송비 73,500원,
+// 다른 공급사도 다 똑같이 · 정산 첫 시작은 2026년 11월":
+// 발주오라 매입처관리대장은 발주(주문)한 때 '발주'(매입원가 × 주문 수량 + 매입 배송비)를 적고, 취소·반품·교환은 처리한 때 따로
+// '취소'·'반품'(마이너스 = 상품 금액 + 배송비 환불 − 회수비)으로 적습니다. 예전 DB센터는 주문한 날에 남은 수량으로만 세어
+// 10월 주문을 11월 5일에 반품한 금액(봄패밀리 광동메모리365 16,500원 + 배송비 3,500원)이 11월에서 빠지지 않았습니다.
+// 이제 판매 줄 하나를 기록 여러 개로 나눕니다:
+//  - 발주: 주문일(saleDate)에 주문 수량 그대로 — 판매 금액(공급가 × 수량)·원가 × 수량·매입 배송비·매출처가 낸 배송비
+//  - 취소·반품·교환: 발주오라 요청(csJson, 완료된 요청만)마다 처리일(confirmedAt, 없으면 접수일 at — 한국 날짜)에 마이너스
+//    (상품 금액은 발주오라 요청 금액, 없으면 단가 × 수량 · 배송비 = 취소는 환불만, 반품·교환은 환불 − 회수비 — 발주오라 화면 규칙)
+//  - 요청을 읽지 못한 예전 줄(csJson 없음, 책갈피 1.13.0 전): 주문일에 남은 수량만큼 뺌(예전 계산, 배송비는 settlementShippingMode)
+// 주문 동기화 기간 앞 달 줄의 새 요청(sales_prior_cs, 책갈피 1.13.1)도 처리일에 넣습니다(판매 줄 표의 예전 기록보다 새것이면 그것으로).
+// 정산(관리자 공급사 정산·오늘 지급할 것·거래명세서·공급사 센터·정산서 메일·판매 수수료)은 정산 시작일(2026-11-01) 전 기록을 넣지 않습니다.
 
 const L = baljuoraSalesLines;
 // 원가: 발주오라 매입원가(주문 때 값) → 없거나 0원이면 DB센터 상품 원가 → 그래도 없으면 모름(null)
 const unitCost = sql`coalesce(nullif(${L.unitCost}, 0), nullif(${products.costPrice}, 0))`;
+const UNNAMED_SUPPLIER = "(공급사 미지정)";
+// 처리일이 이 기간 안인 취소·반품을 찾을 때 볼 앞쪽 주문 기간(발주오라 반품은 보통 몇 주 안 — 넉넉히 1년 남짓)
+const CS_LOOKBACK_DAYS = 400;
 
 export const revenueLines = (): SQL => sql`(${L.status} IS NULL OR lower(${L.status}) NOT IN (${sql.join(SALES_EXCLUDED_STATUSES.map((status) => sql`${status}`), sql`, `)}))`;
 
 /**
- * 줄 하나의 배송비(공급사 매입 배송비·셀러에게 받은 매출 배송비) — 판매 현황 실매출·실매입과 공급사 정산·거래명세서가 같은 규칙
+ * 줄 하나의 배송비(공급사 매입 배송비·셀러에게 받은 매출 배송비) — 판매 현황 실매출·실매입과 같은 규칙
  * (sales-basis `settlementShippingMode`, 2026-11-29 "발주오라 = DB센터, 공급사 정산에 빵구 없이"):
- *  - exact(3차, 책갈피 1.13.0): 발주오라 취소·반품 요청의 배송비(환불 − 회수비)를 뺌 — 발주오라 실매입(e+f−g)과 같은 배송비
- *    (요청을 아직 읽지 않은 예전 줄은 그대로)
+ *  - exact(3차, 책갈피 1.13.0): 발주오라 취소·반품 요청의 배송비(환불 − 회수비)를 뺌(요청을 아직 읽지 않은 예전 줄은 그대로)
  *  - refund: 전량 취소·반품된 줄의 배송비 0원(2차 짐작 규칙)
  *  - plain: 그대로
+ * 정산 장부는 2026-12-01부터 아래 기록(LedgerEntry)으로 셉니다 — 이 식은 판매 현황 쪽 계산에서 씁니다.
  */
 export function lineShippingSql(column: typeof L.purchaseShippingFee | typeof L.salesShippingFee, mode: SettlementShippingMode): SQL<number> {
   if (mode === "exact") {
@@ -205,90 +223,414 @@ export function lineShippingSql(column: typeof L.purchaseShippingFee | typeof L.
   return mode === "refund" ? sql<number>`(case when ${L.netQuantity} > 0 then ${column} else 0 end)` : sql<number>`${column}`;
 }
 
-function ledgerColumnsFor(refund: SettlementShippingMode) {
-  return {
-    saleAmount: sql<number>`coalesce(sum(${L.quantity} * ${L.unitPrice}), 0)`,
-    returnAmount: sql<number>`coalesce(sum((${L.quantity} - ${L.netQuantity}) * ${L.unitPrice}), 0)`,
-    netAmount: sql<number>`coalesce(sum(${L.amount}), 0)`,
-    costAmount: sql<number>`coalesce(sum(${L.netQuantity} * coalesce(${unitCost}, 0)), 0)`,
-    costReturnAmount: sql<number>`coalesce(sum((${L.quantity} - ${L.netQuantity}) * coalesce(${unitCost}, 0)), 0)`,
-    costMissing: sql<number>`coalesce(sum(case when ${unitCost} is null and ${L.netQuantity} > 0 then 1 else 0 end), 0)`,
-    shippingFee: sql<number>`coalesce(sum(${lineShippingSql(L.purchaseShippingFee, refund)}), 0)`,
-    shippingReceived: sql<number>`coalesce(sum(${lineShippingSql(L.salesShippingFee, refund)}), 0)`,
-    quantity: sql<number>`coalesce(sum(${L.quantity}), 0)`,
-    netQuantity: sql<number>`coalesce(sum(${L.netQuantity}), 0)`,
-    orders: sql<number>`count(distinct coalesce(${L.orderId}, ${L.id}))`
+/** 정산 시작일(테스트는 바꿀 수 있음 — 기본 2026-11-01) */
+let settlementStartOverride: string | null = null;
+export function settlementStartDate() {
+  return settlementStartOverride ?? SETTLEMENT_START_DATE;
+}
+/** 테스트용: 정산 시작일을 바꾸거나(null이면 되돌림) — 정산 시작일과 상관없는 예전 날짜 테스트에서만 씁니다. */
+export function setSettlementStartForTest(date: string | null) {
+  settlementStartOverride = date;
+}
+
+/** 정산 장부 기록 하나(발주 또는 취소·반품·교환, cs = 종류를 모르는 요청, legacy = 요청을 읽지 못한 예전 줄의 '남은 수량으로 뺌') */
+export type LedgerEntryKind = "order" | "cancel" | "return" | "exchange" | "cs" | "legacy";
+export type LedgerEntry = {
+  kind: LedgerEntryKind;
+  date: string; // 이 기록이 들어가는 날(발주 = 주문일, 취소·반품 = 처리일 — 한국 날짜)
+  lineId: string;
+  orderId: string | null;
+  saleDate: string; // 주문일
+  orderedAt: string | null;
+  csAt: string | null; // 취소·반품 처리 시각(ISO)
+  supplierName: string;
+  sellerName: string | null;
+  productKey: string;
+  productId: string | null;
+  productCode: string | null;
+  productName: string;
+  imageUrl: string | null;
+  unitPrice: number;
+  unitCost: number | null;
+  quantity: number; // 발주 = 주문 수량, 취소·반품 = 그 요청 수량(늘 0 이상)
+  saleAmount: number; // 발주: 공급가 × 주문 수량
+  returnAmount: number; // 취소·반품: 매출 상품 금액(공급가 기준)
+  costAmount: number; // 발주: 원가 × 주문 수량(원가를 모르면 0)
+  costReturnAmount: number; // 취소·반품: 매입 상품 금액(원가 기준)
+  shippingFee: number; // 발주: 매입 배송비 · 취소·반품: −(환불 − 회수비)
+  shippingReceived: number; // 발주: 매출 배송비 · 취소·반품: −(환불 − 회수비)
+  costMissing: boolean; // 원가를 모르는 발주(남은 수량이 있는 줄)
+};
+
+type EntryLine = {
+  id: string;
+  orderId: string | null;
+  saleDate: string;
+  orderedAt: string | null;
+  status: string | null;
+  supplierName: string;
+  sellerName: string | null;
+  productId: string | null;
+  baljuoraProductId: string | null;
+  productCode: string | null;
+  productName: string;
+  imageUrl: string | null;
+  quantity: number;
+  netQuantity: number;
+  unitPrice: number;
+  lineCost: number | null; // 판매 줄의 발주오라 매입원가(그대로)
+  unitCost: number | null; // 계산에 쓰는 원가(발주오라 → DB센터 원가)
+  salesShippingFee: number;
+  purchaseShippingFee: number;
+  cs: BaljuoraCsRequest[] | null; // null = 요청을 읽지 못한 예전 줄
+  updatedAt: string | null;
+};
+
+function csRequestsOfJson(value: string | null | undefined): BaljuoraCsRequest[] | null {
+  if (!value) return null;
+  try {
+    return cleanCsRequests(JSON.parse(value));
+  } catch {
+    return null;
+  }
+}
+
+function supplierNameOf(value: string | null | undefined) {
+  return String(value ?? "").trim() || UNNAMED_SUPPLIER;
+}
+
+function productKeyOf(line: Pick<EntryLine, "productId" | "baljuoraProductId" | "productName">) {
+  return line.productId ?? (line.baljuoraProductId ? `bj:${line.baljuoraProductId}` : `name:${line.productName}`);
+}
+
+/** 취소·반품 요청이 들어가는 날: 처리일(confirmedAt) → 접수일(at) → 모르면 주문일(주문일보다 앞이면 주문일) */
+export function csEntryDate(request: Pick<BaljuoraCsRequest, "confirmedAt" | "at">, saleDate: string) {
+  const date = seoulDateOf(request.confirmedAt || request.at);
+  return date && date > saleDate ? date : saleDate;
+}
+
+function csKindOf(type: string | null | undefined): LedgerEntryKind {
+  const value = String(type ?? "").toLowerCase();
+  return value === "cancel" || value === "return" || value === "exchange" ? value : "cs";
+}
+
+type EntryRange = { from: string; to: string; mode: SettlementShippingMode };
+
+/** 판매 줄 하나 → 기간 안 기록(발주는 withOrder일 때만) */
+function entriesOfLine(line: EntryLine, range: EntryRange, withOrder: boolean): LedgerEntry[] {
+  const base = {
+    lineId: line.id,
+    orderId: line.orderId,
+    saleDate: line.saleDate,
+    orderedAt: line.orderedAt,
+    supplierName: line.supplierName,
+    sellerName: line.sellerName,
+    productKey: productKeyOf(line),
+    productId: line.productId && !line.productId.startsWith("bj:") ? line.productId : null,
+    productCode: line.productCode,
+    productName: line.productName,
+    imageUrl: line.imageUrl,
+    unitPrice: line.unitPrice,
+    unitCost: line.unitCost
   };
+  const inRangeDate = (date: string) => date >= range.from && date <= range.to;
+  const entries: LedgerEntry[] = [];
+  if (withOrder && inRangeDate(line.saleDate) && (line.quantity > 0 || line.purchaseShippingFee !== 0 || line.salesShippingFee !== 0)) {
+    entries.push({
+      ...base,
+      kind: "order",
+      date: line.saleDate,
+      csAt: null,
+      quantity: line.quantity,
+      saleAmount: line.unitPrice * line.quantity,
+      returnAmount: 0,
+      costAmount: (line.unitCost ?? 0) * line.quantity,
+      costReturnAmount: 0,
+      shippingFee: line.purchaseShippingFee,
+      shippingReceived: line.salesShippingFee,
+      costMissing: line.unitCost === null && line.netQuantity > 0
+    });
+  }
+  if (line.cs) {
+    for (const request of line.cs) {
+      if (!csRequestDone(request)) continue;
+      const date = csEntryDate(request, line.saleDate);
+      if (!inRangeDate(date)) continue;
+      // 매입 금액: 발주오라 요청 금액(줄에 발주오라 매입원가가 있을 때) → 없으면 원가 × 수량(발주 기록과 같은 원가)
+      const ownCost = (line.lineCost ?? 0) > 0;
+      const amounts = csRequestAmounts(request, line.unitPrice, line.unitCost);
+      const costReturnAmount = ownCost && request.purchase !== null ? request.purchase : Math.round((line.unitCost ?? 0) * request.quantity);
+      entries.push({
+        ...base,
+        kind: csKindOf(request.type),
+        date,
+        csAt: request.confirmedAt || request.at || null,
+        quantity: request.quantity,
+        saleAmount: 0,
+        returnAmount: amounts.salesGoods,
+        costAmount: 0,
+        costReturnAmount,
+        shippingFee: -amounts.purchaseShipping,
+        shippingReceived: -amounts.salesShipping,
+        costMissing: false
+      });
+    }
+  } else {
+    // 예전 줄: 주문일에 남은 수량만큼 뺌(배송비는 예전 규칙 — refund면 전량 취소·반품 줄의 배송비를 모두 뺌)
+    const returned = Math.max(0, line.quantity - line.netQuantity);
+    const refundShipping = range.mode === "refund" && line.netQuantity <= 0;
+    if (inRangeDate(line.saleDate) && (returned > 0 || refundShipping)) {
+      entries.push({
+        ...base,
+        kind: "legacy",
+        date: line.saleDate,
+        csAt: null,
+        quantity: returned,
+        saleAmount: 0,
+        returnAmount: line.unitPrice * returned,
+        costAmount: 0,
+        costReturnAmount: (line.unitCost ?? 0) * returned,
+        shippingFee: refundShipping ? -line.purchaseShippingFee : 0,
+        shippingReceived: refundShipping ? -line.salesShippingFee : 0,
+        costMissing: false
+      });
+    }
+  }
+  return entries;
 }
 
-/** 장부 칸(배송비 규칙은 지금 DB센터 판매 계산 기준을 따름) */
-async function ledgerColumns() {
-  return ledgerColumnsFor(await settlementShippingMode());
-}
+type EntryQuery = { start: string; end: string; supplierName?: string; cutoff?: boolean };
 
-type LedgerColumnKey = keyof ReturnType<typeof ledgerColumnsFor>;
+/**
+ * 정산 장부 기록(발주·취소·반품) — start~end에 들어가는 것만. cutoff(기본 켬)면 정산 시작일 전 기록은 뺍니다.
+ * 판매 현황의 '두고푸드 수익 나눠 보기'는 cutoff 없이 씁니다(판매 분석은 정산 시작일과 상관없음).
+ */
+export async function loadLedgerEntries(query: EntryQuery): Promise<LedgerEntry[]> {
+  const from = query.cutoff === false ? query.start : query.start < settlementStartDate() ? settlementStartDate() : query.start;
+  const to = query.end;
+  if (from > to) return [];
+  const [mode, csReady] = await Promise.all([settlementShippingMode(), salesCsColumnsReady()]);
+  const supplier = query.supplierName === undefined ? null : query.supplierName.trim();
+  const fields = {
+    id: L.id,
+    orderId: L.orderId,
+    saleDate: L.saleDate,
+    orderedAt: L.orderedAt,
+    status: L.status,
+    supplierName: L.supplierName,
+    sellerName: L.sellerName,
+    productId: L.productId,
+    baljuoraProductId: L.baljuoraProductId,
+    productCode: L.productCode,
+    productName: L.productName,
+    imageUrl: products.imageUrl,
+    quantity: L.quantity,
+    netQuantity: L.netQuantity,
+    unitPrice: L.unitPrice,
+    lineCost: L.unitCost,
+    unitCost: sql<number | null>`${unitCost}`,
+    salesShippingFee: L.salesShippingFee,
+    purchaseShippingFee: L.purchaseShippingFee,
+    updatedAt: L.updatedAt,
+    ...(csReady ? { csJson: L.csJson } : {})
+  };
+  const supplierWhere = supplier === null ? [] : [sql`trim(coalesce(${L.supplierName}, '')) = ${supplier}`];
+  const db = getDb();
+  const [periodRows, earlierRows, prior] = await Promise.all([
+    // 이 기간에 주문한 줄(발주 + 같은 줄의 취소·반품)
+    db.select(fields).from(L).leftJoin(products, eq(products.id, L.productId))
+      .where(and(gte(L.saleDate, from), lte(L.saleDate, to), revenueLines(), ...supplierWhere)),
+    // 앞서 주문했는데 이 기간에 처리했을 수 있는 취소·반품이 있는 줄(요청을 읽은 줄만)
+    csReady
+      ? db.select(fields).from(L).leftJoin(products, eq(products.id, L.productId))
+        .where(and(gte(L.saleDate, addDays(from, -CS_LOOKBACK_DAYS)), lte(L.saleDate, addDays(from, -1)), revenueLines(), sql`${L.csJson} is not null and ${L.csJson} <> '[]'`, ...supplierWhere))
+      : Promise.resolve([]),
+    csReady ? readPriorCs().catch(() => null) : Promise.resolve(null)
+  ]);
+  const toLine = (row: (typeof periodRows)[number]): EntryLine => ({
+    id: row.id,
+    orderId: row.orderId?.trim() || null,
+    saleDate: row.saleDate,
+    orderedAt: row.orderedAt,
+    status: row.status,
+    supplierName: supplierNameOf(row.supplierName),
+    sellerName: row.sellerName,
+    productId: row.productId,
+    baljuoraProductId: row.baljuoraProductId,
+    productCode: row.productCode,
+    productName: row.productName,
+    imageUrl: row.imageUrl ?? null,
+    quantity: Number(row.quantity ?? 0),
+    netQuantity: Number(row.netQuantity ?? 0),
+    unitPrice: Number(row.unitPrice ?? 0),
+    lineCost: row.lineCost === null || row.lineCost === undefined ? null : Number(row.lineCost),
+    unitCost: row.unitCost === null || row.unitCost === undefined ? null : Number(row.unitCost),
+    salesShippingFee: Number(row.salesShippingFee ?? 0),
+    purchaseShippingFee: Number(row.purchaseShippingFee ?? 0),
+    cs: csReady ? csRequestsOfJson((row as { csJson?: string | null }).csJson) : null,
+    updatedAt: row.updatedAt ?? null
+  });
+  // 앞 달 취소·반품 기록(주문 동기화 기간 앞 달, 판매 줄 표의 예전 기록보다 새것이면 그 요청으로)
+  const priorById = new Map((prior?.lines ?? []).map((line) => [line.id, line]));
+  const freshCs = (line: EntryLine) => {
+    const item = priorById.get(line.id);
+    if (!item || !prior || (line.updatedAt && prior.at <= line.updatedAt)) return line;
+    return { ...line, cs: cleanCsRequests(item.cs) ?? line.cs };
+  };
+  const range: EntryRange = { from, to, mode };
+  const entries: LedgerEntry[] = [];
+  const seen = new Set<string>();
+  for (const row of periodRows) {
+    const line = freshCs(toLine(row));
+    seen.add(line.id);
+    entries.push(...entriesOfLine(line, range, true));
+  }
+  for (const row of earlierRows) {
+    if (seen.has(row.id)) continue;
+    const line = freshCs(toLine(row));
+    seen.add(line.id);
+    entries.push(...entriesOfLine(line, range, false));
+  }
+  // 판매 줄 표에서 못 찾은 앞 달 줄(표의 요청 기록이 비어 있던 줄 등): 취소·반품 기록만
+  const priorOnly = (prior?.lines ?? []).filter((item) => !seen.has(item.id) && item.saleDate < from && isRevenueStatus(item.status)
+    && (supplier === null || supplierNameOf(item.supplierName) === supplierNameOf(supplier)));
+  if (priorOnly.length > 0) {
+    const ids = [...new Set(priorOnly.map((item) => item.productId).filter((id): id is string => Boolean(id)))];
+    const productRows = ids.length > 0 ? await db.select({ id: products.id, costPrice: products.costPrice, imageUrl: products.imageUrl }).from(products).where(inArray(products.id, ids)) : [];
+    const productById = new Map(productRows.map((row) => [row.id, row]));
+    for (const item of priorOnly) {
+      const product = item.productId ? productById.get(item.productId) : undefined;
+      const lineCost = item.unitCost && item.unitCost > 0 ? item.unitCost : null;
+      const fallbackCost = product?.costPrice && product.costPrice > 0 ? product.costPrice : null;
+      entries.push(...entriesOfLine({
+        id: item.id,
+        orderId: item.orderId?.trim() || null,
+        saleDate: item.saleDate,
+        orderedAt: null,
+        status: item.status,
+        supplierName: supplierNameOf(item.supplierName),
+        sellerName: item.sellerName,
+        productId: item.productId,
+        baljuoraProductId: item.baljuoraProductId,
+        productCode: null,
+        productName: item.productName,
+        imageUrl: product?.imageUrl ?? null,
+        quantity: item.quantity,
+        netQuantity: item.netQuantity,
+        unitPrice: item.unitPrice,
+        lineCost,
+        unitCost: lineCost ?? fallbackCost,
+        salesShippingFee: 0,
+        purchaseShippingFee: 0,
+        cs: cleanCsRequests(item.cs) ?? [],
+        updatedAt: prior?.at ?? null
+      }, range, false));
+    }
+  }
+  return entries.sort((first, second) => first.date.localeCompare(second.date)
+    || (first.kind === "order" ? 0 : 1) - (second.kind === "order" ? 0 : 1)
+    || String(first.kind === "order" ? first.orderedAt ?? "" : first.csAt ?? "").localeCompare(String(second.kind === "order" ? second.orderedAt ?? "" : second.csAt ?? ""))
+    || first.lineId.localeCompare(second.lineId));
+}
 
 export type LedgerRow = SettlementLedger & { quantity: number; netQuantity: number; returnQuantity: number; orders: number };
 
-function toLedger(row: Record<LedgerColumnKey, unknown>): LedgerRow {
-  const quantity = Number(row.quantity ?? 0);
-  const netQuantity = Number(row.netQuantity ?? 0);
+type LedgerAcc = {
+  saleAmount: number;
+  returnAmount: number;
+  costGross: number;
+  costReturnAmount: number;
+  costMissing: number;
+  shippingFee: number;
+  shippingReceived: number;
+  quantity: number;
+  returnQuantity: number;
+  orders: Set<string>;
+};
+
+function newAcc(): LedgerAcc {
+  return { saleAmount: 0, returnAmount: 0, costGross: 0, costReturnAmount: 0, costMissing: 0, shippingFee: 0, shippingReceived: 0, quantity: 0, returnQuantity: 0, orders: new Set() };
+}
+
+function addEntry(acc: LedgerAcc, entry: LedgerEntry) {
+  if (entry.kind === "order") {
+    acc.saleAmount += entry.saleAmount;
+    acc.costGross += entry.costAmount;
+    acc.quantity += entry.quantity;
+    acc.orders.add(entry.orderId ?? entry.lineId);
+    if (entry.costMissing) acc.costMissing += 1;
+  } else {
+    acc.returnAmount += entry.returnAmount;
+    acc.costReturnAmount += entry.costReturnAmount;
+    acc.returnQuantity += entry.quantity;
+  }
+  acc.shippingFee += entry.shippingFee;
+  acc.shippingReceived += entry.shippingReceived;
+}
+
+function finishAcc(acc: LedgerAcc): LedgerRow {
   return {
-    saleAmount: Number(row.saleAmount ?? 0),
-    returnAmount: Number(row.returnAmount ?? 0),
-    netAmount: Number(row.netAmount ?? 0),
-    costAmount: Number(row.costAmount ?? 0),
-    costReturnAmount: Number(row.costReturnAmount ?? 0),
-    costMissing: Number(row.costMissing ?? 0),
-    shippingFee: Number(row.shippingFee ?? 0),
-    shippingReceived: Number(row.shippingReceived ?? 0),
-    quantity,
-    netQuantity,
-    returnQuantity: Math.max(0, quantity - netQuantity),
-    orders: Number(row.orders ?? 0)
+    saleAmount: acc.saleAmount,
+    returnAmount: acc.returnAmount,
+    netAmount: acc.saleAmount - acc.returnAmount,
+    costAmount: acc.costGross - acc.costReturnAmount,
+    costReturnAmount: acc.costReturnAmount,
+    costMissing: acc.costMissing,
+    shippingFee: acc.shippingFee,
+    shippingReceived: acc.shippingReceived,
+    quantity: acc.quantity,
+    netQuantity: acc.quantity - acc.returnQuantity,
+    returnQuantity: acc.returnQuantity,
+    orders: acc.orders.size
   };
+}
+
+/** 기록들을 열쇠별로 모은 장부 */
+function groupLedger<K>(entries: LedgerEntry[], keyOf: (entry: LedgerEntry) => K) {
+  const groups = new Map<K, LedgerAcc>();
+  for (const entry of entries) {
+    const key = keyOf(entry);
+    const acc = groups.get(key) ?? newAcc();
+    addEntry(acc, entry);
+    groups.set(key, acc);
+  }
+  return new Map([...groups.entries()].map(([key, acc]) => [key, finishAcc(acc)]));
+}
+
+/** 기록들의 합계 장부 */
+export function ledgerOfEntries(entries: LedgerEntry[]): LedgerRow {
+  const acc = newAcc();
+  for (const entry of entries) addEntry(acc, entry);
+  return finishAcc(acc);
 }
 
 export function emptyLedgerRow(): LedgerRow {
   return { ...emptyLedger(), quantity: 0, netQuantity: 0, returnQuantity: 0, orders: 0 };
 }
 
-function inRange(start: string, end: string, supplierName?: string) {
-  const conditions: SQL[] = [gte(L.saleDate, start), lte(L.saleDate, end), revenueLines()];
-  if (supplierName !== undefined) conditions.push(sql`trim(coalesce(${L.supplierName}, '')) = ${supplierName.trim()}`);
-  return and(...conditions);
+/** 장부에 무엇이든 있는지(발주·취소·반품·배송비) — 취소·반품만 있는 기간도 정산에 보입니다. */
+export function ledgerHasActivity(row: LedgerRow) {
+  return row.quantity > 0 || row.returnQuantity > 0 || row.saleAmount !== 0 || row.returnAmount !== 0 || row.costAmount !== 0 || row.shippingFee !== 0;
 }
 
 /** 한 공급사의 날짜별 장부 */
 export async function supplierLedgerByDay(supplierName: string, start: string, end: string) {
-  const rows = await getDb().select({ date: L.saleDate, ...(await ledgerColumns()) })
-    .from(L).leftJoin(products, eq(products.id, L.productId))
-    .where(inRange(start, end, supplierName))
-    .groupBy(L.saleDate);
-  return new Map(rows.map((row) => [row.date, toLedger(row)]));
+  const entries = await loadLedgerEntries({ start, end, supplierName });
+  return groupLedger(entries, (entry) => entry.date);
 }
 
-/** 한 공급사의 상품별 장부(썸네일 포함, 큰 순서) */
+/** 한 공급사의 상품별 장부(썸네일 포함) */
 export async function supplierLedgerByProduct(supplierName: string, start: string, end: string) {
-  const key = sql<string>`coalesce(${L.productId}, 'bj:' || ${L.baljuoraProductId}, 'name:' || ${L.productName})`;
-  const rows = await getDb().select({
-    key,
-    productId: sql<string | null>`max(${L.productId})`,
-    productCode: sql<string | null>`max(${L.productCode})`,
-    productName: sql<string>`max(${L.productName})`,
-    imageUrl: sql<string | null>`max(${products.imageUrl})`,
-    ...(await ledgerColumns())
-  }).from(L).leftJoin(products, eq(products.id, L.productId))
-    .where(inRange(start, end, supplierName))
-    .groupBy(key);
-  return rows.map((row) => ({
-    key: row.key,
-    productId: row.productId && !row.productId.startsWith("bj:") ? row.productId : null,
-    productCode: row.productCode,
-    productName: row.productName,
-    imageUrl: row.imageUrl ?? null,
-    ...toLedger(row)
-  }));
+  const entries = await loadLedgerEntries({ start, end, supplierName });
+  const info = new Map<string, Pick<LedgerEntry, "productId" | "productCode" | "productName" | "imageUrl">>();
+  for (const entry of entries) {
+    const known = info.get(entry.productKey);
+    if (!known || (entry.kind === "order" && !known.imageUrl)) info.set(entry.productKey, { productId: entry.productId ?? known?.productId ?? null, productCode: entry.productCode ?? known?.productCode ?? null, productName: entry.productName, imageUrl: entry.imageUrl ?? known?.imageUrl ?? null });
+  }
+  return [...groupLedger(entries, (entry) => entry.productKey).entries()].map(([key, row]) => {
+    const meta = info.get(key)!;
+    return { key, productId: meta.productId, productCode: meta.productCode, productName: meta.productName, imageUrl: meta.imageUrl, ...row };
+  });
 }
 
 /** 하루 세부내역 한 줄: 같은 상품·같은 단가끼리 모은 판매(공급사 센터 '세부내역 보기') */
@@ -299,88 +641,72 @@ export type SupplierDayLine = {
   productName: string;
   imageUrl: string | null;
   unitPrice: number | null; // 일반 도매 = 공급가(원가, 모르면 null), 판매수수료 = 판매 단가
-  quantity: number;
-  netQuantity: number;
-  returnQuantity: number;
-  saleAmount: number; // 단가 × 판매 수량
-  returnAmount: number; // 단가 × 반품 수량
-  netAmount: number; // 반품 뺀 금액(날짜 카드 '공급 금액(반품 뺌)'·'순매출'과 같은 계산)
-  shippingFee: number; // 공급사 매입 배송비(100% 지급)
+  quantity: number; // 그날 주문 수량
+  netQuantity: number; // 주문 − 그날 처리한 취소·반품
+  returnQuantity: number; // 그날 처리한 취소·반품(앞서 주문한 것 포함)
+  saleAmount: number; // 단가 × 주문 수량
+  returnAmount: number; // 그날 처리한 취소·반품 금액
+  netAmount: number; // 판매 − 취소·반품(날짜 카드 '공급 금액(반품 뺌)'·'순매출'과 같은 계산)
+  shippingFee: number; // 공급사 매입 배송비(100% 지급, 취소·반품 환불 − 회수비를 뺌)
   orders: number;
   costMissing: boolean; // 일반 도매인데 공급가(원가)를 모르는 줄
 };
 
 /**
- * 한 공급사의 하루 판매를 상품·단가별로 모읍니다(2026-11-26 관리자 요청: 판매·정산 달력 날짜 '세부내역 보기').
- * - 일반 도매: 공급가(원가)로만 묶고 계산합니다. 두고푸드 판매가·판매 금액 칸은 읽지도 않습니다(공급사에게 보내지 않음).
- * - 판매수수료: 판매 단가(두고푸드 공급가)로 묶고, 반품 뺀 금액은 장부와 같이 판매 줄 금액을 더합니다.
- * 같은 상품이라도 날마다 원가·단가가 다를 수 있어 상품 + 단가로 나눕니다. 줄을 모두 더하면 같은 날 장부(supplierLedgerByDay) 금액과 같습니다.
+ * 한 공급사의 하루 정산 기록을 상품·단가별로 모읍니다(2026-11-26 관리자 요청: 판매·정산 달력 날짜 '세부내역 보기').
+ * - 일반 도매: 공급가(원가)로만 묶고 계산합니다. 두고푸드 판매가·판매 금액은 내보내지 않습니다(공급사에게 보내지 않음).
+ * - 판매수수료: 판매 단가(두고푸드 공급가)로 묶습니다.
+ * 그날 주문한 것 + 그날 처리한 취소·반품(앞서 주문한 것 포함)이라 줄을 모두 더하면 같은 날 장부(supplierLedgerByDay) 금액과 같습니다.
  */
 export async function supplierDayLines(supplierName: string, date: string, type: SupplierSettlementType): Promise<SupplierDayLine[]> {
   const wholesale = type === "wholesale";
-  const key = sql<string>`coalesce(${L.productId}, 'bj:' || ${L.baljuoraProductId}, 'name:' || ${L.productName})`;
-  const unit = wholesale ? sql<number | null>`${unitCost}` : sql<number | null>`${L.unitPrice}`;
-  const refund = await settlementShippingMode();
-  const rows = await getDb().select({
-    key,
-    unit,
-    productId: sql<string | null>`max(${L.productId})`,
-    productCode: sql<string | null>`max(${L.productCode})`,
-    productName: sql<string>`max(${L.productName})`,
-    imageUrl: sql<string | null>`max(${products.imageUrl})`,
-    quantity: sql<number>`coalesce(sum(${L.quantity}), 0)`,
-    netQuantity: sql<number>`coalesce(sum(${L.netQuantity}), 0)`,
-    // 판매 줄 금액은 두고푸드 판매가 기준이라 판매수수료 방식에서만 더합니다.
-    lineAmount: wholesale ? sql<number>`0` : sql<number>`coalesce(sum(${L.amount}), 0)`,
-    shippingFee: sql<number>`coalesce(sum(${lineShippingSql(L.purchaseShippingFee, refund)}), 0)`,
-    orders: sql<number>`count(distinct coalesce(${L.orderId}, ${L.id}))`
-  }).from(L).leftJoin(products, eq(products.id, L.productId))
-    .where(inRange(date, date, supplierName))
-    .groupBy(key, unit);
-  return rows.map((row) => {
-    const quantity = Number(row.quantity ?? 0);
-    const netQuantity = Number(row.netQuantity ?? 0);
-    const returnQuantity = Math.max(0, quantity - netQuantity);
-    const unitPrice = row.unit === null || row.unit === undefined ? null : Number(row.unit);
-    const price = unitPrice ?? 0;
+  const entries = await loadLedgerEntries({ start: date, end: date, supplierName });
+  const groups = new Map<string, { meta: LedgerEntry; unit: number | null; acc: LedgerAcc }>();
+  for (const entry of entries) {
+    const unit = wholesale ? entry.unitCost : entry.unitPrice;
+    const key = `${entry.productKey}|${unit ?? "-"}`;
+    const group = groups.get(key) ?? { meta: entry, unit, acc: newAcc() };
+    if (entry.kind === "order" && group.meta.kind !== "order") group.meta = entry;
+    addEntry(group.acc, entry);
+    groups.set(key, group);
+  }
+  return [...groups.entries()].map(([key, group]) => {
+    const row = finishAcc(group.acc);
+    const unitPrice = group.unit === null || group.unit === undefined ? null : Number(group.unit);
     return {
-      key: `${row.key}|${unitPrice ?? "-"}`,
-      productId: row.productId && !row.productId.startsWith("bj:") ? row.productId : null,
-      productCode: row.productCode,
-      productName: row.productName,
-      imageUrl: row.imageUrl ?? null,
+      key,
+      productId: group.meta.productId,
+      productCode: group.meta.productCode,
+      productName: group.meta.productName,
+      imageUrl: group.meta.imageUrl,
       unitPrice,
-      quantity,
-      netQuantity,
-      returnQuantity,
-      saleAmount: price * quantity,
-      returnAmount: price * returnQuantity,
-      netAmount: wholesale ? price * netQuantity : Number(row.lineAmount ?? 0),
-      shippingFee: Number(row.shippingFee ?? 0),
-      orders: Number(row.orders ?? 0),
-      costMissing: wholesale && unitPrice === null && netQuantity > 0
+      quantity: row.quantity,
+      netQuantity: row.netQuantity,
+      returnQuantity: row.returnQuantity,
+      saleAmount: wholesale ? row.costAmount + row.costReturnAmount : row.saleAmount,
+      returnAmount: wholesale ? row.costReturnAmount : row.returnAmount,
+      netAmount: wholesale ? row.costAmount : row.netAmount,
+      shippingFee: row.shippingFee,
+      orders: row.orders,
+      costMissing: wholesale && unitPrice === null && row.netQuantity > 0
     };
   }).sort((first, second) => second.netAmount - first.netAmount || second.quantity - first.quantity || first.productName.localeCompare(second.productName, "ko"));
 }
 
 /** 공급사별 장부(이름 없는 판매는 "(공급사 미지정)") */
-export async function ledgerBySupplier(start: string, end: string) {
-  const name = sql<string>`coalesce(nullif(trim(${L.supplierName}), ''), '(공급사 미지정)')`;
-  const rows = await getDb().select({ supplierName: name, ...(await ledgerColumns()) })
-    .from(L).leftJoin(products, eq(products.id, L.productId))
-    .where(inRange(start, end))
-    .groupBy(name);
-  return new Map(rows.map((row) => [row.supplierName, toLedger(row)]));
+export async function ledgerBySupplier(start: string, end: string, options: { cutoff?: boolean } = {}) {
+  const entries = await loadLedgerEntries({ start, end, cutoff: options.cutoff });
+  return groupLedger(entries, (entry) => entry.supplierName);
 }
 
 /** 공급사·날짜별 장부(주 정산 목록용) */
 export async function ledgerBySupplierDay(start: string, end: string) {
-  const name = sql<string>`coalesce(nullif(trim(${L.supplierName}), ''), '(공급사 미지정)')`;
-  const rows = await getDb().select({ supplierName: name, date: L.saleDate, ...(await ledgerColumns()) })
-    .from(L).leftJoin(products, eq(products.id, L.productId))
-    .where(inRange(start, end))
-    .groupBy(name, L.saleDate);
-  return rows.map((row) => ({ supplierName: row.supplierName, date: row.date, ...toLedger(row) }));
+  const entries = await loadLedgerEntries({ start, end });
+  const rows = groupLedger(entries, (entry) => `${entry.supplierName}\u0000${entry.date}`);
+  return [...rows.entries()].map(([key, row]) => {
+    const cut = key.indexOf("\u0000");
+    return { supplierName: key.slice(0, cut), date: key.slice(cut + 1), ...row };
+  });
 }
 
 export function sumLedgers(rows: Iterable<LedgerRow>) {
@@ -535,8 +861,10 @@ export async function writePaidInfo(recordKey: string, supplierName: string, inf
 /** 한 공급사가 이 기간보다 앞선 정산에서 계산보다 더(+)·덜(−) 받은 금액의 합 */
 export function paidCarryBefore(infos: Iterable<SupplierPaidInfo & { supplierName: string }>, supplierName: string, beforeStart: string) {
   let total = 0;
+  // 정산 시작일(2026-11-01) 전 기간 입금 기록은 셈하지 않습니다(정산은 11월 판매분부터).
+  const start = settlementStartDate();
   for (const info of infos) {
-    if (info.supplierName === supplierName && info.periodStart && info.periodStart < beforeStart) total += info.amount - info.payoutAmount;
+    if (info.supplierName === supplierName && info.periodStart && info.periodStart >= start && info.periodStart < beforeStart) total += info.amount - info.payoutAmount;
   }
   return total;
 }

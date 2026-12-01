@@ -8,6 +8,7 @@ import { Truck } from "lucide-react";
 import { seoulDateKey, type SettlementRecordKind } from "@repo/shared/supplier-portal";
 import { AdminSheetModal } from "./admin-sheet-modal";
 import { won } from "./sales-admin-shared";
+import { carryLabel } from "./settlement-labels";
 
 export type SupplierPayoutTarget = {
   supplierName: string;
@@ -18,6 +19,8 @@ export type SupplierPayoutTarget = {
   payoutAmount: number;
   /** 지난 정산까지 계산보다 더(+)·덜(−) 보낸 금액의 합 */
   carryBefore: number;
+  /** carryBefore 중 취소·반품만 있어 0원보다 작았던 지난 정산 기간 몫(공급사가 돌려줄 금액) */
+  carryMinus?: number;
   /** 이미 적은 입금 기록(입금액 고치기) */
   paid: { amount: number; paidOn: string | null; recordedPayout: number } | null;
   memo: string;
@@ -101,7 +104,9 @@ export function SupplierPayoutModal({ target, busy, onClose, onSubmit }: {
         </dl>
         {!editing && target.carryBefore !== 0 && (
           <div className={`ssa-pay-carry ${target.carryBefore < 0 ? "is-less" : "is-more"}`}>
-            <span>지난 정산까지 계산보다 <b>{won(Math.abs(target.carryBefore))} {target.carryBefore < 0 ? "덜" : "더"}</b> 보냈어요.</span>
+            {(target.carryMinus ?? 0) > 0
+              ? <span>{carryLabel(target.carryBefore, target.carryMinus ?? 0)} — 취소·반품만 있던 지난 정산 기간 금액은 공급사가 돌려줄 금액이라 이번에 빼요.</span>
+              : <span>지난 정산까지 계산보다 <b>{won(Math.abs(target.carryBefore))} {target.carryBefore < 0 ? "덜" : "더"}</b> 보냈어요.</span>}
             <button type="button" className="outline-button" onClick={() => setAmountText(formatWonInput(Math.max(0, withCarry)))}>함께 정리 → {won(Math.max(0, withCarry))}</button>
           </div>
         )}

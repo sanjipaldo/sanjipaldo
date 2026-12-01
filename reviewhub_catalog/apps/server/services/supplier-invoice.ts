@@ -6,7 +6,7 @@
 // - 배송비 = 공급사 매입 배송비(100% 지급). 합계를 정산 장부(공급사 정산 화면과 같은 계산)와 맞춰 보고 다르면 알려 줍니다.
 // - From = 세금계산서 신고 화면의 공급자(두고푸드) 정보, 비어 있으면 (주) 두고홀딩스 기본 정보. To = 공급사 관리 정보 + 입금 계좌.
 // - 입금 계좌는 마이그레이션 없이 baljuora_sync_store "supplier_bank_accounts"(공급사 id별)에 둡니다. 로그에 계좌 값을 남기지 않습니다.
-import { and, asc, eq, gte, lte, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
   BANK_ACCOUNT_STORE_KEY,
   DOOGO_COMPANY,
@@ -27,10 +27,9 @@ import {
 } from "@repo/shared/supplier-invoice";
 import { isSettlementPeriod, seoulDateKey, settlementAmounts, settlementRecordKey, supplierCommission } from "@repo/shared/supplier-portal";
 import { DatabaseError, getDb } from "../_core/db";
-import { baljuoraSalesLines, baljuoraSyncStore, products, suppliers } from "../db/schema";
+import { baljuoraSyncStore, suppliers } from "../db/schema";
 import { getHometaxSettings, isMissingSalesTable } from "./baljuora-sales";
-import { lineShippingSql, loadSettlementDirectory, payoutState, revenueLines, settlementRecords, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
-import { settlementShippingMode } from "./sales-basis";
+import { loadLedgerEntries, loadSettlementDirectory, payoutState, settlementRecords, settlementStartDate, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
 
 const UNNAMED_SUPPLIER = "(공급사 미지정)";
 
@@ -103,67 +102,78 @@ export async function saveSupplierBankAccount(supplierId: string, input: unknown
 
 // ── 거래명세서 ────────────────────────────────────────────────────────────────
 
-const L = baljuoraSalesLines;
-// 공급가(일반 도매): 발주오라 매입원가 → 없거나 0원이면 DB센터 상품 원가 → 그래도 없으면 모름(null) — 정산 장부와 같은 규칙
-const unitCost = sql<number | null>`coalesce(nullif(${L.unitCost}, 0), nullif(${products.costPrice}, 0))`;
-
 function isoTime(value: string | null) {
   if (!value) return null;
   const time = Date.parse(value);
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 
+/**
+ * 거래명세서 줄(2026-12-01, 발주오라 매입처관리대장 상세내역과 같게): 정산 장부 기록(loadLedgerEntries)을 그대로 줄로 —
+ * 발주 = 주문한 날 주문 수량 그대로 · 취소·반품·교환 = 처리한 날 마이너스 줄. 요청을 읽지 못한 예전 줄(cs 기록)은 같은 날 발주 줄에서
+ * 남은 수량으로 셉니다(예전 거래명세서 그대로). 줄을 모두 더하면 정산 장부(공급사 정산 화면)와 같습니다.
+ * 일반 도매는 공급가(원가)만 씁니다(두고푸드 판매가·판매 금액은 넣지 않음).
+ */
 async function invoiceLines(supplierName: string, start: string, end: string, wholesale: boolean): Promise<SupplierInvoiceLine[]> {
-  // 배송비는 정산 장부와 같은 규칙(발주오라 취소·반품 요청의 배송비 환불 − 회수비를 뺌 등, settlementShippingMode) — 합계가 정산 화면과 같게
-  const refund = await settlementShippingMode();
-  const rows = await getDb().select({
-    id: L.id,
-    orderId: L.orderId,
-    saleDate: L.saleDate,
-    orderedAt: L.orderedAt,
-    sellerName: L.sellerName,
-    productCode: L.productCode,
-    productName: L.productName,
-    quantity: L.quantity,
-    netQuantity: L.netQuantity,
-    // 일반 도매는 공급가만 읽습니다(두고푸드 판매가·판매 금액은 읽지 않음).
-    unit: wholesale ? unitCost : sql<number | null>`${L.unitPrice}`,
-    lineAmount: wholesale ? sql<number | null>`null` : sql<number | null>`${L.amount}`,
-    shippingFee: lineShippingSql(L.purchaseShippingFee, refund)
-  }).from(L).leftJoin(products, eq(products.id, L.productId))
-    .where(and(gte(L.saleDate, start), lte(L.saleDate, end), revenueLines(), sql`trim(coalesce(${L.supplierName}, '')) = ${supplierName}`))
-    .orderBy(asc(L.saleDate), asc(L.orderedAt), asc(L.sellerName), asc(L.orderId), asc(L.id))
-    .limit(INVOICE_MAX_LINES + 1);
-  if (rows.length > INVOICE_MAX_LINES) {
+  const entries = await loadLedgerEntries({ start, end, supplierName });
+  if (entries.length > INVOICE_MAX_LINES) {
     fail(`이 기간 판매 줄이 ${INVOICE_MAX_LINES.toLocaleString("ko-KR")}줄을 넘어 거래명세서 한 장에 담기 어려워요. 주 정산·매일 정산 기간으로 나눠 받아 주세요.`);
   }
+  // 예전 줄(요청을 읽지 못한 줄)의 '남은 수량으로 뺀' 기록은 같은 날 발주 줄에 합칩니다.
+  const legacy = new Map(entries.filter((entry) => entry.kind === "legacy").map((entry) => [entry.lineId, entry]));
+  const orderLines = new Set(entries.filter((entry) => entry.kind === "order").map((entry) => `${entry.lineId}|${entry.date}`));
   const lines: SupplierInvoiceLine[] = [];
-  for (const row of rows) {
-    const orderedQuantity = Number(row.quantity ?? 0);
-    const quantity = Number(row.netQuantity ?? 0);
-    const shippingFee = Number(row.shippingFee ?? 0);
-    if (orderedQuantity <= 0 && quantity === 0 && shippingFee === 0) continue;
-    const unitPrice = row.unit === null || row.unit === undefined ? null : Number(row.unit);
-    const amount = wholesale ? (unitPrice ?? 0) * quantity : Number(row.lineAmount ?? (unitPrice ?? 0) * quantity);
-    const orderId = row.orderId?.trim() || null;
-    lines.push({
-      id: row.id,
-      date: row.saleDate,
-      orderedAt: isoTime(row.orderedAt),
+  for (const entry of entries) {
+    const unitPrice = wholesale ? entry.unitCost : entry.unitPrice;
+    const orderId = entry.orderId?.trim() || null;
+    const common = {
+      id: entry.kind === "order" ? entry.lineId : `${entry.lineId}:${entry.kind}:${entry.date}:${lines.length}`,
+      orderedAt: isoTime(entry.orderedAt),
       orderId,
       // 문서용 주문번호: 긴 주문 코드로 만든 6자리(코드가 없는 줄은 줄 번호로) — 2026-11-27
-      orderNumber: orderNumberOf(orderId ?? row.id),
-      buyer: row.sellerName?.trim() || "(매출처 미지정)",
-      productCode: row.productCode?.trim() || null,
-      productName: row.productName,
-      orderedQuantity,
-      quantity,
-      returnQuantity: Math.max(0, orderedQuantity - quantity),
-      unitPrice,
+      orderNumber: orderNumberOf(orderId ?? entry.lineId),
+      buyer: entry.sellerName?.trim() || "(매출처 미지정)",
+      productCode: entry.productCode?.trim() || null,
+      productName: entry.productName,
+      unitPrice
+    };
+    if (entry.kind === "order") {
+      const old = legacy.get(entry.lineId);
+      const returned = old && old.date === entry.date ? old.quantity : 0;
+      const quantity = entry.quantity - returned;
+      const amount = wholesale ? entry.costAmount - (returned ? old!.costReturnAmount : 0) : entry.saleAmount - (returned ? old!.returnAmount : 0);
+      const shippingFee = entry.shippingFee + (old && old.date === entry.date ? old.shippingFee : 0);
+      lines.push({
+        ...common,
+        kind: "order",
+        date: entry.date,
+        orderDate: entry.saleDate,
+        processedAt: null,
+        orderedQuantity: entry.quantity,
+        quantity,
+        returnQuantity: returned,
+        amount,
+        shippingFee,
+        total: amount + shippingFee,
+        costMissing: wholesale && unitPrice === null && quantity > 0
+      });
+      continue;
+    }
+    if (entry.kind === "legacy" && orderLines.has(`${entry.lineId}|${entry.date}`)) continue;
+    const amount = -(wholesale ? entry.costReturnAmount : entry.returnAmount);
+    lines.push({
+      ...common,
+      kind: entry.kind === "legacy" ? "cs" : entry.kind,
+      date: entry.date,
+      orderDate: entry.saleDate,
+      processedAt: isoTime(entry.csAt),
+      orderedQuantity: 0,
+      quantity: -entry.quantity,
+      returnQuantity: entry.quantity,
       amount,
-      shippingFee,
-      total: amount + shippingFee,
-      costMissing: wholesale && unitPrice === null && quantity > 0
+      shippingFee: entry.shippingFee,
+      total: amount + entry.shippingFee,
+      costMissing: false
     });
   }
   return lines;
@@ -174,7 +184,8 @@ function daySummaries(lines: SupplierInvoiceLine[]): SupplierInvoiceDay[] {
   for (const line of lines) {
     const day = byDate.get(line.date) ?? { date: line.date, lines: 0, orders: 0, quantity: 0, goodsAmount: 0, shippingFee: 0, total: 0, orderKeys: new Set<string>() };
     day.lines += 1;
-    day.orderKeys.add(line.orderId ?? line.id);
+    // 주문 건수는 발주 줄만(그날 처리한 앞선 주문의 취소·반품 줄은 세지 않음)
+    if (!line.kind || line.kind === "order") day.orderKeys.add(line.orderId ?? line.id);
     day.quantity += line.quantity;
     day.goodsAmount += line.amount;
     day.shippingFee += line.shippingFee;
@@ -210,6 +221,8 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
     if (!supplierName || supplierName === UNNAMED_SUPPLIER) fail("공급사 이름이 있는 판매만 거래명세서를 만들 수 있어요.");
     if (!isSettlementPeriod(input.kind, input.period)) fail("정산 기간을 확인해 주세요.");
     const window = invoiceWindow(input.kind, input.period);
+    // 정산 시작일(2026-11-01) 전에 끝나는 기간은 거래명세서를 만들지 않습니다(정산은 11월 판매분부터).
+    if (window.end < settlementStartDate()) fail("공급사 정산은 2026년 11월 1일 판매분부터예요. 그 전 기간 거래명세서는 만들지 않아요.");
     const directory = await loadSettlementDirectory();
     const settings = directory.resolve(supplierName);
     const wholesale = settings.type === "wholesale";
@@ -228,7 +241,7 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
     const registered = Boolean(settings.registered && profile);
     const bank = settings.supplierId ? bankOf(bankStore[settings.supplierId]) : null;
     const days = daySummaries(lines);
-    const orderKeys = new Set(lines.map((line) => line.orderId ?? line.id));
+    const orderKeys = new Set(lines.filter((line) => !line.kind || line.kind === "order").map((line) => line.orderId ?? line.id));
     const totals = lines.reduce((sum, line) => ({
       ...sum,
       goodsAmount: sum.goodsAmount + line.amount,

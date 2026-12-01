@@ -274,7 +274,9 @@ export function formatPayoutLabel(period: Pick<SettlementPeriod, "payoutStart" |
 }
 
 // "11.1 ~ 11.30" · "11.16 ~ 11.22" · 하루면 "11.26"
-export function formatPeriodLabel(period: Pick<SettlementPeriod, "start" | "end">) {
+export function formatPeriodLabel(input: Pick<SettlementPeriod, "start" | "end">) {
+  // 정산 시작일(2026-11-01)이 든 기간은 그날부터(10.26 ~ 11.1 → 11.1) — 그 전 판매분은 정산에 없음
+  const period = input.end >= SETTLEMENT_START_DATE ? { start: settlementStartClamp(input.start), end: input.end } : input;
   const [, startMonth, startDay] = period.start.split("-").map(Number);
   const [, endMonth, endDay] = period.end.split("-").map(Number);
   if (period.start === period.end) return `${startMonth}.${startDay}`;
@@ -421,17 +423,45 @@ export function settlementPlanText(settings: SupplierSettlementSettings) {
   return `판매수수료 ${settings.commissionRate}% · ${SUPPLIER_CYCLE_LABELS[settings.cycle]}: ${when} 판매 대금 100%와 배송비를 먼저 입금해요${afterPay}. 판매 수수료 ${settings.commissionRate}%는 한 달 판매 대금(배송비 제외) 기준으로 두고푸드가 다음 달 초에 청구하면 1~3일에 보내 주시고, 입금이 확인되면 두고푸드가 '${COMMISSION_INVOICE_ITEM}' 세금계산서를 발행해요.`;
 }
 
-/** 판매 줄을 모은 금액(정산 계산 재료). 반품 = 취소·반품 처리 수량. 원가를 모르는 줄은 원가 0원으로 세고 costMissing에 셉니다. */
+/**
+ * 정산 장부 금액(정산 계산 재료, 2026-12-01부터 발주오라 매입처관리대장과 같은 기록):
+ * 발주(주문)는 주문한 날에 주문 수량 그대로(판매 금액·원가 × 수량·배송비), 취소·반품·교환은 발주오라에서 처리한 날에 마이너스로 적습니다.
+ * 그래서 기간마다 판매 − 그 기간에 처리한 취소·반품이고, 취소·반품만 있는 기간은 0원보다 작을 수 있습니다(다음 지급에서 뺌).
+ * 원가를 모르는 줄은 원가 0원으로 세고 costMissing에 셉니다.
+ */
 export type SettlementLedger = {
-  saleAmount: number; // 판매 금액(두고푸드 공급가 × 판매 수량)
-  returnAmount: number; // 취소·반품(두고푸드 공급가 기준)
-  netAmount: number; // 판매 − 반품
-  costAmount: number; // 원가 × 남은 수량(도매 정산 물품 대금)
-  costReturnAmount: number; // 원가 × 반품 수량
+  saleAmount: number; // 판매 금액(두고푸드 공급가 × 주문 수량)
+  returnAmount: number; // 이 기간에 처리한 취소·반품(두고푸드 공급가 기준)
+  netAmount: number; // 판매 − 취소·반품
+  costAmount: number; // 원가 × 주문 수량 − 취소·반품 원가(도매 정산 물품 대금)
+  costReturnAmount: number; // 이 기간에 처리한 취소·반품 원가
   costMissing: number; // 원가를 모르는 판매 줄 수
-  shippingFee: number; // 공급사 매입 배송비(100% 지급)
+  shippingFee: number; // 공급사 매입 배송비(100% 지급, 취소·반품 배송비 환불 − 회수비를 뺌)
   shippingReceived: number; // 매출처(셀러)가 낸 배송비
 };
+
+// ── 정산 시작일(2026-12-01 관리자 요청 "DB센터 정산 첫 시작은 2026년 11월부터 — 10월·9월…1월은 안 보이게") ──────────────
+// 2026-11-01 전 발주·취소·반품은 정산(지급·판매 수수료·거래명세서·공급사 센터 판매·정산·정산서 메일)에 넣지 않고, 그 전에 끝나는 정산 기간은
+// 보이지 않습니다. 10월에 주문해 11월에 처리한 취소·반품은 11월 정산에서 빠집니다(발주오라 매입처관리대장과 같음).
+export const SETTLEMENT_START_DATE = "2026-11-01";
+export const SETTLEMENT_START_MONTH = SETTLEMENT_START_DATE.slice(0, 7);
+
+/** 정산 기간 첫날(정산 시작일 전이면 시작일 — 11월 1일이 든 주 10.26~11.1은 11.1부터) */
+export function settlementStartClamp(date: string) {
+  return date < SETTLEMENT_START_DATE ? SETTLEMENT_START_DATE : date;
+}
+
+/** 가장 이른 정산 기간 값(주 정산 = 11월 1일이 든 주의 월요일, 매일 정산 = 11월 1일, 월 정산·판매 수수료 = 2026-11) */
+export function earliestSettlementPeriod(kind: SettlementRecordKind) {
+  if (kind === "weekly") return weekStartOf(SETTLEMENT_START_DATE);
+  if (kind === "daily") return SETTLEMENT_START_DATE;
+  return SETTLEMENT_START_MONTH;
+}
+
+/** 정산 시작일 전에 끝나는(보이지 않는) 정산 기간인지 */
+export function settlementPeriodBeforeStart(kind: SettlementRecordKind, period: string) {
+  return period < earliestSettlementPeriod(kind);
+}
 
 export function emptyLedger(): SettlementLedger {
   return { saleAmount: 0, returnAmount: 0, netAmount: 0, costAmount: 0, costReturnAmount: 0, costMissing: 0, shippingFee: 0, shippingReceived: 0 };
@@ -459,9 +489,10 @@ export type SettlementAmounts = {
 };
 
 export function settlementAmounts(ledger: SettlementLedger, settings: Pick<SupplierSettlementSettings, "type" | "commissionRate">): SettlementAmounts {
-  const net = Math.max(0, ledger.netAmount);
-  const cost = Math.max(0, ledger.costAmount);
-  const shipping = Math.max(0, ledger.shippingFee);
+  // 취소·반품만 있는 기간은 0원보다 작을 수 있어 그대로 둡니다(발주오라 매입처관리대장처럼 — 다음 지급에서 뺌). 수수료는 0원 아래로 내려가지 않습니다.
+  const net = ledger.netAmount;
+  const cost = ledger.costAmount;
+  const shipping = ledger.shippingFee;
   if (settings.type === "wholesale") {
     return { goodsAmount: cost, shippingFee: shipping, payoutAmount: cost + shipping, commission: 0, netIncome: cost + shipping, doogoProfit: net - cost };
   }

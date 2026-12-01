@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { BadgePercent, Banknote, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, ShieldAlert, Trophy } from "lucide-react";
 import {
+  SETTLEMENT_START_MONTH,
   SUPPLIER_RETURN_POLICY,
   addDays,
   formatPayoutLabel,
@@ -137,7 +138,7 @@ export function SupplierSales() {
           <div className="sales-layout sup-sales-layout">
             <section className="admin-card sales-calendar-card sup-calendar-card" aria-busy={loading}>
               <div className="sales-calendar-heading">
-                <button type="button" onClick={() => setMonth(nextMonthKey(month, -1))} aria-label="이전 달"><ChevronLeft size={17} /></button>
+                <button type="button" onClick={() => setMonth(nextMonthKey(month, -1))} aria-label="이전 달" disabled={month <= SETTLEMENT_START_MONTH} title={month <= SETTLEMENT_START_MONTH ? "판매·정산은 2026년 11월부터 보여요" : undefined}><ChevronLeft size={17} /></button>
                 <h2>{monthLabel(month)}</h2>
                 <button type="button" onClick={() => setMonth(nextMonthKey(month, 1))} aria-label="다음 달"><ChevronRight size={17} /></button>
                 {month !== currentMonth && <button type="button" className="sup-this-month" onClick={() => setMonth(currentMonth)}>이번 달</button>}

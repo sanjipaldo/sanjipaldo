@@ -271,14 +271,17 @@ describe("공급사 판매·정산", () => {
     expect(body.data.ranking.map((item) => item.productName)).toEqual(["봄날 배 7.5kg", "봄날 사과 5kg"]);
     expect(body.data.ranking[1]).toMatchObject({ netAmount: 80000, returnQuantity: 1 });
     expect(body.data.settlements).toEqual([expect.objectContaining({ payoutStart: "2026-12-01", payoutEnd: "2026-12-03", netAmount: 260000, payoutAmount: 263000 })]);
-    // 11월 달력에는 10월 판매분 입금일(11/1~3)이 찍힙니다.
-    expect(body.data.payoutDays).toEqual([expect.objectContaining({ date: "2026-11-01", amount: 200000 })]);
+    // 정산은 2026년 11월 1일 판매분부터(2026-12-01 관리자 요청) — 10월 판매분(s1)의 입금일(11/1~3)·10월 판매 수수료는 보이지 않음
+    expect(body.data.payoutDays).toEqual([]);
     expect(body.data.days.map((day) => day.date)).toEqual(["2026-11-02"]);
-    // 판매 수수료: 지난달·이번 달 판매분 → 다음 달 1~3일 두고푸드로
+    // 판매 수수료: 이번 달 판매분 → 다음 달 1~3일 두고푸드로
     expect(body.data.fees).toEqual([
-      expect.objectContaining({ month: "2026-10", commission: 20000, payoutStart: "2026-11-01", payoutEnd: "2026-11-03" }),
       expect.objectContaining({ month: "2026-11", commission: 26000, payoutStart: "2026-12-01", payoutEnd: "2026-12-03" })
     ]);
+    // 12월 달력에는 11월 판매분 입금일(12/1~3)이 찍히고, 수수료는 지난달(11월)·이번 달(12월) 판매분
+    const december = await json<{ payoutDays: Array<{ date: string; amount: number }>; fees: Array<{ month: string; commission: number }> }>(await fetchWithAuth(app, token, "/api/supplier/sales?month=2026-12"));
+    expect(december.data.payoutDays).toEqual([expect.objectContaining({ date: "2026-12-01", amount: 263000 })]);
+    expect(december.data.fees.map((fee) => [fee.month, fee.commission])).toEqual([["2026-11", 26000], ["2026-12", 0]]);
   });
 
   it("주 정산이면 월~일 판매분을 다음 주 월요일에 입금합니다", async () => {
@@ -648,8 +651,8 @@ describe("오늘 지급할 것 · 물품 대금 세금계산서(2026-11-30 '오�
     const oldMonth = nextMonthKey(today.slice(0, 7), -4);
     await saleLine("todo1", { saleDate: addDays(lastWeek, 1), productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 20000 });
     expect((await putSettlementState(admin, { supplierName: "봄날농원(테스트)", kind: "weekly", period: lastWeek, status: "paid", paidAmount: 20000 })).status).toBe(200);
-    // 4달 전 기간(최근 3달 밖)은 보이지 않음
-    expect((await putSettlementState(admin, { supplierName: "봄날농원(테스트)", kind: "monthly", period: oldMonth, status: "paid" })).status).toBe(200);
+    // 4달 전 기간(최근 3달 밖)은 보이지 않음 — 정산 시작일(2026-11-01) 전 기간은 아예 기록하지 않음(400)
+    expect((await putSettlementState(admin, { supplierName: "봄날농원(테스트)", kind: "monthly", period: oldMonth, status: "paid" })).status).toBe(oldMonth < "2026-11" ? 400 : 200);
     type Todo = Array<{ cycle: string; start: string; end: string; goodsInvoice: { status: string; amount: number } | null }>;
     const todo = async () => (await json<{ goodsInvoiceTodo: Todo }>(await fetchWithAuth(app, token, "/api/supplier/dashboard"))).data.goodsInvoiceTodo;
     expect(await todo()).toEqual([expect.objectContaining({ cycle: "weekly", start: lastWeek, end: addDays(lastWeek, 6), goodsInvoice: expect.objectContaining({ status: "waiting", amount: 20000 }) })]);

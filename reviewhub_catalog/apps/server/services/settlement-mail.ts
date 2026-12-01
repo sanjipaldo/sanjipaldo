@@ -410,7 +410,10 @@ function feeMailInput(target: FeeMailTarget, plan: FeeMailPlan, account: Commiss
 // 2026-12-01 관리자 요청 "공급사 정산서 메일을 포트원 월간 매출 리포트 메일과 비슷한 양식으로 + 거래명세서(인보이스)·엑셀을 내려받게":
 // 흰 바탕 · 왼쪽 위 로고 · 큰 제목("11월 정산서") · 기간 · 회색 둥근 카드(아이콘 + 제목 · 큰 숫자 · 지난 정산 대비 칩) · 가운데 버튼 · 아래 안내.
 // 메일 앱마다 지원하는 CSS가 달라 표(table)와 글자 속 스타일만 씁니다(아이콘은 그림 대신 이모지 — 그림 차단에도 보임).
-export type SettlementMailItem = Pick<DuePayoutItem, "kind" | "period" | "start" | "end" | "payoutFrom" | "payoutTo" | "type" | "commissionRate" | "goodsAmount" | "shippingFee" | "payoutAmount" | "carry" | "suggested">;
+export type SettlementMailItem = Pick<DuePayoutItem, "kind" | "period" | "start" | "end" | "payoutFrom" | "payoutTo" | "type" | "commissionRate" | "goodsAmount" | "shippingFee" | "payoutAmount" | "carry" | "suggested"> & {
+  /** carry 중 취소·반품만 있던 지난 정산 기간 몫(공급사가 돌려줄 금액, 0 이상 — 예전 기록·미리보기는 없음) */
+  carryMinus?: number;
+};
 /** 상품별 판매(거래명세서 줄을 상품 이름으로 모음) */
 export type SettlementMailProduct = { name: string; quantity: number; amount: number };
 /** 거래명세서에서 읽은 판매 요약 · 지난 정산 금액 · 붙인 파일 이름(없으면 카드를 그리지 않음) */
@@ -487,12 +490,19 @@ function typeShort(type: SupplierSettlementType, rate: number) {
   return type === "wholesale" ? "일반 도매(매입)" : `판매수수료 ${rate}%`;
 }
 
-function carryRow(carry: number): [string, string, string | null] | null {
+function carryRow(carry: number, carryMinus = 0): [string, string, string | null] | null {
   if (!carry) return null;
+  const sign = carry > 0 ? `−${won(carry)}` : `+${won(-carry)}`;
+  // 취소·반품만 있어 0원보다 작았던 지난 정산 기간(공급사가 돌려줄 금액) — 발주오라 매입처관리대장 잔액처럼 이번에 뺌(2026-12-01)
+  if (carryMinus > 0) {
+    const paidPart = carry - carryMinus;
+    const paidNote = paidPart > 0 ? ` 지난번 입금이 정산 금액보다 ${won(paidPart)} 많았던 것도 함께 빼요.` : paidPart < 0 ? ` 지난번 입금이 정산 금액보다 ${won(-paidPart)} 적었던 것은 더해요.` : "";
+    return ["지난 정산 차액", sign, `지난 정산 기간에 취소·반품만 있어 생긴 ${won(carryMinus)}을 이번에 빼고 보내 드려요.${paidNote}`];
+  }
   // carry > 0 = 지난번에 계산보다 더 보냄 → 이번에 빼고, carry < 0 = 덜 보냄 → 이번에 더해서
   return carry > 0
-    ? ["지난 정산 차액", `−${won(carry)}`, `지난번 입금이 정산 금액보다 ${won(carry)} 많아 이번에 빼고 보내 드려요.`]
-    : ["지난 정산 차액", `+${won(-carry)}`, `지난번 입금이 정산 금액보다 ${won(-carry)} 적어 이번에 더해 보내 드려요.`];
+    ? ["지난 정산 차액", sign, `지난번 입금이 정산 금액보다 ${won(carry)} 많아 이번에 빼고 보내 드려요.`]
+    : ["지난 정산 차액", sign, `지난번 입금이 정산 금액보다 ${won(-carry)} 적어 이번에 더해 보내 드려요.`];
 }
 
 /** 메일 제목 줄(큰 글씨): "11월 정산서" · "11.23 ~ 11.29 정산서" · "정산서 2건" */
@@ -577,7 +587,7 @@ export function buildSettlementMail(input: SettlementMailInput) {
     "",
     "■ 정산 내역",
     ...items.flatMap((item, index) => {
-      const carry = carryRow(item.carry);
+      const carry = carryRow(item.carry, item.carryMinus ?? 0);
       return [
         items.length > 1 ? `[${index + 1}] ${settlementPeriodName(item)}` : `[${settlementPeriodName(item)}]`,
         `판매 기간: ${periodRange(item)} · ${SUPPLIER_CYCLE_LABELS[item.kind]}`,
@@ -628,7 +638,7 @@ ${changeHtml}
 <p style="margin:14px 0 0;font-size:15px;line-height:1.6;color:${COLOR.mute};word-break:keep-all">${h(first ? payoutSentence(first, input.today) : "")}${carryTotal ? ` ${h(`지난 정산 차액 ${carryTotal > 0 ? "−" : "+"}${won(Math.abs(carryTotal))}을 함께 정리한 금액이에요.`)}` : ""}</p>`);
 
   const ledgerBody = items.map((item, index) => {
-    const carry = carryRow(item.carry);
+    const carry = carryRow(item.carry, item.carryMinus ?? 0);
     const head = items.length > 1 ? `<tr><td colspan="2" style="padding:${index === 0 ? "0" : "18px"} 0 6px;color:${COLOR.brand};font-size:14px;font-weight:800;word-break:keep-all">${index + 1}. ${h(settlementPeriodName(item))}</td></tr>` : "";
     return `${head}
 ${row("판매 기간", periodRange(item), { first: index === 0 && items.length === 1 })}

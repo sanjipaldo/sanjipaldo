@@ -546,7 +546,9 @@ describe("발주오라 대시보드 숫자와 DB센터 판매 숫자 맞추기",
     expect(invoice.status).toBe(200);
     expect(invoice.data.totals.shippingFee).toBe(8500);
     expect(invoice.data.settlement).toMatchObject({ shippingFee: 8500, matches: true });
-    expect(invoice.data.lines.find((item) => item.id === "x-2")?.shippingFee).toBe(1500);
+    // 2026-12-01부터 발주오라 매입처관리대장처럼: 발주 줄은 주문 때 배송비 그대로(2,500), 취소는 처리한 날 마이너스 줄(−1,000)
+    expect(invoice.data.lines.find((item) => item.id === "x-2")?.shippingFee).toBe(2500);
+    expect(invoice.data.lines.filter((item) => item.id.startsWith("x-2:")).map((item) => item.shippingFee)).toEqual([-1000]);
   });
 
   it("최근 7일 주문 현황: 전량 취소된 상품 줄은 발주오라처럼 주문 상태로 셉니다(같은 주문 남은 상품 · 주문 상태 · 출고 전 취소는 빠짐, 배송 뒤 반품은 그대로)", async () => {

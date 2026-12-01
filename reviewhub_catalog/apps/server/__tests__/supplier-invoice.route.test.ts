@@ -170,40 +170,40 @@ describe("공급사 거래명세서", () => {
     await setSettlement(admin, "sup-c", { type: "commission", commissionRate: 10, cycle: "monthly" });
     const hometax = await call(admin, "/admin/hometax/settings", "PUT", { supplier: { businessNumber: "7268703167", companyName: "(주) 두고홀딩스", ceoName: "문원오", address: "세종특별자치시 갈매로 353", businessType: "도소매", businessItem: "농축수산물", email: "tax@doogo.test" } });
     expect(hometax.status).toBe(200);
-    await saleLine("c1", { saleDate: "2026-10-05", supplierName: COMMISSION, productName: "꿀사과 3kg", seller: "나도건강", quantity: 2, unitPrice: 15000, ship: 3000 });
-    await saleLine("c2", { saleDate: "2026-10-20", supplierName: COMMISSION, productName: "신고배 5kg", seller: "티뷰아이", quantity: 3, netQuantity: 1, unitPrice: 12000 });
-    await saleLine("c3", { saleDate: "2026-10-31", supplierName: COMMISSION, productName: "감 2kg", seller: "로코상점", quantity: 1, netQuantity: 0, unitPrice: 9000 });
-    await saleLine("c4", { saleDate: "2026-11-01", supplierName: COMMISSION, productName: "다음 달", seller: "로코상점", quantity: 5, unitPrice: 9000 });
+    await saleLine("c1", { saleDate: "2026-11-05", supplierName: COMMISSION, productName: "꿀사과 3kg", seller: "나도건강", quantity: 2, unitPrice: 15000, ship: 3000 });
+    await saleLine("c2", { saleDate: "2026-11-20", supplierName: COMMISSION, productName: "신고배 5kg", seller: "티뷰아이", quantity: 3, netQuantity: 1, unitPrice: 12000 });
+    await saleLine("c3", { saleDate: "2026-11-30", supplierName: COMMISSION, productName: "감 2kg", seller: "로코상점", quantity: 1, netQuantity: 0, unitPrice: 9000 });
+    await saleLine("c4", { saleDate: "2026-12-01", supplierName: COMMISSION, productName: "다음 달", seller: "로코상점", quantity: 5, unitPrice: 9000 });
 
     const saved = await call<any>(admin, "/admin/settlements/bank-account", "PUT", { supplierId: "sup-c", bankName: " 농협은행 ", accountNumber: "301-1234-5678-91", accountHolder: "수수료농원" });
     expect(saved.status).toBe(200);
     expect(saved.data.bank).toEqual({ bankName: "농협은행", accountNumber: "301-1234-5678-91", accountHolder: "수수료농원" });
-    const paid = await call(admin, "/admin/settlements", "PUT", { supplierName: COMMISSION, kind: "monthly", period: "2026-10", status: "paid" });
+    const paid = await call(admin, "/admin/settlements", "PUT", { supplierName: COMMISSION, kind: "monthly", period: "2026-11", status: "paid" });
     expect(paid.status).toBe(200);
 
-    const { status, data: invoice } = await call<any>(admin, invoicePath("monthly", "2026-10", COMMISSION));
+    const { status, data: invoice } = await call<any>(admin, invoicePath("monthly", "2026-11", COMMISSION));
     expect(status).toBe(200);
-    expect(invoice).toMatchObject({ kind: "monthly", start: "2026-10-01", end: "2026-10-31", payoutStart: "2026-11-01", payoutEnd: "2026-11-03", status: "paid", warnings: [] });
-    expect(invoice.number).toMatch(/^DF-M2610-[0-9A-Z]{5}$/);
+    expect(invoice).toMatchObject({ kind: "monthly", start: "2026-11-01", end: "2026-11-30", payoutStart: "2026-12-01", payoutEnd: "2026-12-03", status: "paid", warnings: [] });
+    expect(invoice.number).toMatch(/^DF-M2611-[0-9A-Z]{5}$/);
     expect(invoice.paidAt).toEqual(expect.any(String));
     expect(invoice.from).toMatchObject({ name: "(주) 두고홀딩스", businessNumber: "726-87-03167", ceoName: "문원오", address: "세종특별자치시 갈매로 353", businessType: "도소매", businessItem: "농축수산물", email: "tax@doogo.test" });
     expect(invoice.to).toMatchObject({ name: COMMISSION, businessNumber: "222-33-44444", ceoName: "수대표" });
     expect(invoice.bank).toEqual({ bankName: "농협은행", accountNumber: "301-1234-5678-91", accountHolder: "수수료농원" });
     expect(invoice.lines.map((line: any) => [line.date, line.buyer, line.unitPrice, line.orderedQuantity, line.quantity, line.returnQuantity, line.amount, line.shippingFee, line.total])).toEqual([
-      ["2026-10-05", "나도건강", 15000, 2, 2, 0, 30000, 3000, 33000],
-      ["2026-10-20", "티뷰아이", 12000, 3, 1, 2, 12000, 0, 12000],
-      ["2026-10-31", "로코상점", 9000, 1, 0, 1, 0, 0, 0]
+      ["2026-11-05", "나도건강", 15000, 2, 2, 0, 30000, 3000, 33000],
+      ["2026-11-20", "티뷰아이", 12000, 3, 1, 2, 12000, 0, 12000],
+      ["2026-11-30", "로코상점", 9000, 1, 0, 1, 0, 0, 0]
     ]);
     expect(invoice.totals).toMatchObject({ goodsAmount: 42000, shippingFee: 3000, total: 45000, returnQuantity: 3 });
     expect(invoice.commission).toEqual({ rate: 10, amount: 4200 });
     expect(invoice.settlement).toEqual({ goodsAmount: 42000, shippingFee: 3000, payoutAmount: 45000, matches: true });
     expect(invoice.notes[1]).toContain("판매 수수료 10%는 이 금액에서 빼지 않고");
-    const list = await call<any>(admin, "/admin/settlements?kind=monthly&period=2026-10");
+    const list = await call<any>(admin, "/admin/settlements?kind=monthly&period=2026-11");
     expect(list.data.rows.find((item: any) => item.supplierName === COMMISSION).payoutAmount).toBe(45000);
 
-    const xlsx = await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements/invoice/file?kind=monthly&period=2026-10&supplier=${encodeURIComponent(COMMISSION)}&format=xlsx`);
+    const xlsx = await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements/invoice/file?kind=monthly&period=2026-11&supplier=${encodeURIComponent(COMMISSION)}&format=xlsx`);
     expect(xlsx.status).toBe(200);
-    expect(decodeURIComponent(xlsx.headers.get("content-disposition") ?? "")).toContain(`두고푸드_거래명세서_${COMMISSION}_2026-10.xlsx`);
+    expect(decodeURIComponent(xlsx.headers.get("content-disposition") ?? "")).toContain(`두고푸드_거래명세서_${COMMISSION}_2026-11.xlsx`);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(await xlsx.arrayBuffer());
     const sheet = workbook.getWorksheet("거래명세서")!;
@@ -214,7 +214,7 @@ describe("공급사 거래명세서", () => {
     const texts: string[] = [];
     sheet.eachRow((sheetRow) => sheetRow.eachCell((cell) => { if (typeof cell.value === "string") texts.push(cell.value); }));
     expect(texts).toContain("ACCOUNT NUMBER · 계좌번호 : 301-1234-5678-91");
-    const pdf = await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements/invoice/file?kind=monthly&period=2026-10&supplier=${encodeURIComponent(COMMISSION)}&format=pdf`);
+    const pdf = await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements/invoice/file?kind=monthly&period=2026-11&supplier=${encodeURIComponent(COMMISSION)}&format=pdf`);
     expect(pdf.status).toBe(200);
     expect((await PDFDocument.load(new Uint8Array(await pdf.arrayBuffer()))).getPageCount()).toBe(1);
   });

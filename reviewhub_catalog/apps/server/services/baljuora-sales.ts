@@ -71,6 +71,7 @@ import {
 } from "@repo/shared/baljuora-sales";
 import {
   COMMISSION_INVOICE_ITEM,
+  SETTLEMENT_START_DATE,
   addDays,
   cleanApprovalNo,
   commissionInvoiceAmounts,
@@ -81,6 +82,7 @@ import {
   nextMonthKey,
   seoulDateKey,
   settlementAmounts,
+  settlementPeriodBeforeStart,
   settlementPeriodFor,
   settlementRecordKey,
   weekStartOf,
@@ -98,6 +100,7 @@ import {
   invoiceState,
   ledgerBySupplier,
   ledgerBySupplierDay,
+  ledgerHasActivity,
   loadSettlementDirectory,
   paidCarryBefore,
   payoutState,
@@ -105,6 +108,7 @@ import {
   readPaidInfos,
   recordState,
   settlementRecords,
+  settlementStartDate,
   sumLedgers,
   supplierTaxProfiles,
   writeGoodsInvoice,
@@ -1151,7 +1155,8 @@ export async function getSalesDashboard(input: { from?: string | null; to?: stri
     const buyerRows = adjustGroups(buyers10.map((row) => ({ key: row.key, name: row.name, amount: Number(row.amount), orders: Number(row.orders), quantity: Number(row.quantity) })), (row) => row.key, deltas, (delta) => delta.sellerId ?? delta.sellerName ?? "(매출처 미지정)", { limit: 10, sort: true });
     const dailyRows = adjustGroups(daily.map((row) => ({ date: row.date, amount: Number(row.amount), orders: Number(row.orders), quantity: Number(row.quantity) })), (row) => row.date, deltas, (delta) => delta.date);
     // 두고푸드 수익 나눠 보기(판매수수료 예상 · 일반 도매 마진 · 배송비 차익 · 공급사에 줄 배송비)
-    const [ledgers, directory] = await Promise.all([ledgerBySupplier(from, to), loadSettlementDirectory()]);
+    // (판매 분석이라 정산 시작일(2026-11-01)과 상관없이 고른 기간 그대로 — 발주는 주문일, 취소·반품은 처리일)
+    const [ledgers, directory] = await Promise.all([ledgerBySupplier(from, to, { cutoff: false }), loadSettlementDirectory()]);
     return {
       from,
       to,
@@ -1515,12 +1520,61 @@ export function defaultSettlementPeriod(kind: SettlementRecordKind, today = seou
 }
 
 function settlementWindow(kind: SettlementRecordKind, period: string) {
+  // 정산 시작일(2026-11-01)이 든 기간은 그날부터(11월 1일이 든 주 10.26~11.1 → 11.1) — 그 전 판매분은 정산에 넣지 않음
+  const clamp = (start: string) => (start < settlementStartDate() ? settlementStartDate() : start);
   if (kind === "daily") return { start: period, end: period, payoutStart: period, payoutEnd: period };
   if (kind === "weekly") {
     const payout = addDays(period, 7);
-    return { start: period, end: addDays(period, 6), payoutStart: payout, payoutEnd: payout };
+    return { start: clamp(period), end: addDays(period, 6), payoutStart: payout, payoutEnd: payout };
   }
-  return { ...monthRange(period), ...feeDueRange(period) };
+  const range = monthRange(period);
+  return { start: clamp(range.start), end: range.end, ...feeDueRange(period) };
+}
+
+/** 정산 시작일 전에 끝나는 기간에 기록을 쓰려 하면 400 */
+function assertSettlementOpen(kind: SettlementRecordKind, period: string) {
+  if (beforeSettlementStart(kind, period)) {
+    const [year, month, day] = settlementStartDate().split("-").map(Number);
+    throw new DatabaseError("DATABASE_QUERY_FAILED", `공급사 정산은 ${year}년 ${month}월 ${day}일 판매분부터예요. 그 전 기간은 기록하지 않아요.`, 400);
+  }
+}
+
+/** 정산 시작일 전에 끝나는 기간인지(테스트에서 바꾼 시작일도 따름) */
+function beforeSettlementStart(kind: SettlementRecordKind, period: string) {
+  return settlementStartDate() === SETTLEMENT_START_DATE ? settlementPeriodBeforeStart(kind, period) : settlementWindow(kind, period).end < settlementStartDate();
+}
+
+/**
+ * 취소·반품만 있어 0원보다 작은 지급 기간(공급사가 돌려줄 금액, 2026-12-01 정산 장부를 발주오라 매입처관리대장과 같게 한 뒤 생길 수 있음):
+ * 아직 지급 대기면 다음 지급에서 뺄 금액으로 셉니다(발주오라 잔액처럼). 그 기간을 0원 입금으로 지급 완료 기록해도 입금 차이(+)로 똑같이 빠집니다.
+ * dayRows = 공급사·날짜별 장부, 지급일이 today 뒤인 기간과 endBefore 이후 기간은 뺍니다. 돌려주는 값: 공급사 → 뺄 금액(양수) 합
+ */
+async function pendingMinusBySupplier(dayRows: Array<LedgerRow & { supplierName: string; date: string }>, directory: SettlementDirectory, options: { today: string; endBefore?: string }) {
+  const groups = new Map<string, { supplierName: string; kind: SettlementRecordKind; start: string; rows: LedgerRow[] }>();
+  for (const row of dayRows) {
+    if (row.supplierName === "(공급사 미지정)") continue;
+    const settings = directory.resolve(row.supplierName);
+    const period = settlementPeriodFor(row.date, settings.cycle);
+    if (period.payoutStart > options.today) continue;
+    if (options.endBefore && period.end >= options.endBefore) continue;
+    const key = `${row.supplierName}|${settings.cycle}|${period.start}`;
+    const entry = groups.get(key) ?? { supplierName: row.supplierName, kind: settings.cycle, start: period.start, rows: [] };
+    entry.rows.push(row);
+    groups.set(key, entry);
+  }
+  const minus = [...groups.values()].map((entry) => {
+    const payout = settlementAmounts(sumLedgers(entry.rows), directory.resolve(entry.supplierName)).payoutAmount;
+    return { ...entry, payout, recordKey: settlementRecordKey(entry.kind, entry.kind === "monthly" ? entry.start.slice(0, 7) : entry.start) };
+  }).filter((entry) => entry.payout < 0);
+  const result = new Map<string, number>();
+  if (minus.length === 0) return result;
+  const records = await settlementRecords([...new Set(minus.map((entry) => entry.recordKey))]);
+  for (const entry of minus) {
+    const record = records.get(`${entry.supplierName}|${entry.recordKey}`);
+    if (record && record.status !== "pending") continue;
+    result.set(entry.supplierName, (result.get(entry.supplierName) ?? 0) - entry.payout);
+  }
+  return result;
 }
 
 function belongsTo(kind: SettlementRecordKind, settings: SupplierSettlementSettings) {
@@ -1531,7 +1585,8 @@ function belongsTo(kind: SettlementRecordKind, settings: SupplierSettlementSetti
 async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
   const window = settlementWindow(kind, period);
   const key = settlementRecordKey(kind, period);
-  const [ledgers, directory, records, paidInfos, goodsInvoices, accounts] = await Promise.all([
+  const start = settlementStartDate();
+  const [ledgers, directory, records, paidInfos, goodsInvoices, accounts, earlierDays] = await Promise.all([
     ledgerBySupplier(window.start, window.end),
     loadSettlementDirectory(),
     settlementRecords(kind === "fee" ? [key, period, feeInvoiceKey(period)] : [key]),
@@ -1540,14 +1595,18 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
     // 지급 탭: 물품 대금 세금계산서(공급사 → 두고푸드) 발행 상태(2026-11-30)
     kind === "fee" ? Promise.resolve(new Map<string, GoodsInvoiceInfo>()) : readGoodsInvoices([key]),
     // 지급 탭: 공급사 입금 계좌('송금 진행' 창, 관리자만)
-    kind === "fee" ? Promise.resolve(new Map<string, SupplierBankAccount>()) : readSupplierBankAccounts()
+    kind === "fee" ? Promise.resolve(new Map<string, SupplierBankAccount>()) : readSupplierBankAccounts(),
+    // 지급 탭: 이 기간 앞(정산 시작일부터)의 공급사·날짜별 장부 — 취소·반품만 있어 0원보다 작았던 지급 대기 기간(다음 지급에서 뺌)
+    kind === "fee" || window.start <= start ? Promise.resolve([]) : ledgerBySupplierDay(start, addDays(window.start, -1))
   ]);
+  const minusBefore = kind === "fee" ? new Map<string, number>() : await pendingMinusBySupplier(earlierDays, directory, { today: seoulDateKey(), endBefore: window.start });
   const savedNames = [...records.values()].filter((row) => row.month === key).map((row) => row.supplierName);
   const names = new Set<string>([...savedNames]);
   // 이 탭에 안 나오는 다른 지급 주기 공급사(이 기간 판매분) — 주기별로도 세어 '○○ 탭에서 봐요' 안내에 씁니다.
   const otherCycle = { suppliers: 0, payoutAmount: 0, byCycle: {} as Partial<Record<SupplierSettlementCycle, { suppliers: number; payoutAmount: number }>> };
   for (const [name, ledger] of ledgers) {
-    if (ledger.quantity <= 0) continue;
+    // 발주·취소·반품이 하나라도 있는 공급사(취소·반품만 있는 기간도 0원보다 작은 금액으로 보임)
+    if (!ledgerHasActivity(ledger)) continue;
     const settings = directory.resolve(name);
     if (belongsTo(kind, settings)) names.add(name);
     else if (kind !== "fee") {
@@ -1573,7 +1632,9 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       ? { amount: paidInfo ? paidInfo.amount : state.payoutAmount, paidOn: paidInfo?.paidOn || null, recordedPayout: paidInfo ? paidInfo.payoutAmount : state.payoutAmount, diff: paidInfo ? paidInfo.amount - paidInfo.payoutAmount : 0, entered: Boolean(paidInfo) }
       : null;
     // 지난 정산까지 계산보다 더(+)·덜(−) 보낸 금액의 합(이번 정산에서 함께 정리할 수 있게 알려 줌)
-    const carryBefore = kind === "fee" ? 0 : paidCarryBefore(paidInfos.values(), supplierName, window.start);
+    // + 취소·반품만 있어 0원보다 작았던 앞 지급 대기 기간(공급사가 돌려줄 금액 → 이번에 뺌, carryMinus로도 따로 알려 줌)
+    const carryMinus = minusBefore.get(supplierName) ?? 0;
+    const carryBefore = kind === "fee" ? 0 : paidCarryBefore(paidInfos.values(), supplierName, window.start) + carryMinus;
     return {
       supplierName,
       supplierId: settings.supplierId,
@@ -1605,6 +1666,7 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       recorded,
       paid,
       carryBefore,
+      carryMinus,
       changedAfterRecord: Boolean(recorded && (kind === "fee" ? recorded.commission !== amounts.commission : recorded.payoutAmount !== amounts.payoutAmount)),
       // 판매 수수료 세금계산서(두고푸드 → 공급사) 발행 기록 — 수수료 탭에서만
       invoice: kind === "fee" ? invoiceState(records.get(`${supplierName}|${feeInvoiceKey(period)}`)) : null,
@@ -1648,6 +1710,30 @@ export async function listSupplierSettlements(input: SettlementListInput) {
     if (!isSettlementPeriod(kind, period)) {
       const message = kind === "weekly" ? "정산할 주를 월요일 날짜(YYYY-MM-DD)로 골라 주세요." : kind === "daily" ? "정산할 날짜를 YYYY-MM-DD 형식으로 골라 주세요." : "정산할 달을 YYYY-MM 형식으로 골라 주세요.";
       throw new DatabaseError("DATABASE_QUERY_FAILED", message, 400);
+    }
+    // 정산 시작일(2026-11-01) 전에 끝나는 기간은 보이지 않습니다(관리자 요청 "정산 첫 시작은 2026년 11월부터").
+    if (beforeSettlementStart(kind, period)) {
+      const raw = kind === "daily" ? { start: period, end: period, payoutStart: period, payoutEnd: period }
+        : kind === "weekly" ? { start: period, end: addDays(period, 6), payoutStart: addDays(period, 7), payoutEnd: addDays(period, 7) }
+          : { ...monthRange(period), ...feeDueRange(period) };
+      return {
+        kind,
+        period,
+        month: kind === "weekly" || kind === "daily" ? period.slice(0, 7) : period,
+        start: raw.start,
+        end: raw.end,
+        payoutFrom: raw.payoutStart,
+        payoutTo: raw.payoutEnd,
+        closed: true,
+        rows: [],
+        totals: { netAmount: 0, goodsAmount: 0, shippingFee: 0, payoutAmount: 0, commission: 0, doogoProfit: 0, done: 0, paid: 0, pending: 0, paidAmount: 0, paidDiff: 0 },
+        otherCycle: { suppliers: 0, payoutAmount: 0, byCycle: {} },
+        invoice: null,
+        pendingDays: [],
+        settlementStart: settlementStartDate(),
+        beforeStart: true,
+        sync: await getSalesSyncState()
+      };
     }
     const { window, rows: baseRows, otherCycle, directory } = await settlementRowsFor(kind, period);
     // 판매 수수료: 세금계산서(두고푸드 → 공급사) 금액·공급받는자 정보 확인을 함께 붙입니다.
@@ -1703,6 +1789,9 @@ export async function listSupplierSettlements(input: SettlementListInput) {
       invoice,
       // 매일 정산 탭: 최근 14일 중 지급 대기인 날(날짜·공급사 수·금액)
       pendingDays: kind === "daily" ? await dailyPendingDays(seoulDateKey(), directory) : [],
+      // 정산 시작일(이날 전 판매분·취소·반품은 정산에 없음) — 화면이 그 앞 기간으로 넘어가지 않게
+      settlementStart: settlementStartDate(),
+      beforeStart: false,
       sync: await getSalesSyncState()
     };
   });
@@ -1716,6 +1805,7 @@ export async function updateGoodsInvoice(input: GoodsInvoiceInput, updatedBy: st
   return guarded(async () => {
     if (input.kind === "fee") throw new DatabaseError("DATABASE_QUERY_FAILED", "판매 수수료 세금계산서는 '판매 수수료 청구' 탭에서 표시해요.", 400);
     if (!isSettlementPeriod(input.kind, input.period)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 기간을 확인해 주세요.", 400);
+    assertSettlementOpen(input.kind, input.period);
     const approval = cleanApprovalNo(input.approvalNo);
     if (approval.error) throw new DatabaseError("DATABASE_QUERY_FAILED", approval.error, 400);
     if (input.issuedOn && !isDateKey(input.issuedOn)) throw new DatabaseError("DATABASE_QUERY_FAILED", "발행일을 YYYY-MM-DD 형식으로 적어 주세요.", 400);
@@ -1767,10 +1857,12 @@ export type DuePayoutItem = {
   payoutAmount: number;
   costAmount: number;
   /**
-   * 이 건에서 함께 정리할 지난 차이(이 공급사에 지금까지 계산보다 더(+)·덜(−) 보낸 금액의 합). 같은 공급사 건이 여러 개면
-   * 가장 오래된 건에만 붙입니다(건마다 더하면 두 번 정리하게 됨).
+   * 이 건에서 함께 정리할 지난 차이(이 공급사에 지금까지 계산보다 더(+)·덜(−) 보낸 금액의 합 + 취소·반품만 있어 0원보다 작았던
+   * 지급 대기 기간의 금액(공급사가 돌려줄 금액, +)). 같은 공급사 건이 여러 개면 가장 오래된 건에만 붙입니다(건마다 더하면 두 번 정리하게 됨).
    */
   carry: number;
+  /** carry 중 취소·반품만 있던 기간 몫(0 이상 — 화면·메일에 '지난 정산 취소·반품'으로 따로 알려 줌) */
+  carryMinus: number;
   /** 지난 차이까지 정리하면 보낼 금액 = 지급 합계 − 지난 차이(0원 아래면 0원) */
   suggested: number;
   account: { bankName: string; accountNumber: string; accountHolder: string } | null;
@@ -1806,10 +1898,18 @@ export async function listDuePayouts(today = seoulDateKey()) {
       return { ...entry, settings, ledger, amounts: settlementAmounts(ledger, settings), recordKey: settlementRecordKey(entry.kind, periodParam(entry.kind, entry.period.start)) };
     }).filter((entry) => entry.amounts.payoutAmount > 0);
     if (candidates.length === 0) return { today, items: [] as DuePayoutItem[], totals: { today: { count: 0, amount: 0, suggested: 0 }, overdue: { count: 0, amount: 0, suggested: 0 } } };
-    const [records, paidInfos] = await Promise.all([settlementRecords([...new Set(candidates.map((entry) => entry.recordKey))]), readPaidInfos()]);
-    // 공급사마다 지금까지 쌓인 차이(모든 입금 기록) — 그 공급사의 가장 오래된 지급 건에서 한 번만 정리합니다.
-    const carryBySupplier = new Map<string, number>();
-    for (const info of paidInfos.values()) carryBySupplier.set(info.supplierName, (carryBySupplier.get(info.supplierName) ?? 0) + info.amount - info.payoutAmount);
+    const [records, paidInfos, minusBySupplier] = await Promise.all([
+      settlementRecords([...new Set(candidates.map((entry) => entry.recordKey))]),
+      readPaidInfos(),
+      // 취소·반품만 있어 0원보다 작은 지급 대기 기간(공급사가 돌려줄 금액) — 다음 지급에서 뺌
+      pendingMinusBySupplier(dayRows, directory, { today })
+    ]);
+    // 공급사마다 지금까지 쌓인 차이(정산 시작일 뒤 입금 기록) — 그 공급사의 가장 오래된 지급 건에서 한 번만 정리합니다.
+    const carryBySupplier = new Map<string, number>(minusBySupplier);
+    for (const info of paidInfos.values()) {
+      if (!info.periodStart || info.periodStart < settlementStartDate()) continue;
+      carryBySupplier.set(info.supplierName, (carryBySupplier.get(info.supplierName) ?? 0) + info.amount - info.payoutAmount);
+    }
     const pending = candidates
       .filter((entry) => {
         const record = records.get(`${entry.supplierName}|${entry.recordKey}`);
@@ -1819,13 +1919,16 @@ export async function listDuePayouts(today = seoulDateKey()) {
     const carryTaken = new Set<string>();
     const items: DuePayoutItem[] = pending
       .map((entry) => {
-        const carry = carryTaken.has(entry.supplierName) ? 0 : carryBySupplier.get(entry.supplierName) ?? 0;
+        const first = !carryTaken.has(entry.supplierName);
+        const carry = first ? carryBySupplier.get(entry.supplierName) ?? 0 : 0;
+        const carryMinus = first ? minusBySupplier.get(entry.supplierName) ?? 0 : 0;
         carryTaken.add(entry.supplierName);
         const account = entry.settings.supplierId ? accounts.get(entry.settings.supplierId) ?? null : null;
         return {
           kind: entry.kind,
           period: periodParam(entry.kind, entry.period.start),
-          start: entry.period.start,
+          // 정산 시작일이 든 기간은 그날부터(11월 1일이 든 주 10.26~11.1 → 11.1)
+          start: entry.period.start < settlementStartDate() ? settlementStartDate() : entry.period.start,
           end: entry.period.end,
           payoutFrom: entry.period.payoutStart,
           payoutTo: entry.period.payoutEnd,
@@ -1839,6 +1942,7 @@ export async function listDuePayouts(today = seoulDateKey()) {
           payoutAmount: entry.amounts.payoutAmount,
           costAmount: entry.ledger.costAmount,
           carry,
+          carryMinus,
           suggested: Math.max(0, entry.amounts.payoutAmount - carry),
           account: account ? { bankName: account.bankName, accountNumber: account.accountNumber, accountHolder: account.accountHolder } : null
         };
@@ -1940,6 +2044,7 @@ export async function updateSupplierSettlement(
     const kind = settlementKind(input.kind);
     const period = input.period ?? input.month ?? "";
     if (!supplierName || !isSettlementPeriod(kind, period)) throw new DatabaseError("DATABASE_QUERY_FAILED", "공급사와 정산 기간을 확인해 주세요.", 400);
+    assertSettlementOpen(kind, period);
     if (!PAYOUT_STATUSES[kind].includes(input.status)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 상태가 올바르지 않습니다.", 400);
     if (input.paidOn && !isDateKey(input.paidOn)) throw new DatabaseError("DATABASE_QUERY_FAILED", "입금일을 YYYY-MM-DD 형식으로 적어 주세요.", 400);
     if (typeof input.paidAmount === "number" && (!Number.isFinite(input.paidAmount) || input.paidAmount < 0)) throw new DatabaseError("DATABASE_QUERY_FAILED", "입금한 금액을 확인해 주세요.", 400);
@@ -1960,6 +2065,7 @@ export async function updateSupplierSettlementsBulk(
     const kind = settlementKind(input.kind);
     const period = input.period;
     if (!isSettlementPeriod(kind, period)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 기간을 확인해 주세요.", 400);
+    assertSettlementOpen(kind, period);
     if (!PAYOUT_STATUSES[kind].includes(input.status)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 상태가 올바르지 않습니다.", 400);
     const names = [...new Set(input.supplierNames.map((name) => cleanText(name, 120)).filter((name): name is string => Boolean(name)))].slice(0, 300);
     if (names.length === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", "바꿀 공급사를 골라 주세요.", 400);
@@ -2041,6 +2147,7 @@ export async function buildFeeInvoiceFile(month: string, supplierNames: string[]
 export async function markFeeInvoices(input: { month: string; supplierNames: string[]; issued: boolean }, updatedBy: string | null) {
   return guarded(async () => {
     if (!isMonthKey(input.month)) throw new DatabaseError("DATABASE_QUERY_FAILED", "달을 YYYY-MM 형식으로 골라 주세요.", 400);
+    assertSettlementOpen("fee", input.month);
     const names = [...new Set(input.supplierNames.map((name) => cleanText(name, 120)).filter((name): name is string => Boolean(name)))].slice(0, 300);
     if (names.length === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", "세금계산서를 표시할 공급사를 골라 주세요.", 400);
     const context = await settlementContext("fee", input.month);
@@ -2071,7 +2178,7 @@ export function profitBreakdown(ledgers: Map<string, LedgerRow>, directory: Sett
     profit: 0
   };
   for (const [name, ledger] of ledgers) {
-    if (ledger.quantity <= 0 && ledger.shippingFee === 0 && ledger.shippingReceived === 0) continue;
+    if (!ledgerHasActivity(ledger) && ledger.shippingReceived === 0) continue;
     const settings = directory.resolve(name);
     const amounts = settlementAmounts(ledger, settings);
     if (!settings.registered) {

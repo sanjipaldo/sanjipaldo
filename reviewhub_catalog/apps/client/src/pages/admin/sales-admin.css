@@ -431,6 +431,10 @@
 .inv-table td small { display: block; margin-top: 2px; color: #868685; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .inv-table .inv-c-num { text-align: right; white-space: nowrap; }
 .inv-table small.is-return { color: #c0262d; }
+/* 취소·반품 줄(2026-12-01): 발주오라에서 처리한 날 마이너스 줄 */
+.inv-table tr.is-cs td { background: #fdf6f6; }
+.inv-table tr.is-cs .inv-c-num { color: #b3261e; }
+.inv-table small.inv-cs-label { color: #c0262d; font-weight: 700; }
 .inv-c-date { white-space: nowrap; }
 .inv-c-buyer { min-width: 90px; overflow-wrap: anywhere; }
 .inv-c-product span { display: block; overflow-wrap: anywhere; }
@@ -505,6 +509,7 @@
 .ssa-paid-diff.is-less, .ssa-carry.is-less { color: #a3400a !important; }
 .ssa-paid-diff.is-more, .ssa-carry.is-more { color: #1f5fa8 !important; }
 .ssa-carry { display: block; margin-top: 3px; font-weight: 700; }
+.ssa-minus { display: block; margin-top: 3px; color: #a3400a !important; font-weight: 700; }
 .ssa-pay-edit { display: inline-flex; align-items: center; gap: 4px; min-height: 34px !important; padding: 0 10px !important; font-size: 12.5px !important; white-space: nowrap; }
 .ssa-pay-form { display: grid; gap: 14px; }
 .ssa-pay-calc { display: grid; gap: 6px; margin: 0; padding: 12px 14px; border: 1px solid #e6ebe2; border-radius: 14px; background: #fbfcfa; }

@@ -67,12 +67,14 @@ import {
   goodsInvoiceView,
   invoiceState,
   ledgerBetween,
+  ledgerHasActivity,
   paidPayoutRecords,
   payoutState,
   readGoodsInvoices,
   readPaidInfos,
   writeGoodsInvoice,
   settlementRecords,
+  settlementStartDate,
   supplierDayLines,
   supplierLedgerByDay,
   supplierLedgerByProduct,
@@ -899,8 +901,13 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
         if (cursor.payoutStart >= start) payoutPeriods.push(cursor);
       }
     }
-    // 판매 수수료(판매수수료 방식만): 이 달 판매분(다음 달 1~3일)과 지난달 판매분(이 달 1~3일)
-    const feeMonths = type === "commission" ? [nextMonthKey(month, -1), month] : [];
+    // 정산 시작일(2026-11-01) 전에 끝나는 기간은 정산·입금 일정에 넣지 않습니다(정산은 11월 판매분부터).
+    const settlementStart = settlementStartDate();
+    const afterStart = (period: SettlementPeriod) => period.end >= settlementStart;
+    periods.splice(0, periods.length, ...periods.filter(afterStart));
+    payoutPeriods.splice(0, payoutPeriods.length, ...payoutPeriods.filter(afterStart));
+    // 판매 수수료(판매수수료 방식만): 이 달 판매분(다음 달 1~3일)과 지난달 판매분(이 달 1~3일) — 정산 시작 달부터
+    const feeMonths = type === "commission" ? [nextMonthKey(month, -1), month].filter((feeMonth) => monthRange(feeMonth).end >= settlementStart) : [];
     const records = await settlementRecords([
       ...periods.map(payoutRecordKey),
       ...payoutPeriods.map(payoutRecordKey),
@@ -917,7 +924,7 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
     const payoutStateOf = (key: string) => forSupplier(payoutState(recordOf(key), paidInfos.get(`${supplierName}|${key}`) ?? null));
     // 매일 정산: 판매(취소·반품 포함)나 지급 기록이 있는 날만 정산·입금 일정에 남깁니다(빈 날 30줄이 생기지 않게).
     const activePeriod = (period: SettlementPeriod) => cycle !== "daily"
-      || ledgerBetween(byDay, period.start, period.end).quantity > 0
+      || ledgerHasActivity(ledgerBetween(byDay, period.start, period.end))
       || Boolean(recordOf(payoutRecordKey(period)));
     const shownPeriods = periods.filter(activePeriod);
     const shownPayoutPeriods = payoutPeriods.filter(activePeriod);
@@ -1033,7 +1040,8 @@ export async function getSupplierSalesDay(context: SupplierContext, date: string
       date,
       type: settings.type,
       settings,
-      lines: lines.filter((line) => line.quantity > 0 || line.netAmount !== 0 || line.shippingFee !== 0),
+      // 그날 주문 + 그날 처리한 취소·반품(앞서 주문한 것 포함, 금액 −)
+      lines: lines.filter((line) => line.quantity > 0 || line.returnQuantity > 0 || line.netAmount !== 0 || line.shippingFee !== 0),
       totals: {
         ...facingDay(date, ledger, settings.type),
         goodsAmount: amounts.goodsAmount,
@@ -1050,8 +1058,9 @@ export async function getSupplierSalesDay(context: SupplierContext, date: string
  * 발행 대기·발행 알림(두고푸드 확인 중)인 것 — 최근 기간부터 10개. 금액 = 두고푸드가 실제로 보낸 금액.
  */
 async function supplierGoodsInvoiceTodo(supplierName: string, today: string) {
-  const since = `${nextMonthKey(today.slice(0, 7), -3)}-01`;
-  const paid = await paidPayoutRecords(supplierName, since);
+  // 최근 3달(정산 시작일 2026-11-01 전에 끝나는 기간은 빼고) 지급 완료한 기간
+  const recent = `${nextMonthKey(today.slice(0, 7), -3)}-01`;
+  const paid = (await paidPayoutRecords(supplierName, recent)).filter((entry) => entry.period.end >= settlementStartDate());
   if (paid.length === 0) return [];
   const keys = paid.map((entry) => entry.row.month);
   const [paidInfos, invoices] = await Promise.all([readPaidInfos(keys), readGoodsInvoices(keys)]);

@@ -11,6 +11,7 @@ import {
   bankAccountLabel,
   invoiceDate,
   invoiceDayLabel,
+  invoiceLineCsLabel,
   invoicePayoutLabel,
   invoicePeriodLabel,
   invoiceReference,
@@ -102,16 +103,19 @@ function BankEditor({ invoice, onSaved, onCancel }: { invoice: SupplierInvoice; 
 
 function LineRow({ line, wholesale }: { line: SupplierInvoiceLine; wholesale: boolean }) {
   const [, month, day] = line.date.split("-").map(Number);
+  // 취소·반품 줄(2026-12-01): 발주오라에서 처리한 날 마이너스 줄 — "반품 · 10.27 주문분"
+  const cs = invoiceLineCsLabel(line);
   return (
-    <tr className="inv-line">
+    <tr className={`inv-line${cs ? " is-cs" : ""}`}>
       <td className="inv-c-date"><span>{month}.{day}</span><small>{invoiceDayLabel(line.date).replace(/^[^(]*/, "")}</small></td>
       <td className="inv-c-buyer">{line.buyer}</td>
       <td className="inv-c-product">
         <span>{line.productName}</span>
         {/* 2026-11-27: 긴 주문 코드·상품 코드 대신 "주문번호 : 6자리"(긴 코드는 마우스를 올리면 관리자만 봄) */}
         {line.orderNumber && <small className="inv-order-number" title={line.orderId ? `주문 코드 ${line.orderId}` : undefined}>{orderNumberLabel(line)}</small>}
+        {cs && <small className="inv-cs-label">{cs}</small>}
       </td>
-      <td className="inv-c-num inv-c-qty" data-label="수량">{num(line.quantity)}{line.returnQuantity > 0 && <small className="is-return">반품 {num(line.returnQuantity)}</small>}</td>
+      <td className="inv-c-num inv-c-qty" data-label="수량">{num(line.quantity)}{!cs && line.returnQuantity > 0 && <small className="is-return">반품 {num(line.returnQuantity)}</small>}</td>
       <td className="inv-c-num inv-c-unit" data-label={wholesale ? "공급가" : "단가"}>{line.unitPrice === null ? <small className="is-return">확인 필요</small> : num(line.unitPrice)}</td>
       <td className="inv-c-num inv-c-amount" data-label="금액">{num(line.amount)}</td>
       <td className="inv-c-num inv-c-ship" data-label="배송비">{num(line.shippingFee)}</td>

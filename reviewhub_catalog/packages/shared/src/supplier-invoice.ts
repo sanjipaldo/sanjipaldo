@@ -11,10 +11,12 @@ import {
   SUPPLIER_CYCLE_HINTS,
   SUPPLIER_CYCLE_LABELS,
   SUPPLIER_SETTLEMENT_TYPE_LABELS,
+  SETTLEMENT_START_DATE,
   addDays,
   feeDueRange,
   isDateKey,
   monthRange,
+  settlementStartClamp,
   weekdayOf,
   type SettlementRecordKind,
   type SupplierSettlementSettings,
@@ -88,18 +90,31 @@ export type InvoiceParty = {
   website: string;
 };
 
+/**
+ * 거래명세서 줄 종류(2026-12-01, 발주오라 매입처관리대장 상세내역과 같게): 발주 = 주문한 날 주문 수량 그대로,
+ * 취소·반품·교환 = 발주오라에서 처리한 날 마이너스 줄(수량·금액·배송비 −). 요청을 읽지 못한 예전 줄은 발주 줄에서 남은 수량으로 셉니다.
+ */
+export type InvoiceLineKind = "order" | "cancel" | "return" | "exchange" | "cs";
+export const INVOICE_LINE_KIND_LABELS: Record<InvoiceLineKind, string> = { order: "발주", cancel: "취소", return: "반품", exchange: "교환", cs: "취소·반품" };
+
 export type SupplierInvoiceLine = {
   id: string;
-  date: string; // 판매일(한국 날짜)
+  /** 줄 종류(없으면 발주 — 예전 서버 응답) */
+  kind?: InvoiceLineKind;
+  date: string; // 발주 = 판매(주문)일, 취소·반품 = 처리일(한국 날짜)
+  /** 취소·반품 줄의 원래 주문일(발주 줄은 date와 같음) */
+  orderDate?: string | null;
+  /** 취소·반품 처리 시각(ISO, 취소·반품 줄만) */
+  processedAt?: string | null;
   orderedAt: string | null; // 주문 시각(ISO)
   orderId: string | null; // 주문 프로그램의 긴 주문 코드(UUID, 관리자 화면에서만 참고)
   orderNumber: string; // 문서에 쓰는 주문번호(긴 코드로 만든 6자리, 같은 주문은 늘 같은 번호)
   buyer: string; // 주문자 = 매출처(위탁셀러·수강생)
   productCode: string | null;
   productName: string;
-  orderedQuantity: number; // 주문 수량
-  quantity: number; // 반품 뺀 수량(금액 계산 수량)
-  returnQuantity: number;
+  orderedQuantity: number; // 주문 수량(취소·반품 줄은 0)
+  quantity: number; // 금액 계산 수량(발주 = 주문 수량(예전 줄은 반품 뺀 수량), 취소·반품 = −수량)
+  returnQuantity: number; // 취소·반품 수량(양수)
   unitPrice: number | null; // 일반 도매 = 공급가(원가, 모르면 null), 판매수수료 = 판매 단가
   amount: number; // 단가 × 수량
   shippingFee: number; // 공급사 배송비(100% 지급)
@@ -212,6 +227,15 @@ export function orderNumberLabel(line: Pick<SupplierInvoiceLine, "orderNumber">)
   return line.orderNumber ? `주문번호 : ${line.orderNumber}` : "";
 }
 
+/** 취소·반품 줄 표시(발주 줄은 null): "반품 · 10.27 주문분" · 같은 날 주문이면 "취소" */
+export function invoiceLineCsLabel(line: Pick<SupplierInvoiceLine, "kind" | "orderDate" | "date">) {
+  if (!line.kind || line.kind === "order") return null;
+  const label = INVOICE_LINE_KIND_LABELS[line.kind] ?? "취소·반품";
+  if (!line.orderDate || line.orderDate === line.date) return label;
+  const [, month, day] = line.orderDate.split("-").map(Number);
+  return `${label} · ${month}.${day} 주문분`;
+}
+
 /** 거래명세서 번호: DF-W261116-XXXXX(주 정산: 판매 주 월요일) · DF-M2611-XXXXX(월 정산) · DF-D261126-XXXXX(매일 정산) */
 export function invoiceNumber(kind: InvoiceKind, period: string, supplierName: string) {
   const letter = kind === "weekly" ? "W" : kind === "monthly" ? "M" : "D";
@@ -272,7 +296,7 @@ export function invoiceNotes(invoice: Pick<SupplierInvoice, "settings" | "start"
   } else {
     notes.push(`판매수수료 ${settings.commissionRate}%: 판매 대금 100%와 배송비 100%를 입금합니다. 판매 수수료 ${settings.commissionRate}%는 이 금액에서 빼지 않고, 한 달 판매 대금(배송비 제외) 기준으로 다음 달 1~3일에 따로 청구합니다.`);
   }
-  notes.push("수량은 취소·반품을 뺀 수량이고, 금액 = 단가 × 수량, 합계 = 금액 + 배송비입니다.");
+  notes.push("발주는 주문한 날 주문 수량 그대로, 취소·반품은 처리한 날 마이너스(−) 줄로 적습니다(금액 = 단가 × 수량, 합계 = 금액 + 배송비).");
   return notes;
 }
 
@@ -286,9 +310,13 @@ export function invoiceFileName(invoice: Pick<SupplierInvoice, "supplierName" | 
 /** 지급 기간(판매 기간 + 지급 예정일). 주 정산 period = 판매 주 월요일, 월 정산 = YYYY-MM, 매일 정산 = 판매일 */
 export function invoiceWindow(kind: InvoiceKind, period: string) {
   if (kind === "daily") return { start: period, end: period, payoutStart: period, payoutEnd: period };
+  // 정산 시작일(2026-11-01)이 든 기간은 그날부터(11월 1일이 든 주 10.26~11.1 → 11.1)
+  const clamp = (start: string, end: string) => (end >= SETTLEMENT_START_DATE ? settlementStartClamp(start) : start);
   if (kind === "weekly") {
     const payout = addDays(period, 7);
-    return { start: period, end: addDays(period, 6), payoutStart: payout, payoutEnd: payout };
+    const end = addDays(period, 6);
+    return { start: clamp(period, end), end, payoutStart: payout, payoutEnd: payout };
   }
-  return { ...monthRange(period), ...feeDueRange(period) };
+  const range = monthRange(period);
+  return { start: clamp(range.start, range.end), end: range.end, ...feeDueRange(period) };
 }

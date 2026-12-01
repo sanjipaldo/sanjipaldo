@@ -7,6 +7,7 @@ import { getDb } from "../_core/db";
 import { baljuoraSyncStore } from "../db/schema";
 import { runAlignOnDeploy } from "./baljuora-align";
 import { runCategoryCleanupTask } from "./category-deploy-task";
+import { runSettlementStartCleanup } from "./settlement-start-task";
 
 export async function runOnce(taskKey: string, work: () => Promise<unknown>) {
   const key = `deploy_task:${taskKey}`;
@@ -30,6 +31,8 @@ export async function runDeployTasks() {
     // 2026-11-27 관리자 요청: 발주오라 2,998개 전체를 DB센터로 가져와 판매중·품절·미노출·전체 수를 똑같이(1차 맞추기)
     await runAlignOnDeploy({ taskKey: "2026-11-27-baljuora-align-all", maxMs: 12 * 60_000 }),
     // 2026-11-30 관리자 요청: 📦 기타(국내·해외)·💊 국내 건강식품 지우기(상품은 옮김) · 💊 건강식품 → 🚚 국내 건강식품 · 1차 순서 = 발주오라 최종 순서
-    await runOnce("2026-11-30-category-cleanup", () => runCategoryCleanupTask())
+    await runOnce("2026-11-30-category-cleanup", () => runCategoryCleanupTask()),
+    // 2026-12-01 관리자 요청: 정산 첫 시작은 2026년 11월 — 10월(그 전) 정산 기간의 지급·수수료 상태·입금 기록 지우기(판매 줄은 그대로)
+    await runOnce("2026-12-01-settlement-start-november", () => runSettlementStartCleanup())
   ];
 }

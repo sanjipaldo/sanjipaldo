@@ -26,6 +26,7 @@ import {
   PAYOUT_STATUS_LABELS,
   SUPPLIER_CYCLE_LABELS,
   addDays,
+  earliestSettlementPeriod,
   formatPayoutLabel,
   nextMonthKey,
   seoulDateKey,
@@ -44,7 +45,7 @@ import { SupplierPayoutModal, type SupplierPayoutTarget, type SupplierPayoutValu
 import { DuePayoutsBanner, DuePayoutsSheet, dueLabel, type DuePayoutItem, type DuePayoutsData } from "./supplier-due-payouts";
 import { SupplierTransferModal, type SupplierTransferTarget } from "./supplier-transfer-modal";
 import { GoodsInvoiceChip, GoodsInvoiceConfirmModal, type GoodsInvoiceConfirmTarget, type GoodsInvoiceConfirmValue } from "./supplier-goods-invoice-admin";
-import { dayTitle, periodTitle, shortDay } from "./settlement-labels";
+import { carryLabel, dayTitle, periodTitle, shortDay } from "./settlement-labels";
 import { SettlementMailStrip } from "./settlement-mail-admin";
 import "./sales-admin.css";
 
@@ -81,6 +82,8 @@ type Row = {
   paid?: { amount: number; paidOn: string | null; recordedPayout: number; diff: number; entered: boolean } | null;
   /** 지급 탭: 지난 정산까지 계산보다 더(+)·덜(−) 보낸 금액의 합 */
   carryBefore?: number;
+  /** carryBefore 중 취소·반품만 있어 0원보다 작았던 지난 정산 기간 몫(공급사가 돌려줄 금액) */
+  carryMinus?: number;
   changedAfterRecord: boolean;
   /** 판매 수수료 탭: 세금계산서 발행 상태·금액(부가세 포함/별도)·공급받는자 정보 부족 */
   invoice?: { issued: boolean; issuedAt: string | null; amount: number | null } | null;
@@ -268,6 +271,8 @@ export function SupplierSettlementsAdmin() {
   };
   const currentPeriod = kind === "daily" ? today : kind === "weekly" ? weekStartOf(today) : today.slice(0, 7);
   const nextDisabled = period >= currentPeriod;
+  // 정산은 2026년 11월 1일 판매분부터(관리자 요청) — 그 앞 기간으로는 넘어가지 않아요.
+  const prevDisabled = period <= earliestSettlementPeriod(kind);
   const goTo = (next: string) => {
     if (next === period) return;
     setData(null);
@@ -288,6 +293,7 @@ export function SupplierSettlementsAdmin() {
     shippingFee: row.shippingFee,
     payoutAmount: row.payoutAmount,
     carryBefore: row.carryBefore ?? 0,
+    carryMinus: row.carryMinus ?? 0,
     paid: row.status !== "pending" && row.paid ? { amount: row.paid.amount, paidOn: row.paid.paidOn, recordedPayout: row.paid.recordedPayout } : null,
     memo: memoDraft[row.supplierName] ?? row.memo ?? "",
     kind,
@@ -303,6 +309,7 @@ export function SupplierSettlementsAdmin() {
     shippingFee: item.shippingFee,
     payoutAmount: item.payoutAmount,
     carryBefore: item.carry,
+    carryMinus: item.carryMinus ?? 0,
     paid: null,
     memo: "",
     memoUnknown: true,
@@ -541,7 +548,7 @@ export function SupplierSettlementsAdmin() {
       <div className="admin-page-heading">
         <div><span>SETTLEMENT</span><h1>공급사 정산</h1><p>공급사 관리에서 정한 정산 방식(판매수수료 · 일반 도매)대로 지급할 금액과 받을 수수료를 자동으로 계산해요. 공급사 센터에서도 같은 상태가 보여요.</p></div>
         <div className="sa-month" role="group" aria-label="정산 기간">
-          <button type="button" onClick={() => move(-1)} aria-label={MOVE_LABELS[kind][0]}><ChevronLeft size={17} /></button>
+          <button type="button" onClick={() => move(-1)} aria-label={MOVE_LABELS[kind][0]} disabled={prevDisabled} title={prevDisabled ? "정산은 2026년 11월 1일 판매분부터예요" : undefined}><ChevronLeft size={17} /></button>
           <strong>{periodTitle(kind, period)}</strong>
           <button type="button" onClick={() => move(1)} aria-label={MOVE_LABELS[kind][1]} disabled={nextDisabled}><ChevronRight size={17} /></button>
           {kind === "daily" && period !== currentPeriod && <button type="button" className="ssa-today" onClick={showCurrent}>오늘</button>}
@@ -646,7 +653,7 @@ export function SupplierSettlementsAdmin() {
                               <td data-label="판매 금액">{won(row.netAmount)}<small>{row.orders.toLocaleString("ko-KR")}건 · {row.quantity.toLocaleString("ko-KR")}개{row.returnAmount ? ` · 반품 -${won(row.returnAmount)}` : ""}</small></td>
                               <td data-label="물품 대금"><b>{won(row.goodsAmount)}</b><small>{row.type === "commission" ? "판매 금액 100%" : `원가 × 수량 · 마진 ${won(row.doogoProfit)}`}{row.costMissing ? ` · 원가 모르는 ${row.costMissing}줄` : ""}</small>{row.type === "commission" && row.costAmount > 0 && row.costAmount < row.goodsAmount && <small className="ssa-cost-hint" title="판매수수료 방식은 판매 금액 100%를 보내요. 원가(매입원가)로 보내기로 한 거래면 공급사 관리에서 정산 방식을 '일반 도매(매입)'로 바꿔 주세요.">매입원가 합계 {won(row.costAmount)} · <Link to={row.supplierId ? `/admin/suppliers?supplier=${encodeURIComponent(row.supplierId)}` : "/admin/suppliers"}>정산 방식 확인 ›</Link></small>}</td>
                               <td data-label="배송비"><span className="ssa-ship"><Truck size={13} aria-hidden="true" /> {won(row.shippingFee)}</span></td>
-                              <td data-label="지급 합계"><b className="ssa-total">{won(row.payoutAmount)}</b>{row.type === "commission" && row.commission > 0 && <small>수수료 {won(row.commission)} · 다음 달 1~3일 청구</small>}{row.status === "pending" && (row.carryBefore ?? 0) !== 0 && <small className={`ssa-carry ${(row.carryBefore ?? 0) < 0 ? "is-less" : "is-more"}`}>지난 정산 {(row.carryBefore ?? 0) < 0 ? "덜" : "더"} 보냄 {won(Math.abs(row.carryBefore ?? 0))}</small>}</td>
+                              <td data-label="지급 합계"><b className="ssa-total">{won(row.payoutAmount)}</b>{row.type === "commission" && row.commission > 0 && <small>수수료 {won(row.commission)} · 다음 달 1~3일 청구</small>}{row.payoutAmount < 0 && <small className="ssa-minus">취소·반품만 있어 공급사가 돌려줄 금액 · 다음 지급에서 빼요</small>}{row.status === "pending" && (row.carryBefore ?? 0) !== 0 && <small className={`ssa-carry ${(row.carryBefore ?? 0) < 0 ? "is-less" : "is-more"}`}>{carryLabel(row.carryBefore ?? 0, row.carryMinus ?? 0)}</small>}</td>
                             </>
                           )}
                           <td data-label="상태">

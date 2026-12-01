@@ -12,7 +12,7 @@ import {
 import type { SupplierBankAccount } from "@repo/shared/supplier-invoice";
 import { AdminSheetModal } from "./admin-sheet-modal";
 import { won } from "./sales-admin-shared";
-import { dayTitle, daysBetween, periodTitle } from "./settlement-labels";
+import { carryLabel, dayTitle, daysBetween, periodTitle } from "./settlement-labels";
 
 export type DuePayoutItem = {
   kind: "weekly" | "monthly" | "daily";
@@ -32,6 +32,8 @@ export type DuePayoutItem = {
   costAmount: number;
   /** 이 건에서 함께 정리할 지난 차이(+ 더 보냄 · − 덜 보냄) — 공급사의 가장 오래된 건에만 */
   carry: number;
+  /** carry 중 취소·반품만 있던 지난 정산 기간 몫(공급사가 돌려줄 금액, 예전 서버는 없음) */
+  carryMinus?: number;
   /** 보낼 금액 = 지급 합계 − 지난 차이 */
   suggested: number;
   account: SupplierBankAccount | null;
@@ -110,7 +112,7 @@ function DueCard({ item, today, busy, onTransfer, onPaid, onShow }: {
         <span>보낼 금액</span>
         <strong>{won(item.suggested)}</strong>
         <small className="ssa-due-calc"><span>물품 대금 {won(item.goodsAmount)}</span> + <span>배송비 {won(item.shippingFee)}</span> = <span>지급 합계 {won(item.payoutAmount)}</span></small>
-        {item.carry !== 0 && <small className={`ssa-carry ${item.carry < 0 ? "is-less" : "is-more"}`}>지난 정산 {item.carry < 0 ? "덜" : "더"} 보냄 {won(Math.abs(item.carry))} 함께 정리</small>}
+        {item.carry !== 0 && <small className={`ssa-carry ${item.carry < 0 ? "is-less" : "is-more"}`}>{carryLabel(item.carry, item.carryMinus ?? 0)} 함께 정리</small>}
         {cost !== null && <small className="ssa-due-cost">발주오라 매입원가 합계 {won(cost)} · 원가로 보내는 거래면 정산 방식을 '일반 도매(매입)'로</small>}
       </div>
       <p className={`ssa-due-account${item.account ? "" : " is-missing"}`}>
