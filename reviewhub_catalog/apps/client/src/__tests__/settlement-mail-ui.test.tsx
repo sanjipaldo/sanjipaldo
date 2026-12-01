@@ -121,7 +121,8 @@ describe("정산일 자동 메일 관리자 칸", () => {
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("1곳에 정산 예정 메일을 보냈어요."));
 
     // 이미 보낸 곳 다시 보내기 = 그 공급사만 resend
-    const again = within(screen.getByRole("dialog", { name: "정산일 자동 메일" })).getByRole("button", { name: /다시 보내기/ });
+    const sentCard = within(screen.getByRole("dialog", { name: "정산일 자동 메일" })).getAllByRole("listitem").find((node) => node.classList.contains("smail-card") && node.textContent?.includes("주간농원"))!;
+    const again = within(sentCard).getByRole("button", { name: /다시 보내기/ });
     fireEvent.click(again);
     await waitFor(() => expect(calls.filter((call) => call.url.endsWith("/send"))).toHaveLength(2));
     expect(calls.filter((call) => call.url.endsWith("/send"))[1].body).toEqual({ suppliers: ["주간농원"], resend: true });
@@ -131,6 +132,44 @@ describe("정산일 자동 메일 관리자 칸", () => {
     await waitFor(() => expect(calls.some((call) => call.url.endsWith("/settings") && call.method === "PUT")).toBe(true));
     expect(calls.find((call) => call.url.endsWith("/settings"))?.body).toEqual({ enabled: false });
     await waitFor(() => expect(screen.getByText("자동 메일 꺼짐")).toBeTruthy());
+  });
+
+  it("보낸 곳 모두 다시 보내기: 확인 창에 공급사 이름 → 보낸 곳만 resend → 다시 보낸 곳은 빼고 셈", async () => {
+    let resent = false;
+    const sentStatus = () => {
+      const base = status();
+      const sentAt = resent ? "2026-11-30T02:10:05.000Z" : "2026-11-29T23:03:00.000Z";
+      return {
+        ...base,
+        targets: [
+          ...base.targets.filter((target) => target.status !== "sent"),
+          { supplierName: "주간농원", supplierId: "sup-w", emails: ["weekly@example.com"], amount: 27000, status: "sent", sentAt, sentTo: ["weekly@example.com"], tries: 0, error: null, items: [item("weekly", "2026-11-23", 27000)] },
+          { supplierName: "로얄농장", supplierId: "sup-r", emails: ["royal@example.com"], amount: 51000, status: "sent", sentAt, sentTo: ["royal@example.com"], tries: 0, error: null, items: [item("monthly", "2026-11", 51000)] }
+        ]
+      };
+    };
+    const calls = stubApi((url, method) => {
+      if (url.endsWith("/api/settlement-mail/admin")) return json(sentStatus());
+      if (url.endsWith("/api/settlement-mail/admin/send") && method === "POST") {
+        resent = true;
+        return json({ at: "2026-11-30T02:10:00.000Z", sent: 2, failed: 0, leftover: 0 });
+      }
+      return undefined;
+    });
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    render(<MemoryRouter><SettlementMailStrip /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: /정산일 자동 메일/ }));
+    const dialog = await screen.findByRole("dialog", { name: "정산일 자동 메일" });
+    expect(dialog.textContent).toContain("오늘 보낸 2곳에 정산서를 지금 양식(정산서 다운로드 버튼 · 거래명세서 PDF·엑셀 첨부)으로 한 번 더 보낼 수 있어요.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "보낸 2곳 모두 다시 보내기" }));
+    await waitFor(() => expect(calls.some((call) => call.url.endsWith("/send") && call.method === "POST")).toBe(true));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("이미 보낸 2곳(주간농원, 로얄농장)에"));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("정산서 다운로드 버튼"));
+    expect(calls.find((call) => call.url.endsWith("/send"))?.body).toEqual({ suppliers: ["주간농원", "로얄농장"], resend: true });
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("2곳에 정산 예정 메일을 보냈어요."));
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "정산일 자동 메일" }).textContent).toContain("오늘 보낸 2곳에 다시 보냈어요."));
+    expect(within(screen.getByRole("dialog", { name: "정산일 자동 메일" })).queryByRole("button", { name: /모두 다시 보내기/ })).toBeNull();
   });
 
   it("서버가 아직 없으면(404) 줄을 그리지 않아요", async () => {

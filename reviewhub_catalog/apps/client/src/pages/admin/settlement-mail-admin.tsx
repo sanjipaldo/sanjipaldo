@@ -1,6 +1,8 @@
 // 정산일 아침 8시 공급사 자동 메일(2026-11-30 관리자 요청 "정산날이 되면 아침 8시에 공급사 등록 메일로 '오늘 정산 이렇게 예정이다'
 // 자동 메일, cs.doogo@gmail.com에서"). 공급사 정산 맨 위 '오늘 지급할 것' 아래 한 줄(SettlementMailStrip) → '자세히' 창:
 // 켜기·끄기 · 보내는 주소 · 오늘 보낼 공급사와 상태(보냄·보낼 예정·실패·이메일 없음) · 메일 미리보기 · 지금 보내기 · 최근 실행.
+// 2026-12-01: '보낸 N곳 모두 다시 보내기'(이미 보낸 곳에 지금 양식 — 정산서 다운로드 버튼·PDF·엑셀 첨부 — 으로 한 번 더, 한 번 누르면 이 창에서는
+// 다시 보낸 곳을 빼고 셈).
 // 서버 /api/settlement-mail/admin… (services/settlement-mail.ts). 서버가 아직 없으면(배포 전 미리보기) 이 줄은 그리지 않아요.
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -51,7 +53,7 @@ export type SettlementMailStatusData = {
   runs: MailRun[];
 };
 type Preview = { title: string; sample: boolean; to: string[]; subject: string; html: string; attachments?: string[] };
-type SendResult = { sent: number; failed: number; leftover: number; note?: string | null };
+type SendResult = { at?: string; sent: number; failed: number; leftover: number; note?: string | null };
 
 const STATUS_TEXT: Record<SettlementMailTarget["status"], string> = { sent: "보냄", pending: "보낼 예정", failed: "보내지 못함", "no-email": "이메일 없음" };
 
@@ -151,9 +153,13 @@ function TargetCard({ target, busy, onPreview, onSend }: { target: SettlementMai
 export function SettlementMailSheet({ data, onClose, onReload }: { data: SettlementMailStatusData; onClose: () => void; onReload: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
+  // '모두 다시 보내기'를 누른 실행 시각(서버 시각) — 그 뒤에 보낸 곳은 다시 보낸 것으로 보고 버튼 수에서 뺌
+  const [resentAt, setResentAt] = useState<string | null>(null);
   const count = counts(data);
   const unsent = count.pending + count.failed;
   const canSend = data.transport !== "none";
+  const sentTargets = data.targets.filter((target) => target.status === "sent" && target.emails.length > 0);
+  const resendWaiting = resentAt ? sentTargets.filter((target) => !target.sentAt || target.sentAt < resentAt) : sentTargets;
 
   const toggle = async (enabled: boolean) => {
     setBusy(true);
@@ -178,13 +184,20 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
     }
   };
 
-  const send = async (suppliers: string[] | null, resend = false) => {
-    const label = suppliers?.length === 1 ? `'${suppliers[0]}'에` : `아직 보내지 않은 ${unsent}곳에`;
-    if (!window.confirm(`${label} 정산 예정 메일을 지금 보낼까요?${resend ? "\n이미 보낸 메일을 한 번 더 보내요." : ""}`)) return;
+  const send = async (suppliers: string[] | null, resend = false, bulk = false) => {
+    const names = suppliers ?? [];
+    const label = names.length === 1
+      ? `'${names[0]}'에`
+      : bulk
+        ? `이미 보낸 ${names.length}곳(${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}곳` : ""})에`
+        : `아직 보내지 않은 ${unsent}곳에`;
+    if (!window.confirm(`${label} 정산 예정 메일을 지금 보낼까요?${resend ? "\n이미 보낸 메일을 지금 양식(정산서 다운로드 버튼 · 거래명세서 PDF·엑셀 첨부)으로 한 번 더 보내요." : ""}`)) return;
     setBusy(true);
     try {
       const result = await readData<SendResult>(await apiFetch("/settlement-mail/admin/send", jsonInit("POST", suppliers ? { suppliers, resend } : {})));
+      if (bulk && result.at) setResentAt(result.at);
       if (result.failed > 0) toast.error(`${result.sent}곳 보냄 · ${result.failed}곳은 보내지 못했어요.`);
+      else if (result.leftover > 0) toast.error(`${result.sent}곳 보냄 · ${result.leftover}곳은 시간이 모자라 아직 못 보냈어요. 버튼을 한 번 더 눌러 주세요.`);
       else if (result.sent > 0) toast.success(`${result.sent}곳에 정산 예정 메일을 보냈어요.`);
       else toast.message(result.note ?? "보낼 메일이 없어요.");
       await onReload();
@@ -199,7 +212,7 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
     <AdminSheetModal
       kicker={`매일 오전 ${data.hour}시 자동`}
       title={preview ? `메일 미리보기 · ${preview.title}` : "정산일 자동 메일"}
-      description={preview ? undefined : "지급일이 된 주 정산(월요일 · 지난주 판매분)·월 정산(1~3일 · 지난달 판매분) 공급사에게 공급사 관리에 등록된 이메일로 정산서(입금 예정 금액·정산 내역·상품별 판매)와 거래명세서 PDF·엑셀 파일을 보내요. 같은 정산은 한 번만 보내요."}
+      description={preview ? undefined : "지급일이 된 주 정산(월요일 · 지난주 판매분)·월 정산(1~3일 · 지난달 판매분) 공급사에게 공급사 관리에 등록된 이메일로 정산서(입금 예정 금액·정산 내역·상품별 판매 · 정산서 다운로드 버튼)와 거래명세서 PDF·엑셀 파일을 보내요. 같은 정산은 한 번만 보내요."}
       onClose={onClose}
       wide
       className="smail-modal"
@@ -246,6 +259,18 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
           <section className="smail-today" aria-label="오늘 보낼 정산 메일">
             <h3>{dayTitle(data.today)} 보낼 정산 메일 <b>{data.targets.length}곳</b></h3>
             {data.dailySkipped > 0 && <p className="smail-note">매일 정산 {data.dailySkipped}곳은 그날 판매분이 낮에 정해져 아침 메일에서 빼요.</p>}
+            {sentTargets.length > 0 && (
+              resendWaiting.length > 0 ? (
+                <div className="smail-resend">
+                  <p><b>오늘 보낸 {resendWaiting.length}곳</b>에 정산서를 지금 양식(정산서 다운로드 버튼 · 거래명세서 PDF·엑셀 첨부)으로 한 번 더 보낼 수 있어요.</p>
+                  <button type="button" className="outline-button" onClick={() => void send(resendWaiting.map((target) => target.supplierName), true, true)} disabled={busy || !canSend}>
+                    <RotateCcw size={14} aria-hidden="true" /> 보낸 {resendWaiting.length}곳 모두 다시 보내기
+                  </button>
+                </div>
+              ) : (
+                <p className="smail-resend is-done"><CheckCircle2 size={14} aria-hidden="true" /> 오늘 보낸 {sentTargets.length}곳에 다시 보냈어요.</p>
+              )
+            )}
             {data.targets.length === 0 ? (
               <div className="smail-empty">
                 <CheckCircle2 size={26} aria-hidden="true" />

@@ -125,7 +125,10 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
     // 거래명세서 PDF·엑셀 첨부(관리자 '거래명세서'와 같은 문서, 계좌번호는 끝 4자리만)
     const files = ["두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.pdf", "두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.xlsx"];
     expect(message.attachments?.map((file) => file.filename)).toEqual(files);
-    for (const name of files) expect(message.html).toContain(name);
+    // 본문에는 '정산서 다운로드 받기'(PDF·엑셀 고르는 화면) + 정산서 카드의 PDF·엑셀 바로 받기 버튼
+    for (const label of ["정산서 다운로드 받기", "PDF로 받기", "엑셀로 받기", "같은 파일을 메일 맨 아래 첨부 파일로도 붙여 드렸어요"]) expect(message.html).toContain(label);
+    expect(message.html).toContain("https://doogofood.site/api/settlement-mail/download?t=");
+    expect(message.text).toContain("정산서 다운로드 받기: https://doogofood.site/api/settlement-mail/download?t=");
     const [pdf, xlsx] = message.attachments!;
     expect(Buffer.from(pdf.content).subarray(0, 5).toString("latin1")).toBe("%PDF-");
     const ExcelJS = (await import("exceljs")).default;
@@ -342,5 +345,124 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
     const built = mail.buildSettlementMail({ supplierName: "주간농원(메일)", today: "2026-11-30", items: [item], account: null, details: failed.details });
     expect(built.html).toContain("거래명세서 파일을 이번 메일에 붙이지 못했어요");
     expect(built.text).toContain("거래명세서 파일을 이번 메일에 붙이지 못했어요");
+  });
+  it("정산서 다운로드 받기: 메일 버튼 → PDF·엑셀 고르는 화면(로그인 없음) → 파일 · 링크를 바꾸거나 기간이 지나면 열리지 않음", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+    const fake = fakeSender();
+    expect(await mail.runSettlementMail({ trigger: "cron", today: "2026-11-30", sender: fake.send })).toMatchObject({ sent: 1 });
+    const message = fake.sent[0];
+    const unescape = (value: string) => value.replace(/&amp;/g, "&");
+    const hrefs = [...message.html.matchAll(/href="(https:\/\/doogofood\.site\/api\/settlement-mail\/download[^"]*)"/g)].map((match) => unescape(match[1]));
+    const pageUrl = hrefs.find((href) => !href.includes("/download/file"))!;
+    const pdfUrl = hrefs.find((href) => href.includes("format=pdf"))!;
+    const xlsxUrl = hrefs.find((href) => href.includes("format=xlsx"))!;
+    expect([pageUrl, pdfUrl, xlsxUrl].every(Boolean)).toBe(true);
+    const local = (url: string) => new Request(url.replace("https://doogofood.site", "http://localhost"));
+    const token = new URL(pageUrl).searchParams.get("t")!;
+
+    // 고르는 화면: 로그인 없이 · 저장·검색 막음 · 기간 · 정산 금액 · PDF/엑셀 버튼 · 발주오라·계좌번호 전체 없음
+    const page = await app.fetch(local(pageUrl));
+    expect(page.status).toBe(200);
+    expect(page.headers.get("Content-Type")).toContain("text/html");
+    expect(page.headers.get("Cache-Control")).toContain("no-store");
+    expect(page.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(page.headers.get("X-Robots-Tag")).toContain("noindex");
+    const html = await page.text();
+    for (const text of ["11.23 ~ 11.29 정산서", "주간농원(메일) 담당자님", "2026년 11월 23일 ~ 29일", "27,000원", "11월 30일(월)", "PDF로 내려받기", "엑셀로 내려받기", "계좌번호는 끝 4자리만"]) expect(html).toContain(text);
+    expect(html).not.toContain("발주오라");
+    expect(html).not.toContain("123-456789-01234");
+    const pageFiles = [...html.matchAll(/href="(\/api\/settlement-mail\/download\/file[^"]*)"/g)].map((match) => unescape(match[1]));
+    expect(pageFiles).toHaveLength(2);
+
+    // 파일: 메일 버튼 = 화면 버튼과 같은 파일(PDF · 엑셀, 계좌 끝 4자리)
+    const pdf = await app.fetch(local(pdfUrl));
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers.get("Content-Type")).toBe("application/pdf");
+    expect(pdf.headers.get("Cache-Control")).toContain("no-store");
+    expect(pdf.headers.get("Content-Disposition")).toContain(`filename*=UTF-8''${encodeURIComponent("두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.pdf")}`);
+    expect(pdf.headers.get("Content-Disposition")).toMatch(/^attachment; filename="doogo-invoice-DF-W261123-[0-9A-Z]{5}\.pdf"/);
+    expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    const fromPage = await app.fetch(new Request(`http://localhost${pageFiles.find((href) => href.includes("format=xlsx"))}`));
+    const xlsx = await app.fetch(local(xlsxUrl));
+    for (const response of [fromPage, xlsx]) {
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    }
+    const ExcelJS = (await import("exceljs")).default;
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await xlsx.arrayBuffer());
+    const cells: string[] = [];
+    book.eachSheet((sheet) => sheet.eachRow((row) => row.eachCell((cell) => cells.push(String(cell.text ?? "")))));
+    expect(cells.join("\n")).toContain("주간 사과 5kg");
+    expect(cells.join("\n")).toContain("하나은행 ···1234");
+    expect(cells.join("\n")).not.toContain("123-456789-01234");
+
+    // 링크를 바꾸면(다른 공급사 이름으로) 열리지 않음 · 빈 링크 · 잘못된 파일 종류 · 없는 기간
+    const [payload, signature] = token.split(".");
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    const forged = `${Buffer.from(JSON.stringify({ ...data, s: "월간상회(메일)" })).toString("base64url")}.${signature}`;
+    const forgedPage = await app.fetch(new Request(`http://localhost/api/settlement-mail/download?t=${encodeURIComponent(forged)}`));
+    expect(forgedPage.status).toBe(403);
+    expect(await forgedPage.text()).toContain("열 수 없는 링크예요");
+    expect((await app.fetch(new Request(`http://localhost/api/settlement-mail/download/file?t=${encodeURIComponent(forged)}&n=0&format=pdf`))).status).toBe(403);
+    expect((await app.fetch(new Request("http://localhost/api/settlement-mail/download"))).status).toBe(403);
+    expect((await app.fetch(new Request(`http://localhost/api/settlement-mail/download/file?t=${encodeURIComponent(token)}&n=0&format=doc`))).status).toBe(400);
+    expect((await app.fetch(new Request(`http://localhost/api/settlement-mail/download/file?t=${encodeURIComponent(token)}&n=3&format=pdf`))).status).toBe(404);
+
+    // 180일이 지나면 열리지 않음
+    const download = await import("../services/settlement-download");
+    const old = download.createSettlementDownloadToken("주간농원(메일)", [{ kind: "weekly", period: "2026-11-23" }], Date.now() - 181 * 86_400_000)!;
+    const expired = await app.fetch(new Request(`http://localhost/api/settlement-mail/download?t=${encodeURIComponent(old.token)}`));
+    expect(expired.status).toBe(410);
+    expect(await expired.text()).toContain("링크 사용 기간이 지났어요");
+    expect((await app.fetch(new Request(`http://localhost/api/settlement-mail/download/file?t=${encodeURIComponent(old.token)}&n=0&format=xlsx`))).status).toBe(410);
+
+    // 한 통에 정산 기간이 둘이면: 화면에 두 기간 · 두 번째 기간 파일
+    const two = download.createSettlementDownloadToken("주간농원(메일)", [{ kind: "weekly", period: "2026-11-16" }, { kind: "weekly", period: "2026-11-23" }])!;
+    expect(two.items).toHaveLength(2);
+    const twoHtml = await (await app.fetch(new Request(`http://localhost/api/settlement-mail/download?t=${encodeURIComponent(two.token)}`))).text();
+    expect(twoHtml).toContain("정산서 2건");
+    expect(twoHtml).toContain("11.16 ~ 11.22 정산서");
+    expect(twoHtml).toContain("11.23 ~ 11.29 정산서");
+    const second = await app.fetch(new Request(`http://localhost/api/settlement-mail/download/file?t=${encodeURIComponent(two.token)}&n=1&format=xlsx`));
+    expect(second.headers.get("Content-Disposition")).toContain(encodeURIComponent("두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.xlsx"));
+
+    // 예시 메일 미리보기의 버튼은 안내만
+    const sample = mail.sampleSettlementMail("2026-11-30");
+    expect(sample.html).toContain("https://doogofood.site/api/settlement-mail/download?t=example");
+    const example = await app.fetch(new Request("http://localhost/api/settlement-mail/download?t=example"));
+    expect(example.status).toBe(200);
+    expect(await example.text()).toContain("예시 메일의 버튼이에요");
+    expect((await app.fetch(new Request("http://localhost/api/settlement-mail/download/file?t=example&n=0&format=pdf"))).status).toBe(200);
+  });
+
+  it("배포된 서버에 링크 열쇠(BETTER_AUTH_SECRET)가 없으면 링크를 만들지 않고 첨부 파일만 · 열린 링크도 '지금은 내려받을 수 없어요'", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+    const saved = { secret: process.env.BETTER_AUTH_SECRET, vercel: process.env.VERCEL_ENV };
+    const download = await import("../services/settlement-download");
+    const made = download.createSettlementDownloadToken("주간농원(메일)", [{ kind: "weekly", period: "2026-11-23" }])!;
+    try {
+      delete process.env.BETTER_AUTH_SECRET;
+      process.env.VERCEL_ENV = "production";
+      expect(download.settlementDownloadEnabled()).toBe(false);
+      expect(download.createSettlementDownloadToken("주간농원(메일)", [{ kind: "weekly", period: "2026-11-23" }])).toBeNull();
+      const page = await app.fetch(new Request(`http://localhost/api/settlement-mail/download?t=${encodeURIComponent(made.token)}`));
+      expect(page.status).toBe(503);
+      expect(await page.text()).toContain("지금은 내려받을 수 없어요");
+      const fake = fakeSender();
+      expect(await mail.runSettlementMail({ trigger: "cron", today: "2026-11-30", sender: fake.send })).toMatchObject({ sent: 1 });
+      const message = fake.sent[0];
+      expect(message.attachments).toHaveLength(2);
+      expect(message.html).not.toContain("/api/settlement-mail/download");
+      expect(message.html).not.toContain("정산서 다운로드 받기");
+      expect(message.html).toContain("두고푸드_거래명세서_주간농원(메일)_2026-11-23~11-29.pdf");
+    } finally {
+      if (saved.secret === undefined) delete process.env.BETTER_AUTH_SECRET;
+      else process.env.BETTER_AUTH_SECRET = saved.secret;
+      if (saved.vercel === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = saved.vercel;
+    }
   });
 });

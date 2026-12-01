@@ -9,6 +9,8 @@
 // - 2026-12-01 정산서 메일(관리자 요청 "포트원 월간 리포트 메일과 비슷한 양식 + 인보이스·엑셀 내려받기"): 카드형 디자인(입금 예정 금액 +
 //   지난 정산 대비 · 정산 내역 · 상품별 판매 순위 · 주문 요약 · 거래명세서) + 관리자 '거래명세서'와 같은 PDF·엑셀을 정산 기간마다 첨부
 //   (계좌번호는 끝 4자리만). 거래명세서를 못 만들면 파일 없이 보내고 본문에 안내합니다.
+// - 2026-12-01 '정산서 다운로드 받기'(관리자 요청 "정산서 다운로드 받기 누르면 PDF·엑셀을 공급사가 원하는 대로 내려받게"): 메일 위 버튼 →
+//   PDF·엑셀 고르는 화면, 정산서 카드의 PDF·엑셀 버튼 → 바로 내려받기. 로그인 없는 서명 링크(180일) — services/settlement-download.ts.
 // - 보내는 곳: partner-mail.ts와 같은 설정(운영 = Gmail SMTP_USER cs.doogo@gmail.com), 답장 = cs.doogo@gmail.com.
 // - 한 번만: 같은 공급사 · 같은 정산 기간은 한 번만(기록 baljuora_sync_store settlement_mail_log). 실패하면 그 기간 안(월 정산 1~3일)
 //   다음 실행 때 3번까지 다시. 동시에 두 번 돌지 않게 잠금(settlement_mail_lock, 조건부 저장).
@@ -33,6 +35,15 @@ import { DatabaseError, executeSql, getDb } from "../_core/db";
 import { baljuoraSyncStore, suppliers } from "../db/schema";
 import { listDuePayouts, type DuePayoutItem } from "./baljuora-sales";
 import { DEFAULT_PARTNER_NOTIFY_TO, mailSenderAddress, mailTransport, sendServiceMail, type MailAttachment, type MailResult, type MailTransport, type ServiceMailMessage } from "./partner-mail";
+import {
+  DOWNLOAD_LINK_DAYS,
+  EXAMPLE_DOWNLOAD_TOKEN,
+  createSettlementDownloadToken,
+  downloadExpiryLabel,
+  settlementDownloadFileUrl,
+  settlementDownloadPageUrl,
+  supplierSafeInvoice
+} from "./settlement-download";
 import { getSupplierInvoice } from "./supplier-invoice";
 import { buildSupplierInvoicePdf, buildSupplierInvoiceXlsx } from "./supplier-invoice-files";
 import { loadSettlementDirectory, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
@@ -262,7 +273,11 @@ export type SettlementMailDetails = {
   attachments: string[];
   /** 거래명세서를 만들지 못한 기간이 있음(메일만 보냄) */
   attachmentsMissing: boolean;
+  /** '정산서 다운로드 받기' 링크(서명한 링크 · 180일). 링크를 만들 수 없으면 없음(첨부 파일만) */
+  download?: SettlementMailDownload | null;
 };
+/** 메일의 '정산서 다운로드 받기'(PDF·엑셀 고르는 화면) · 정산 기간마다 PDF·엑셀 바로 받기 주소 */
+export type SettlementMailDownload = { pageUrl: string; expiresAt: string; files: Array<{ label: string; pdfUrl: string; xlsxUrl: string }> };
 export type SettlementMailInput = {
   supplierName: string;
   today: string;
@@ -404,9 +419,13 @@ export function buildSettlementMail(input: SettlementMailInput) {
   ].filter((note): note is string => Boolean(note));
   const greeting = `${input.supplierName} 담당자님, 안녕하세요. 두고푸드입니다.`;
   const files = details?.attachments ?? [];
-  const lead = files.length > 0
-    ? "이번 정산 금액을 안내드려요. 판매 내역과 거래명세서(PDF·엑셀)를 확인해 주세요."
-    : "이번 정산 금액을 안내드려요. 아래 판매 내역을 확인해 주세요.";
+  const download = details?.download ?? null;
+  const expiry = download ? downloadExpiryLabel(download.expiresAt) : null;
+  const lead = download
+    ? "이번 정산 금액을 안내드려요. 아래 '정산서 다운로드 받기'를 누르면 정산서(거래명세서)를 PDF·엑셀로 내려받을 수 있어요."
+    : files.length > 0
+      ? "이번 정산 금액을 안내드려요. 판매 내역과 거래명세서(PDF·엑셀)를 확인해 주세요."
+      : "이번 정산 금액을 안내드려요. 아래 판매 내역을 확인해 주세요.";
   const change = first && items.length === 1 ? settlementChange(payoutTotal, details?.previousPayout ?? null, first.kind) : null;
   const products = (details?.products ?? []).filter((product) => product.amount > 0 || product.quantity > 0);
   const productBase = products.reduce((sum, product) => sum + Math.max(0, product.amount), 0);
@@ -447,9 +466,11 @@ export function buildSettlementMail(input: SettlementMailInput) {
       : []),
     ...(details && details.orders > 0 ? ["■ 주문 요약", `주문 ${num(details.orders)}건 · 판매 ${num(details.quantity)}개 · 반품 ${num(details.returnQuantity)}개`, ""] : []),
     ...(details
-      ? files.length > 0
-        ? ["■ 거래명세서(첨부)", ...files.map((name) => `- ${name}`), "메일에 PDF·엑셀 파일로 붙여 드렸어요.", ""]
-        : ["■ 거래명세서", "거래명세서 파일을 이번 메일에 붙이지 못했어요. 필요하면 이 메일에 답장해 주세요.", ""]
+      ? download
+        ? ["■ 정산서 다운로드(PDF·엑셀)", `정산서 다운로드 받기: ${download.pageUrl}`, `PDF·엑셀 중 원하는 형식으로 내려받을 수 있어요. 링크는 ${expiry}까지 쓸 수 있어요.${files.length > 0 ? " 같은 파일을 메일 첨부로도 붙여 드렸어요." : ""}`, ""]
+        : files.length > 0
+          ? ["■ 거래명세서(첨부)", ...files.map((name) => `- ${name}`), "메일에 PDF·엑셀 파일로 붙여 드렸어요.", ""]
+          : ["■ 거래명세서", "거래명세서 파일을 이번 메일에 붙이지 못했어요. 필요하면 이 메일에 답장해 주세요.", ""]
       : []),
     account ? `입금 계좌: ${account}` : "입금 계좌가 아직 등록되지 않았어요. 공급사 센터 > 내 정보에서 정산 계좌를 등록해 주세요.",
     ...notes,
@@ -530,14 +551,34 @@ ${row("입금 예정일", payoutLabel(item, input.today))}`;
     : "";
 
   const badge = (label: string, color: string) => `<span style="display:inline-block;width:46px;padding:4px 0;border-radius:6px;background:${color};color:#ffffff;font-size:12px;line-height:16px;font-weight:800;text-align:center;vertical-align:middle">${label}</span>`;
-  const fileCard = details
+  // 메일 앱마다 버튼 모양이 같게 표 칸에 색을 칠한 버튼(Outlook은 a의 padding을 무시)
+  const button = (href: string, label: string, color: string, size: "big" | "small" = "small") => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" bgcolor="${color}" style="background:${color};border-radius:${size === "big" ? 14 : 12}px">
+<a href="${h(href)}" style="display:block;padding:${size === "big" ? "16px 18px" : "13px 10px"};color:#ffffff;font-size:${size === "big" ? 17 : 15.5}px;line-height:22px;font-weight:800;text-align:center;text-decoration:none;word-break:keep-all;font-family:${MAIL_FONT}">${h(label)}</a>
+</td></tr></table>`;
+  const topButton = download
+    ? `<tr><td class="dg-px" style="padding:22px 32px 2px">
+${button(download.pageUrl, "정산서 다운로드 받기", COLOR.button, "big")}
+<p style="margin:9px 0 0;font-size:13.5px;line-height:1.6;color:${COLOR.faint};text-align:center;word-break:keep-all">PDF·엑셀 중 원하는 형식으로 내려받을 수 있어요</p>
+</td></tr>`
+    : "";
+  const downloadCard = download
+    ? card("📥", "정산서 다운로드", `${download.files.map((file, index) => `${download.files.length > 1 ? `<p style="margin:${index === 0 ? "0" : "16px"} 0 8px;color:${COLOR.brand};font-size:14px;line-height:1.5;font-weight:800;word-break:keep-all">${index + 1}. ${h(file.label)}</p>` : ""}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="50%" style="padding-right:5px;vertical-align:top">${button(file.pdfUrl, "PDF로 받기", "#e5484d")}</td>
+<td width="50%" style="padding-left:5px;vertical-align:top">${button(file.xlsxUrl, "엑셀로 받기", "#1f8a4c")}</td>
+</tr></table>`).join("")}
+<p style="margin:14px 0 0;font-size:14px;line-height:1.6;color:${COLOR.mute};word-break:keep-all">버튼을 누르면 날짜·주문별 판매 수량·단가·반품·배송비가 모두 든 거래명세서를 바로 내려받아요. PDF는 보관·출력용, 엑셀은 장부 정리용이에요.</p>
+<p style="margin:6px 0 0;font-size:13.5px;line-height:1.6;color:${COLOR.faint};word-break:keep-all">${files.length > 0 ? "같은 파일을 메일 맨 아래 첨부 파일로도 붙여 드렸어요. " : ""}다운로드 링크는 ${h(expiry ?? "")}까지 쓸 수 있어요.${details?.attachmentsMissing ? " (일부 기간은 첨부 파일을 만들지 못했어요. 위 버튼으로 내려받아 주세요.)" : ""}</p>`)
+    : "";
+  const fileCard = download
+    ? downloadCard
+    : details
     ? card("📎", "거래명세서", files.length > 0
       ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${files.map((name, index) => `<tr><td style="padding:${index === 0 ? "0" : "10px"} 0 0;vertical-align:middle;word-break:break-all">${badge(/\.xlsx$/i.test(name) ? "엑셀" : "PDF", /\.xlsx$/i.test(name) ? "#1f8a4c" : "#e5484d")} <span style="font-size:14.5px;line-height:22px;font-weight:600;color:${COLOR.body};vertical-align:middle">${h(name)}</span></td></tr>`).join("")}</table>
 <p style="margin:14px 0 0;font-size:14px;line-height:1.6;color:${COLOR.mute};word-break:keep-all">메일 맨 아래 <b style="color:${COLOR.sub}">첨부 파일</b>을 누르면 바로 내려받을 수 있어요. 날짜·주문별 판매 수량·단가·반품·배송비가 모두 들어 있어요.${details.attachmentsMissing ? " (일부 기간은 파일을 만들지 못했어요. 필요하면 이 메일에 답장해 주세요.)" : ""}</p>`
       : `<p style="margin:0;font-size:14.5px;line-height:1.6;color:${COLOR.mute};word-break:keep-all">거래명세서 파일을 이번 메일에 붙이지 못했어요. 필요하면 이 메일에 답장해 주세요. 바로 보내 드릴게요.</p>`)
     : "";
 
-  const preheader = `${won(total)} 입금 예정 · ${payoutShort}${files.length > 0 ? " · 거래명세서 PDF·엑셀 첨부" : ""}`;
+  const preheader = `${won(total)} 입금 예정 · ${payoutShort}${download ? " · 정산서 PDF·엑셀 다운로드" : files.length > 0 ? " · 거래명세서 PDF·엑셀 첨부" : ""}`;
   const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${h(subject)}</title>
 <style>@media (max-width:520px){.dg-px{padding-left:16px!important;padding-right:16px!important}.dg-card{padding-left:18px!important;padding-right:18px!important}.dg-h1{font-size:26px!important}.dg-big{font-size:30px!important}}</style></head>
 <body style="margin:0;padding:0;background:${COLOR.page};-webkit-text-size-adjust:100%;font-family:${MAIL_FONT};color:${COLOR.ink}">
@@ -555,6 +596,7 @@ ${row("입금 예정일", payoutLabel(item, input.today))}`;
 <p style="margin:12px 0 0;font-size:17px;line-height:1.5;font-weight:600;color:${COLOR.mute};word-break:keep-all">${h(periodLine)}</p>
 <p style="margin:18px 0 0;font-size:16px;line-height:1.65;color:${COLOR.body};word-break:keep-all">${h(greeting)}<br>${h(lead)}</p>
 </td></tr>
+${topButton}
 ${amountCard}
 ${ledgerCard}
 ${rankCard}
@@ -565,7 +607,7 @@ ${fileCard}
 ${notes.filter((note) => !note.startsWith("판매 수수료")).map((note) => `<p style="margin:6px 0 0;font-size:14.5px;line-height:1.7;color:${COLOR.mute};word-break:keep-all">${h(note)}</p>`).join("")}
 </td></tr>
 <tr><td align="center" class="dg-px" style="padding:30px 32px 6px">
-<a href="${SUPPLIER_SETTLEMENT_URL}" style="display:inline-block;padding:15px 30px;border-radius:999px;background:${COLOR.button};color:#ffffff;font-size:16px;line-height:22px;font-weight:700;text-decoration:none;word-break:keep-all">공급사 센터에서 자세히 보기 →</a>
+<a href="${SUPPLIER_SETTLEMENT_URL}" style="display:inline-block;padding:15px 30px;border-radius:999px;${download ? `background:#ffffff;border:1.5px solid ${COLOR.button};color:${COLOR.button}` : `background:${COLOR.button};color:#ffffff`};font-size:16px;line-height:22px;font-weight:700;text-decoration:none;word-break:keep-all">공급사 센터에서 자세히 보기 →</a>
 </td></tr>
 <tr><td class="dg-px" style="padding:26px 32px 30px">
 <div style="height:1px;line-height:1px;font-size:1px;background:#d9dde2;margin-bottom:18px">&nbsp;</div>
@@ -588,10 +630,11 @@ export function sampleSettlementMail(today = seoulDateKey()) {
   const end = new Date(Date.parse(`${monday}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   const supplierName = "예시 공급사(봄날농원)";
   const files = (["pdf", "xlsx"] as const).map((extension) => invoiceFileName({ supplierName, kind: "weekly", start, end }, extension));
+  const item: SettlementMailItem = { kind: "weekly", period: start, start, end, payoutFrom: monday, payoutTo: monday, type: "commission", commissionRate: 10, goodsAmount: 1_250_000, shippingFee: 84_000, payoutAmount: 1_334_000, carry: 0, suggested: 1_334_000 };
   const built = buildSettlementMail({
     supplierName,
     today: monday,
-    items: [{ kind: "weekly", period: start, start, end, payoutFrom: monday, payoutTo: monday, type: "commission", commissionRate: 10, goodsAmount: 1_250_000, shippingFee: 84_000, payoutAmount: 1_334_000, carry: 0, suggested: 1_334_000 }],
+    items: [item],
     account: { bankName: "농협은행", accountNumber: "351-0000-1234-56", accountHolder: "봄날농원" },
     details: {
       products: [
@@ -604,16 +647,36 @@ export function sampleSettlementMail(today = seoulDateKey()) {
       returnQuantity: 2,
       previousPayout: 1_120_000,
       attachments: files,
-      attachmentsMissing: false
+      attachmentsMissing: false,
+      // 예시 버튼은 누르면 "예시 메일의 버튼이에요" 안내만(실제 정산서 없음)
+      download: {
+        pageUrl: settlementDownloadPageUrl(EXAMPLE_DOWNLOAD_TOKEN),
+        expiresAt: new Date(Date.parse(`${monday}T08:00:00+09:00`) + DOWNLOAD_LINK_DAYS * 86_400_000).toISOString(),
+        files: [{ label: settlementPeriodName(item), pdfUrl: settlementDownloadFileUrl(EXAMPLE_DOWNLOAD_TOKEN, 0, "pdf"), xlsxUrl: settlementDownloadFileUrl(EXAMPLE_DOWNLOAD_TOKEN, 0, "xlsx") }]
+      }
     }
   });
   return { ...built, attachments: files };
 }
 
-// ── 거래명세서 첨부 · 판매 요약(2026-12-01) ─────────────────────────────────
-/** 메일에 붙이는 거래명세서: 계좌번호는 끝 4자리만(메일은 전달·보관되므로 — 관리자 내려받기 파일은 그대로 전체) */
-function mailSafeInvoice(invoice: SupplierInvoice): SupplierInvoice {
-  return invoice.bank ? { ...invoice, bank: { ...invoice.bank, accountNumber: maskAccountNumber(invoice.bank.accountNumber) } } : invoice;
+// ── 거래명세서 첨부 · 판매 요약 · 다운로드 링크(2026-12-01) ─────────────────────
+/** '정산서 다운로드 받기' 링크 — 거래명세서를 읽은 정산 기간만(링크를 만들 수 없으면 null: 첨부 파일만) */
+function settlementMailDownload(supplierName: string, items: SettlementMailItem[]): SettlementMailDownload | null {
+  const link = createSettlementDownloadToken(supplierName, items.map((item) => ({ kind: item.kind, period: item.period })));
+  if (!link) return null;
+  const byKey = new Map(items.map((item) => [`${item.kind}|${item.period}`, item]));
+  return {
+    pageUrl: settlementDownloadPageUrl(link.token),
+    expiresAt: link.expiresAt,
+    files: link.items.map((entry, index) => {
+      const item = byKey.get(`${entry.kind}|${entry.period}`);
+      return {
+        label: item ? settlementPeriodName(item) : entry.period,
+        pdfUrl: settlementDownloadFileUrl(link.token, index, "pdf"),
+        xlsxUrl: settlementDownloadFileUrl(link.token, index, "xlsx")
+      };
+    })
+  };
 }
 
 /** 바로 앞 같은 주기(지난달·지난주·전날) 정산 금액 — 판매가 없었으면 null(지난 정산 대비 칩) */
@@ -633,6 +696,8 @@ export type SettlementMailExtras = { details: SettlementMailDetails; attachments
  * files = false(미리보기)면 파일은 만들지 않고 붙일 파일 이름만.
  */
 export async function collectSettlementMailExtras(supplierName: string, items: SettlementMailItem[], options: { files: boolean }): Promise<SettlementMailExtras> {
+  const ordered = [...items].sort((first, second) => first.start.localeCompare(second.start));
+  const readable: SettlementMailItem[] = [];
   const products = new Map<string, SettlementMailProduct>();
   const attachments: MailAttachment[] = [];
   const names: string[] = [];
@@ -640,7 +705,7 @@ export async function collectSettlementMailExtras(supplierName: string, items: S
   let quantity = 0;
   let returnQuantity = 0;
   let missing = false;
-  for (const item of items) {
+  for (const item of ordered) {
     let invoice: SupplierInvoice;
     try {
       invoice = await getSupplierInvoice({ kind: item.kind, period: item.period, supplier: supplierName });
@@ -648,6 +713,7 @@ export async function collectSettlementMailExtras(supplierName: string, items: S
       missing = true;
       continue;
     }
+    readable.push(item);
     for (const line of invoice.lines) {
       const name = line.productName?.trim() || "(상품명 없음)";
       const product = products.get(name) ?? { name, quantity: 0, amount: 0 };
@@ -662,7 +728,7 @@ export async function collectSettlementMailExtras(supplierName: string, items: S
     const xlsxName = invoiceFileName(invoice, "xlsx");
     if (options.files) {
       try {
-        const safe = mailSafeInvoice(invoice);
+        const safe = supplierSafeInvoice(invoice);
         const [pdf, xlsx] = await Promise.all([buildSupplierInvoicePdf(safe), buildSupplierInvoiceXlsx(safe)]);
         attachments.push({ filename: pdfName, content: pdf }, { filename: xlsxName, content: new Uint8Array(xlsx) });
       } catch {
@@ -681,7 +747,8 @@ export async function collectSettlementMailExtras(supplierName: string, items: S
       returnQuantity,
       previousPayout,
       attachments: names,
-      attachmentsMissing: missing
+      attachmentsMissing: missing,
+      download: readable.length > 0 ? settlementMailDownload(supplierName, readable) : null
     },
     attachments
   };

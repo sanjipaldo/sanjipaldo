@@ -3,6 +3,7 @@ import { z } from "zod";
 import { apiFailure, apiSuccess } from "@repo/shared/http";
 import { DatabaseError } from "../_core/db";
 import { adminRoute } from "../_core/route-helpers";
+import { downloadProblemPage, settlementDownloadFile, settlementDownloadPage } from "../services/settlement-download";
 import { getSettlementMailStatus, previewSettlementMail, runSettlementMail, saveSettlementMailSettings } from "../services/settlement-mail";
 
 // 정산일 아침 8시 공급사 자동 메일 API (/api/settlement-mail) — services/settlement-mail.ts
@@ -11,6 +12,8 @@ import { getSettlementMailStatus, previewSettlementMail, runSettlementMail, save
 // - GET  /admin/preview   : 관리자 — 메일 미리보기(?supplier=이름, 없으면 예시)
 // - PUT  /admin/settings  : 관리자 — 자동 메일 켜기·끄기 {enabled}
 // - POST /admin/send      : 관리자 — 지금 보내기 {suppliers?, resend?}(아직 안 보낸 곳만, resend는 고른 공급사만 다시)
+// - GET  /download        : 공급사 — 메일의 '정산서 다운로드 받기'(?t=서명한 링크, 로그인 없음) → PDF·엑셀 고르는 화면 — services/settlement-download.ts
+// - GET  /download/file   : 공급사 — 거래명세서 파일(?t&n=정산 기간 순번&format=pdf|xlsx)
 export const settlementMailRouter = new Hono();
 
 function failure(c: Context, error: unknown) {
@@ -96,5 +99,52 @@ settlementMailRouter.post("/admin/send", adminRoute, async (c) => {
     return c.json(apiSuccess(result));
   } catch (error) {
     return failure(c, error);
+  }
+});
+
+// ── 공급사 정산서 다운로드(메일 링크 · 로그인 없음) ─────────────────────────
+// 서명한 링크(메일에 적힌 공급사 · 정산 기간만)로만 열리고, 열기만 하고 바꾸는 것은 없습니다(메일 앱 링크 검사에도 안전).
+// 주소에 링크 열쇠가 들어 있어 저장·검색·다른 사이트로 넘기기(Referer)를 막습니다.
+function noStore(c: Context) {
+  c.header("Cache-Control", "private, no-store");
+  c.header("X-Robots-Tag", "noindex, nofollow");
+  c.header("Referrer-Policy", "no-referrer");
+}
+
+settlementMailRouter.get("/download", async (c) => {
+  noStore(c);
+  try {
+    const page = await settlementDownloadPage(c.req.query("t"));
+    return c.html(page.html, page.status);
+  } catch (error) {
+    console.error("[settlement-mail] download page failed", error instanceof DatabaseError ? error.code : "error");
+    const page = downloadProblemPage("failed");
+    return c.html(page.html, page.status);
+  }
+});
+
+const FileQuery = z.object({ n: z.coerce.number().int().min(0).max(20), format: z.enum(["pdf", "xlsx"]) });
+
+settlementMailRouter.get("/download/file", async (c) => {
+  noStore(c);
+  const parsed = FileQuery.safeParse({ n: c.req.query("n") ?? "0", format: c.req.query("format") });
+  if (!parsed.success) {
+    const page = downloadProblemPage("bad");
+    return c.html(page.html, page.status);
+  }
+  try {
+    const file = await settlementDownloadFile(c.req.query("t"), parsed.data.n, parsed.data.format);
+    if (file.error) {
+      const page = downloadProblemPage(file.error);
+      return c.html(page.html, page.status);
+    }
+    return c.body(file.bytes as unknown as ArrayBuffer, 200, {
+      "Content-Type": file.contentType,
+      "Content-Disposition": `attachment; filename="${file.fallbackName}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`
+    });
+  } catch (error) {
+    console.error("[settlement-mail] download file failed", error instanceof DatabaseError ? error.code : "error");
+    const page = downloadProblemPage("failed");
+    return c.html(page.html, page.status);
   }
 });

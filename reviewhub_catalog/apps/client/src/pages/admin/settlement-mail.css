@@ -33,6 +33,12 @@
 .smail-today h3, .smail-runs h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 0; color: var(--w-ink, #0e0f0c); font-size: 15px; font-weight: 800; }
 .smail-today h3 b { color: #163300; }
 .smail-note { margin: -4px 0 0; color: var(--w-mute, #6a6c6a); font-size: 12.5px; line-height: 1.5; }
+.smail-resend { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0; padding: 10px 12px; border: 1px solid #dce9d2; border-radius: 14px; background: #f6faf2; }
+.smail-resend p { flex: 1 1 260px; margin: 0; color: var(--w-body, #454745); font-size: 13px; line-height: 1.55; word-break: keep-all; }
+.smail-resend p b { color: #163300; }
+.smail-resend .outline-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 40px; white-space: nowrap; }
+.smail-resend.is-done { justify-content: flex-start; gap: 6px; color: #165a23; font-size: 13px; font-weight: 700; }
+.smail-resend.is-done svg { flex: 0 0 auto; color: #2ead4b; }
 .smail-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
 .smail-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 14px; border: 1px solid #e3e8df; border-radius: 16px; background: #fff; }
 .smail-card.is-failed { border-color: #f1d5bd; background: #fffaf5; }
@@ -80,6 +86,7 @@
   .smail-strip { flex-wrap: wrap; }
   .smail-strip-text { flex-basis: calc(100% - 120px); }
   .smail-list { grid-template-columns: minmax(0, 1fr); }
+  .smail-resend .outline-button { flex: 1 1 100%; }
   .smail-foot > div { width: 100%; }
   .smail-foot > div > button { flex: 1 1 auto; }
   .smail-preview iframe { height: 58vh; }
