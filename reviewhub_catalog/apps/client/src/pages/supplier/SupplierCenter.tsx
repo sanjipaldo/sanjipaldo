@@ -329,10 +329,10 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
   };
 
   const current = supplierNav.find((item) => item.section === section);
-  // 휴대폰 아래 탭(2026-12-01): 홈 · 내 상품 · 요청 내역 · 판매·정산 · 전체(내 정보·상품 등록 요청·사용방법·로그아웃)
+  // 휴대폰 아래 탭(2026-12-01): 전체(내 정보·상품 등록 요청·사용방법·로그아웃, 맨 왼쪽) · 내 상품 · 홈(가운데) · 요청 내역 · 판매·정산
   const mobileTabs: AppTab[] = [
-    { key: "home", label: "홈", icon: LayoutDashboard, to: "/supplier/home", active: section === "home" },
     { key: "products", label: "내 상품", icon: Boxes, to: "/supplier/products", active: section === "products" },
+    { key: "home", label: "홈", icon: LayoutDashboard, to: "/supplier/home", active: section === "home" },
     { key: "requests", label: "요청 내역", icon: ClipboardList, to: "/supplier/requests", active: section === "requests", badge: pendingCount },
     { key: "sales", label: "판매·정산", icon: CalendarDays, to: "/supplier/sales", active: section === "sales" }
   ];

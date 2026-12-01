@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import "./app-tabbar.css";
 
 // 휴대폰(720px 이하) 관리자·공급사 센터 아래 앱 탭(2026-12-01 관리자 요청 "삼선(메뉴 버튼) 대신 쿠캣 앱처럼 화면 아래에 —
-// 공급사랑 마스터 모두"). 탭 4개는 자주 쓰는 화면으로 바로 가고, 마지막 '전체'는 예전 왼쪽 메뉴(모든 메뉴)를 화면 전체로 엽니다.
+// 공급사랑 마스터 모두"). 탭 4개는 자주 쓰는 화면으로 바로 가고, '전체'는 예전 왼쪽 메뉴(모든 메뉴)를 화면 전체로 엽니다.
+// 같은 날 두 번째 요청 "메뉴는 왼쪽, 홈은 가운데": '전체'를 맨 왼쪽에 두고, 탭은 받은 순서대로(홈을 두 번째로 주면 다섯 칸 가운데).
 // PC·태블릿(721px 이상)에서는 보이지 않습니다(왼쪽 메뉴 그대로).
 
 type TabIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
@@ -46,6 +47,16 @@ export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]
   const menuActive = menu.open || menu.current;
   return (
     <nav className="app-tabbar" aria-label={label}>
+      <button
+        type="button"
+        className={menuActive ? "is-active" : undefined}
+        aria-expanded={menu.open}
+        aria-controls={menu.controls}
+        aria-label={menu.badge ? `${menu.label} 메뉴 · 확인할 것 ${menu.badge}건` : `${menu.label} 메뉴`}
+        onClick={menu.onToggle}
+      >
+        <TabContent label={menu.label} icon={menu.icon} active={menuActive} badge={menu.badge} />
+      </button>
       {tabs.map((tab) => {
         // 전체 메뉴가 열려 있으면 '전체'만 지금 탭으로 보입니다.
         const active = tab.active && !menu.open;
@@ -66,16 +77,6 @@ export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]
           </Link>
         );
       })}
-      <button
-        type="button"
-        className={menuActive ? "is-active" : undefined}
-        aria-expanded={menu.open}
-        aria-controls={menu.controls}
-        aria-label={menu.badge ? `${menu.label} 메뉴 · 확인할 것 ${menu.badge}건` : `${menu.label} 메뉴`}
-        onClick={menu.onToggle}
-      >
-        <TabContent label={menu.label} icon={menu.icon} active={menuActive} badge={menu.badge} />
-      </button>
     </nav>
   );
 }

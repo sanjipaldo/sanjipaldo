@@ -1,5 +1,6 @@
 // 휴대폰 관리자·공급사 센터 아래 앱 탭 · 위 줄 로고(2026-12-01 관리자 요청 "삼선 대신 쿠캣 앱처럼 화면 아래에, 위 왼쪽 로고는 누르면 홈").
 // 탭 4개는 바로 그 화면으로, '전체'는 모든 메뉴(예전 왼쪽 메뉴)를 열고 닫습니다. 보이는 크기(720px 이하)는 CSS가 정하므로 여기서는 동작만 봅니다.
+// 같은 날 두 번째 요청 "메뉴는 왼쪽, 홈은 가운데": 전체 · 상품 · 홈 · 판매 · 정산.
 import React, { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -17,8 +18,8 @@ function Shell({ badge = 0 }: { badge?: number }) {
   const location = useLocation();
   const section = location.pathname.split("/")[2] ?? "home";
   const tabs: AppTab[] = [
-    { key: "home", label: "홈", icon: LayoutDashboard, to: "/admin/home", active: section === "home" },
     { key: "products", label: "상품", icon: Boxes, to: "/admin/products", active: section === "products" || section === "bundles" },
+    { key: "home", label: "홈", icon: LayoutDashboard, to: "/admin/home", active: section === "home" },
     { key: "sales", label: "판매", icon: BarChart3, to: "/admin/sales", active: section === "sales" },
     { key: "settlements", label: "정산", icon: HandCoins, to: "/admin/settlements", active: section === "settlements" }
   ];
@@ -46,10 +47,14 @@ const activeLabels = () => Array.from(nav().querySelectorAll(".is-active")).map(
 afterEach(() => cleanup());
 
 describe("휴대폰 아래 탭(2026-12-01)", () => {
-  it("탭 4개 + 전체, 지금 화면의 탭만 진하게(aria-current), 누르면 그 화면으로", () => {
+  it("'전체'는 맨 왼쪽, 홈은 다섯 칸 가운데 · 지금 화면의 탭만 진하게(aria-current), 누르면 그 화면으로", () => {
     renderAt("/admin/home");
+    const order = Array.from(nav().children).map((node) => node.querySelector(".app-tabbar-label")?.textContent);
+    expect(order).toEqual(["전체", "상품", "홈", "판매", "정산"]);
+    expect(nav().children[0].tagName).toBe("BUTTON");
+    expect(nav().children[2].getAttribute("href")).toBe("/admin/home");
     const links = Array.from(nav().querySelectorAll("a")).map((node) => [node.textContent, node.getAttribute("href")]);
-    expect(links).toEqual([["홈", "/admin/home"], ["상품", "/admin/products"], ["판매", "/admin/sales"], ["정산", "/admin/settlements"]]);
+    expect(links).toEqual([["상품", "/admin/products"], ["홈", "/admin/home"], ["판매", "/admin/sales"], ["정산", "/admin/settlements"]]);
     expect(activeLabels()).toEqual(["홈"]);
     expect(nav().querySelector('a[aria-current="page"]')?.textContent).toBe("홈");
     fireEvent.click(screen.getByRole("link", { name: "정산" }));

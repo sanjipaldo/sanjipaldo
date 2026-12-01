@@ -977,11 +977,11 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     navigate("/admin", { replace: true });
   };
 
-  // 휴대폰 아래 탭(2026-12-01): 홈 · 상품(상품 관리) · 판매(발주오라 도매몰) · 정산(공급사·입점) · 전체(모든 메뉴)
+  // 휴대폰 아래 탭(2026-12-01): 전체(모든 메뉴, 맨 왼쪽) · 상품(상품 관리) · 홈(가운데) · 판매(발주오라 도매몰) · 정산(공급사·입점)
   const currentGroup = adminNav.find((item) => item.section === section)?.group;
   const mobileTabs: AppTab[] = [
-    { key: "home", label: "홈", icon: LayoutDashboard, to: "/admin/home", active: section === "home" },
     { key: "products", label: "상품", icon: Boxes, to: "/admin/products", active: currentGroup === "product" },
+    { key: "home", label: "홈", icon: LayoutDashboard, to: "/admin/home", active: section === "home" },
     { key: "sales", label: "판매", icon: BarChart3, to: "/admin/sales", active: currentGroup === "baljuora" },
     { key: "settlements", label: "정산", icon: HandCoins, to: "/admin/settlements", active: currentGroup === "supplier" }
   ];
