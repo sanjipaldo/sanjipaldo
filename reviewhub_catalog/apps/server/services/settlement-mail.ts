@@ -9,6 +9,9 @@
 // - 2026-12-01 정산서 메일(관리자 요청 "포트원 월간 리포트 메일과 비슷한 양식 + 인보이스·엑셀 내려받기"): 카드형 디자인(입금 예정 금액 +
 //   지난 정산 대비 · 정산 내역 · 상품별 판매 순위 · 주문 요약 · 거래명세서) + 관리자 '거래명세서'와 같은 PDF·엑셀을 정산 기간마다 첨부
 //   (계좌번호는 끝 4자리만). 거래명세서를 못 만들면 파일 없이 보내고 본문에 안내합니다.
+// - 2026-12-01 판매 수수료 청구서(관리자 요청 "10% 판매수수료 계약 공급사는 매월 1일에 지난달 판매 대금(배송비 제외) × 10%를 영업대행
+//   판매 수수료로 (주) 두고홀딩스에 입금해 달라고 자동으로"): 같은 아침 실행에서 1~3일이면(보통 1일, 실패·놓침은 2·3일에 다시) 판매수수료
+//   공급사에게 청구서 메일(commission-mail.ts) — 입금 계좌는 관리자가 넣은 계좌, 보내면 '판매 수수료 청구' 상태를 청구 전 → 청구함으로.
 // - 2026-12-01 '정산서 다운로드 받기'(관리자 요청 "정산서 다운로드 받기 누르면 PDF·엑셀을 공급사가 원하는 대로 내려받게"): 메일 위 버튼 →
 //   PDF·엑셀 고르는 화면, 정산서 카드의 PDF·엑셀 버튼 → 바로 내려받기. 로그인 없는 서명 링크(180일) — services/settlement-download.ts.
 // - 보내는 곳: partner-mail.ts와 같은 설정(운영 = Gmail SMTP_USER cs.doogo@gmail.com), 답장 = cs.doogo@gmail.com.
@@ -20,6 +23,8 @@ import { invoiceFileName, invoiceWindow, type SupplierInvoice } from "@repo/shar
 import {
   SUPPLIER_CYCLE_LABELS,
   addDays,
+  commissionInvoiceAmounts,
+  feeDueRange,
   formatPayoutLabel,
   formatPeriodLabel,
   monthRange,
@@ -33,7 +38,8 @@ import {
 import { maskAccountNumber } from "@repo/shared/supplier-profile";
 import { DatabaseError, executeSql, getDb } from "../_core/db";
 import { baljuoraSyncStore, suppliers } from "../db/schema";
-import { listDuePayouts, type DuePayoutItem } from "./baljuora-sales";
+import { listDuePayouts, listSupplierSettlements, updateSupplierSettlementsBulk, type DuePayoutItem } from "./baljuora-sales";
+import { buildCommissionMail, sampleCommissionMail, type CommissionMailAccount, type CommissionMailInput } from "./commission-mail";
 import { DEFAULT_PARTNER_NOTIFY_TO, mailSenderAddress, mailTransport, sendServiceMail, type MailAttachment, type MailResult, type MailTransport, type ServiceMailMessage } from "./partner-mail";
 import {
   DOWNLOAD_LINK_DAYS,
@@ -44,6 +50,7 @@ import {
   settlementDownloadPageUrl,
   supplierSafeInvoice
 } from "./settlement-download";
+import { COLOR, MAIL_DIVIDER, SITE_URL, escapeHtml, mailButton, mailCard, mailDocument, mailRow, num, won } from "./mail-design";
 import { getSupplierInvoice } from "./supplier-invoice";
 import { buildSupplierInvoicePdf, buildSupplierInvoiceXlsx } from "./supplier-invoice-files";
 import { loadSettlementDirectory, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
@@ -52,7 +59,6 @@ export const SETTLEMENT_MAIL_HOUR = 8;
 const SETTINGS_KEY = "settlement_mail_settings";
 const LOG_KEY = "settlement_mail_log";
 const LOCK_KEY = "settlement_mail_lock";
-const SITE_URL = "https://doogofood.site";
 export const SUPPLIER_SETTLEMENT_URL = `${SITE_URL}/supplier/sales`;
 /** 한 번 실행할 때 쓰는 시간(남으면 관리자 화면 '지금 보내기'나 다음 실행에서 이어서) */
 const RUN_BUDGET_MS = 45_000;
@@ -101,10 +107,13 @@ export type SettlementMailRun = {
   files?: number;
   /** 거래명세서 없이 보낸 메일 수 */
   withoutFiles?: number;
+  /** 판매 수수료 청구 메일(매월 1~3일, 2026-12-01) — billed = 청구 전 → 청구함으로 바꾼 곳 */
+  fee?: FeeMailRunStats;
 };
+export type FeeMailRunStats = { month: string | null; targets: number; sent: number; failed: number; noEmail: number; leftover: number; billed: number; note?: string | null };
 
 type MailLog = { entries: Record<string, SentEntry>; runs: SettlementMailRun[] };
-type StoredSettings = { enabled?: boolean; updatedAt?: string | null; updatedBy?: string | null };
+type StoredSettings = { enabled?: boolean; feeEnabled?: boolean; feeAccount?: unknown; updatedAt?: string | null; updatedBy?: string | null };
 
 export type SettlementMailTarget = {
   supplierName: string;
@@ -156,17 +165,52 @@ function pruneLog(log: MailLog, today: string) {
   log.runs = log.runs.slice(0, KEEP_RUNS);
 }
 
-export async function getSettlementMailSettings() {
-  const stored = await readStore<StoredSettings>(SETTINGS_KEY, {});
-  // 관리자 요청("이제부터 보내줘")으로 기본은 켜짐 — 끄면 그 기록이 남음
-  return { enabled: stored.enabled !== false, updatedAt: stored.updatedAt ?? null, updatedBy: stored.updatedBy ?? null };
+/** 판매 수수료 입금 계좌(관리자가 넣은 (주) 두고홀딩스 계좌) — 세 칸이 다 있어야 씀 */
+function cleanFeeAccount(value: unknown): CommissionMailAccount | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const text = (key: string, max: number) => (typeof record[key] === "string" ? (record[key] as string).replace(/\s+/g, " ").trim().slice(0, max) : "");
+  const account = { bankName: text("bankName", 30), accountNumber: text("accountNumber", 40), accountHolder: text("accountHolder", 40) };
+  return account.bankName && account.accountNumber && account.accountHolder ? account : null;
 }
 
-export async function saveSettlementMailSettings(enabled: boolean, by: string | null) {
-  const value = { enabled, updatedAt: nowIso(), updatedBy: by ? by.slice(0, 120) : null };
+export async function getSettlementMailSettings() {
+  const stored = await readStore<StoredSettings>(SETTINGS_KEY, {});
+  // 관리자 요청("이제부터 보내줘")으로 기본은 켜짐 — 끄면 그 기록이 남음. 판매 수수료 청구 메일도 기본 켜짐(입금 계좌가 있어야 나감).
+  return {
+    enabled: stored.enabled !== false,
+    feeEnabled: stored.feeEnabled !== false,
+    feeAccount: cleanFeeAccount(stored.feeAccount),
+    updatedAt: stored.updatedAt ?? null,
+    updatedBy: stored.updatedBy ?? null
+  };
+}
+
+/** 켜기·끄기(정산서 메일 enabled · 판매 수수료 청구 메일 feeEnabled) — 보내지 않은 칸은 그대로 */
+export async function saveSettlementMailSettings(patch: boolean | { enabled?: boolean; feeEnabled?: boolean }, by: string | null) {
+  const change = typeof patch === "boolean" ? { enabled: patch } : patch;
+  const stored = await readStore<StoredSettings>(SETTINGS_KEY, {});
+  const value: StoredSettings = {
+    ...stored,
+    ...(typeof change.enabled === "boolean" ? { enabled: change.enabled } : {}),
+    ...(typeof change.feeEnabled === "boolean" ? { feeEnabled: change.feeEnabled } : {}),
+    updatedAt: nowIso(),
+    updatedBy: by ? by.slice(0, 120) : null
+  };
   await writeStore(SETTINGS_KEY, value);
-  console.info(`[settlement-mail] auto mail ${enabled ? "on" : "off"}`);
-  return value;
+  console.info(`[settlement-mail] settings ${JSON.stringify({ enabled: value.enabled !== false, feeEnabled: value.feeEnabled !== false })}`);
+  return { enabled: value.enabled !== false, feeEnabled: value.feeEnabled !== false, updatedAt: value.updatedAt ?? null, updatedBy: value.updatedBy ?? null };
+}
+
+/** 판매 수수료 입금 계좌 저장(null = 지우기). 서버 기록에는 계좌를 남기지 않습니다. */
+export async function saveFeeAccount(input: unknown, by: string | null) {
+  const account = input === null ? null : cleanFeeAccount(input);
+  if (input !== null && !account) throw new DatabaseError("DATABASE_QUERY_FAILED", "은행 · 계좌번호 · 예금주를 모두 넣어 주세요.", 400);
+  if (account && !/^\d[\d -]{4,38}\d$/.test(account.accountNumber)) throw new DatabaseError("DATABASE_QUERY_FAILED", "계좌번호는 숫자와 - 만 넣어 주세요.", 400);
+  const stored = await readStore<StoredSettings>(SETTINGS_KEY, {});
+  await writeStore(SETTINGS_KEY, { ...stored, feeAccount: account, updatedAt: nowIso(), updatedBy: by ? by.slice(0, 120) : null });
+  console.info(`[settlement-mail] fee account ${account ? "saved" : "cleared"}`);
+  return { account };
 }
 
 // ── 잠금(같은 때 두 번 보내지 않게): 잠금 칸의 값 = 잠금 끝나는 시각. 지난 시각일 때만 새로 적힘(조건부 저장 = 한쪽만 성공) ──
@@ -254,6 +298,105 @@ export async function planSettlementMail(today = seoulDateKey(), log?: MailLog) 
   return { today, targets, dailySkipped };
 }
 
+// ── 판매 수수료 청구 메일(매월 1~3일, 2026-12-01) ───────────────────────────────
+export type FeeMailTarget = {
+  supplierName: string;
+  supplierId: string | null;
+  emails: string[];
+  /** 판매 달 "2026-11" */
+  month: string;
+  saleAmount: number;
+  returnAmount: number;
+  netAmount: number;
+  commissionRate: number;
+  commission: number;
+  /** 입금할 금액(세금계산서 신고 화면 '수수료 부가세 포함' 설정대로) */
+  amounts: { supply: number; tax: number; total: number };
+  orders: number;
+  quantity: number;
+  /** 공급사 정산 '판매 수수료 청구' 상태: 청구 전 · 청구함(입금 대기) — 입금 확인한 곳은 목록에 없음 */
+  feeStatus: "pending" | "paid";
+  status: SettlementMailStatus;
+  sentAt: string | null;
+  sentTo: string[];
+  tries: number;
+  error: string | null;
+};
+export type FeeMailPlan = { month: string | null; dueFrom: string | null; dueTo: string | null; vatIncluded: boolean; targets: FeeMailTarget[] };
+
+/** 판매 수수료 청구 메일을 보낼 판매 달: 오늘이 1~3일이면 지난달(입금 기간 = 이번 달 1~3일), 아니면 null */
+export function feeMailMonth(today: string) {
+  const day = Number(today.slice(8, 10));
+  return day >= 1 && day <= 3 ? nextMonthKey(today.slice(0, 7), -1) : null;
+}
+
+/** 다음 청구 메일 날짜(1~3일이 아니면 다음 달 1일) */
+export function nextFeeMailDate(today: string) {
+  return feeMailMonth(today) ? null : `${nextMonthKey(today.slice(0, 7))}-01`;
+}
+
+export const feeMailKey = (supplierName: string, month: string) => `${supplierName}|${settlementRecordKey("fee", month)}`;
+
+const EMPTY_FEE_PLAN: FeeMailPlan = { month: null, dueFrom: null, dueTo: null, vatIncluded: true, targets: [] };
+
+/** 오늘 보낼 판매 수수료 청구 메일: 판매수수료 공급사 중 지난달 판매 수수료가 있고 아직 입금 확인 전인 곳(관리자 '판매 수수료 청구' 탭과 같은 금액) */
+export async function planFeeMail(today = seoulDateKey(), log?: MailLog): Promise<FeeMailPlan> {
+  const month = feeMailMonth(today);
+  if (!month) return EMPTY_FEE_PLAN;
+  const [list, mailLog] = await Promise.all([listSupplierSettlements({ kind: "fee", period: month }), log ? Promise.resolve(log) : readLog()]);
+  const due = feeDueRange(month);
+  const rows = list.rows.filter((row) => row.commission > 0 && row.status !== "done");
+  const emailById = await supplierEmails([...new Set(rows.map((row) => row.supplierId).filter((id): id is string => Boolean(id)))]);
+  const vatIncluded = list.invoice?.vatIncluded ?? true;
+  const targets: FeeMailTarget[] = rows.map((row) => {
+    const emails = parseSupplierEmails(row.supplierId ? emailById.get(row.supplierId) : null);
+    const entry = mailLog.entries[feeMailKey(row.supplierName, month)];
+    const status: SettlementMailStatus = entry?.status === "sent" ? "sent" : emails.length === 0 ? "no-email" : entry?.status === "failed" ? "failed" : "pending";
+    return {
+      supplierName: row.supplierName,
+      supplierId: row.supplierId,
+      emails,
+      month,
+      saleAmount: row.saleAmount,
+      returnAmount: row.returnAmount,
+      netAmount: row.netAmount,
+      commissionRate: row.commissionRate,
+      commission: row.commission,
+      amounts: row.invoiceAmounts ?? commissionInvoiceAmounts(row.commission, vatIncluded),
+      orders: row.orders,
+      quantity: row.quantity,
+      feeStatus: row.status === "paid" ? "paid" as const : "pending" as const,
+      status,
+      sentAt: entry?.status === "sent" ? entry.at : null,
+      sentTo: entry?.to ?? [],
+      tries: entry?.status === "failed" ? entry.tries : 0,
+      error: status === "failed" ? entry?.error ?? null : null
+    };
+  }).sort((first, second) => STATUS_ORDER[first.status] - STATUS_ORDER[second.status] || second.commission - first.commission || first.supplierName.localeCompare(second.supplierName, "ko"));
+  return { month, dueFrom: due.payoutStart, dueTo: due.payoutEnd, vatIncluded, targets };
+}
+
+function feeMailInput(target: FeeMailTarget, plan: FeeMailPlan, account: CommissionMailAccount | null): CommissionMailInput {
+  const due = feeDueRange(target.month);
+  return {
+    supplierName: target.supplierName,
+    month: target.month,
+    dueFrom: plan.dueFrom ?? due.payoutStart,
+    dueTo: plan.dueTo ?? due.payoutEnd,
+    saleAmount: target.saleAmount,
+    returnAmount: target.returnAmount,
+    netAmount: target.netAmount,
+    commissionRate: target.commissionRate,
+    commission: target.commission,
+    amounts: target.amounts,
+    vatIncluded: plan.vatIncluded,
+    orders: target.orders,
+    quantity: target.quantity,
+    account,
+    supplierCenterUrl: SUPPLIER_SETTLEMENT_URL
+  };
+}
+
 // ── 메일 내용 ──────────────────────────────────────────────────────────────
 // 2026-12-01 관리자 요청 "공급사 정산서 메일을 포트원 월간 매출 리포트 메일과 비슷한 양식으로 + 거래명세서(인보이스)·엑셀을 내려받게":
 // 흰 바탕 · 왼쪽 위 로고 · 큰 제목("11월 정산서") · 기간 · 회색 둥근 카드(아이콘 + 제목 · 큰 숫자 · 지난 정산 대비 칩) · 가운데 버튼 · 아래 안내.
@@ -284,27 +427,6 @@ export type SettlementMailInput = {
   items: SettlementMailItem[];
   account: { bankName: string; accountNumber: string; accountHolder: string } | null;
   details?: SettlementMailDetails | null;
-};
-
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
-const num = (value: number) => Math.round(value).toLocaleString("ko-KR");
-const won = (value: number) => `${num(value)}원`;
-const MAIL_FONT = "-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo',Pretendard,'Malgun Gothic','Noto Sans KR',sans-serif";
-const MAIL_LOGO_URL = `${SITE_URL}/icon-192.png`;
-const COLOR = {
-  page: "#f2f4f6",
-  card: "#f7f8fa",
-  line: "#e5e8eb",
-  ink: "#191f28",
-  body: "#333d4b",
-  sub: "#4e5968",
-  mute: "#6b7684",
-  faint: "#8b95a1",
-  pale: "#b0b8c1",
-  brand: "#163300",
-  button: "#159565",
-  money: "#0b7a43"
 };
 
 /** "11월 30일(월)" */
@@ -485,22 +607,9 @@ export function buildSettlementMail(input: SettlementMailInput) {
 
   // ── HTML 본문 ──
   const h = escapeHtml;
-  const card = (icon: string, heading: string, body: string) => `<tr><td class="dg-px" style="padding:16px 32px 0">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${COLOR.card};border-radius:18px">
-<tr><td class="dg-card" style="padding:22px 24px 0">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td style="width:38px;font-size:24px;line-height:30px;vertical-align:middle">${icon}</td>
-<td style="font-size:19px;line-height:30px;font-weight:800;color:${COLOR.ink};vertical-align:middle;word-break:keep-all">${h(heading)}</td>
-</tr></table>
-<div style="height:1px;line-height:1px;font-size:1px;background:${COLOR.line};margin-top:16px">&nbsp;</div>
-</td></tr>
-<tr><td class="dg-card" style="padding:18px 24px 22px">${body}</td></tr>
-</table></td></tr>`;
-  const row = (label: string, value: string, options: { strong?: boolean; note?: string | null; first?: boolean } = {}) => `<tr>
-<td style="padding:${options.first ? "0" : "9px"} 12px 0 0;color:${options.strong ? COLOR.ink : COLOR.mute};font-size:15px;line-height:1.5;font-weight:${options.strong ? 800 : 600};vertical-align:top;word-break:keep-all;white-space:nowrap">${h(label)}</td>
-<td align="right" style="padding:${options.first ? "0" : "9px"} 0 0;color:${options.strong ? COLOR.money : COLOR.body};font-size:${options.strong ? "17px" : "15px"};line-height:1.5;font-weight:${options.strong ? 800 : 600};vertical-align:top;word-break:keep-all;overflow-wrap:anywhere">${h(value)}${options.note ? `<div style="margin-top:3px;color:${COLOR.faint};font-size:13px;font-weight:500;line-height:1.5;text-align:right">${h(options.note)}</div>` : ""}</td>
-</tr>`;
-  const divider = `<tr><td colspan="2" style="padding:14px 0 4px"><div style="height:1px;line-height:1px;font-size:1px;background:${COLOR.line}">&nbsp;</div></td></tr>`;
+  const card = mailCard;
+  const row = mailRow;
+  const divider = MAIL_DIVIDER;
 
   const changeHtml = change
     ? `<div style="margin-top:8px">${change.previous ? `<span style="font-size:18px;line-height:28px;font-weight:700;color:${COLOR.faint};vertical-align:middle;margin-right:8px">${h(num(change.previous))}</span>` : ""}<span style="display:inline-block;vertical-align:middle;padding:4px 10px;border-radius:8px;${CHIP_STYLE[change.tone]};font-size:14px;line-height:20px;font-weight:700">${h(change.text)}</span></div>`
@@ -551,10 +660,7 @@ ${row("입금 예정일", payoutLabel(item, input.today))}`;
     : "";
 
   const badge = (label: string, color: string) => `<span style="display:inline-block;width:46px;padding:4px 0;border-radius:6px;background:${color};color:#ffffff;font-size:12px;line-height:16px;font-weight:800;text-align:center;vertical-align:middle">${label}</span>`;
-  // 메일 앱마다 버튼 모양이 같게 표 칸에 색을 칠한 버튼(Outlook은 a의 padding을 무시)
-  const button = (href: string, label: string, color: string, size: "big" | "small" = "small") => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" bgcolor="${color}" style="background:${color};border-radius:${size === "big" ? 14 : 12}px">
-<a href="${h(href)}" style="display:block;padding:${size === "big" ? "16px 18px" : "13px 10px"};color:#ffffff;font-size:${size === "big" ? 17 : 15.5}px;line-height:22px;font-weight:800;text-align:center;text-decoration:none;word-break:keep-all;font-family:${MAIL_FONT}">${h(label)}</a>
-</td></tr></table>`;
+  const button = mailButton;
   const topButton = download
     ? `<tr><td class="dg-px" style="padding:22px 32px 2px">
 ${button(download.pageUrl, "정산서 다운로드 받기", COLOR.button, "big")}
@@ -579,44 +685,22 @@ ${button(download.pageUrl, "정산서 다운로드 받기", COLOR.button, "big")
     : "";
 
   const preheader = `${won(total)} 입금 예정 · ${payoutShort}${download ? " · 정산서 PDF·엑셀 다운로드" : files.length > 0 ? " · 거래명세서 PDF·엑셀 첨부" : ""}`;
-  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${h(subject)}</title>
-<style>@media (max-width:520px){.dg-px{padding-left:16px!important;padding-right:16px!important}.dg-card{padding-left:18px!important;padding-right:18px!important}.dg-h1{font-size:26px!important}.dg-big{font-size:30px!important}}</style></head>
-<body style="margin:0;padding:0;background:${COLOR.page};-webkit-text-size-adjust:100%;font-family:${MAIL_FONT};color:${COLOR.ink}">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${h(preheader)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${COLOR.page}"><tr><td align="center" style="padding:20px 8px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background:#ffffff;border-radius:16px;font-family:${MAIL_FONT}">
-<tr><td class="dg-px" style="padding:26px 32px 18px;border-bottom:1px solid #d9dde2">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td style="vertical-align:middle;padding-right:8px"><img src="${MAIL_LOGO_URL}" width="30" height="30" alt="" style="display:block;width:30px;height:30px;border:0;border-radius:8px"></td>
-<td style="vertical-align:middle;font-size:22px;line-height:30px;font-weight:800;color:${COLOR.brand};letter-spacing:-0.4px">두고푸드</td>
-<td style="vertical-align:middle;padding-left:8px;font-size:12px;line-height:30px;font-weight:700;color:${COLOR.faint};letter-spacing:0.4px">DOOGO FOOD</td>
-</tr></table></td></tr>
-<tr><td class="dg-px" style="padding:30px 32px 6px">
-<h1 class="dg-h1" style="margin:0;font-size:30px;line-height:1.3;font-weight:800;color:${COLOR.ink};letter-spacing:-0.6px;word-break:keep-all">${h(title)}</h1>
-<p style="margin:12px 0 0;font-size:17px;line-height:1.5;font-weight:600;color:${COLOR.mute};word-break:keep-all">${h(periodLine)}</p>
-<p style="margin:18px 0 0;font-size:16px;line-height:1.65;color:${COLOR.body};word-break:keep-all">${h(greeting)}<br>${h(lead)}</p>
-</td></tr>
-${topButton}
-${amountCard}
-${ledgerCard}
-${rankCard}
-${orderCard}
-${fileCard}
-<tr><td class="dg-px" style="padding:22px 36px 0">
+  const html = mailDocument({
+    subject,
+    preheader,
+    title,
+    periodLine,
+    greeting,
+    lead,
+    top: topButton,
+    cards: [amountCard, ledgerCard, rankCard, orderCard, fileCard],
+    notes: `<tr><td class="dg-px" style="padding:22px 36px 0">
 <p style="margin:0;font-size:14.5px;line-height:1.7;color:${account ? COLOR.mute : "#8a4b00"};word-break:keep-all;overflow-wrap:anywhere"><b style="color:${account ? COLOR.sub : "#8a4b00"}">입금 계좌</b> ${h(account ?? "아직 등록되지 않았어요. 공급사 센터 > 내 정보에서 정산 계좌를 등록해 주세요.")}</p>
 ${notes.filter((note) => !note.startsWith("판매 수수료")).map((note) => `<p style="margin:6px 0 0;font-size:14.5px;line-height:1.7;color:${COLOR.mute};word-break:keep-all">${h(note)}</p>`).join("")}
-</td></tr>
-<tr><td align="center" class="dg-px" style="padding:30px 32px 6px">
-<a href="${SUPPLIER_SETTLEMENT_URL}" style="display:inline-block;padding:15px 30px;border-radius:999px;${download ? `background:#ffffff;border:1.5px solid ${COLOR.button};color:${COLOR.button}` : `background:${COLOR.button};color:#ffffff`};font-size:16px;line-height:22px;font-weight:700;text-decoration:none;word-break:keep-all">공급사 센터에서 자세히 보기 →</a>
-</td></tr>
-<tr><td class="dg-px" style="padding:26px 32px 30px">
-<div style="height:1px;line-height:1px;font-size:1px;background:#d9dde2;margin-bottom:18px">&nbsp;</div>
-<p style="margin:0;font-size:13px;line-height:1.75;color:${COLOR.faint};word-break:keep-all">· 두고푸드에서 보내는 메일은 <a href="mailto:${DEFAULT_PARTNER_NOTIFY_TO}" style="color:#3182f6;text-decoration:underline">${DEFAULT_PARTNER_NOTIFY_TO}</a> 주소를 사용해요. 비슷한 주소로 온 메일은 주의해 주세요.</p>
-<p style="margin:4px 0 0;font-size:13px;line-height:1.75;color:${COLOR.faint};word-break:keep-all">· 이 메일은 정산일 아침 8시에 자동으로 보내 드리는 안내예요. 실제 입금은 두고푸드가 확인한 뒤 진행돼요.</p>
-<p style="margin:4px 0 0;font-size:13px;line-height:1.75;color:${COLOR.faint};word-break:keep-all">· 금액이 다르거나 궁금한 점이 있으면 <b style="color:${COLOR.mute}">이 메일에 답장</b>해 주세요.</p>
-<p style="margin:14px 0 0;font-size:12.5px;line-height:1.6;color:${COLOR.pale}">(주) 두고홀딩스 · DOOGO FOOD · <a href="${SITE_URL}" style="color:${COLOR.pale};text-decoration:underline">doogofood.site</a></p>
-</td></tr>
-</table></td></tr></table></body></html>`;
+</td></tr>`,
+    cta: `<a href="${SUPPLIER_SETTLEMENT_URL}" style="display:inline-block;padding:15px 30px;border-radius:999px;${download ? `background:#ffffff;border:1.5px solid ${COLOR.button};color:${COLOR.button}` : `background:${COLOR.button};color:#ffffff`};font-size:16px;line-height:22px;font-weight:700;text-decoration:none;word-break:keep-all">공급사 센터에서 자세히 보기 →</a>`,
+    autoLine: "이 메일은 정산일 아침 8시에 자동으로 보내 드리는 안내예요. 실제 입금은 두고푸드가 확인한 뒤 진행돼요."
+  });
   return { subject, html, text };
 }
 
@@ -764,6 +848,8 @@ export async function runSettlementMail(input: {
   suppliers?: string[];
   /** 이미 보낸 공급사도 다시(관리자가 공급사를 골랐을 때만) */
   resend?: boolean;
+  /** 메일 종류만(관리자): settlement = 정산서(지급 안내) · fee = 판매 수수료 청구서. 없으면 둘 다(청구서는 켜져 있을 때만) */
+  mail?: "settlement" | "fee";
   today?: string;
   budgetMs?: number;
   sender?: SettlementMailSender;
@@ -787,20 +873,40 @@ export async function runSettlementMail(input: {
   try {
     const log = await readLog();
     const plan = await planSettlementMail(today, log);
+    // 판매 수수료 청구(1~3일) — 계산이 실패해도 정산서 메일은 보냄
+    const feePlan = await planFeeMail(today, log).catch((error) => {
+      console.error("[settlement-mail] fee plan failed", error instanceof DatabaseError ? error.code : "error");
+      return EMPTY_FEE_PLAN;
+    });
     run.targets = plan.targets.length;
     run.noEmail = plan.targets.filter((target) => target.emails.length === 0).length;
+    const fee: FeeMailRunStats = { month: feePlan.month, targets: feePlan.targets.length, sent: 0, failed: 0, noEmail: feePlan.targets.filter((target) => target.emails.length === 0).length, leftover: 0, billed: 0, note: null };
+    run.fee = fee;
     const wanted = input.suppliers ? new Set(input.suppliers) : null;
-    const queue = plan.targets.filter((target) => {
+    const pick = (target: { supplierName: string; emails: string[]; status: SettlementMailStatus; tries: number }) => {
       if (wanted && !wanted.has(target.supplierName)) return false;
       if (target.emails.length === 0) return false;
       if (target.status === "sent") return Boolean(input.resend && wanted);
       if (target.status === "failed" && input.trigger === "cron" && target.tries >= MAX_AUTO_TRIES) return false;
       return true;
-    });
-    if (queue.length > 0 && transport === "none" && !input.sender) {
+    };
+    const queue = input.mail === "fee" ? [] : plan.targets.filter(pick);
+    const feeOn = input.mail === "fee" || (input.mail !== "settlement" && settings.feeEnabled);
+    let feeQueue = feeOn ? feePlan.targets.filter(pick) : [];
+    const feeAccount = settings.feeAccount;
+    if (feeQueue.length > 0 && !feeAccount) {
+      fee.leftover = feeQueue.length;
+      fee.note = "판매 수수료 입금 계좌가 없어 청구 메일을 보내지 않았어요. 공급사 정산 '정산일 자동 메일' 창에서 계좌를 넣어 주세요.";
+      feeQueue = [];
+    }
+    type Job = { mail: "settlement"; target: SettlementMailTarget } | { mail: "fee"; target: FeeMailTarget };
+    const jobs: Job[] = [...queue.map((target) => ({ mail: "settlement" as const, target })), ...feeQueue.map((target) => ({ mail: "fee" as const, target }))];
+    const billed: string[] = [];
+    if (jobs.length > 0 && transport === "none" && !input.sender) {
       run.leftover = queue.length;
+      fee.leftover += feeQueue.length;
       run.note = "메일 발송 설정(SMTP_USER·SMTP_PASS)이 없어 보내지 못했어요";
-    } else if (queue.length > 0) {
+    } else if (jobs.length > 0) {
       const send = input.sender ?? sendServiceMail;
       const started = Date.now();
       const budget = input.budgetMs ?? RUN_BUDGET_MS;
@@ -812,56 +918,83 @@ export async function runSettlementMail(input: {
         });
         return saving;
       };
+      const record = (key: string, supplierName: string, to: string[], amount: number, result: MailResult) => {
+        const before = log.entries[key];
+        log.entries[key] = {
+          supplierName,
+          date: today,
+          status: result === "sent" ? "sent" : "failed",
+          at: nowIso(),
+          to,
+          amount,
+          tries: (before?.status === "failed" ? before.tries : 0) + 1,
+          trigger: input.trigger,
+          error: result === "sent" ? null : result === "skipped" ? "메일 발송 설정이 없어요" : "메일 서버가 받지 않았어요(주소·발송 설정 확인)"
+        };
+      };
+      const sendSafely = async (message: ServiceMailMessage): Promise<MailResult> => {
+        try {
+          return await send(message);
+        } catch {
+          return "failed";
+        }
+      };
       const worker = async () => {
-        while (next < queue.length && Date.now() - started < budget) {
-          const target = queue[next];
+        while (next < jobs.length && Date.now() - started < budget) {
+          const job = jobs[next];
           next += 1;
+          if (job.mail === "fee") {
+            // 판매 수수료 청구서(파일 없음) — 보내면 '판매 수수료 청구' 상태를 청구 전 → 청구함으로(아래에서 한 번에)
+            const target = job.target;
+            const mail = buildCommissionMail(feeMailInput(target, feePlan, feeAccount));
+            const result = await sendSafely({ to: target.emails, subject: mail.subject, html: mail.html, text: mail.text, replyTo: DEFAULT_PARTNER_NOTIFY_TO });
+            record(feeMailKey(target.supplierName, target.month), target.supplierName, target.emails, target.amounts.total, result);
+            if (result === "sent") {
+              fee.sent += 1;
+              if (target.feeStatus === "pending") billed.push(target.supplierName);
+            } else fee.failed += 1;
+            await save();
+            continue;
+          }
+          const target = job.target;
           const items = input.resend ? target.items : target.items.filter((item) => log.entries[settlementMailKey(item)]?.status !== "sent");
           if (items.length === 0) continue;
           // 거래명세서(PDF·엑셀) 첨부 + 판매 요약 — 만들지 못해도 메일은 보냄(본문에 안내)
           const extras = await collectSettlementMailExtras(target.supplierName, items, { files: true }).catch(() => null);
           const mail = buildSettlementMail({ supplierName: target.supplierName, today, items, account: target.items.find((item) => item.account)?.account ?? null, details: extras?.details ?? null });
           const attachments = extras?.attachments ?? [];
-          let result: MailResult = "failed";
-          try {
-            result = await send({ to: target.emails, subject: mail.subject, html: mail.html, text: mail.text, replyTo: DEFAULT_PARTNER_NOTIFY_TO, ...(attachments.length > 0 ? { attachments } : {}) });
-          } catch {
-            result = "failed";
-          }
+          const result = await sendSafely({ to: target.emails, subject: mail.subject, html: mail.html, text: mail.text, replyTo: DEFAULT_PARTNER_NOTIFY_TO, ...(attachments.length > 0 ? { attachments } : {}) });
           if (result === "sent") {
             run.files = (run.files ?? 0) + attachments.length;
             if (attachments.length === 0) run.withoutFiles = (run.withoutFiles ?? 0) + 1;
           }
-          const at = nowIso();
-          for (const item of items) {
-            const key = settlementMailKey(item);
-            const before = log.entries[key];
-            log.entries[key] = {
-              supplierName: target.supplierName,
-              date: today,
-              status: result === "sent" ? "sent" : "failed",
-              at,
-              to: target.emails,
-              amount: item.suggested,
-              tries: (before?.status === "failed" ? before.tries : 0) + 1,
-              trigger: input.trigger,
-              error: result === "sent" ? null : result === "skipped" ? "메일 발송 설정이 없어요" : "메일 서버가 받지 않았어요(주소·발송 설정 확인)"
-            };
-          }
+          for (const item of items) record(settlementMailKey(item), target.supplierName, target.emails, item.suggested, result);
           if (result === "sent") run.sent += 1;
           else run.failed += 1;
           await save();
         }
       };
-      await Promise.all(Array.from({ length: Math.min(SEND_CONCURRENCY, queue.length) }, () => worker()));
-      run.leftover = Math.max(0, queue.length - next);
-      if (run.leftover > 0) run.note = `시간이 모자라 ${run.leftover}곳은 아직 보내지 못했어요. 공급사 정산 화면 '정산일 자동 메일'에서 보내 주세요.`;
+      await Promise.all(Array.from({ length: Math.min(SEND_CONCURRENCY, jobs.length) }, () => worker()));
+      const left = jobs.slice(next);
+      run.leftover = left.filter((job) => job.mail === "settlement").length;
+      fee.leftover += left.filter((job) => job.mail === "fee").length;
+      const leftover = run.leftover + left.filter((job) => job.mail === "fee").length;
+      if (leftover > 0) run.note = `시간이 모자라 ${leftover}곳은 아직 보내지 못했어요. 공급사 정산 화면 '정산일 자동 메일'에서 보내 주세요.`;
       await saving;
+    }
+    // 청구서를 보낸 곳: 공급사 정산 '판매 수수료 청구' 상태 청구 전 → 청구함(관리자가 '청구함'을 누른 것과 같음 — 입금 확인은 관리자가)
+    if (billed.length > 0 && feePlan.month) {
+      try {
+        const result = await updateSupplierSettlementsBulk({ kind: "fee", period: feePlan.month, status: "paid", supplierNames: billed }, input.trigger === "cron" ? "정산일 자동 메일" : input.by ?? "정산일 자동 메일");
+        fee.billed = result.updated;
+      } catch (error) {
+        console.error("[settlement-mail] fee status update failed", error instanceof DatabaseError ? error.code : "error");
+      }
     }
     log.runs.unshift(run);
     pruneLog(log, today);
     await writeStore(LOG_KEY, log);
-    console.info(`[settlement-mail] run ${JSON.stringify({ date: today, trigger: input.trigger, targets: run.targets, sent: run.sent, failed: run.failed, noEmail: run.noEmail, leftover: run.leftover, dailySkipped: plan.dailySkipped, files: run.files ?? 0, withoutFiles: run.withoutFiles ?? 0, transport })}`);
+    console.info(`[settlement-mail] run ${JSON.stringify({ date: today, trigger: input.trigger, targets: run.targets, sent: run.sent, failed: run.failed, noEmail: run.noEmail, leftover: run.leftover, dailySkipped: plan.dailySkipped, files: run.files ?? 0, withoutFiles: run.withoutFiles ?? 0, fee: { month: fee.month, targets: fee.targets, sent: fee.sent, failed: fee.failed, noEmail: fee.noEmail, leftover: fee.leftover, billed: fee.billed, account: Boolean(feeAccount), enabled: settings.feeEnabled }, transport })}`);
     return { ...run, busy: false };
   } finally {
     await releaseLock(lock).catch(() => undefined);
@@ -871,12 +1004,45 @@ export async function runSettlementMail(input: {
 // ── 관리자 화면 ─────────────────────────────────────────────────────────────
 export async function getSettlementMailStatus(today = seoulDateKey()) {
   const log = await readLog();
-  const [settings, plan] = await Promise.all([getSettlementMailSettings(), planSettlementMail(today, log)]);
+  const [settings, plan, feePlan] = await Promise.all([
+    getSettlementMailSettings(),
+    planSettlementMail(today, log),
+    // 판매 수수료 계산이 실패해도 정산서 메일 창은 열리게
+    planFeeMail(today, log).catch((error) => {
+      console.error("[settlement-mail] fee plan failed", error instanceof DatabaseError ? error.code : "error");
+      return EMPTY_FEE_PLAN;
+    })
+  ]);
   return {
     today,
     hour: SETTLEMENT_MAIL_HOUR,
     enabled: settings.enabled,
     updatedAt: settings.updatedAt,
+    // 판매 수수료 청구 메일(매월 1~3일): 켜짐 · 입금 계좌(관리자만 보는 화면) · 이번 달 보낼 곳
+    fee: {
+      enabled: settings.feeEnabled,
+      account: settings.feeAccount,
+      month: feePlan.month,
+      dueFrom: feePlan.dueFrom,
+      dueTo: feePlan.dueTo,
+      next: nextFeeMailDate(today),
+      vatIncluded: feePlan.vatIncluded,
+      targets: feePlan.targets.map((target) => ({
+        supplierName: target.supplierName,
+        supplierId: target.supplierId,
+        emails: target.emails,
+        netAmount: target.netAmount,
+        commissionRate: target.commissionRate,
+        commission: target.commission,
+        amount: target.amounts.total,
+        feeStatus: target.feeStatus,
+        status: target.status,
+        sentAt: target.sentAt,
+        sentTo: target.sentTo,
+        tries: target.tries,
+        error: target.error
+      }))
+    },
     transport: mailTransport(),
     from: mailSenderAddress(),
     replyTo: DEFAULT_PARTNER_NOTIFY_TO,
@@ -909,7 +1075,18 @@ export async function getSettlementMailStatus(today = seoulDateKey()) {
   };
 }
 
-export async function previewSettlementMail(supplierName: string | null, today = seoulDateKey()) {
+export async function previewSettlementMail(supplierName: string | null, today = seoulDateKey(), kind: "settlement" | "fee" = "settlement") {
+  if (kind === "fee") {
+    const settings = await getSettlementMailSettings();
+    if (!supplierName) {
+      const sample = sampleCommissionMail(today, settings.feeAccount);
+      return { sample: true, to: [] as string[], attachments: [] as string[], accountMissing: !settings.feeAccount, ...sample };
+    }
+    const feePlan = await planFeeMail(today);
+    const target = feePlan.targets.find((item) => item.supplierName === supplierName);
+    if (!target) throw new DatabaseError("DATABASE_QUERY_FAILED", "오늘 판매 수수료 청구 메일을 보낼 공급사가 아니에요.", 404);
+    return { sample: false, to: target.emails, attachments: [] as string[], accountMissing: !settings.feeAccount, ...buildCommissionMail(feeMailInput(target, feePlan, settings.feeAccount)) };
+  }
   if (!supplierName) {
     const sample = sampleSettlementMail(today);
     return { sample: true, to: [] as string[], attachments: sample.attachments, subject: sample.subject, html: sample.html, text: sample.text };

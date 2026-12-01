@@ -465,4 +465,98 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
       else process.env.VERCEL_ENV = saved.vercel;
     }
   });
+  it("매월 1일 판매 수수료 청구서: 입금 계좌가 없으면 안 보냄 → 계좌를 넣으면 판매수수료 공급사에게 청구서 · 청구함으로 · 한 번만 · 입금 확인·도매 공급사·4일부터는 없음", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+    const fake = fakeSender();
+    // 12월 1일: 계좌가 없어 청구서는 보내지 않고 안내만(월 정산 정산서는 그대로 나감)
+    const first = await mail.runSettlementMail({ trigger: "cron", today: "2026-12-01", sender: fake.send });
+    expect(first).toMatchObject({ sent: 1, fee: { month: "2026-11", targets: 3, sent: 0, noEmail: 1, leftover: 2 } });
+    expect(first.fee?.note).toContain("입금 계좌");
+    expect(fake.sent.map((message) => message.subject)).toEqual(["[두고푸드] 11월 판매분 정산서 · 15,000원 입금 예정 · 12월 1~3일"]);
+
+    // 관리자: 입금 계좌 넣기(잘못된 값 400 · 로그인 없음 401) · 청구서 켜기·끄기
+    const account = (body: unknown) => fetchWithAuth(app, admin, "/api/settlement-mail/admin/fee-account", jsonInit("PUT", body));
+    expect((await app.fetch(new Request("http://localhost/api/settlement-mail/admin/fee-account", jsonInit("PUT", { clear: true })))).status).toBe(401);
+    expect((await account({ bankName: "테스트은행", accountNumber: "계좌번호", accountHolder: "(주) 두고홀딩스" })).status).toBe(400);
+    expect((await account({ bankName: "테스트은행" })).status).toBe(400);
+    expect((await account({ bankName: "테스트은행", accountNumber: "000-1111-2222-33", accountHolder: "(주) 두고홀딩스" })).status).toBe(200);
+    expect((await fetchWithAuth(app, admin, "/api/settlement-mail/admin/settings", jsonInit("PUT", {}))).status).toBe(400);
+    const status = await json<{ fee: { enabled: boolean; account: { bankName: string; accountNumber: string } | null; month: string; dueFrom: string; dueTo: string; targets: Array<{ supplierName: string; status: string; commission: number; amount: number; feeStatus: string }> } }>(await fetchWithAuth(app, admin, "/api/settlement-mail/admin"));
+    expect(status.data.fee).toMatchObject({ enabled: true, account: { bankName: "테스트은행", accountNumber: "000-1111-2222-33" }, month: "2026-11", dueFrom: "2026-12-01", dueTo: "2026-12-03" });
+    // 판매수수료 공급사만(일반 도매 월간상회 없음) · 판매 대금(배송비 제외) × 10% · 이메일 없는 곳은 '이메일 없음'
+    expect(status.data.fee.targets.map((target) => [target.supplierName, target.status, target.commission, target.amount, target.feeStatus])).toEqual([
+      ["주간농원(메일)", "pending", 2400, 2400, "pending"],
+      ["매일농장(메일)", "pending", 500, 500, "pending"],
+      ["주소없는농장(메일)", "no-email", 1000, 1000, "pending"]
+    ]);
+
+    // 같은 날 다시 돌면 청구서 2통(이미 보낸 정산서는 그대로)
+    const second = await mail.runSettlementMail({ trigger: "cron", today: "2026-12-01", sender: fake.send });
+    expect(second).toMatchObject({ sent: 0, fee: { sent: 2, failed: 0, leftover: 0, billed: 2 } });
+    const bills = fake.sent.slice(1);
+    expect(bills.map((message) => message.subject)).toEqual([
+      "[두고푸드] 11월 판매 수수료 청구서 · 2,400원 입금 요청 · 12월 1~3일",
+      "[두고푸드] 11월 판매 수수료 청구서 · 500원 입금 요청 · 12월 1~3일"
+    ]);
+    const bill = bills[0];
+    expect(bill.to).toEqual(["weekly@example.com", "second@example.com"]);
+    expect(bill.replyTo).toBe("cs.doogo@gmail.com");
+    expect(bill.attachments).toBeUndefined();
+    for (const text of [bill.html, bill.text]) {
+      for (const part of ["11월 판매 수수료 청구서", "주간농원(메일) 담당자님", "영업대행 판매 수수료 10%", "12월 1~3일", "24,000원", "2,400원", "테스트은행", "000-1111-2222-33", "(주) 두고홀딩스"]) expect(text).toContain(part);
+      expect(text).not.toContain("발주오라");
+    }
+    expect(bill.html).toContain("공급가액 2,182원 + 부가세 218원");
+    expect(bill.html).toContain("판매 대금(배송비 제외)");
+    expect(bill.text).toContain("판매 대금(배송비 제외): 24,000원");
+    expect(bill.text).toContain("입금하실 금액: 2,400원");
+
+    // 보낸 곳은 '판매 수수료 청구' 상태가 청구 전 → 청구함, 이메일 없는 곳은 그대로
+    const feeTab = await json<{ rows: Array<{ supplierName: string; status: string; updatedBy: string | null }> }>(await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements?kind=fee&period=2026-11"));
+    const feeStatus = Object.fromEntries(feeTab.data.rows.map((row) => [row.supplierName, row.status]));
+    expect(feeStatus).toMatchObject({ "주간농원(메일)": "paid", "매일농장(메일)": "paid", "주소없는농장(메일)": "pending" });
+    expect(feeTab.data.rows.find((row) => row.supplierName === "주간농원(메일)")?.updatedBy).toBe("정산일 자동 메일");
+
+    // 한 번만: 같은 날·다음 날 다시 돌아도 안 보냄
+    expect(await mail.runSettlementMail({ trigger: "cron", today: "2026-12-01", sender: fake.send })).toMatchObject({ fee: { sent: 0 } });
+    expect(await mail.runSettlementMail({ trigger: "cron", today: "2026-12-02", sender: fake.send })).toMatchObject({ sent: 0, fee: { sent: 0 } });
+    expect(fake.sent).toHaveLength(3);
+
+    // 관리자 다시 보내기(청구서만) · 미리보기(공급사 · 예시 · 404)
+    process.env.SMTP_USER = "cs.doogo@gmail.com";
+    process.env.SMTP_PASS = "abcd efgh ijkl mnop";
+    const preview = await json<{ sample: boolean; to: string[]; subject: string; html: string; accountMissing: boolean }>(await fetchWithAuth(app, admin, `/api/settlement-mail/admin/preview?mail=fee&supplier=${encodeURIComponent("주간농원(메일)")}`));
+    expect(preview.data).toMatchObject({ sample: false, to: ["weekly@example.com", "second@example.com"], subject: "[두고푸드] 11월 판매 수수료 청구서 · 2,400원 입금 요청 · 12월 1~3일", accountMissing: false });
+    const sample = await json<{ sample: boolean; html: string }>(await fetchWithAuth(app, admin, "/api/settlement-mail/admin/preview?mail=fee"));
+    expect(sample.data.sample).toBe(true);
+    expect(sample.data.html).toContain("예시 공급사(봄날농원)");
+    expect(sample.data.html).toContain("1,000,000");
+    expect((await fetchWithAuth(app, admin, `/api/settlement-mail/admin/preview?mail=fee&supplier=${encodeURIComponent("월간상회(메일)")}`)).status).toBe(404);
+    delete process.env.SMTP_USER;
+    delete process.env.SMTP_PASS;
+    const again = await mail.runSettlementMail({ trigger: "admin", by: "master", today: "2026-12-01", suppliers: ["주간농원(메일)"], resend: true, mail: "fee", sender: fake.send });
+    expect(again).toMatchObject({ sent: 0, fee: { sent: 1, billed: 0 } });
+    expect(fake.sent.at(-1)?.subject).toContain("판매 수수료 청구서");
+
+    // 입금 확인(정산 완료)한 곳은 목록에서 빠짐 · 부가세 별도 설정이면 + 부가세 10%
+    expect((await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements", jsonInit("PUT", { supplierName: "매일농장(메일)", kind: "fee", period: "2026-11", status: "done" }))).status).toBe(200);
+    expect((await fetchWithAuth(app, admin, "/api/baljuora/admin/hometax/settings", jsonInit("PUT", { commissionVatIncluded: false }))).status).toBe(200);
+    const plan = await mail.planFeeMail("2026-12-01");
+    expect(plan.vatIncluded).toBe(false);
+    expect(plan.targets.map((target) => [target.supplierName, target.status, target.amounts.total])).toEqual([["주소없는농장(메일)", "no-email", 1100], ["주간농원(메일)", "sent", 2640]]);
+    const separate = await json<{ html: string; subject: string }>(await fetchWithAuth(app, admin, `/api/settlement-mail/admin/preview?mail=fee&supplier=${encodeURIComponent("주간농원(메일)")}`));
+    expect(separate.data.subject).toContain("2,640원 입금 요청");
+    expect(separate.data.html).toContain("부가세(10%)");
+
+    // 4일부터는 청구서 없음(다음 달 1일) · 청구서를 끄면 1일에도 안 보냄
+    expect(mail.feeMailMonth("2026-12-04")).toBeNull();
+    expect(mail.nextFeeMailDate("2026-12-04")).toBe("2027-01-01");
+    expect((await mail.planFeeMail("2026-12-04")).targets).toEqual([]);
+    expect((await fetchWithAuth(app, admin, "/api/settlement-mail/admin/settings", jsonInit("PUT", { feeEnabled: false }))).status).toBe(200);
+    await executeSql("DELETE FROM baljuora_sync_store WHERE key = 'settlement_mail_log'");
+    const off = await mail.runSettlementMail({ trigger: "cron", today: "2026-12-01", sender: fake.send });
+    expect(off).toMatchObject({ sent: 1, fee: { sent: 0, leftover: 0 } });
+    expect((await mail.getSettlementMailSettings())).toMatchObject({ enabled: true, feeEnabled: false });
+  });
 });

@@ -4,14 +4,15 @@ import { apiFailure, apiSuccess } from "@repo/shared/http";
 import { DatabaseError } from "../_core/db";
 import { adminRoute } from "../_core/route-helpers";
 import { downloadProblemPage, settlementDownloadFile, settlementDownloadPage } from "../services/settlement-download";
-import { getSettlementMailStatus, previewSettlementMail, runSettlementMail, saveSettlementMailSettings } from "../services/settlement-mail";
+import { getSettlementMailStatus, previewSettlementMail, runSettlementMail, saveFeeAccount, saveSettlementMailSettings } from "../services/settlement-mail";
 
 // 정산일 아침 8시 공급사 자동 메일 API (/api/settlement-mail) — services/settlement-mail.ts
 // - GET  /cron            : Vercel Cron 전용(Authorization: Bearer CRON_SECRET). 매일 한국 오전 8시(vercel.json "0 23 * * *").
 // - GET  /admin           : 관리자 — 켜짐/꺼짐 · 보내는 주소 · 오늘 보낼 공급사와 상태 · 최근 실행
-// - GET  /admin/preview   : 관리자 — 메일 미리보기(?supplier=이름, 없으면 예시)
-// - PUT  /admin/settings  : 관리자 — 자동 메일 켜기·끄기 {enabled}
-// - POST /admin/send      : 관리자 — 지금 보내기 {suppliers?, resend?}(아직 안 보낸 곳만, resend는 고른 공급사만 다시)
+// - GET  /admin/preview   : 관리자 — 메일 미리보기(?supplier=이름, 없으면 예시 · &mail=fee면 판매 수수료 청구서)
+// - PUT  /admin/settings  : 관리자 — 자동 메일 켜기·끄기 {enabled?, feeEnabled?}(feeEnabled = 판매 수수료 청구 메일)
+// - PUT  /admin/fee-account : 관리자 — 판매 수수료 입금 계좌 {bankName, accountNumber, accountHolder} 또는 {clear: true}
+// - POST /admin/send      : 관리자 — 지금 보내기 {suppliers?, resend?, mail?}(아직 안 보낸 곳만, resend는 고른 공급사만 다시, mail = settlement|fee)
 // - GET  /download        : 공급사 — 메일의 '정산서 다운로드 받기'(?t=서명한 링크, 로그인 없음) → PDF·엑셀 고르는 화면 — services/settlement-download.ts
 // - GET  /download/file   : 공급사 — 거래명세서 파일(?t&n=정산 기간 순번&format=pdf|xlsx)
 export const settlementMailRouter = new Hono();
@@ -44,7 +45,7 @@ settlementMailRouter.get("/cron", async (c) => {
   }
   try {
     const result = await runSettlementMail({ trigger: "cron" });
-    return c.json(apiSuccess({ date: result.date, targets: result.targets, sent: result.sent, failed: result.failed, noEmail: result.noEmail, leftover: result.leftover, off: Boolean(result.off), busy: result.busy }));
+    return c.json(apiSuccess({ date: result.date, targets: result.targets, sent: result.sent, failed: result.failed, noEmail: result.noEmail, leftover: result.leftover, fee: result.fee ?? null, off: Boolean(result.off), busy: result.busy }));
   } catch (error) {
     console.error("[settlement-mail] cron failed", error instanceof Error ? error.message : error);
     return failure(c, error);
@@ -62,21 +63,39 @@ settlementMailRouter.get("/admin", adminRoute, async (c) => {
 
 settlementMailRouter.get("/admin/preview", adminRoute, async (c) => {
   const supplier = c.req.query("supplier")?.trim() || null;
+  const kind = c.req.query("mail") === "fee" ? "fee" : "settlement";
   try {
     c.header("Cache-Control", "no-store");
-    return c.json(apiSuccess(await previewSettlementMail(supplier)));
+    return c.json(apiSuccess(await previewSettlementMail(supplier, undefined, kind)));
   } catch (error) {
     return failure(c, error);
   }
 });
 
-const SettingsSchema = z.object({ enabled: z.boolean() });
+const SettingsSchema = z.object({ enabled: z.boolean().optional(), feeEnabled: z.boolean().optional() })
+  .refine((value) => value.enabled !== undefined || value.feeEnabled !== undefined);
 
 settlementMailRouter.put("/admin/settings", adminRoute, async (c) => {
   const parsed = SettingsSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json(apiFailure("VALIDATION_ERROR", "켜기·끄기 값을 확인해 주세요."), 400);
   try {
-    return c.json(apiSuccess(await saveSettlementMailSettings(parsed.data.enabled, adminName(c))));
+    return c.json(apiSuccess(await saveSettlementMailSettings(parsed.data, adminName(c))));
+  } catch (error) {
+    return failure(c, error);
+  }
+});
+
+const FeeAccountSchema = z.union([
+  z.object({ clear: z.literal(true) }),
+  z.object({ bankName: z.string().trim().min(1).max(30), accountNumber: z.string().trim().min(6).max(40), accountHolder: z.string().trim().min(1).max(40) })
+]);
+
+// 판매 수수료 입금 계좌((주) 두고홀딩스) — 판매 수수료 청구서에 그대로 적혀 나갑니다. 서버 기록에는 계좌를 남기지 않습니다.
+settlementMailRouter.put("/admin/fee-account", adminRoute, async (c) => {
+  const parsed = FeeAccountSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("VALIDATION_ERROR", "은행 · 계좌번호 · 예금주를 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await saveFeeAccount("clear" in parsed.data ? null : parsed.data, adminName(c))));
   } catch (error) {
     return failure(c, error);
   }
@@ -84,7 +103,8 @@ settlementMailRouter.put("/admin/settings", adminRoute, async (c) => {
 
 const SendSchema = z.object({
   suppliers: z.array(z.string().trim().min(1).max(200)).max(300).optional(),
-  resend: z.boolean().optional()
+  resend: z.boolean().optional(),
+  mail: z.enum(["settlement", "fee"]).optional()
 });
 
 settlementMailRouter.post("/admin/send", adminRoute, async (c) => {
@@ -94,7 +114,7 @@ settlementMailRouter.post("/admin/send", adminRoute, async (c) => {
     return c.json(apiFailure("VALIDATION_ERROR", "다시 보낼 공급사를 골라 주세요."), 400);
   }
   try {
-    const result = await runSettlementMail({ trigger: "admin", by: adminName(c), suppliers: parsed.data.suppliers, resend: parsed.data.resend });
+    const result = await runSettlementMail({ trigger: "admin", by: adminName(c), suppliers: parsed.data.suppliers, resend: parsed.data.resend, mail: parsed.data.mail });
     if (result.busy) return c.json(apiFailure("CONFLICT", result.note ?? "다른 곳에서 정산 메일을 보내는 중이에요."), 409);
     return c.json(apiSuccess(result));
   } catch (error) {

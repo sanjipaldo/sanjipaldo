@@ -125,7 +125,7 @@ describe("정산일 자동 메일 관리자 칸", () => {
     const again = within(sentCard).getByRole("button", { name: /다시 보내기/ });
     fireEvent.click(again);
     await waitFor(() => expect(calls.filter((call) => call.url.endsWith("/send"))).toHaveLength(2));
-    expect(calls.filter((call) => call.url.endsWith("/send"))[1].body).toEqual({ suppliers: ["주간농원"], resend: true });
+    expect(calls.filter((call) => call.url.endsWith("/send"))[1].body).toEqual({ suppliers: ["주간농원"], resend: true, mail: "settlement" });
 
     // 끄기
     fireEvent.click(within(screen.getByRole("dialog", { name: "정산일 자동 메일" })).getByRole("switch"));
@@ -166,10 +166,93 @@ describe("정산일 자동 메일 관리자 칸", () => {
     await waitFor(() => expect(calls.some((call) => call.url.endsWith("/send") && call.method === "POST")).toBe(true));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining("이미 보낸 2곳(주간농원, 로얄농장)에"));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining("정산서 다운로드 버튼"));
-    expect(calls.find((call) => call.url.endsWith("/send"))?.body).toEqual({ suppliers: ["주간농원", "로얄농장"], resend: true });
+    expect(calls.find((call) => call.url.endsWith("/send"))?.body).toEqual({ suppliers: ["주간농원", "로얄농장"], resend: true, mail: "settlement" });
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("2곳에 정산 예정 메일을 보냈어요."));
     await waitFor(() => expect(screen.getByRole("dialog", { name: "정산일 자동 메일" }).textContent).toContain("오늘 보낸 2곳에 다시 보냈어요."));
     expect(within(screen.getByRole("dialog", { name: "정산일 자동 메일" })).queryByRole("button", { name: /모두 다시 보내기/ })).toBeNull();
+  });
+
+  it("판매 수수료 청구 메일: 입금 계좌가 없으면 안내·보내기 막음 → 계좌 저장 → 청구서 미리보기·보내기 · 켜기·끄기", async () => {
+    let account: { bankName: string; accountNumber: string; accountHolder: string } | null = null;
+    let feeEnabled = true;
+    const feeStatus = () => ({
+      ...status(),
+      targets: [],
+      fee: {
+        enabled: feeEnabled,
+        account,
+        month: "2026-11",
+        dueFrom: "2026-12-01",
+        dueTo: "2026-12-03",
+        next: null,
+        vatIncluded: true,
+        targets: [
+          { supplierName: "주간농원", supplierId: "sup-w", emails: ["weekly@example.com"], netAmount: 24000, commissionRate: 10, commission: 2400, amount: 2400, feeStatus: "pending", status: "pending", sentAt: null, sentTo: [], tries: 0, error: null },
+          { supplierName: "매일농장", supplierId: "sup-d", emails: ["daily@example.com"], netAmount: 5000, commissionRate: 10, commission: 500, amount: 500, feeStatus: "paid", status: "sent", sentAt: "2026-11-30T23:00:10.000Z", sentTo: ["daily@example.com"], tries: 0, error: null }
+        ]
+      }
+    });
+    const calls = stubApi((url, method, body) => {
+      if (url.endsWith("/api/settlement-mail/admin")) return json(feeStatus());
+      if (url.endsWith("/api/settlement-mail/admin/fee-account") && method === "PUT") {
+        account = body as typeof account;
+        return json({ account });
+      }
+      if (url.endsWith("/api/settlement-mail/admin/settings") && method === "PUT") {
+        feeEnabled = (body as { feeEnabled: boolean }).feeEnabled;
+        return json({ enabled: true, feeEnabled });
+      }
+      if (url.includes("/api/settlement-mail/admin/preview")) return json({ sample: false, to: ["weekly@example.com"], attachments: [], accountMissing: false, subject: "[두고푸드] 11월 판매 수수료 청구서 · 2,400원 입금 요청 · 12월 1~3일", html: "<p>2,400원 입금 요청</p>" });
+      if (url.endsWith("/api/settlement-mail/admin/send") && method === "POST") return json({ sent: 0, failed: 0, leftover: 0, fee: { month: "2026-11", targets: 2, sent: 1, failed: 0, noEmail: 0, leftover: 0, billed: 1 } });
+      return undefined;
+    });
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    render(<MemoryRouter><SettlementMailStrip /></MemoryRouter>);
+    const strip = await screen.findByRole("button", { name: /정산일 자동 메일/ });
+    expect(strip.textContent).toContain("수수료 청구서 2곳 · 입금 계좌를 넣어 주세요");
+    fireEvent.click(strip);
+    const dialog = await screen.findByRole("dialog", { name: "정산일 자동 메일" });
+    const section = within(dialog).getByRole("region", { name: "판매 수수료 청구 메일" });
+    expect(section.textContent).toContain("매월 1일 오전 8시");
+    expect(section.textContent).toContain("입금 받을 계좌를 넣어야 청구서가 나가요");
+    expect(section.textContent).toContain("11월 판매분 청구서 2곳");
+    expect(section.textContent).toContain("입금 12월 1~3일");
+    const cards = within(section).getAllByRole("listitem").filter((node) => node.classList.contains("smail-card"));
+    expect(cards[0].textContent).toContain("11월 판매 수수료 · 입금 요청2,400원");
+    expect(cards[0].textContent).toContain("판매 대금 24,000원 × 10%");
+    expect(cards[0].textContent).toContain("청구 전");
+    expect(cards[1].textContent).toContain("청구함 · 입금 대기");
+    expect((within(cards[0]).getByRole("button", { name: /보내기/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(dialog.textContent).toContain("수수료 청구서 1곳은 입금 계좌를 넣으면 보낼 수 있어요");
+
+    // 계좌 저장 → 다시 불러옴 → 계좌 표시 · 보내기 가능
+    fireEvent.change(within(section).getByLabelText("은행"), { target: { value: "테스트은행" } });
+    fireEvent.change(within(section).getByLabelText("계좌번호"), { target: { value: "000-1111-2222-33" } });
+    fireEvent.click(within(section).getByRole("button", { name: "계좌 저장" }));
+    await waitFor(() => expect(calls.some((call) => call.url.endsWith("/fee-account") && call.method === "PUT")).toBe(true));
+    expect(calls.find((call) => call.url.endsWith("/fee-account"))?.body).toEqual({ bankName: "테스트은행", accountNumber: "000-1111-2222-33", accountHolder: "(주) 두고홀딩스" });
+    await waitFor(() => expect(screen.getByRole("region", { name: "판매 수수료 청구 메일" }).textContent).toContain("입금 받을 계좌테스트은행 000-1111-2222-33예금주 (주) 두고홀딩스"));
+
+    // 청구서 미리보기(첨부 없음) → 목록으로 → 보내기(청구서만)
+    const feeCard = within(screen.getByRole("region", { name: "판매 수수료 청구 메일" })).getAllByRole("listitem").find((node) => node.classList.contains("smail-card") && node.textContent?.includes("주간농원"))!;
+    fireEvent.click(within(feeCard).getByRole("button", { name: /미리보기/ }));
+    const preview = await screen.findByRole("dialog", { name: "메일 미리보기 · 판매 수수료 청구서 · 주간농원" });
+    expect(calls.some((call) => call.url.includes(`/preview?supplier=${encodeURIComponent("주간농원")}&mail=fee`))).toBe(true);
+    expect(preview.textContent).toContain("첨부없음(청구서는 파일을 붙이지 않아요)");
+    fireEvent.click(within(preview).getByRole("button", { name: /목록으로/ }));
+    const back = await screen.findByRole("region", { name: "판매 수수료 청구 메일" });
+    const sendCard = within(back).getAllByRole("listitem").find((node) => node.classList.contains("smail-card") && node.textContent?.includes("주간농원"))!;
+    fireEvent.click(within(sendCard).getByRole("button", { name: /보내기/ }));
+    await waitFor(() => expect(calls.some((call) => call.url.endsWith("/send") && call.method === "POST")).toBe(true));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("'주간농원'에 판매 수수료 청구서를 지금 보낼까요?"));
+    expect(calls.find((call) => call.url.endsWith("/send"))?.body).toEqual({ suppliers: ["주간농원"], resend: false, mail: "fee" });
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("1곳에 판매 수수료 청구서를 보냈어요."));
+
+    // 청구서 켜기·끄기
+    fireEvent.click(within(screen.getByRole("region", { name: "판매 수수료 청구 메일" })).getByRole("switch", { name: "판매 수수료 청구 메일 켜기" }));
+    await waitFor(() => expect(calls.some((call) => call.url.endsWith("/settings") && call.method === "PUT")).toBe(true));
+    expect(calls.find((call) => call.url.endsWith("/settings"))?.body).toEqual({ feeEnabled: false });
   });
 
   it("서버가 아직 없으면(404) 줄을 그리지 않아요", async () => {
