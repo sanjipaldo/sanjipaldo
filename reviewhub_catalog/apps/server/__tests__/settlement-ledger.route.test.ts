@@ -162,6 +162,23 @@ describe("공급사 정산 = 발주오라 매입처관리대장(발주 = 주문�
     expect(invoice.data.days.find((day: any) => day.date === "2026-11-05")).toMatchObject({ lines: 4, orders: 3, quantity: 0, goodsAmount: 26400, shippingFee: 7000 });
   });
 
+  it("주 정산(발주일 기준, 2026-12-01 두 번째 요청): 발주오라 매입처관리대장 회계코드 날짜로 주마다 더한 금액과 같음", async () => {
+    // 관리자가 보낸 11월 엑셀을 회계코드(발주 = 발주한 때 · 취소·반품 = 처리한 때) 주(월~일)로 더한 값:
+    // 11.2주 132,100 · 11.9주 55,500 · 11.16주 49,700 · 11.23주 128,500(합 365,800)
+    const admin = await adminToken();
+    await setSettlement(admin, "sup-spring", { type: "wholesale", cycle: "weekly" });
+    await seedSpring();
+    // 위 줄의 시각은 엑셀 '발주일자'라 발주 시각(책갈피 1.17.0 purchasedAt)도 같은 값
+    await executeSql("UPDATE baljuora_sales_lines SET purchasedAt = orderedAt WHERE supplierName = ?", [SPRING]);
+    const payouts: number[] = [];
+    for (const monday of ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23"]) {
+      const week = await call<any>(admin, `/admin/settlements?kind=weekly&period=${monday}`);
+      payouts.push(week.data.rows.find((item: any) => item.supplierName === SPRING)?.payoutAmount ?? 0);
+    }
+    expect(payouts).toEqual([132100, 55500, 49700, 128500]);
+    expect(payouts.reduce((sum, value) => sum + value, 0)).toBe(365800);
+  });
+
   it("공급사 센터(봄가족상회 로그인) 11월 판매·정산도 관리자 화면과 같은 365,800원 · 10월 판매분 입금 일정 없음", async () => {
     // 2026-12-01 관리자 신고 "공급사 센터에는 385,800원 입금이라고 나오고 발주오라는 365,800원" — 새 장부(배포 뒤)에서는 같은 금액이어야 함
     const admin = await adminToken();
