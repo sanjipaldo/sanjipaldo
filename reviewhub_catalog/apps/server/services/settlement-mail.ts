@@ -23,9 +23,14 @@
 import { eq, inArray } from "drizzle-orm";
 import { invoiceFileName, invoiceWindow, type SupplierInvoice } from "@repo/shared/supplier-invoice";
 import {
+  COMMISSION_APPLIED_LABEL,
+  COMMISSION_STATEMENT_NAME,
   SUPPLIER_CYCLE_LABELS,
   addDays,
+  commissionBillingText,
   commissionInvoiceAmounts,
+  commissionShare,
+  commissionShareLabel,
   feeDueRange,
   formatPayoutLabel,
   formatPeriodLabel,
@@ -34,7 +39,9 @@ import {
   seoulDateKey,
   settlementAmounts,
   settlementRecordKey,
+  weekStartOf,
   weekdayOf,
+  type SupplierSettlementCycle,
   type SupplierSettlementType
 } from "@repo/shared/supplier-portal";
 import { maskAccountNumber } from "@repo/shared/supplier-profile";
@@ -52,11 +59,11 @@ import {
   settlementDownloadPageUrl,
   supplierSafeInvoice
 } from "./settlement-download";
-import { COLOR, MAIL_DIVIDER, SITE_URL, escapeHtml, mailButton, mailCard, mailDocument, mailRow, num, won } from "./mail-design";
+import { COLOR, MAIL_DIVIDER, SITE_URL, escapeHtml, mailButton, mailCard, mailDocument, mailHatchRow, mailRow, num, won } from "./mail-design";
 import { importLegacySettlementMailLogSafely, recordSettlementMailHistory, type SettlementMailHistoryPeriod } from "./settlement-mail-history";
 import { getSupplierInvoice } from "./supplier-invoice";
 import { buildSupplierInvoicePdf, buildSupplierInvoiceXlsx } from "./supplier-invoice-files";
-import { loadSettlementDirectory, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
+import { ledgerBetween, loadSettlementDirectory, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
 
 export const SETTLEMENT_MAIL_HOUR = 8;
 const SETTINGS_KEY = "settlement_mail_settings";
@@ -325,6 +332,10 @@ export type FeeMailTarget = {
   quantity: number;
   /** 공급사 정산 '판매 수수료 청구' 상태: 청구 전 · 청구함(입금 대기) — 입금 확인한 곳은 목록에 없음 */
   feeStatus: "pending" | "paid";
+  /** 지급 주기(주 정산·매일 정산이면 판매 수수료를 주마다 나눠 보여 줌) */
+  cycle: SupplierSettlementCycle;
+  /** 주마다 나눈 판매 수수료(주 정산 정산서 빗금 칸의 판매 수수료를 합산 — 2026-12-01). 월 정산은 빈 목록 */
+  periods: FeePeriodShare[];
   status: SettlementMailStatus;
   sentAt: string | null;
   sentTo: string[];
@@ -332,6 +343,26 @@ export type FeeMailTarget = {
   error: string | null;
 };
 export type FeeMailPlan = { month: string | null; dueFrom: string | null; dueTo: string | null; vatIncluded: boolean; targets: FeeMailTarget[] };
+/** 판매 수수료 정산서의 주별 몫: "11.2 ~ 11.8" · 물품 대금 · 판매 수수료(물품 대금 × 수수료율, 취소·반품만 있으면 마이너스) */
+export type FeePeriodShare = { start: string; end: string; label: string; goodsAmount: number; commission: number };
+
+/**
+ * 주 정산·매일 정산 공급사의 그 달 판매 수수료를 주(월~일)마다 나눔 — 달 밖 날은 뺌(11월 1일이 든 주 = 11.1, 11월 30일이 든 주 = 11.30).
+ * 2026-12-01 관리자 요청 "주 정산이라고 하면 이 판매 수수료가 합산해서 익월 초에 10% 판매 수수료(영업 대행) 정산서를 보낸다".
+ */
+export async function feePeriodShares(supplierName: string, month: string, rate: number): Promise<FeePeriodShare[]> {
+  const range = monthRange(month);
+  const byDay = await supplierLedgerByDay(supplierName, range.start, range.end);
+  const shares: FeePeriodShare[] = [];
+  for (let weekStart = weekStartOf(range.start); weekStart <= range.end; weekStart = addDays(weekStart, 7)) {
+    const start = weekStart < range.start ? range.start : weekStart;
+    const end = addDays(weekStart, 6) > range.end ? range.end : addDays(weekStart, 6);
+    const goodsAmount = settlementAmounts(ledgerBetween(byDay, start, end), { type: "commission", commissionRate: rate }).goodsAmount;
+    if (goodsAmount === 0) continue;
+    shares.push({ start, end, label: formatPeriodLabel({ start, end }), goodsAmount, commission: commissionShare(goodsAmount, rate) });
+  }
+  return shares;
+}
 
 /** 판매 수수료 청구 메일을 보낼 판매 달: 오늘이 1~3일이면 지난달(입금 기간 = 이번 달 1~3일), 아니면 null */
 export function feeMailMonth(today: string) {
@@ -357,6 +388,11 @@ export async function planFeeMail(today = seoulDateKey(), log?: MailLog): Promis
   const rows = list.rows.filter((row) => row.commission > 0 && row.status !== "done");
   const emailById = await supplierEmails([...new Set(rows.map((row) => row.supplierId).filter((id): id is string => Boolean(id)))]);
   const vatIncluded = list.invoice?.vatIncluded ?? true;
+  // 주 정산·매일 정산 공급사는 주별 판매 수수료(합산 내역)를 함께 — 못 읽으면 빈 목록(정산서는 그대로 나감)
+  const periodsBySupplier = new Map<string, FeePeriodShare[]>();
+  await Promise.all(rows.filter((row) => row.cycle !== "monthly").map(async (row) => {
+    periodsBySupplier.set(row.supplierName, await feePeriodShares(row.supplierName, month, row.commissionRate).catch(() => []));
+  }));
   const targets: FeeMailTarget[] = rows.map((row) => {
     const emails = parseSupplierEmails(row.supplierId ? emailById.get(row.supplierId) : null);
     const entry = mailLog.entries[feeMailKey(row.supplierName, month)];
@@ -375,6 +411,8 @@ export async function planFeeMail(today = seoulDateKey(), log?: MailLog): Promis
       orders: row.orders,
       quantity: row.quantity,
       feeStatus: row.status === "paid" ? "paid" as const : "pending" as const,
+      cycle: row.cycle,
+      periods: periodsBySupplier.get(row.supplierName) ?? [],
       status,
       sentAt: entry?.status === "sent" ? entry.at : null,
       sentTo: entry?.to ?? [],
@@ -401,6 +439,8 @@ function feeMailInput(target: FeeMailTarget, plan: FeeMailPlan, account: Commiss
     vatIncluded: plan.vatIncluded,
     orders: target.orders,
     quantity: target.quantity,
+    cycle: target.cycle,
+    periods: target.periods,
     account,
     supplierCenterUrl: SUPPLIER_SETTLEMENT_URL
   };
@@ -483,11 +523,22 @@ function payoutSentence(item: Pick<SettlementMailItem, "payoutFrom" | "payoutTo"
 }
 
 function typeLabel(type: SupplierSettlementType, rate: number) {
-  return type === "wholesale" ? "일반 도매(매입) · 공급가 × 판매 수량 + 배송비" : `판매수수료 ${rate}% · 판매 금액 100% + 배송비`;
+  return type === "wholesale" ? "일반 도매(매입) · 공급가 × 판매 수량 + 배송비" : `${COMMISSION_APPLIED_LABEL} ${rate}% · 물품 대금(판매 금액 100%) + 배송비`;
 }
 
 function typeShort(type: SupplierSettlementType, rate: number) {
-  return type === "wholesale" ? "일반 도매(매입)" : `판매수수료 ${rate}%`;
+  return type === "wholesale" ? "일반 도매(매입)" : `${COMMISSION_APPLIED_LABEL} · ${rate}%`;
+}
+
+/**
+ * 판매수수료 정산서 안내(2026-12-01 관리자 요청 "판매 수수료는 월초에 한 번에 받기 때문에 정산서에는 그렇게 나오고, 주 정산이면 판매 수수료가
+ * 합산해서 익월 초에 10% 판매 수수료(영업 대행) 정산서를 보낸다"): 지급 금액 = 물품 대금 + 배송비, 판매 수수료(물품 대금만)는 빼지 않고 따로.
+ */
+function commissionMailNote(items: SettlementMailItem[]) {
+  const rate = items.find((item) => item.type === "commission")?.commissionRate ?? 10;
+  const cycles = new Set(items.filter((item) => item.type === "commission").map((item) => item.kind));
+  const sum = cycles.has("weekly") ? "주마다 쌓인 판매 수수료를 합산해 " : cycles.has("daily") ? "날마다 쌓인 판매 수수료를 한 달 치 합산해 " : "";
+  return `${COMMISSION_APPLIED_LABEL}: 물품 대금(판매 금액 100%)과 배송비를 먼저 보내 드려요. 빗금 칸의 판매 수수료 ${rate}%(물품 대금만, 배송비 제외)는 이번 입금에서 빼지 않고, ${sum}다음 달 1~3일에 '${rate}% ${COMMISSION_STATEMENT_NAME}'로 따로 보내 드려요.`;
 }
 
 function carryRow(carry: number, carryMinus = 0): [string, string, string | null] | null {
@@ -549,13 +600,12 @@ export function buildSettlementMail(input: SettlementMailInput) {
   const title = settlementMailTitle(items);
   const periodLine = first && last ? `${fullDate(first.start)} ~ ${fullDate(last.end)}` : fullDate(input.today);
   const hasCommission = items.some((item) => item.type === "commission");
-  const commissionRate = items.find((item) => item.type === "commission")?.commissionRate ?? 10;
   const goodsName = items.every((item) => item.type === "wholesale") ? "공급 금액" : "판매 대금";
   const account = input.account
     ? `${input.account.bankName} ${maskAccountNumber(input.account.accountNumber)} (예금주 ${input.account.accountHolder})`
     : null;
   const notes = [
-    hasCommission ? `판매 수수료 ${commissionRate}%는 한 달 판매 대금(배송비 제외)으로 계산해 다음 달 1~3일에 따로 청구해요.` : null,
+    hasCommission ? commissionMailNote(items) : null,
     "반품·환불된 금액은 정산 금액에서 빠져 있어요."
   ].filter((note): note is string => Boolean(note));
   const greeting = `${input.supplierName} 담당자님, 안녕하세요. 두고푸드입니다.`;
@@ -592,9 +642,10 @@ export function buildSettlementMail(input: SettlementMailInput) {
         items.length > 1 ? `[${index + 1}] ${settlementPeriodName(item)}` : `[${settlementPeriodName(item)}]`,
         `판매 기간: ${periodRange(item)} · ${SUPPLIER_CYCLE_LABELS[item.kind]}`,
         `정산 방식: ${typeLabel(item.type, item.commissionRate)}`,
-        `${item.type === "wholesale" ? "공급 금액" : "판매 대금"}: ${won(item.goodsAmount)}`,
+        `${item.type === "wholesale" ? "공급 금액" : "물품 대금(판매 금액 100%)"}: ${won(item.goodsAmount)}`,
         `배송비: ${won(item.shippingFee)}`,
-        `정산 금액: ${won(item.payoutAmount)}`,
+        `정산 금액${item.type === "commission" ? "(물품 대금 + 배송비)" : ""}: ${won(item.payoutAmount)}`,
+        ...(item.type === "commission" ? [`▨ ${commissionShareLabel(item.commissionRate)}: ${won(commissionShare(item.goodsAmount, item.commissionRate))} — ${commissionBillingText(item.kind)}`] : []),
         ...(carry ? [`${carry[0]}: ${carry[1]} (${carry[2]})`] : []),
         `입금 예정 금액: ${won(item.suggested)}`,
         `입금 예정일: ${payoutLabel(item, input.today)}`,
@@ -643,9 +694,10 @@ ${changeHtml}
     return `${head}
 ${row("판매 기간", periodRange(item), { first: index === 0 && items.length === 1 })}
 ${row("정산 방식", typeShort(item.type, item.commissionRate))}
-${row(item.type === "wholesale" ? "공급 금액" : "판매 대금", won(item.goodsAmount))}
+${item.type === "wholesale" ? row("공급 금액", won(item.goodsAmount)) : row("물품 대금", won(item.goodsAmount), { note: "판매 금액 100%" })}
 ${row("배송비", won(item.shippingFee))}
-${row("정산 금액", won(item.payoutAmount))}
+${row("정산 금액", won(item.payoutAmount), item.type === "commission" ? { note: "물품 대금 + 배송비" } : {})}
+${item.type === "commission" ? mailHatchRow(commissionShareLabel(item.commissionRate).replace("(물품 대금만)", "(물품\u00a0대금만)"), won(commissionShare(item.goodsAmount, item.commissionRate)), commissionBillingText(item.kind)) : ""}
 ${carry ? row(carry[0], carry[1], { note: carry[2] }) : ""}
 ${divider}
 ${row("입금 예정 금액", won(item.suggested), { strong: true })}
@@ -656,7 +708,7 @@ ${row("입금 예정일", payoutLabel(item, input.today))}`;
     : "";
   // 판매 수수료 안내는 정산 내역 카드 아래에만(아래 안내 줄에서는 뺌 — 같은 말 두 번)
   const typeNote = hasCommission
-    ? `판매 금액의 100%와 배송비를 먼저 보내 드리고, 판매 수수료 ${commissionRate}%는 다음 달 1~3일에 따로 청구해요.`
+    ? commissionMailNote(items)
     : "일반 도매(매입) 방식이라 공급가 × 판매 수량 + 배송비를 보내 드려요.";
   const ledgerCard = card("🧾", "정산 내역", `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${ledgerBody}</table>${ledgerFoot}
 <p style="margin:14px 0 0;font-size:13.5px;line-height:1.6;color:${COLOR.faint};word-break:keep-all">${h(typeNote)}</p>`);
@@ -715,7 +767,7 @@ ${button(download.pageUrl, "정산서 다운로드 받기", COLOR.button, "big")
     cards: [amountCard, ledgerCard, rankCard, orderCard, fileCard],
     notes: `<tr><td class="dg-px" style="padding:22px 36px 0">
 <p style="margin:0;font-size:14.5px;line-height:1.7;color:${account ? COLOR.mute : "#8a4b00"};word-break:keep-all;overflow-wrap:anywhere"><b style="color:${account ? COLOR.sub : "#8a4b00"}">입금 계좌</b> ${h(account ?? "아직 등록되지 않았어요. 공급사 센터 > 내 정보에서 정산 계좌를 등록해 주세요.")}</p>
-${notes.filter((note) => !note.startsWith("판매 수수료")).map((note) => `<p style="margin:6px 0 0;font-size:14.5px;line-height:1.7;color:${COLOR.mute};word-break:keep-all">${h(note)}</p>`).join("")}
+${notes.filter((note) => !note.startsWith(COMMISSION_APPLIED_LABEL)).map((note) => `<p style="margin:6px 0 0;font-size:14.5px;line-height:1.7;color:${COLOR.mute};word-break:keep-all">${h(note)}</p>`).join("")}
 </td></tr>`,
     cta: `<a href="${SUPPLIER_SETTLEMENT_URL}" style="display:inline-block;padding:15px 30px;border-radius:999px;${download ? `background:#ffffff;border:1.5px solid ${COLOR.button};color:${COLOR.button}` : `background:${COLOR.button};color:#ffffff`};font-size:16px;line-height:22px;font-weight:700;text-decoration:none;word-break:keep-all">공급사 센터에서 자세히 보기 →</a>`,
     autoLine: "이 메일은 정산일 아침 8시에 자동으로 보내 드리는 안내예요. 실제 입금은 두고푸드가 확인한 뒤 진행돼요."

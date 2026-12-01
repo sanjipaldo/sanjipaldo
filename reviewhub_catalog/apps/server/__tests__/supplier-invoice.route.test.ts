@@ -197,7 +197,7 @@ describe("공급사 거래명세서", () => {
     expect(invoice.totals).toMatchObject({ goodsAmount: 42000, shippingFee: 3000, total: 45000, returnQuantity: 3 });
     expect(invoice.commission).toEqual({ rate: 10, amount: 4200 });
     expect(invoice.settlement).toEqual({ goodsAmount: 42000, shippingFee: 3000, payoutAmount: 45000, matches: true });
-    expect(invoice.notes[1]).toContain("판매 수수료 10%는 이 금액에서 빼지 않고");
+    expect(invoice.notes[1]).toContain("판매수수료 적용 10%: 지급 합계 = 물품 대금(판매 금액 100%) + 배송비 100%. 판매 수수료 10%(물품 대금만, 배송비 제외) 4,200원은 이 금액에서 빼지 않고, 다음 달 1~3일에 '10% 판매 수수료(영업 대행) 정산서'로 따로 청구합니다.");
     const list = await call<any>(admin, "/admin/settlements?kind=monthly&period=2026-11");
     expect(list.data.rows.find((item: any) => item.supplierName === COMMISSION).payoutAmount).toBe(45000);
 
@@ -214,6 +214,14 @@ describe("공급사 거래명세서", () => {
     const texts: string[] = [];
     sheet.eachRow((sheetRow) => sheetRow.eachCell((cell) => { if (typeof cell.value === "string") texts.push(cell.value); }));
     expect(texts).toContain("ACCOUNT NUMBER · 계좌번호 : 301-1234-5678-91");
+    // 2026-12-01: 총합계(물품 대금 + 배송비) 아래 판매 수수료 빗금 줄(엑셀 사선 무늬) — 빼지 않고 따로 청구
+    const feeLabel = texts.find((text) => text.startsWith("판매 수수료 10% (물품 대금만)"));
+    expect(feeLabel).toContain("위 총합계(물품 대금 + 배송비)에서 빼지 않고 따로 청구");
+    expect(feeLabel).toContain("판매 수수료(영업 대행) 정산서");
+    let feeRowNumber = 0;
+    sheet.eachRow((sheetRow, rowNumber) => { if (String(sheetRow.getCell("A").value ?? "").startsWith("판매 수수료 10%")) feeRowNumber = rowNumber; });
+    expect(sheet.getCell(`K${feeRowNumber}`).value).toBe(4200);
+    expect(sheet.getCell(`K${feeRowNumber}`).fill).toMatchObject({ type: "pattern", pattern: "lightUp" });
     const pdf = await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements/invoice/file?kind=monthly&period=2026-11&supplier=${encodeURIComponent(COMMISSION)}&format=pdf`);
     expect(pdf.status).toBe(200);
     expect((await PDFDocument.load(new Uint8Array(await pdf.arrayBuffer()))).getPageCount()).toBe(1);

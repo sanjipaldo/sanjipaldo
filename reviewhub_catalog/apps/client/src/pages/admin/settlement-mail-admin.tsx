@@ -99,7 +99,7 @@ function feeCounts(fee: FeeInfo | undefined) {
   return { total: targets.length, sent: by("sent"), pending: by("pending"), failed: by("failed"), noEmail: by("no-email") };
 }
 
-/** 지금 보내기로 나갈 청구서(켜져 있고 계좌가 있을 때만) */
+/** 지금 보내기로 나갈 판매 수수료 정산서(켜져 있고 계좌가 있을 때만) */
 function feeUnsent(fee: FeeInfo | undefined) {
   if (!fee?.enabled || !fee.account) return 0;
   const count = feeCounts(fee);
@@ -112,7 +112,7 @@ function stripSummary(data: SettlementMailStatusData) {
   const fee = feeCounts(data.fee);
   const feeWarn = fee.total > 0 && data.fee?.enabled && !data.fee.account;
   const feeText = fee.total > 0 && data.fee?.enabled
-    ? (feeWarn ? `수수료 청구서 ${fee.total}곳 · 입금 계좌를 넣어 주세요` : `수수료 청구서 ${fee.sent}곳 보냄${fee.pending + fee.failed > 0 ? ` · 보낼 곳 ${fee.pending + fee.failed}` : ""}`)
+    ? (feeWarn ? `수수료 정산서 ${fee.total}곳 · 입금 계좌를 넣어 주세요` : `수수료 정산서 ${fee.sent}곳 보냄${fee.pending + fee.failed > 0 ? ` · 보낼 곳 ${fee.pending + fee.failed}` : ""}`)
     : null;
   if (data.targets.length === 0) {
     if (feeText) return { tone: feeWarn || fee.failed > 0 ? "warn" : fee.pending > 0 ? "todo" : "done", text: feeText };
@@ -208,7 +208,7 @@ function TargetCard({ target, busy, onPreview, onSend }: { target: SettlementMai
   );
 }
 
-/** (주) 두고홀딩스 입금 계좌 — 판매 수수료 청구서에 그대로 적혀 나가요(관리자만 보는 화면) */
+/** (주) 두고홀딩스 입금 계좌 — 판매 수수료(영업 대행) 정산서에 그대로 적혀 나가요(관리자만 보는 화면) */
 function FeeAccountBox({ account, onSaved }: { account: FeeAccount | null; onSaved: () => Promise<void> }) {
   const [editing, setEditing] = useState(!account);
   const [saving, setSaving] = useState(false);
@@ -243,7 +243,7 @@ function FeeAccountBox({ account, onSaved }: { account: FeeAccount | null; onSav
   const ready = form.bankName.trim() && form.accountNumber.trim() && form.accountHolder.trim();
   return (
     <form className="smail-account-form" onSubmit={(event) => { event.preventDefault(); if (ready) void save(); }}>
-      {!account && <p className="smail-account-warn"><AlertTriangle size={14} aria-hidden="true" /> 입금 받을 계좌를 넣어야 청구서가 나가요. 청구서에 그대로 적혀요.</p>}
+      {!account && <p className="smail-account-warn"><AlertTriangle size={14} aria-hidden="true" /> 입금 받을 계좌를 넣어야 판매 수수료 정산서가 나가요. 정산서에 그대로 적혀요.</p>}
       <div className="smail-account-fields">
         <label><span>은행</span><input value={form.bankName} onChange={(event) => setForm({ ...form, bankName: event.target.value })} placeholder="예: 기업은행" maxLength={30} /></label>
         <label><span>계좌번호</span><input value={form.accountNumber} onChange={(event) => setForm({ ...form, accountNumber: event.target.value })} placeholder="숫자와 - 만" inputMode="numeric" maxLength={40} /></label>
@@ -301,7 +301,7 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
   const fee = data.fee;
   const feeCount = feeCounts(fee);
   const unsent = count.pending + count.failed + feeUnsent(fee);
-  // 입금 계좌가 없어 아직 못 보내는 청구서
+  // 입금 계좌가 없어 아직 못 보내는 판매 수수료 정산서
   const feeWaiting = fee?.enabled && !fee.account ? feeCount.pending + feeCount.failed : 0;
   const canSend = data.transport !== "none";
   const sentTargets = data.targets.filter((target) => target.status === "sent" && target.emails.length > 0);
@@ -328,7 +328,7 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
       if (mail === "fee") params.set("mail", "fee");
       const query = params.toString() ? `?${params.toString()}` : "";
       const result = await readData<Omit<Preview, "title" | "mail">>(await apiFetch(`/settlement-mail/admin/preview${query}`, { silent: true }));
-      const title = mail === "fee" ? `판매 수수료 청구서 · ${supplierName ?? "예시"}` : supplierName ?? "예시 메일";
+      const title = mail === "fee" ? `판매 수수료(영업 대행) 정산서 · ${supplierName ?? "예시"}` : supplierName ?? "예시 메일";
       setPreview({ ...result, mail, title });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "미리보기를 불러오지 못했습니다.");
@@ -342,8 +342,8 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
       : bulk
         ? `이미 보낸 ${names.length}곳(${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}곳` : ""})에`
         : `아직 보내지 않은 ${unsent}곳에`;
-    const what = mail === "fee" ? "판매 수수료 청구서" : "정산 예정 메일";
-    const again = resend ? (mail === "fee" ? "\n이미 보낸 청구서를 한 번 더 보내요." : "\n이미 보낸 메일을 지금 양식(정산서 다운로드 버튼 · 거래명세서 PDF·엑셀 첨부)으로 한 번 더 보내요.") : "";
+    const what = mail === "fee" ? "판매 수수료(영업 대행) 정산서" : "정산 예정 메일";
+    const again = resend ? (mail === "fee" ? "\n이미 보낸 수수료 정산서를 한 번 더 보내요." : "\n이미 보낸 메일을 지금 양식(정산서 다운로드 버튼 · 거래명세서 PDF·엑셀 첨부)으로 한 번 더 보내요.") : "";
     if (!window.confirm(`${label} ${what}${mail === "fee" ? "를" : "을"} 지금 보낼까요?${again}`)) return;
     setBusy(true);
     try {
@@ -355,7 +355,7 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
       const leftover = result.leftover + (result.fee?.note ? 0 : result.fee?.leftover ?? 0);
       if (failed > 0) toast.error(`${sent}곳 보냄 · ${failed}곳은 보내지 못했어요.`);
       else if (leftover > 0) toast.error(`${sent}곳 보냄 · ${leftover}곳은 시간이 모자라 아직 못 보냈어요. 버튼을 한 번 더 눌러 주세요.`);
-      else if (sent > 0) toast.success(mail === "fee" ? `${sent}곳에 판매 수수료 청구서를 보냈어요.` : `${sent}곳에 정산 예정 메일을 보냈어요.`);
+      else if (sent > 0) toast.success(mail === "fee" ? `${sent}곳에 판매 수수료(영업 대행) 정산서를 보냈어요.` : `${sent}곳에 정산 예정 메일을 보냈어요.`);
       else toast.message(result.fee?.note ?? result.note ?? "보낼 메일이 없어요.");
       await onReload();
     } catch (error) {
@@ -369,7 +369,7 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
     <AdminSheetModal
       kicker={`매일 오전 ${data.hour}시 자동`}
       title={preview ? `메일 미리보기 · ${preview.title}` : "정산일 자동 메일"}
-      description={preview ? undefined : "지급일이 된 주 정산(월요일 · 지난주 판매분)·월 정산(1~3일 · 지난달 판매분) 공급사에게 공급사 관리에 등록된 이메일로 정산서(입금 예정 금액·정산 내역·상품별 판매 · 정산서 다운로드 버튼)와 거래명세서 PDF·엑셀 파일을 보내요. 매월 1일에는 판매수수료 공급사에게 판매 수수료 청구서도 보내요. 같은 메일은 한 번만 보내요."}
+      description={preview ? undefined : "지급일이 된 주 정산(월요일 · 지난주 판매분)·월 정산(1~3일 · 지난달 판매분) 공급사에게 공급사 관리에 등록된 이메일로 정산서(입금 예정 금액·정산 내역·상품별 판매 · 정산서 다운로드 버튼)와 거래명세서 PDF·엑셀 파일을 보내요. 매월 1일에는 판매수수료 공급사에게 판매 수수료(영업 대행) 정산서도 보내요. 같은 메일은 한 번만 보내요."}
       onClose={onClose}
       wide
       className="smail-modal"
@@ -380,7 +380,7 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
         </div>
       ) : (
         <div className="smail-foot">
-          <span>{unsent > 0 ? <>아직 보내지 않은 곳 <b>{unsent}곳</b></> : feeWaiting > 0 ? <>수수료 청구서 <b>{feeWaiting}곳</b>은 입금 계좌를 넣으면 보낼 수 있어요</> : "오늘 보낼 메일을 모두 보냈어요"}</span>
+          <span>{unsent > 0 ? <>아직 보내지 않은 곳 <b>{unsent}곳</b></> : feeWaiting > 0 ? <>수수료 정산서 <b>{feeWaiting}곳</b>은 입금 계좌를 넣으면 보낼 수 있어요</> : "오늘 보낼 메일을 모두 보냈어요"}</span>
           <div>
             <button type="button" className="outline-button" onClick={onClose}>닫기</button>
             {unsent > 0 && <button type="button" className="primary-action" onClick={() => void send(null)} disabled={busy || !canSend}><Send size={15} aria-hidden="true" /> 지금 보내기</button>}
@@ -394,8 +394,8 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
             <div><dt>받는 사람</dt><dd>{preview.sample ? "예시(실제로 보내지 않아요)" : preview.to.join(", ")}</dd></div>
             <div><dt>보내는 사람</dt><dd>{data.from ?? "메일 발송 설정 없음"}</dd></div>
             <div><dt>제목</dt><dd>{preview.subject}</dd></div>
-            <div><dt>첨부</dt><dd>{preview.mail === "fee" ? "없음(청구서는 파일을 붙이지 않아요)" : preview.attachments && preview.attachments.length > 0 ? preview.attachments.join(", ") : "없음(거래명세서를 만들지 못하면 본문에 안내해요)"}</dd></div>
-            {preview.accountMissing && <div><dt>입금 계좌</dt><dd className="is-warn">아직 없어요 — 계좌를 넣어야 청구서가 나가요</dd></div>}
+            <div><dt>첨부</dt><dd>{preview.mail === "fee" ? "없음(수수료 정산서는 파일을 붙이지 않아요)" : preview.attachments && preview.attachments.length > 0 ? preview.attachments.join(", ") : "없음(거래명세서를 만들지 못하면 본문에 안내해요)"}</dd></div>
+            {preview.accountMissing && <div><dt>입금 계좌</dt><dd className="is-warn">아직 없어요 — 계좌를 넣어야 수수료 정산서가 나가요</dd></div>}
           </dl>
           <iframe title="정산 메일 미리보기" sandbox="" srcDoc={preview.html} />
         </div>
@@ -456,11 +456,11 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
                   <b>{fee.enabled ? "켜짐" : "꺼짐"}</b>
                 </label>
               </div>
-              <p className="smail-note">판매수수료로 계약한 공급사에게 지난달 판매 대금(배송비 제외) × 수수료율을 영업대행 판매 수수료로 1~3일에 입금해 달라는 청구서를 보내요{fee.vatIncluded ? "(부가세 포함 금액)" : "(부가세 10% 더한 금액)"}. 보내면 '판매 수수료 청구' 상태가 청구함으로 바뀌어요.</p>
+              <p className="smail-note">판매수수료로 계약한 공급사에게 지난달 물품 대금(배송비 제외) × 수수료율을 1~3일에 입금해 달라는 '판매 수수료(영업 대행) 정산서'를 보내요(주 정산 공급사는 정산서 빗금 칸의 주별 판매 수수료를 합산한 내역도 함께){fee.vatIncluded ? "(부가세 포함 금액)" : "(부가세 10% 더한 금액)"}. 보내면 '판매 수수료 청구' 상태가 청구함으로 바뀌어요.</p>
               <FeeAccountBox account={fee.account} onSaved={onReload} />
               {fee.month ? (
                 <>
-                  <h4 className="smail-fee-title">{monthLabel(fee.month)} 판매분 청구서 <b>{feeCount.total}곳</b><span>입금 {dueLabel(fee.dueFrom, fee.dueTo)}</span></h4>
+                  <h4 className="smail-fee-title">{monthLabel(fee.month)} 판매분 수수료 정산서 <b>{feeCount.total}곳</b><span>입금 {dueLabel(fee.dueFrom, fee.dueTo)}</span></h4>
                   {fee.targets.length === 0 ? (
                     <p className="smail-note">청구할 판매 수수료가 없어요(판매가 없거나 이미 입금 확인했어요).</p>
                   ) : (
@@ -473,8 +473,8 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
                 </>
               ) : (
                 <div className="smail-fee-next">
-                  <span><Clock3 size={14} aria-hidden="true" /> {fee.next ? `다음 청구서 ${dayTitle(fee.next)} 오전 ${data.hour}시 · ${monthLabel(previousMonth(fee.next))} 판매분` : "다음 청구서는 다음 달 1일에 나가요"}</span>
-                  <button type="button" className="outline-button" onClick={() => void openPreview(null, "fee")}><Eye size={14} aria-hidden="true" /> 예시 청구서 미리보기</button>
+                  <span><Clock3 size={14} aria-hidden="true" /> {fee.next ? `다음 수수료 정산서 ${dayTitle(fee.next)} 오전 ${data.hour}시 · ${monthLabel(previousMonth(fee.next))} 판매분` : "다음 수수료 정산서는 다음 달 1일에 나가요"}</span>
+                  <button type="button" className="outline-button" onClick={() => void openPreview(null, "fee")}><Eye size={14} aria-hidden="true" /> 예시 수수료 정산서 미리보기</button>
                 </div>
               )}
             </section>
@@ -487,7 +487,7 @@ export function SettlementMailSheet({ data, onClose, onReload }: { data: Settlem
                 {data.runs.map((run) => (
                   <li key={`${run.at}|${run.trigger}`}>
                     <span>{dayTitle(run.date)} {clock(run.at)} · {run.trigger === "cron" ? "자동" : `직접${run.by ? `(${run.by})` : ""}`}</span>
-                    <em>{run.off ? "꺼져 있어 안 보냄" : [`보냄 ${run.sent}`, run.failed ? `실패 ${run.failed}` : null, run.noEmail ? `이메일 없음 ${run.noEmail}` : null, run.leftover ? `남음 ${run.leftover}` : null, run.fee && (run.fee.sent || run.fee.failed || run.fee.leftover) ? `청구서 ${run.fee.sent}${run.fee.failed ? ` · 청구서 실패 ${run.fee.failed}` : ""}${run.fee.leftover ? ` · 청구서 못 보냄 ${run.fee.leftover}` : ""}` : null].filter(Boolean).join(" · ")}</em>
+                    <em>{run.off ? "꺼져 있어 안 보냄" : [`보냄 ${run.sent}`, run.failed ? `실패 ${run.failed}` : null, run.noEmail ? `이메일 없음 ${run.noEmail}` : null, run.leftover ? `남음 ${run.leftover}` : null, run.fee && (run.fee.sent || run.fee.failed || run.fee.leftover) ? `수수료 정산서 ${run.fee.sent}${run.fee.failed ? ` · 수수료 정산서 실패 ${run.fee.failed}` : ""}${run.fee.leftover ? ` · 수수료 정산서 못 보냄 ${run.fee.leftover}` : ""}` : null].filter(Boolean).join(" · ")}</em>
                   </li>
                 ))}
               </ul>

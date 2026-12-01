@@ -294,10 +294,10 @@ function dayLabel(key: string) {
   return `${month}월 ${day}일(${weekday})`;
 }
 
-/** 목록 제목: "11월 정산서" · "11.23 ~ 11.29 정산서" · "정산서 2건" · "11월 판매 수수료 청구서" */
+/** 목록 제목: "11월 정산서" · "11.23 ~ 11.29 정산서" · "정산서 2건" · "11월 판매 수수료 정산서" */
 export function historyTitle(mailKind: SettlementMailHistoryKind, periods: SettlementMailHistoryPeriod[]) {
   const first = periods[0];
-  if (mailKind === "fee") return first ? `${Number(first.period.slice(5, 7))}월 판매 수수료 청구서` : "판매 수수료 청구서";
+  if (mailKind === "fee") return first ? `${Number(first.period.slice(5, 7))}월 판매 수수료 정산서` : "판매 수수료 정산서";
   if (periods.length !== 1 || !first) return `정산서 ${periods.length}건`;
   if (first.kind === "monthly") return `${Number(first.start.slice(5, 7))}월 정산서`;
   if (first.start === first.end) return `${Number(first.start.slice(5, 7))}월 ${Number(first.start.slice(8, 10))}일 정산서`;

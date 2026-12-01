@@ -51,6 +51,19 @@ export function mailRow(label: string, value: string, options: { strong?: boolea
 </tr>`;
 }
 
+/**
+ * 빗금 칸 줄(2026-12-01 판매 수수료 — 관리자 요청 "판매 수수료 10%(물품대금만)는 빗금을 쳐서"): 이번 입금에 들어가지 않고 따로 청구하는
+ * 금액을 점선 테두리 · 빗금 배경 칸으로 보여 줍니다. 빗금(repeating-linear-gradient)을 그리지 못하는 메일 앱은 연한 배경 + 점선 테두리만 보여요.
+ */
+export function mailHatchRow(label: string, value: string, note?: string | null) {
+  return `<tr><td colspan="2" style="padding:10px 0 0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#fffaf0" style="border:1px dashed #c98f22;border-radius:10px;background-color:#fffaf0;background-image:repeating-linear-gradient(135deg,rgba(201,143,34,0.22) 0px,rgba(201,143,34,0.22) 2px,rgba(255,250,240,0) 2px,rgba(255,250,240,0) 9px)">
+<tr><td style="padding:10px 8px 0 12px;color:#5f3d00;font-size:14.5px;line-height:1.5;font-weight:800;vertical-align:top;word-break:keep-all">${h(label)}</td>
+<td align="right" style="padding:10px 12px 0 0;color:#5f3d00;font-size:16px;line-height:1.5;font-weight:800;vertical-align:top;white-space:nowrap">${h(value)}</td></tr>
+<tr><td colspan="2" style="padding:${note ? "3px 12px 10px" : "0 0 10px"};color:#7a5513;font-size:13px;line-height:1.55;font-weight:600;word-break:keep-all">${note ? h(note) : ""}</td></tr>
+</table></td></tr>`;
+}
+
 export const MAIL_DIVIDER = `<tr><td colspan="2" style="padding:14px 0 4px"><div style="height:1px;line-height:1px;font-size:1px;background:${COLOR.line}">&nbsp;</div></td></tr>`;
 
 /** 메일 앱마다 버튼 모양이 같게 표 칸에 색을 칠한 버튼(Outlook은 a의 padding을 무시) */

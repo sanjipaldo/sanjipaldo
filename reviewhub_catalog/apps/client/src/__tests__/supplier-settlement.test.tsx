@@ -78,7 +78,7 @@ describe("정산 계산 규칙(공용)", () => {
     expect(isSettlementPeriod("daily", "2026-02-30")).toBe(false);
     expect(cleanSettlementSettings({ type: "commission", cycle: "daily" })).toEqual({ type: "commission", commissionRate: 10, cycle: "daily" });
     expect(cleanSettlementSettings({ type: "commission", cycle: "yearly" })).toBeNull();
-    expect(settlementPlanText({ type: "commission", commissionRate: 10, cycle: "daily" })).toBe("판매수수료 10% · 매일 정산: 그날 판매분은 그날 판매 대금 100%와 배송비를 먼저 입금해요(입금이 확인되면 출고). 판매 수수료 10%는 한 달 판매 대금(배송비 제외) 기준으로 두고푸드가 다음 달 초에 청구하면 1~3일에 보내 주시고, 입금이 확인되면 두고푸드가 '판매대행·마케팅대행 수수료' 세금계산서를 발행해요.");
+    expect(settlementPlanText({ type: "commission", commissionRate: 10, cycle: "daily" })).toBe("판매수수료 10% · 매일 정산: 그날 판매분은 그날 판매 대금 100%와 배송비를 먼저 입금해요(입금이 확인되면 출고). 판매 수수료 10%(물품 대금만, 배송비 제외)는 이 입금에서 빼지 않고, 날마다 쌓인 판매 수수료를 한 달 치 합산해 두고푸드가 다음 달 초 '판매 수수료(영업 대행) 정산서'로 청구하면 1~3일에 보내 주시고, 입금이 확인되면 두고푸드가 '판매대행·마케팅대행 수수료' 세금계산서를 발행해요.");
     expect(settlementPlanText({ type: "wholesale", commissionRate: 10, cycle: "daily" })).toMatch(/^일반 도매\(매입\) · 매일 정산: 그날 판매분은 그날 공급가\(원가\) × 판매 수량과 배송비를 입금해요\(입금이 확인되면 출고\)/);
   });
 });
@@ -327,7 +327,7 @@ describe("관리자: 지급 주기 '매일 정산' 고르기", () => {
     expect([...select.options].map((option) => option.textContent)).toContain("매일 정산 (그날 판매분 → 그날 입금)");
     fireEvent.change(select, { target: { value: "daily" } });
     expect(latest).toEqual({ type: "commission", commissionRate: "10", cycle: "daily" });
-    expect(screen.getByText(/판매수수료 10% · 매일 정산: 그날 판매분은 그날 판매 대금 100%와 배송비를 먼저 입금해요\(입금이 확인되면 출고\)\. 판매 수수료 10%는 한 달 판매 대금\(배송비 제외\)/)).toBeTruthy();
+    expect(screen.getByText(/판매수수료 10% · 매일 정산: 그날 판매분은 그날 판매 대금 100%와 배송비를 먼저 입금해요\(입금이 확인되면 출고\)\. 판매 수수료 10%\(물품 대금만, 배송비 제외\)는 이 입금에서 빼지 않고/)).toBeTruthy();
     expect(screen.getByText(/입금이 확인돼야 출고하는 공급사용이에요/)).toBeTruthy();
     const calls = stubApi((url, method) => (url.includes("/settlement") && method === "PUT" ? json({ settlement: { type: "commission", commissionRate: 10, cycle: "daily", explicit: true } }) : undefined));
     await saveSupplierSettlement("sup-a", latest);
@@ -381,8 +381,15 @@ describe("관리자: 공급사 정산(주 정산 지급 · 월 정산 지급 · 
     // 첫 정산 목록 요청(맨 위 정산일 자동 메일 줄이 먼저 물을 수 있어 순서 대신 주소로 찾음)
     expect(calls.find((call) => call.url.includes("/baljuora/admin/settlements?"))?.url).toContain("kind=weekly&period=2026-11-16");
     expect(screen.getByText("11.16 ~ 11.22 판매분")).toBeTruthy();
-    expect(screen.getByText("수수료 10%")).toBeTruthy();
+    expect(screen.getByText("판매수수료 10%")).toBeTruthy();
     expect(screen.getByText("도매(매입)")).toBeTruthy();
+    // 2026-12-01: 판매수수료 공급사 '지급 합계' 칸 = [판매수수료 적용] 물품 대금 + 배송비, 아래 빗금 칸 판매 수수료 10%(물품 대금만)
+    const springRow = screen.getByText("봄날농원").closest("tr")!;
+    const payCell = springRow.querySelector("td[data-label='지급 합계']") as HTMLElement;
+    expect(payCell.textContent).toContain("판매수수료 적용163,000원물품 대금 + 배송비");
+    expect(within(payCell).getByText("판매 수수료 10% (물품 대금만)").closest(".cfee-hatch")?.textContent).toBe("판매 수수료 10% (물품 대금만)16,000원합산해 다음 달 1~3일 청구");
+    // 일반 도매 공급사는 빗금 칸 없음
+    expect(screen.getByText("캄므커머스").closest("tr")!.querySelector(".cfee-hatch")).toBeNull();
     expect(screen.getByText(/원가 × 수량 · 마진 20,000원/)).toBeTruthy();
     // 판매 수수료 탭: 지난달 판매분 — 청구하기(하나) · 한 번에 청구하기(청구 전 모두) · 입금 확인 · 세금계산서
     await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /판매 수수료 청구/ })); });

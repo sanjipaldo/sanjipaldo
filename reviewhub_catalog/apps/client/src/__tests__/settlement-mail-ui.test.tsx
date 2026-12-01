@@ -210,13 +210,13 @@ describe("정산일 자동 메일 관리자 칸", () => {
     vi.stubGlobal("confirm", confirm);
     render(<MemoryRouter><SettlementMailStrip /></MemoryRouter>);
     const strip = await screen.findByRole("button", { name: /정산일 자동 메일/ });
-    expect(strip.textContent).toContain("수수료 청구서 2곳 · 입금 계좌를 넣어 주세요");
+    expect(strip.textContent).toContain("수수료 정산서 2곳 · 입금 계좌를 넣어 주세요");
     fireEvent.click(strip);
     const dialog = await screen.findByRole("dialog", { name: "정산일 자동 메일" });
     const section = within(dialog).getByRole("region", { name: "판매 수수료 청구 메일" });
     expect(section.textContent).toContain("매월 1일 오전 8시");
-    expect(section.textContent).toContain("입금 받을 계좌를 넣어야 청구서가 나가요");
-    expect(section.textContent).toContain("11월 판매분 청구서 2곳");
+    expect(section.textContent).toContain("입금 받을 계좌를 넣어야 판매 수수료 정산서가 나가요");
+    expect(section.textContent).toContain("11월 판매분 수수료 정산서 2곳");
     expect(section.textContent).toContain("입금 12월 1~3일");
     const cards = within(section).getAllByRole("listitem").filter((node) => node.classList.contains("smail-card"));
     expect(cards[0].textContent).toContain("11월 판매 수수료 · 입금 요청2,400원");
@@ -224,7 +224,7 @@ describe("정산일 자동 메일 관리자 칸", () => {
     expect(cards[0].textContent).toContain("청구 전");
     expect(cards[1].textContent).toContain("청구함 · 입금 대기");
     expect((within(cards[0]).getByRole("button", { name: /보내기/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect(dialog.textContent).toContain("수수료 청구서 1곳은 입금 계좌를 넣으면 보낼 수 있어요");
+    expect(dialog.textContent).toContain("수수료 정산서 1곳은 입금 계좌를 넣으면 보낼 수 있어요");
 
     // 계좌 저장 → 다시 불러옴 → 계좌 표시 · 보내기 가능
     fireEvent.change(within(section).getByLabelText("은행"), { target: { value: "테스트은행" } });
@@ -237,17 +237,17 @@ describe("정산일 자동 메일 관리자 칸", () => {
     // 청구서 미리보기(첨부 없음) → 목록으로 → 보내기(청구서만)
     const feeCard = within(screen.getByRole("region", { name: "판매 수수료 청구 메일" })).getAllByRole("listitem").find((node) => node.classList.contains("smail-card") && node.textContent?.includes("주간농원"))!;
     fireEvent.click(within(feeCard).getByRole("button", { name: /미리보기/ }));
-    const preview = await screen.findByRole("dialog", { name: "메일 미리보기 · 판매 수수료 청구서 · 주간농원" });
+    const preview = await screen.findByRole("dialog", { name: "메일 미리보기 · 판매 수수료(영업 대행) 정산서 · 주간농원" });
     expect(calls.some((call) => call.url.includes(`/preview?supplier=${encodeURIComponent("주간농원")}&mail=fee`))).toBe(true);
-    expect(preview.textContent).toContain("첨부없음(청구서는 파일을 붙이지 않아요)");
+    expect(preview.textContent).toContain("첨부없음(수수료 정산서는 파일을 붙이지 않아요)");
     fireEvent.click(within(preview).getByRole("button", { name: /목록으로/ }));
     const back = await screen.findByRole("region", { name: "판매 수수료 청구 메일" });
     const sendCard = within(back).getAllByRole("listitem").find((node) => node.classList.contains("smail-card") && node.textContent?.includes("주간농원"))!;
     fireEvent.click(within(sendCard).getByRole("button", { name: /보내기/ }));
     await waitFor(() => expect(calls.some((call) => call.url.endsWith("/send") && call.method === "POST")).toBe(true));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("'주간농원'에 판매 수수료 청구서를 지금 보낼까요?"));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("'주간농원'에 판매 수수료(영업 대행) 정산서를 지금 보낼까요?"));
     expect(calls.find((call) => call.url.endsWith("/send"))?.body).toEqual({ suppliers: ["주간농원"], resend: false, mail: "fee" });
-    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("1곳에 판매 수수료 청구서를 보냈어요."));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("1곳에 판매 수수료(영업 대행) 정산서를 보냈어요."));
 
     // 청구서 켜기·끄기
     fireEvent.click(within(screen.getByRole("region", { name: "판매 수수료 청구 메일" })).getByRole("switch", { name: "판매 수수료 청구 메일 켜기" }));

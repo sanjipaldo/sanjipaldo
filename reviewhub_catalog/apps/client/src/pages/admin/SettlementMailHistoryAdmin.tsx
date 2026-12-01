@@ -1,7 +1,7 @@
 // 관리자 > 공급사·입점 > 정산서 발송내역(2026-12-01 관리자 요청 "메일로 정산서를 보내면 그 내역을 어드민에서 — 몇 월 며칠에 어떤 정산서를
 // 누구한테 보냈는지, 어떻게 보냈는지, 정산서 금액은 어떻게 보냈는지 — 누르면 팝업으로. 메뉴 '정산서 발송내역', 검색 · 날짜 지정").
 // 서버: GET /api/settlement-mail/admin/history(목록) · /admin/history/:id(한 통) — services/settlement-mail-history.ts.
-// 기간 빠른 고르기 · 직접 날짜 · 검색(공급사 · 받는 주소 · 제목 · 보낸 관리자) · 종류(정산서 · 판매 수수료 청구서) · 결과(보냄 · 실패) · 20통씩 쪽.
+// 기간 빠른 고르기 · 직접 날짜 · 검색(공급사 · 받는 주소 · 제목 · 보낸 관리자) · 종류(정산서 · 판매 수수료 정산서) · 결과(보냄 · 실패) · 20통씩 쪽.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, CalendarDays, CheckCircle2, Clock3, FileText, Inbox, MailCheck, Paperclip, RefreshCw, Search, Send, Store, X, XCircle } from "lucide-react";
@@ -169,7 +169,7 @@ function rangeLabel(from: string | null, to: string | null) {
 
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value : null);
-const kindName = (kind: MailKind) => (kind === "fee" ? "판매 수수료 청구서" : "정산서");
+const kindName = (kind: MailKind) => (kind === "fee" ? "판매 수수료 정산서" : "정산서");
 const howText = (row: Pick<HistoryRow, "trigger" | "sentBy">) => (row.trigger === "cron" ? "아침 8시 자동" : `관리자가 직접${row.sentBy ? ` · ${row.sentBy}` : ""}`);
 
 function sum(facets: HistoryFacet[], test: (facet: HistoryFacet) => boolean, field: "count" | "amount") {
@@ -251,7 +251,7 @@ export function SettlementMailHistoryAdmin() {
         <div>
           <span>MAIL HISTORY</span>
           <h1>정산서 발송내역</h1>
-          <p>공급사에게 메일로 보낸 정산서·판매 수수료 청구서를 날짜와 공급사로 찾아봐요. 줄을 누르면 보낸 메일과 금액 내역이 그대로 보여요.</p>
+          <p>공급사에게 메일로 보낸 정산서·판매 수수료 정산서를 날짜와 공급사로 찾아봐요. 줄을 누르면 보낸 메일과 금액 내역이 그대로 보여요.</p>
         </div>
         <div className="admin-heading-actions smh-heading-actions">
           <Link to="/admin/settlements" className="outline-button smh-settings-link"><Send size={15} aria-hidden="true" /> 자동 메일 · 공급사 정산</Link>
@@ -285,7 +285,7 @@ export function SettlementMailHistoryAdmin() {
           <div className="smh-seg" role="group" aria-label="메일 종류">
             {(["all", "settlement", "fee"] as const).map((value) => (
               <button key={value} type="button" className={kind === value ? "is-active" : ""} aria-pressed={kind === value} onClick={() => setKind(value)}>
-                {value === "all" ? "전체" : value === "settlement" ? "정산서" : "수수료 청구서"}<b>{data?.ready ? kindCount(value).toLocaleString("ko-KR") : ""}</b>
+                {value === "all" ? "전체" : value === "settlement" ? "정산서" : "수수료 정산서"}<b>{data?.ready ? kindCount(value).toLocaleString("ko-KR") : ""}</b>
               </button>
             ))}
           </div>
@@ -335,7 +335,7 @@ export function SettlementMailHistoryAdmin() {
             <article>
               <span><MailCheck size={15} aria-hidden="true" /> 판매 수수료 청구 합계</span>
               <strong className="is-fee">{won(stats.feeAmount)}</strong>
-              <em>보낸 청구서 {stats.feeCount.toLocaleString("ko-KR")}통</em>
+              <em>보낸 수수료 정산서 {stats.feeCount.toLocaleString("ko-KR")}통</em>
             </article>
           </div>
 
@@ -348,7 +348,7 @@ export function SettlementMailHistoryAdmin() {
               <div className="smh-none">
                 <Inbox size={28} aria-hidden="true" />
                 <strong>{filtered ? "조건에 맞는 메일이 없어요." : "이 기간에 보낸 메일이 없어요."}</strong>
-                <p>{filtered ? "검색어나 종류 · 결과 조건을 바꿔 보세요." : "주 정산은 월요일, 월 정산 · 판매 수수료 청구서는 매월 1~3일 아침 8시에 나가요."}</p>
+                <p>{filtered ? "검색어나 종류 · 결과 조건을 바꿔 보세요." : "주 정산은 월요일, 월 정산 · 판매 수수료 정산서는 매월 1~3일 아침 8시에 나가요."}</p>
                 <div>
                   {filtered && <button type="button" className="outline-button" onClick={() => { setQuery(""); setSearch(""); setKind("all"); setStatus("all"); }}>조건 지우기</button>}
                   {preset !== "all" && <button type="button" className="outline-button" onClick={() => setPreset("all")}>전체 기간으로 보기</button>}
@@ -387,7 +387,7 @@ function HistoryRowItem({ row, onOpen }: { row: HistoryRow; onOpen: () => void }
           <small>{sentTimeLabel(row.sentAt)}</small>
         </span>
         <span className="smh-what">
-          <i className={`smh-kind is-${row.mailKind}`}>{row.mailKind === "fee" ? "수수료 청구서" : "정산서"}</i>
+          <i className={`smh-kind is-${row.mailKind}`}>{row.mailKind === "fee" ? "수수료 정산서" : "정산서"}</i>
           <b>{row.title}</b>
           <small>{row.periodText}</small>
         </span>
@@ -518,7 +518,7 @@ function attachmentText(item: HistoryDetail) {
     return <span className="smh-files">{item.attachmentNames.map((name) => <span key={name}><i className={/\.xlsx$/i.test(name) ? "is-xlsx" : "is-pdf"}>{/\.xlsx$/i.test(name) ? "엑셀" : "PDF"}</i><span>{breakable(name)}</span></span>)}</span>;
   }
   if (item.legacy) return "기록 없음";
-  if (item.mailKind === "fee") return "없음(청구서는 파일을 붙이지 않아요)";
+  if (item.mailKind === "fee") return "없음(수수료 정산서는 파일을 붙이지 않아요)";
   return item.details.attachmentsMissing ? "없음(거래명세서를 만들지 못해 본문에 안내했어요)" : "없음";
 }
 

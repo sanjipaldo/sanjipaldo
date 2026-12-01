@@ -13,6 +13,7 @@ import type { SupplierBankAccount } from "@repo/shared/supplier-invoice";
 import { AdminSheetModal } from "./admin-sheet-modal";
 import { won } from "./sales-admin-shared";
 import { carryLabel, dayTitle, daysBetween, periodTitle } from "./settlement-labels";
+import { CommissionAppliedTag, CommissionFeeHatch } from "@/components/settlement/CommissionFee";
 
 export type DuePayoutItem = {
   kind: "weekly" | "monthly" | "daily";
@@ -104,16 +105,19 @@ function DueCard({ item, today, busy, onTransfer, onPaid, onShow }: {
         <strong>{item.supplierName}</strong>
         <span className="ssa-due-tags">
           <span className={`ssa-due-cycle is-${item.kind}`}>{SUPPLIER_CYCLE_LABELS[item.kind]}</span>
-          <span className={`ssa-type is-${item.type}`}>{item.type === "commission" ? `수수료 ${item.commissionRate}%` : "도매(매입)"}</span>
+          <span className={`ssa-type is-${item.type}`}>{item.type === "commission" ? `판매수수료 ${item.commissionRate}%` : "도매(매입)"}</span>
         </span>
       </div>
       <p className="ssa-due-period"><span>{periodTitle(item.kind, item.period)}</span><b className={item.due === "overdue" ? "is-late" : ""}>{dueLabel(item, today)}</b></p>
       <div className="ssa-due-money">
         <span>보낼 금액</span>
         <strong>{won(item.suggested)}</strong>
+        {item.type === "commission" && <CommissionAppliedTag className="ssa-due-fee-tag" />}
         <small className="ssa-due-calc"><span>물품 대금 {won(item.goodsAmount)}</span> + <span>배송비 {won(item.shippingFee)}</span> = <span>지급 합계 {won(item.payoutAmount)}</span></small>
         {item.carry !== 0 && <small className={`ssa-carry ${item.carry < 0 ? "is-less" : "is-more"}`}>{carryLabel(item.carry, item.carryMinus ?? 0)} 함께 정리</small>}
         {cost !== null && <small className="ssa-due-cost">발주오라 매입원가 합계 {won(cost)} · 원가로 보내는 거래면 정산 방식을 '일반 도매(매입)'로</small>}
+        {/* 판매수수료(2026-12-01): 판매 수수료는 보낼 금액에서 빼지 않고 빗금 칸으로 — 다음 달 1~3일 판매 수수료(영업 대행) 정산서로 따로 청구 */}
+        {item.type === "commission" && item.goodsAmount !== 0 && <CommissionFeeHatch goodsAmount={item.goodsAmount} rate={item.commissionRate} cycle={item.kind} />}
       </div>
       <p className={`ssa-due-account${item.account ? "" : " is-missing"}`}>
         <Landmark size={14} aria-hidden="true" />

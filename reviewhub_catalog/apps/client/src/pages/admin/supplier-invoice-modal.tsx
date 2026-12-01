@@ -27,6 +27,7 @@ import {
 import { seoulDateKey } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
 import { jsonInit, readData, saveResponseFile } from "./sales-admin-shared";
+import { CommissionFeeHatch } from "@/components/settlement/CommissionFee";
 
 /** 팝업 표에 그리는 줄 수(넘는 줄은 PDF·엑셀에 모두 들어감) */
 export const INVOICE_PREVIEW_LINES = 400;
@@ -223,7 +224,7 @@ function InvoicePaper({ invoice, onBankSaved }: { invoice: SupplierInvoice; onBa
         <ul className="inv-summary">
           <li>판매 {num(invoice.days.length)}일 · 주문 {num(invoice.totals.orders)}건 · 판매 줄 {num(invoice.totals.lines)}개</li>
           <li>수량 {num(invoice.totals.quantity)}개{invoice.totals.returnQuantity ? ` (취소·반품 ${num(invoice.totals.returnQuantity)}개 뺌)` : ""}</li>
-          {invoice.commission && <li>판매 수수료 {invoice.commission.rate}%는 빼지 않았어요(다음 달 1~3일 따로 청구).</li>}
+          {invoice.commission && <li>판매수수료 적용: 지급 합계 = 물품 대금 + 배송비. 판매 수수료는 빼지 않았어요(빗금 칸 · 다음 달 1~3일 따로 청구).</li>}
           {invoice.totals.costMissing > 0 && <li className="is-warn">공급가 확인 필요 {num(invoice.totals.costMissing)}줄은 0원으로 셌어요.</li>}
         </ul>
         <dl className="inv-sum">
@@ -231,6 +232,7 @@ function InvoicePaper({ invoice, onBankSaved }: { invoice: SupplierInvoice; onBa
           <div><dt>배송비 합계</dt><dd>{num(invoice.totals.shippingFee)}</dd></div>
           <div className="is-total"><dt>총합계 (Total)</dt><dd>{krw(invoice.totals.total)}</dd></div>
           <div className="is-due"><dt>지급 합계 (Balance Due)</dt><dd>{krw(invoice.totals.total)}</dd></div>
+          {invoice.commission && <div className="inv-fee-hatch"><CommissionFeeHatch goodsAmount={invoice.totals.goodsAmount} rate={invoice.commission.rate} cycle={invoice.settings.cycle} wide /></div>}
         </dl>
       </section>
 

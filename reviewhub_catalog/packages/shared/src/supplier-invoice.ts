@@ -8,6 +8,8 @@
 // - 맨 아래 합계 = 물품 대금 합계 + 배송비 합계 = 관리자 공급사 정산 화면의 '지급 합계'와 같은 금액.
 // - 공급사 입금 계좌는 마이그레이션 없이 baljuora_sync_store "supplier_bank_accounts" = { [공급사 id]: 계좌 }에 둡니다.
 import {
+  COMMISSION_APPLIED_LABEL,
+  COMMISSION_STATEMENT_NAME,
   SUPPLIER_CYCLE_HINTS,
   SUPPLIER_CYCLE_LABELS,
   SUPPLIER_SETTLEMENT_TYPE_LABELS,
@@ -287,14 +289,17 @@ export function invoiceStatusLabel(status: SupplierSettlementStatus) {
 }
 
 /** 메모(팝업·PDF·엑셀 공용) */
-export function invoiceNotes(invoice: Pick<SupplierInvoice, "settings" | "start" | "end" | "payoutStart" | "payoutEnd" | "kind">) {
+export function invoiceNotes(invoice: Pick<SupplierInvoice, "settings" | "start" | "end" | "payoutStart" | "payoutEnd" | "kind"> & { commission?: SupplierInvoice["commission"] }) {
   const { settings } = invoice;
   const when = `${invoicePeriodLabel(invoice)} 판매분 → ${invoicePayoutLabel(invoice)} 입금(${SUPPLIER_CYCLE_HINTS[settings.cycle]})`;
   const notes = [when];
   if (settings.type === "wholesale") {
     notes.push("일반 도매(매입): 공급가(원가) × 판매 수량과 배송비 100%를 입금합니다. 판매 수수료는 없습니다.");
   } else {
-    notes.push(`판매수수료 ${settings.commissionRate}%: 판매 대금 100%와 배송비 100%를 입금합니다. 판매 수수료 ${settings.commissionRate}%는 이 금액에서 빼지 않고, 한 달 판매 대금(배송비 제외) 기준으로 다음 달 1~3일에 따로 청구합니다.`);
+    // 2026-12-01 관리자 요청: [판매수수료 적용] 물품 대금 + 배송비, 판매 수수료(물품 대금만)는 빗금 칸 — 주 정산이면 합산해 익월 초 정산서로
+    const fee = invoice.commission ? ` ${invoice.commission.amount.toLocaleString("ko-KR")}원은` : "는";
+    const sum = settings.cycle === "weekly" ? "주마다 쌓인 판매 수수료를 합산해 " : settings.cycle === "daily" ? "날마다 쌓인 판매 수수료를 한 달 치 합산해 " : "";
+    notes.push(`${COMMISSION_APPLIED_LABEL} ${settings.commissionRate}%: 지급 합계 = 물품 대금(판매 금액 100%) + 배송비 100%. 판매 수수료 ${settings.commissionRate}%(물품 대금만, 배송비 제외)${fee} 이 금액에서 빼지 않고, ${sum}다음 달 1~3일에 '${settings.commissionRate}% ${COMMISSION_STATEMENT_NAME}'로 따로 청구합니다.`);
   }
   notes.push("발주는 주문한 날 주문 수량 그대로, 취소·반품은 처리한 날 마이너스(−) 줄로 적습니다(금액 = 단가 × 수량, 합계 = 금액 + 배송비).");
   return notes;

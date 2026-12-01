@@ -27,7 +27,7 @@ const listCalls = () => calls.filter((url) => url.pathname === "/api/settlement-
 const lastList = () => listCalls().at(-1)!;
 
 const ROWS = [
-  { id: "h1", sentAt: "2026-11-30T23:03:00.000Z", sentDate: "2026-12-01", mailKind: "fee", supplierName: "주간농원", supplierId: "sup-w", toEmails: ["weekly@example.com", "second@example.com"], subject: "[두고푸드] 11월 판매 수수료 청구서 · 2,400원 입금 요청 · 12월 1~3일", title: "11월 판매 수수료 청구서", periodText: "11월 1일 ~ 11월 30일 판매분", amount: 2400, status: "sent", error: null, trigger: "cron", sentBy: null, resend: false, legacy: false, attachments: 0, hasContent: true },
+  { id: "h1", sentAt: "2026-11-30T23:03:00.000Z", sentDate: "2026-12-01", mailKind: "fee", supplierName: "주간농원", supplierId: "sup-w", toEmails: ["weekly@example.com", "second@example.com"], subject: "[두고푸드] 11월 판매 수수료 청구서 · 2,400원 입금 요청 · 12월 1~3일", title: "11월 판매 수수료 정산서", periodText: "11월 1일 ~ 11월 30일 판매분", amount: 2400, status: "sent", error: null, trigger: "cron", sentBy: null, resend: false, legacy: false, attachments: 0, hasContent: true },
   { id: "h2", sentAt: "2026-11-30T23:02:00.000Z", sentDate: "2026-12-01", mailKind: "settlement", supplierName: "월간상회", supplierId: "sup-m", toEmails: ["monthly@example.com"], subject: "[두고푸드] 11월 판매분 정산서 · 15,000원 입금 예정 · 12월 1~3일", title: "11월 정산서", periodText: "11월 1일 ~ 11월 30일 판매분", amount: 15000, status: "failed", error: "메일 서버가 받지 않았어요(주소·발송 설정 확인)", trigger: "admin", sentBy: "master", resend: true, legacy: false, attachments: 2, hasContent: true },
   { id: "h3", sentAt: "2026-11-22T23:05:01.120Z", sentDate: "2026-11-23", mailKind: "settlement", supplierName: "주간농원", supplierId: null, toEmails: ["weekly@example.com"], subject: "", title: "11.16 ~ 11.22 정산서", periodText: "11월 16일(월) ~ 11월 22일(일) 판매분", amount: 30000, status: "sent", error: null, trigger: "cron", sentBy: null, resend: false, legacy: true, attachments: 0, hasContent: false }
 ];
@@ -108,8 +108,8 @@ describe("정산서 발송내역 화면", () => {
     const fee = within(rows[0]);
     expect(fee.getByText("12월 1일 (화)")).toBeTruthy();
     expect(fee.getByText("오전 8:03")).toBeTruthy();
-    expect(fee.getByText("수수료 청구서")).toBeTruthy();
-    expect(fee.getByText("11월 판매 수수료 청구서")).toBeTruthy();
+    expect(fee.getByText("수수료 정산서")).toBeTruthy();
+    expect(fee.getByText("11월 판매 수수료 정산서")).toBeTruthy();
     expect(fee.getByText("weekly@example.com 외 1곳")).toBeTruthy();
     expect(fee.getByText("2,400원")).toBeTruthy();
     expect(fee.getByText("입금 요청")).toBeTruthy();
@@ -129,12 +129,12 @@ describe("정산서 발송내역 화면", () => {
     expect(within(stats).getByText("보낸 메일").closest("article")?.textContent).toContain("2통실패 1통");
     expect(within(stats).getByText("메일 받은 공급사").closest("article")?.textContent).toContain("1곳");
     expect(within(stats).getByText("정산서 입금 예정 합계").closest("article")?.textContent).toContain("30,000원보낸 정산서 1통");
-    expect(within(stats).getByText("판매 수수료 청구 합계").closest("article")?.textContent).toContain("2,400원보낸 청구서 1통");
+    expect(within(stats).getByText("판매 수수료 청구 합계").closest("article")?.textContent).toContain("2,400원보낸 수수료 정산서 1통");
     // 종류 · 결과 칸의 수
     const kinds = screen.getByRole("group", { name: "메일 종류" });
     expect(within(kinds).getByRole("button", { name: /^전체/ })?.textContent).toContain("전체3");
-    expect(within(kinds).getByRole("button", { name: /정산서/ })?.textContent).toContain("정산서2");
-    expect(within(kinds).getByRole("button", { name: /수수료 청구서/ })?.textContent).toContain("수수료 청구서1");
+    expect(within(kinds).getByRole("button", { name: /^정산서/ })?.textContent).toContain("정산서2");
+    expect(within(kinds).getByRole("button", { name: /수수료 정산서/ })?.textContent).toContain("수수료 정산서1");
     const results = screen.getByRole("group", { name: "결과" });
     expect(within(results).getByRole("button", { name: /보냄/ })?.textContent).toContain("보냄2");
     expect(within(results).getByRole("button", { name: /실패/ })?.textContent).toContain("실패1");
@@ -149,7 +149,7 @@ describe("정산서 발송내역 화면", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: /공급사 · 이메일 · 메일 제목/ }), { target: { value: " 주간농원 " } });
     await waitFor(() => expect(lastList().searchParams.get("q")).toBe("주간농원"), { timeout: 2000 });
 
-    fireEvent.click(within(screen.getByRole("group", { name: "메일 종류" })).getByRole("button", { name: /수수료 청구서/ }));
+    fireEvent.click(within(screen.getByRole("group", { name: "메일 종류" })).getByRole("button", { name: /수수료 정산서/ }));
     await waitFor(() => expect(lastList().searchParams.get("kind")).toBe("fee"));
     fireEvent.click(within(screen.getByRole("group", { name: "결과" })).getByRole("button", { name: /실패/ }));
     await waitFor(() => expect(lastList().searchParams.get("status")).toBe("failed"));
@@ -210,12 +210,12 @@ describe("정산서 발송내역 화면", () => {
 
     // 판매 수수료 청구서: 판매 대금 × 10% · 공급가액 + 부가세 · 입금 요청 금액 · 입금 계좌(끝 4자리)
     fireEvent.click(rows[0]);
-    const bill = await screen.findByRole("dialog", { name: "주간농원 · 11월 판매 수수료 청구서" });
+    const bill = await screen.findByRole("dialog", { name: "주간농원 · 11월 판매 수수료 정산서" });
     const billAmounts = within(within(bill).getByRole("region", { name: "금액" }));
     for (const [label, value] of [["판매 금액", "24,000원"], ["판매 대금", "24,000원배송비 제외"], ["판매 수수료", "2,400원판매 대금 × 10%"], ["세금계산서", "공급가액 2,182원 + 부가세 218원"], ["입금 요청 금액", "2,400원"], ["입금 기간", "12월 1~3일"], ["입금 계좌", "테스트은행 ···2233 (예금주 (주) 두고홀딩스)"]] as const) {
       expect(billAmounts.getByText(label).closest("div")?.textContent).toContain(value);
     }
-    expect(within(bill).getByText("없음(청구서는 파일을 붙이지 않아요)")).toBeTruthy();
+    expect(within(bill).getByText("없음(수수료 정산서는 파일을 붙이지 않아요)")).toBeTruthy();
     fireEvent.click(within(bill).getAllByRole("button", { name: "닫기" }).at(-1)!);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 

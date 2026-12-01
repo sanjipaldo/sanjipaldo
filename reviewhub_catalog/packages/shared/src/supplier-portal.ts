@@ -289,6 +289,39 @@ export function supplierCommission(netAmount: number, rate: number) {
   return Math.round((netAmount * rate) / 100);
 }
 
+// ── 판매 수수료 표시(2026-12-01 관리자 요청 "판매수수료인 경우 [판매수수료 적용] 물품 대금 + 배송비, 그 밑에 빗금을 쳐서 판매 수수료 10%
+// (물품대금만) — 판매 수수료는 월초에 한 번에 받으니 정산서에는 그렇게 나오고, 주 정산이면 판매 수수료를 합산해 익월 초에 10% 판매 수수료
+// (영업 대행) 정산서를 보낸다"). 지급 합계(물품 대금 + 배송비)에서 판매 수수료는 빼지 않고, 빗금 칸으로 따로 보여 줍니다.
+/** 판매 수수료 표시 이름(관리자 정산 표·정산서 메일·거래명세서·공급사 센터 공용) */
+export const COMMISSION_APPLIED_LABEL = "판매수수료 적용";
+/** 매월 1~3일 판매수수료 공급사에게 보내는 정산서 이름 */
+export const COMMISSION_STATEMENT_NAME = "판매 수수료(영업 대행) 정산서";
+
+/**
+ * 한 정산 기간의 판매 수수료 몫(물품 대금 × 수수료율, 원 단위 반올림). 취소·반품만 있어 물품 대금이 마이너스인 기간은 마이너스 —
+ * 주 정산 기간 몫을 더하면 월초 판매 수수료(영업 대행) 정산서의 한 달 판매 수수료가 됩니다(청구 금액은 한 달 물품 대금 × 수수료율).
+ */
+export function commissionShare(goodsAmount: number, rate: number) {
+  if (!Number.isFinite(goodsAmount) || !Number.isFinite(rate) || goodsAmount === 0 || rate <= 0) return 0;
+  const value = Math.round((Math.abs(goodsAmount) * rate) / 100);
+  return goodsAmount < 0 ? -value : value;
+}
+
+/** "판매 수수료 10% (물품 대금만)" */
+export function commissionShareLabel(rate: number) {
+  return `판매 수수료 ${rate}% (물품 대금만)`;
+}
+
+/**
+ * 빗금 칸 아래 안내 — 판매 수수료를 언제 어떻게 받는지. short = 표 칸처럼 좁은 곳.
+ * 월 정산 "다음 달 1~3일 판매 수수료(영업 대행) 정산서로 청구" · 주 정산 "주마다 합산해 다음 달 1~3일 …"
+ */
+export function commissionBillingText(cycle: SupplierSettlementCycle, short = false) {
+  if (short) return cycle === "monthly" ? "다음 달 1~3일 따로 청구" : "합산해 다음 달 1~3일 청구";
+  const sum = cycle === "weekly" ? "주마다 쌓인 판매 수수료를 합산해 " : cycle === "daily" ? "날마다 쌓인 판매 수수료를 한 달 치 합산해 " : "";
+  return `이번 지급에서 빼지 않아요. ${sum}다음 달 1~3일에 '${COMMISSION_STATEMENT_NAME}'로 따로 청구해요.`;
+}
+
 // ── 월 정산 상태(2026-11-23, migration 036) ─────────────────────────────────
 // 마스터가 바꾸고 공급사 센터에서 함께 봅니다: 정산 대기 → 판매 대금 입금(두고푸드 → 공급사 100%) → 정산 완료(수수료까지 확인).
 export type SupplierSettlementStatus = "pending" | "paid" | "done";
@@ -420,7 +453,9 @@ export function settlementPlanText(settings: SupplierSettlementSettings) {
   if (settings.type === "wholesale") {
     return `일반 도매(매입) · ${SUPPLIER_CYCLE_LABELS[settings.cycle]}: ${when} 공급가(원가) × 판매 수량과 배송비를 입금해요${afterPay}. 판매 수수료는 없어요.`;
   }
-  return `판매수수료 ${settings.commissionRate}% · ${SUPPLIER_CYCLE_LABELS[settings.cycle]}: ${when} 판매 대금 100%와 배송비를 먼저 입금해요${afterPay}. 판매 수수료 ${settings.commissionRate}%는 한 달 판매 대금(배송비 제외) 기준으로 두고푸드가 다음 달 초에 청구하면 1~3일에 보내 주시고, 입금이 확인되면 두고푸드가 '${COMMISSION_INVOICE_ITEM}' 세금계산서를 발행해요.`;
+  // 2026-12-01: 판매 수수료(물품 대금만)는 입금에서 빼지 않고, 주 정산·매일 정산은 합산해 다음 달 초 '판매 수수료(영업 대행) 정산서'로
+  const sum = settings.cycle === "weekly" ? "주마다 쌓인 판매 수수료를 합산해 " : settings.cycle === "daily" ? "날마다 쌓인 판매 수수료를 한 달 치 합산해 " : "한 달 판매 대금(배송비 제외) 기준으로 ";
+  return `판매수수료 ${settings.commissionRate}% · ${SUPPLIER_CYCLE_LABELS[settings.cycle]}: ${when} 판매 대금 100%와 배송비를 먼저 입금해요${afterPay}. 판매 수수료 ${settings.commissionRate}%(물품 대금만, 배송비 제외)는 이 입금에서 빼지 않고, ${sum}두고푸드가 다음 달 초 '${COMMISSION_STATEMENT_NAME}'로 청구하면 1~3일에 보내 주시고, 입금이 확인되면 두고푸드가 '${COMMISSION_INVOICE_ITEM}' 세금계산서를 발행해요.`;
 }
 
 /**

@@ -47,6 +47,7 @@ import { SupplierTransferModal, type SupplierTransferTarget } from "./supplier-t
 import { GoodsInvoiceChip, GoodsInvoiceConfirmModal, type GoodsInvoiceConfirmTarget, type GoodsInvoiceConfirmValue } from "./supplier-goods-invoice-admin";
 import { carryLabel, dayTitle, periodTitle, shortDay } from "./settlement-labels";
 import { SettlementMailStrip } from "./settlement-mail-admin";
+import { CommissionAppliedTag, CommissionFeeHatch } from "@/components/settlement/CommissionFee";
 import "./sales-admin.css";
 
 type Row = {
@@ -203,7 +204,7 @@ function FeeInvoicePanel({ info, month, busy, downloaded, onVatMode, onDownload,
 }
 
 function TypeBadge({ row }: { row: Row }) {
-  return <span className={`ssa-type is-${row.type}`}>{row.type === "commission" ? `수수료 ${row.commissionRate}%` : "도매(매입)"}</span>;
+  return <span className={`ssa-type is-${row.type}`}>{row.type === "commission" ? `판매수수료 ${row.commissionRate}%` : "도매(매입)"}</span>;
 }
 
 export function SupplierSettlementsAdmin() {
@@ -653,7 +654,15 @@ export function SupplierSettlementsAdmin() {
                               <td data-label="판매 금액">{won(row.netAmount)}<small>{row.orders.toLocaleString("ko-KR")}건 · {row.quantity.toLocaleString("ko-KR")}개{row.returnAmount ? ` · 반품 -${won(row.returnAmount)}` : ""}</small></td>
                               <td data-label="물품 대금"><b>{won(row.goodsAmount)}</b><small>{row.type === "commission" ? "판매 금액 100%" : `원가 × 수량 · 마진 ${won(row.doogoProfit)}`}{row.costMissing ? ` · 원가 모르는 ${row.costMissing}줄` : ""}</small>{row.type === "commission" && row.costAmount > 0 && row.costAmount < row.goodsAmount && <small className="ssa-cost-hint" title="판매수수료 방식은 판매 금액 100%를 보내요. 원가(매입원가)로 보내기로 한 거래면 공급사 관리에서 정산 방식을 '일반 도매(매입)'로 바꿔 주세요.">매입원가 합계 {won(row.costAmount)} · <Link to={row.supplierId ? `/admin/suppliers?supplier=${encodeURIComponent(row.supplierId)}` : "/admin/suppliers"}>정산 방식 확인 ›</Link></small>}</td>
                               <td data-label="배송비"><span className="ssa-ship"><Truck size={13} aria-hidden="true" /> {won(row.shippingFee)}</span></td>
-                              <td data-label="지급 합계"><b className="ssa-total">{won(row.payoutAmount)}</b>{row.type === "commission" && row.commission > 0 && <small>수수료 {won(row.commission)} · 다음 달 1~3일 청구</small>}{row.payoutAmount < 0 && <small className="ssa-minus">취소·반품만 있어 공급사가 돌려줄 금액 · 다음 지급에서 빼요</small>}{row.status === "pending" && (row.carryBefore ?? 0) !== 0 && <small className={`ssa-carry ${(row.carryBefore ?? 0) < 0 ? "is-less" : "is-more"}`}>{carryLabel(row.carryBefore ?? 0, row.carryMinus ?? 0)}</small>}</td>
+                              <td data-label="지급 합계" className={row.type === "commission" ? "ssa-pay-cell is-commission" : "ssa-pay-cell"}>
+                                {/* 판매수수료 공급사(2026-12-01): [판매수수료 적용] 지급 합계 = 물품 대금 + 배송비, 아래 빗금 칸 = 판매 수수료(물품 대금만, 따로 청구) */}
+                                {row.type === "commission" && <CommissionAppliedTag />}
+                                <b className="ssa-total">{won(row.payoutAmount)}</b>
+                                {row.type === "commission" && <small className="cfee-formula">물품 대금 + 배송비</small>}
+                                {row.payoutAmount < 0 && <small className="ssa-minus">취소·반품만 있어 공급사가 돌려줄 금액 · 다음 지급에서 빼요</small>}
+                                {row.status === "pending" && (row.carryBefore ?? 0) !== 0 && <small className={`ssa-carry ${(row.carryBefore ?? 0) < 0 ? "is-less" : "is-more"}`}>{carryLabel(row.carryBefore ?? 0, row.carryMinus ?? 0)}</small>}
+                                {row.type === "commission" && row.goodsAmount !== 0 && <CommissionFeeHatch goodsAmount={row.goodsAmount} rate={row.commissionRate} cycle={kind as SupplierSettlementCycle} />}
+                              </td>
                             </>
                           )}
                           <td data-label="상태">
@@ -699,7 +708,7 @@ export function SupplierSettlementsAdmin() {
               <p className="sa-foot">
                 {isFee
                   ? <>판매 수수료 = 판매수수료 방식 공급사의 한 달 판매 대금(배송비 제외) × 수수료율. 달이 끝나면 <b>청구하기</b>(공급사 센터 달력에 1~3일 입금일·금액) → 공급사가 보내면 <b>입금 확인</b>(정산 완료) → 아래에서 <b>{COMMISSION_INVOICE_ITEM}</b> 세금계산서를 발행해요.</>
-                  : <>지급 금액 = 물품 대금(판매수수료 = 판매 금액 100%, 일반 도매 = 원가 × 판매 수량) + 배송비(100%). {kind === "daily" ? "그날 판매분을 그날 보내고(공급사는 입금을 확인한 뒤 출고)" : kind === "weekly" ? "월~일 판매분을 다음 주 월요일에 보내고" : "1일~말일 판매분을 다음 달 1~3일에 보내고"} <b>지급 완료로</b>에서 실제로 보낸 금액·입금일을 적어요(계산과 다르면 차이를 남기고 다음 정산에 알려 줘요). 물품 대금 세금계산서(면세 상품은 계산서)는 공급사가 지급 금액으로 두고푸드에 발행해요. 판매수수료 방식의 수수료는 '판매 수수료 청구' 탭에서 {kind === "daily" ? "다음 달 1~3일에 한 달 판매 대금(배송비 제외) 기준으로 " : ""}따로 받아요.</>}
+                  : <>지급 금액 = 물품 대금(판매수수료 = 판매 금액 100%, 일반 도매 = 원가 × 판매 수량) + 배송비(100%). {kind === "daily" ? "그날 판매분을 그날 보내고(공급사는 입금을 확인한 뒤 출고)" : kind === "weekly" ? "월~일 판매분을 다음 주 월요일에 보내고" : "1일~말일 판매분을 다음 달 1~3일에 보내고"} <b>지급 완료로</b>에서 실제로 보낸 금액·입금일을 적어요(계산과 다르면 차이를 남기고 다음 정산에 알려 줘요). 물품 대금 세금계산서(면세 상품은 계산서)는 공급사가 지급 금액으로 두고푸드에 발행해요. <b>판매수수료 적용</b> 공급사는 지급 합계(물품 대금 + 배송비)에서 판매 수수료를 빼지 않고 빗금 칸(판매 수수료 = 물품 대금만 × 수수료율)으로 보여 줘요 — {kind === "weekly" ? "주마다 쌓인 판매 수수료를 합산해 " : kind === "daily" ? "날마다 쌓인 판매 수수료를 한 달 치 합산해 " : ""}다음 달 1~3일에 '판매 수수료(영업 대행) 정산서'로 따로 받아요('판매 수수료 청구' 탭).</>}
               </p>
             </section>
           )}

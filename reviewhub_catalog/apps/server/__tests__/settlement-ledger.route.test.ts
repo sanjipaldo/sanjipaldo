@@ -161,6 +161,29 @@ describe("공급사 정산 = 발주오라 매입처관리대장(발주 = 주문�
     expect(invoice.data.days.find((day: any) => day.date === "2026-11-05")).toMatchObject({ lines: 4, orders: 3, quantity: 0, goodsAmount: 26400, shippingFee: 7000 });
   });
 
+  it("공급사 센터(봄가족상회 로그인) 11월 판매·정산도 관리자 화면과 같은 365,800원 · 10월 판매분 입금 일정 없음", async () => {
+    // 2026-12-01 관리자 신고 "공급사 센터에는 385,800원 입금이라고 나오고 발주오라는 365,800원" — 새 장부(배포 뒤)에서는 같은 금액이어야 함
+    const admin = await adminToken();
+    await setSettlement(admin, "sup-spring", { type: "wholesale", cycle: "monthly" });
+    await seedSpring();
+    const created = await fetchWithAuth(app, admin, "/api/catalog/admin/suppliers/sup-spring/account", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "spring", password: "spring" }) });
+    expect(created.status).toBe(201);
+    const signIn = await app.fetch(new Request("http://localhost/api/auth/sign-in/username", { method: "POST", headers: { "content-type": "application/json", origin: "http://localhost:3000" }, body: JSON.stringify({ username: "spring", password: "spring" }) }));
+    const token = signIn.headers.get("set-auth-token");
+    expect(token).toBeTruthy();
+    const res = await fetchWithAuth(app, token!, "/api/supplier/sales?month=2026-11");
+    expect(res.status).toBe(200);
+    const { data } = (await res.json()) as { data: any };
+    // 카드: 물품 대금 292,300원 + 배송비 73,500원 = 입금 합계 365,800원(예전 계산은 308,800원 + 77,000원 = 385,800원)
+    expect([data.totals.goodsAmount, data.totals.shippingFee, data.totals.payoutAmount]).toEqual([292300, 73500, 365800]);
+    // 11월 5일: 그날 발주 + 10월 27일 주문 반품(처리한 날)
+    const nov5 = data.days.find((day: any) => day.date === "2026-11-05");
+    expect(nov5.returnQuantity).toBe(3);
+    // 입금 일정·정산: 10월 판매분(11월 1~3일 입금)은 없고 11월 판매분(12월 1~3일)만
+    expect(data.payoutDays.map((day: any) => day.periodStart)).toEqual([]);
+    expect(data.settlements.map((period: any) => [period.start, period.end, period.payoutAmount])).toEqual([["2026-11-01", "2026-11-30", 365800]]);
+  });
+
   it("판매수수료: 10월 주문의 11월 반품과 앞 달(9월) 주문의 11월 반품(sales_prior_cs)도 11월 판매 대금·수수료에서 빠짐", async () => {
     const admin = await adminToken();
     await setSettlement(admin, "sup-fee", { type: "commission", commissionRate: 10, cycle: "monthly" });
@@ -185,6 +208,34 @@ describe("공급사 정산 = 발주오라 매입처관리대장(발주 = 주문�
     const payout = monthly.data.rows.find((item: any) => item.supplierName === FEE);
     // 배송비: 11월 발주 2줄 × 3,500 − 10월 주문 반품 배송비 3,500(9월 주문 반품은 배송비 환불 0원)
     expect([payout.goodsAmount, payout.shippingFee, payout.payoutAmount]).toEqual([40000, 3500, 43500]);
+  });
+
+  it("판매수수료 주 정산: 주마다 판매 수수료 몫(물품 대금 × 10%, 취소·반품만 있는 주는 마이너스)을 더하면 11월 판매 수수료(영업 대행) 정산서 금액", async () => {
+    // 2026-12-01 관리자 요청 "주 정산이라고 하면 이 판매 수수료가 합산해서 익월 초에 10% 판매 수수료(영업 대행) 정산서를 보낸다"
+    const admin = await adminToken();
+    await setSettlement(admin, "sup-fee", { type: "commission", commissionRate: 10, cycle: "weekly" });
+    await saleLine("w1", { supplierName: FEE, saleDate: "2026-11-01", productName: "사과 3kg", quantity: 1, unitCost: 9000, unitPrice: 10000 });
+    await saleLine("w2", { supplierName: FEE, saleDate: "2026-11-03", productName: "사과 3kg", quantity: 3, unitCost: 9000, unitPrice: 10000, cs: [{ type: "return", at: "2026-11-11 10:00" }] });
+    await saleLine("w3", { supplierName: FEE, saleDate: "2026-11-24", productName: "배 5kg", quantity: 2, unitCost: 18000, unitPrice: 20000 });
+    await saleLine("w4", { supplierName: FEE, saleDate: "2026-11-30", productName: "배 5kg", quantity: 1, unitCost: 18000, unitPrice: 20000 });
+    const { feePeriodShares } = await import("../services/settlement-mail");
+    const shares = await feePeriodShares(FEE, "2026-11", 10);
+    // 11.1(11월 1일이 든 주) +10,000 · 11.2~11.8 +30,000 · 11.9~11.15 반품만 −30,000 · 11.23~11.29 +40,000 · 11.30 +20,000
+    expect(shares.map((share) => [share.label, share.goodsAmount, share.commission])).toEqual([
+      ["11.1", 10000, 1000],
+      ["11.2 ~ 11.8", 30000, 3000],
+      ["11.9 ~ 11.15", -30000, -3000],
+      ["11.23 ~ 11.29", 40000, 4000],
+      ["11.30", 20000, 2000]
+    ]);
+    const fee = await call<any>(admin, "/admin/settlements?kind=fee&period=2026-11");
+    const row = fee.data.rows.find((item: any) => item.supplierName === FEE);
+    expect(row.commission).toBe(7000);
+    expect(shares.reduce((sum, share) => sum + share.commission, 0)).toBe(row.commission);
+    // 정산 표 주 정산 줄: 지급 합계는 물품 대금 + 배송비 그대로(판매 수수료를 빼지 않음)
+    const week = await call<any>(admin, "/admin/settlements?kind=weekly&period=2026-11-23");
+    const weekRow = week.data.rows.find((item: any) => item.supplierName === FEE);
+    expect([weekRow.goodsAmount, weekRow.shippingFee, weekRow.payoutAmount, weekRow.commission]).toEqual([40000, 3500, 43500, 4000]);
   });
 
   it("취소·반품만 있는 주(0원보다 작음)는 다음 지급에서 빼고, 10월 입금 기록 차이는 셈하지 않음", async () => {

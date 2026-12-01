@@ -25,7 +25,7 @@ import {
   type SupplierInvoiceDay,
   type SupplierInvoiceLine
 } from "@repo/shared/supplier-invoice";
-import { isSettlementPeriod, seoulDateKey, settlementAmounts, settlementRecordKey, supplierCommission } from "@repo/shared/supplier-portal";
+import { commissionShare, isSettlementPeriod, seoulDateKey, settlementAmounts, settlementRecordKey } from "@repo/shared/supplier-portal";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSyncStore, suppliers } from "../db/schema";
 import { getHometaxSettings, isMissingSalesTable } from "./baljuora-sales";
@@ -279,6 +279,8 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
     if (totals.costMissing > 0) warnings.push(`공급가(원가)를 모르는 줄 ${totals.costMissing}개는 0원으로 셌어요. 상품 원가를 채운 뒤 다시 받아 주세요.`);
     if (!matches) warnings.push("정산 화면 금액과 줄 합계가 달라요. 화면을 새로 고친 뒤 다시 열어 주세요.");
     const base = { kind: input.kind, period: input.period, ...window, settings: { type: settings.type, commissionRate: settings.commissionRate, cycle: settings.cycle } };
+    // 판매수수료 몫(마이너스 기간은 마이너스 — 월초 판매 수수료(영업 대행) 정산서에서 더해짐, 2026-12-01)
+    const commission = settings.type === "commission" ? { rate: settings.commissionRate, amount: commissionShare(totals.goodsAmount, settings.commissionRate) } : null;
     return {
       number: invoiceNumber(input.kind, input.period, supplierName),
       issueDate: seoulDateKey(),
@@ -293,9 +295,9 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
       days,
       totals,
       settlement: { goodsAmount: amounts.goodsAmount, shippingFee: amounts.shippingFee, payoutAmount: amounts.payoutAmount, matches },
-      commission: settings.type === "commission" ? { rate: settings.commissionRate, amount: supplierCommission(totals.goodsAmount, settings.commissionRate) } : null,
+      commission,
       warnings,
-      notes: invoiceNotes(base)
+      notes: invoiceNotes({ ...base, commission })
     };
   });
 }

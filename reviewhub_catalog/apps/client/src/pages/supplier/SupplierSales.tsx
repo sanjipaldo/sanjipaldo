@@ -130,7 +130,7 @@ export function SupplierSales() {
             <article><span>반품 금액</span><strong className={totals?.returnAmount ? "is-return" : ""}>{totals?.returnAmount ? `-${won(totals.returnAmount)}` : "0원"}</strong><small>{count(totals?.returnQuantity ?? 0)} 반품</small></article>
             <article><span>물품 대금</span><strong>{won(totals?.goodsAmount ?? totals?.netAmount ?? 0)}</strong><small>{commission ? "판매 − 반품" : "공급가 × 판매 수량"} · 배송비 {won(totals?.shippingFee ?? 0)} 별도</small></article>
             {commission ? (
-              <article><span>실 수령 예상</span><strong>{won(totals?.netIncome ?? 0)}</strong><small>입금 {won(totals?.payoutAmount ?? 0)} − 수수료 {rate}% {won(totals?.commission ?? 0)}</small></article>
+              <article><span>실 수령 예상</span><strong>{won(totals?.netIncome ?? 0)}</strong><small>입금 {won(totals?.payoutAmount ?? 0)} − 판매 수수료 {rate}% {won(totals?.commission ?? 0)}(다음 달 1~3일 따로)</small></article>
             ) : (
               <article><span>입금 합계</span><strong>{won(totals?.payoutAmount ?? 0)}</strong><small>물품 대금 + 배송비 · 수수료 없음</small></article>
             )}

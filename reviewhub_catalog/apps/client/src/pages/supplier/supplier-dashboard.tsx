@@ -14,6 +14,9 @@ import {
   SUPPLIER_PAYOUT_STATUS_LABELS,
   SUPPLIER_REQUEST_KIND_LABELS,
   SUPPLIER_RETURN_POLICY,
+  commissionBillingText,
+  commissionShare,
+  commissionShareLabel,
   formatPayoutLabel,
   formatPeriodLabel,
   monthRange,
@@ -44,6 +47,7 @@ import {
 import { RequestStatusPill } from "./supplier-ui";
 import { rememberSupplierReturn } from "./supplier-return";
 import { SupplierContractCard } from "./supplier-contract";
+import { CommissionAppliedTag } from "@/components/settlement/CommissionFee";
 import { GoodsInvoiceTodoCard } from "./supplier-goods-invoice";
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
@@ -109,10 +113,16 @@ export function SettlementMoneyList({ summary, settings }: { summary: Settlement
     <dl className="sup-money-list sup-settle-money">
       <div><dt>{commission ? "물품 대금 (판매 금액 100%)" : "물품 대금 (공급가 × 판매 수량)"}</dt><dd>{won(goods)}</dd></div>
       <div><dt>배송비 (100%)</dt><dd>{won(shipping)}</dd></div>
-      <div className="is-total"><dt>{paidDiff ? "입금 합계 (계산)" : "입금 합계"}</dt><dd>{won(summary.payoutAmount)}</dd></div>
+      <div className="is-total"><dt>{commission && <CommissionAppliedTag className="sup-fee-applied" />}{paidDiff ? "입금 합계 (계산)" : "입금 합계"}{commission && <small className="cfee-formula">물품 대금 + 배송비</small>}</dt><dd>{won(summary.payoutAmount)}</dd></div>
       {recorded !== null && paidDiff !== 0 && <div className="is-total is-paid"><dt>실제 입금{paidDay ? <small>{paidDay} 입금</small> : null}</dt><dd>{won(recorded)}</dd></div>}
       {recorded !== null && paidDiff !== 0 && <div className="is-paid-diff"><dt>계산한 입금 합계보다 {won(Math.abs(paidDiff))} {paidDiff < 0 ? "적게" : "많이"} 입금됐어요. 궁금한 점은 두고푸드 담당자에게 문의해 주세요.</dt><dd /></div>}
-      {commission && <div className="is-fee"><dt>판매 수수료 {settings.commissionRate}% <small>다음 달 1~3일에 한 달 치를 두고푸드로</small></dt><dd>{summary.commission ? `-${won(summary.commission)}` : "0원"}</dd></div>}
+      {/* 판매 수수료(2026-12-01 관리자 요청): 입금 합계에서 빼지 않고 빗금 칸 — 다음 달 1~3일 판매 수수료(영업 대행) 정산서로 합산해 따로 청구 */}
+      {commission && (
+        <div className="is-fee cfee-hatch-bg">
+          <dt>{commissionShareLabel(settings.commissionRate)}<small>{commissionBillingText(summary.cycle)}</small></dt>
+          <dd>{won(commissionShare(goods, settings.commissionRate))}</dd>
+        </div>
+      )}
       {commission && <div className="is-total is-income"><dt>실 수령 예상</dt><dd>{won(summary.netIncome)}</dd></div>}
       {summary.costMissing ? <div className="is-warn"><dt>공급가를 확인 중인 판매 {count(summary.costMissing, "줄")}은 금액에서 빠져 있어요.</dt><dd /></div> : null}
     </dl>

@@ -1,0 +1,92 @@
+/* 판매 수수료 표시(2026-12-01): [판매수수료 적용] 꼬리표 · 지급 합계 아래 빗금 칸(판매 수수료 = 물품 대금만, 따로 청구) */
+.cfee-tag {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin: 0 0 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e5f4d6;
+  color: #2c6610;
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 18px;
+  letter-spacing: -0.1px;
+  white-space: nowrap;
+}
+.cfee-formula {
+  display: block;
+  margin-top: 2px;
+  color: #56654f;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.cfee-hatch {
+  display: block;
+  container-type: inline-size;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px dashed #c98f22;
+  border-radius: 10px;
+  background-color: #fffaf0;
+  background-image: repeating-linear-gradient(135deg, rgba(201, 143, 34, 0.2) 0 2px, transparent 2px 9px);
+  color: #5f3d00;
+  text-align: left;
+  min-width: 0;
+}
+.cfee-hatch-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px;
+}
+.cfee-hatch-label {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.4;
+  word-break: keep-all;
+}
+.cfee-hatch-amount {
+  color: #5f3d00;
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+}
+.cfee-hatch-note {
+  display: block;
+  margin: 0;
+  color: #7a5513 !important;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  word-break: keep-all;
+}
+/* 칸이 넓으면 이름과 금액을 한 줄에(오늘 지급할 것 카드 · 거래명세서 팝업) */
+@container (min-width: 250px) {
+  .cfee-hatch-body { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+  .cfee-hatch-amount { text-align: right; }
+  .cfee-hatch-note { grid-column: 1 / -1; }
+}
+.cfee-hatch.is-minus .cfee-hatch-amount { color: #a3400a; }
+.cfee-hatch.is-wide { padding: 10px 12px; }
+.cfee-hatch.is-wide .cfee-hatch-label { font-size: 13px; }
+.cfee-hatch.is-wide .cfee-hatch-amount { font-size: 15px; }
+.cfee-hatch.is-wide .cfee-hatch-note { font-size: 12.5px; }
+
+/* 빗금 배경만(공급사 센터 정산 금액 목록의 판매 수수료 줄처럼 원래 줄 모양을 그대로 쓸 때) */
+.cfee-hatch-bg {
+  margin: 6px 0 2px;
+  padding: 9px 10px !important;
+  border: 1px dashed #c98f22 !important;
+  border-radius: 10px;
+  background-color: #fffaf0;
+  background-image: repeating-linear-gradient(135deg, rgba(201, 143, 34, 0.2) 0 2px, transparent 2px 9px);
+}
+.cfee-hatch-bg dt { color: #5f3d00 !important; font-weight: 800; }
+.cfee-hatch-bg dt small { display: block; margin-top: 3px; color: #7a5513 !important; font-size: 11.5px; font-weight: 700; line-height: 1.45; word-break: keep-all; }
+.cfee-hatch-bg dd { color: #5f3d00 !important; }
+.sup-fee-applied { display: flex; margin-bottom: 3px; }

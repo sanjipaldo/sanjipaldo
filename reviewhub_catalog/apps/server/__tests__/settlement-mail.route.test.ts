@@ -102,10 +102,15 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
     expect(message.to).toEqual(["weekly@example.com", "second@example.com"]);
     expect(message.replyTo).toBe("cs.doogo@gmail.com");
     expect(message.subject).toBe("[두고푸드] 11.23 ~ 11.29 판매분 정산서 · 27,000원 입금 예정 · 11월 30일(월)");
-    for (const text of [message.text, message.html]) {
+    // 메일 HTML의 빗금 칸 이름은 "(물품 대금만)"이 한 줄에 남도록 줄바꿈 없는 띄어쓰기(U+00A0)를 씀
+    for (const text of [message.text, message.html.replace(/\u00a0/g, " ")]) {
       expect(text).toContain("주간농원(메일) 담당자님");
       expect(text).toContain("11월 23일(월) ~ 11월 29일(일)");
-      expect(text).toContain("판매수수료 10%");
+      // 2026-12-01: [판매수수료 적용] 물품 대금 + 배송비 · 빗금 칸 판매 수수료 10%(물품 대금만) — 이번 입금에서 빼지 않고 다음 달 정산서로
+      expect(text).toContain("판매수수료 적용");
+      expect(text).toContain("판매 수수료 10% (물품 대금만)");
+      expect(text).toContain("2,400원");
+      expect(text).toContain("판매 수수료(영업 대행) 정산서");
       expect(text).toContain("24,000원");
       expect(text).toContain("3,000원");
       expect(text).toContain("27,000원");
@@ -116,7 +121,10 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
       expect(text).not.toContain("발주오라");
       expect(text).not.toContain("123-456789-01234");
     }
-    expect(message.text).toContain("판매 수수료 10%는 한 달 판매 대금(배송비 제외)으로 계산해 다음 달 1~3일에 따로 청구해요.");
+    expect(message.text).toContain("▨ 판매 수수료 10% (물품 대금만): 2,400원 — 이번 지급에서 빼지 않아요. 주마다 쌓인 판매 수수료를 합산해 다음 달 1~3일에 '판매 수수료(영업 대행) 정산서'로 따로 청구해요.");
+    expect(message.text).toContain("판매수수료 적용: 물품 대금(판매 금액 100%)과 배송비를 먼저 보내 드려요. 빗금 칸의 판매 수수료 10%(물품 대금만, 배송비 제외)는 이번 입금에서 빼지 않고, 주마다 쌓인 판매 수수료를 합산해 다음 달 1~3일에 '10% 판매 수수료(영업 대행) 정산서'로 따로 보내 드려요.");
+    expect(message.html).toContain("물품 대금 + 배송비");
+    expect(message.html).toContain("border:1px dashed #c98f22");
     // 정산서 디자인(포트원 리포트처럼): 제목 · 기간 · 카드(입금 예정 금액 · 지난 정산 대비 · 정산 내역 · 상품별 판매 순위 · 주문 요약 · 거래명세서)
     expect(message.html).toContain("11.23 ~ 11.29 정산서");
     expect(message.html).toContain("2026년 11월 23일 ~ 2026년 11월 29일");
@@ -499,20 +507,26 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
     expect(second).toMatchObject({ sent: 0, fee: { sent: 2, failed: 0, leftover: 0, billed: 2 } });
     const bills = fake.sent.slice(1);
     expect(bills.map((message) => message.subject)).toEqual([
-      "[두고푸드] 11월 판매 수수료 청구서 · 2,400원 입금 요청 · 12월 1~3일",
-      "[두고푸드] 11월 판매 수수료 청구서 · 500원 입금 요청 · 12월 1~3일"
+      "[두고푸드] 11월 10% 판매 수수료(영업 대행) 정산서 · 2,400원 입금 요청 · 12월 1~3일",
+      "[두고푸드] 11월 10% 판매 수수료(영업 대행) 정산서 · 500원 입금 요청 · 12월 1~3일"
     ]);
     const bill = bills[0];
     expect(bill.to).toEqual(["weekly@example.com", "second@example.com"]);
     expect(bill.replyTo).toBe("cs.doogo@gmail.com");
     expect(bill.attachments).toBeUndefined();
     for (const text of [bill.html, bill.text]) {
-      for (const part of ["11월 판매 수수료 청구서", "주간농원(메일) 담당자님", "영업대행 판매 수수료 10%", "12월 1~3일", "24,000원", "2,400원", "테스트은행", "000-1111-2222-33", "(주) 두고홀딩스"]) expect(text).toContain(part);
+      for (const part of ["11월 판매 수수료(영업 대행) 정산서", "주간농원(메일) 담당자님", "10% 판매 수수료(영업 대행) 정산서예요", "빗금 칸으로 안내한 판매 수수료를 합산했어요", "12월 1~3일", "24,000원", "2,400원", "테스트은행", "000-1111-2222-33", "(주) 두고홀딩스"]) expect(text).toContain(part);
       expect(text).not.toContain("발주오라");
     }
     expect(bill.html).toContain("공급가액 2,182원 + 부가세 218원");
-    expect(bill.html).toContain("판매 대금(배송비 제외)");
-    expect(bill.text).toContain("판매 대금(배송비 제외): 24,000원");
+    expect(bill.html).toContain("물품 대금(배송비 제외)");
+    expect(bill.text).toContain("물품 대금(배송비 제외): 24,000원");
+    // 주 정산: 정산서 빗금 칸의 주별 판매 수수료를 합산한 내역
+    expect(bill.text).toContain("■ 주별 판매 수수료(정산서 빗금 칸 합산)");
+    expect(bill.text).toContain("11.23 ~ 11.29: 물품 대금 24,000원 → 판매 수수료 2,400원");
+    expect(bill.text).toContain("합계: 2,400원");
+    expect(bill.html).toContain("주별 판매 수수료 (정산서 빗금 칸 합산)");
+    expect(bill.text).toContain("이 메일은 매월 1일 아침 8시에 자동으로 보내 드리는 판매 수수료(영업 대행) 정산서예요.");
     expect(bill.text).toContain("입금하실 금액: 2,400원");
 
     // 보낸 곳은 '판매 수수료 청구' 상태가 청구 전 → 청구함, 이메일 없는 곳은 그대로
@@ -530,7 +544,7 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
     process.env.SMTP_USER = "cs.doogo@gmail.com";
     process.env.SMTP_PASS = "abcd efgh ijkl mnop";
     const preview = await json<{ sample: boolean; to: string[]; subject: string; html: string; accountMissing: boolean }>(await fetchWithAuth(app, admin, `/api/settlement-mail/admin/preview?mail=fee&supplier=${encodeURIComponent("주간농원(메일)")}`));
-    expect(preview.data).toMatchObject({ sample: false, to: ["weekly@example.com", "second@example.com"], subject: "[두고푸드] 11월 판매 수수료 청구서 · 2,400원 입금 요청 · 12월 1~3일", accountMissing: false });
+    expect(preview.data).toMatchObject({ sample: false, to: ["weekly@example.com", "second@example.com"], subject: "[두고푸드] 11월 10% 판매 수수료(영업 대행) 정산서 · 2,400원 입금 요청 · 12월 1~3일", accountMissing: false });
     const sample = await json<{ sample: boolean; html: string }>(await fetchWithAuth(app, admin, "/api/settlement-mail/admin/preview?mail=fee"));
     expect(sample.data.sample).toBe(true);
     expect(sample.data.html).toContain("예시 공급사(봄날농원)");
@@ -540,7 +554,7 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
     delete process.env.SMTP_PASS;
     const again = await mail.runSettlementMail({ trigger: "admin", by: "master", today: "2026-12-01", suppliers: ["주간농원(메일)"], resend: true, mail: "fee", sender: fake.send });
     expect(again).toMatchObject({ sent: 0, fee: { sent: 1, billed: 0 } });
-    expect(fake.sent.at(-1)?.subject).toContain("판매 수수료 청구서");
+    expect(fake.sent.at(-1)?.subject).toContain("판매 수수료(영업 대행) 정산서");
 
     // 입금 확인(정산 완료)한 곳은 목록에서 빠짐 · 부가세 별도 설정이면 + 부가세 10%
     expect((await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements", jsonInit("PUT", { supplierName: "매일농장(메일)", kind: "fee", period: "2026-11", status: "done" }))).status).toBe(200);
@@ -690,8 +704,8 @@ describe("정산서 발송내역", () => {
     const fees = await list(admin, "kind=fee");
     expect(fees.data.total).toBe(2);
     expect(fees.data.rows.map((row) => [row.supplierName, row.title, row.periodText, row.amount, row.attachments])).toEqual(expect.arrayContaining([
-      ["주간농원(메일)", "11월 판매 수수료 청구서", "11월 1일 ~ 11월 30일 판매분", 2400, 0],
-      ["매일농장(메일)", "11월 판매 수수료 청구서", "11월 1일 ~ 11월 30일 판매분", 500, 0]
+      ["주간농원(메일)", "11월 판매 수수료 정산서", "11월 1일 ~ 11월 30일 판매분", 2400, 0],
+      ["매일농장(메일)", "11월 판매 수수료 정산서", "11월 1일 ~ 11월 30일 판매분", 500, 0]
     ]));
     const weekly = fees.data.rows.find((row) => row.supplierName === "주간농원(메일)")!;
     const bill = fake.sent.find((message) => message.subject.includes("2,400원 입금 요청"))!;
@@ -732,7 +746,7 @@ describe("정산서 발송내역", () => {
     expect(first.data.rows.map((row) => [row.sentDate, row.mailKind, row.supplierName, row.title, row.periodText, row.amount, row.status, row.trigger, row.legacy, row.hasContent, row.subject])).toEqual([
       ["2026-11-23", "settlement", "주간농원(메일)", "정산서 2건", "10.1 ~ 10.31 외 1건", 42000, "sent", "cron", true, false, ""],
       ["2026-11-02", "settlement", "월간상회(메일)", "10월 정산서", "10월 1일 ~ 10월 31일 판매분", 15000, "failed", "admin", true, false, ""],
-      ["2026-11-01", "fee", "매일농장(메일)", "10월 판매 수수료 청구서", "10월 1일 ~ 10월 31일 판매분", 500, "sent", "cron", true, false, ""]
+      ["2026-11-01", "fee", "매일농장(메일)", "10월 판매 수수료 정산서", "10월 1일 ~ 10월 31일 판매분", 500, "sent", "cron", true, false, ""]
     ]);
     const merged = await detail(admin, first.data.rows[0].id);
     expect(merged.data).toMatchObject({ html: null, text: null, toEmails: ["weekly@example.com"], sentAt: "2026-11-22T23:05:01.120Z" });

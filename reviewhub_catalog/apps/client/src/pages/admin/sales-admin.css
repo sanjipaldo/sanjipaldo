@@ -449,6 +449,13 @@
 .inv-sum dd { margin: 0; white-space: nowrap; }
 .inv-sum .is-total { margin-top: 4px; padding-top: 10px; border-top: 1px solid #d8dcd5; font-weight: 800; }
 .inv-sum .is-due { margin-top: 6px; padding: 12px; background: #f3f5f1; font-size: 14px; font-weight: 800; }
+/* 판매수수료(2026-12-01): 지급 합계 아래 빗금 칸 — `.inv-sum div`의 줄 모양을 쓰지 않음 */
+.inv-sum .inv-fee-hatch { display: block; padding: 0; }
+.inv-sum .inv-fee-hatch .cfee-hatch { display: grid; margin-top: 8px; }
+/* 정산 표 '지급 합계' 칸: 빗금 칸이 칸 폭 안에서 줄바꿈 */
+.ssa-pay-cell.is-commission { min-width: 180px; }
+.ssa-pay-cell .cfee-tag { display: flex; }
+.ssa-due-money .ssa-due-fee-tag { display: flex; margin: 2px 0 0; }
 .inv-sum .is-due dd { color: #163300; font-size: 17px; }
 .inv-notes { display: grid; gap: 3px; }
 .inv-notes h3 { margin: 8px 0 4px; font-size: 14px !important; font-weight: 600; }

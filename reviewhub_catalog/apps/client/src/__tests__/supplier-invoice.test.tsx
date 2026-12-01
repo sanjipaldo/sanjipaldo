@@ -159,7 +159,9 @@ describe("관리자 공급사 정산: 거래명세서 팝업", () => {
     expect(within(dialog).getByText("11.16(월) 소계 · 주문 1건")).toBeTruthy();
     expect(within(dialog).getByText("11.18(수) 소계 · 주문 1건")).toBeTruthy();
     expect(within(dialog).getByText("공급사 입금 계좌가 없어요. 아래 '입금 계좌'에서 넣어 주세요.")).toBeTruthy();
-    expect(within(dialog).getByText("판매 수수료 10%는 빼지 않았어요(다음 달 1~3일 따로 청구).")).toBeTruthy();
+    expect(within(dialog).getByText("판매수수료 적용: 지급 합계 = 물품 대금 + 배송비. 판매 수수료는 빼지 않았어요(빗금 칸 · 다음 달 1~3일 따로 청구).")).toBeTruthy();
+    // 2026-12-01: 지급 합계 아래 빗금 칸 — 판매 수수료 10%(물품 대금만)
+    expect(within(dialog).getByText("판매 수수료 10% (물품 대금만)").closest(".cfee-hatch")?.textContent).toContain("이번 지급에서 빼지 않아요");
 
     // 입금 계좌 넣기(예금주 기본값 = 공급사 이름) → 저장 → 다시 불러옴
     fireEvent.click(within(dialog).getByRole("button", { name: /입금 계좌 넣기/ }));

@@ -24,6 +24,7 @@ import {
   type SupplierInvoice,
   type SupplierInvoiceLine
 } from "@repo/shared/supplier-invoice";
+import { COMMISSION_APPLIED_LABEL, commissionBillingText, commissionShareLabel } from "@repo/shared/supplier-portal";
 import { DOOGO_FOOD_LOGO_PNG_BASE64, DOOGO_FOOD_LOGO_SIZE } from "./invoice-logo-data";
 import { doogoSansFontBytes } from "./partner-proposal";
 
@@ -184,6 +185,20 @@ class InvoicePdf {
 
   hline(x1: number, x2: number, top: number, color = COLOR.line, thickness = 0.6) {
     this.page.drawLine({ start: { x: x1, y: PAGE_HEIGHT - top }, end: { x: x2, y: PAGE_HEIGHT - top }, thickness, color });
+  }
+
+  /** 빗금 칸(2026-12-01 판매 수수료 — 이 금액에서 빼지 않고 따로 청구하는 금액): 연한 바탕 · 사선(/) · 점선 테두리 */
+  hatchBox(x: number, top: number, width: number, height: number, fill: RGB, stroke: RGB, gap = 5) {
+    const bottom = PAGE_HEIGHT - top - height;
+    this.page.drawRectangle({ x, y: bottom, width, height, color: fill });
+    // y = X + c 사선을 칸 안쪽만 그림(잘라 내기 없이 칸과 만나는 점을 계산)
+    for (let c = bottom - (x + width); c <= bottom + height - x; c += gap) {
+      const startX = Math.max(x, bottom - c);
+      const endX = Math.min(x + width, bottom + height - c);
+      if (endX - startX < 0.5) continue;
+      this.page.drawLine({ start: { x: startX, y: startX + c }, end: { x: endX, y: endX + c }, thickness: 0.45, color: stroke, opacity: 0.35 });
+    }
+    this.page.drawRectangle({ x, y: bottom, width, height, borderColor: stroke, borderWidth: 0.7, borderDashArray: [2.5, 2], opacity: 0, borderOpacity: 1 });
   }
 
   addPage() {
@@ -382,7 +397,7 @@ function ensureSpace(pdf: InvoicePdf, invoice: SupplierInvoice, height: number, 
 }
 
 function drawTotals(pdf: InvoicePdf, invoice: SupplierInvoice) {
-  ensureSpace(pdf, invoice, 112, null);
+  ensureSpace(pdf, invoice, invoice.commission ? 150 : 112, null);
   const top = pdf.y + 12;
   const boxLeft = RIGHT - 236;
   const labelX = boxLeft + 10;
@@ -405,9 +420,19 @@ function drawTotals(pdf: InvoicePdf, invoice: SupplierInvoice) {
     `판매 ${formatNumber(invoice.days.length)}일 · 주문 ${formatNumber(invoice.totals.orders)}건 · 판매 줄 ${formatNumber(invoice.totals.lines)}개`,
     `수량 ${formatNumber(invoice.totals.quantity)}개${invoice.totals.returnQuantity ? ` (취소·반품 ${formatNumber(invoice.totals.returnQuantity)}개 뺌)` : ""}`
   ];
-  if (invoice.commission) summary.push(`판매 수수료 ${invoice.commission.rate}%는 빼지 않았어요(다음 달 1~3일 따로 청구).`);
+  if (invoice.commission) summary.push(`${COMMISSION_APPLIED_LABEL}: 판매 수수료는 빼지 않았어요(빗금 칸)`);
   if (invoice.totals.costMissing) summary.push(`공급가 확인 필요 ${formatNumber(invoice.totals.costMissing)}줄은 0원으로 셌어요.`);
   summary.forEach((text, index) => pdf.text(text, MARGIN, top + 10 + index * 12.5, { size: 7.8, color: text.startsWith("공급가") ? COLOR.red : COLOR.body, maxWidth: boxLeft - MARGIN - 14 }));
+  if (invoice.commission) {
+    // 판매수수료(2026-12-01 관리자 요청 "판매 수수료 10%(물품대금만)는 빗금을 쳐서"): 지급 합계 아래 빗금 칸 — 이 금액에서 빼지 않고 따로 청구
+    const hatchTop = top + 92;
+    pdf.hatchBox(boxLeft, hatchTop, RIGHT - boxLeft, 34, rgb(1, 0.98, 0.94), rgb(0.79, 0.56, 0.13));
+    pdf.text(commissionShareLabel(invoice.commission.rate), labelX, hatchTop + 13, { size: 8.6, bold: true, color: rgb(0.37, 0.24, 0) });
+    pdf.text(won(invoice.commission.amount), valueX, hatchTop + 13.4, { size: 9.6, bold: true, align: "right", color: rgb(0.37, 0.24, 0) });
+    pdf.text(`빼지 않고 따로 청구 · ${commissionBillingText(invoice.settings.cycle, true)}`, labelX, hatchTop + 26, { size: 6.8, bold: true, color: rgb(0.48, 0.33, 0.07), maxWidth: RIGHT - boxLeft - 20 });
+    pdf.y = hatchTop + 42;
+    return;
+  }
   pdf.y = top + 96;
 }
 
@@ -649,6 +674,27 @@ export async function buildSupplierInvoiceXlsx(invoice: SupplierInvoice) {
   sums.height = 24;
 
   let row = sumRowNumber + 2;
+  if (invoice.commission) {
+    // 판매수수료(2026-12-01 관리자 요청 "판매 수수료 10%(물품대금만)는 빗금을 쳐서"): 총합계(물품 대금 + 배송비)에서 빼지 않고 따로 청구 — 엑셀 사선 무늬 칸
+    const hatch: ExcelJS.Fill = { type: "pattern", pattern: "lightUp", fgColor: { argb: "FFE2B65C" }, bgColor: { argb: "FFFFFAF0" } };
+    const feeRow = sheet.getRow(row);
+    sheet.mergeCells(`A${row}:J${row}`);
+    const label = feeRow.getCell("A");
+    label.value = `${commissionShareLabel(invoice.commission.rate)} — 위 총합계(물품 대금 + 배송비)에서 빼지 않고 따로 청구 · ${commissionBillingText(invoice.settings.cycle)}`;
+    label.font = { name: "맑은 고딕", size: 10, bold: true, color: { argb: "FF5F3D00" } };
+    label.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
+    label.fill = hatch;
+    label.border = { top: { style: "dashed", color: { argb: "FFC98F22" } }, bottom: { style: "dashed", color: { argb: "FFC98F22" } }, left: { style: "dashed", color: { argb: "FFC98F22" } } };
+    const value = feeRow.getCell("K");
+    value.value = invoice.commission.amount;
+    value.numFmt = MONEY;
+    value.font = { name: "맑은 고딕", size: 11, bold: true, color: { argb: "FF5F3D00" } };
+    value.alignment = { vertical: "middle", horizontal: "right" };
+    value.fill = hatch;
+    value.border = { top: { style: "dashed", color: { argb: "FFC98F22" } }, bottom: { style: "dashed", color: { argb: "FFC98F22" } }, right: { style: "dashed", color: { argb: "FFC98F22" } } };
+    feeRow.height = 34;
+    row += 2;
+  }
   const paragraph = (text: string, font: Partial<ExcelJS.Font> = {}) => {
     mergedText(sheet, `A${row}:K${row}`, text, { color: { argb: XL.body }, ...font }, { wrap: true, height: text.length > 110 ? 32 : 18 });
     row += 1;
