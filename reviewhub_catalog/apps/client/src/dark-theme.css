@@ -94,14 +94,25 @@ html[data-theme="dark"]:root textarea::placeholder { color: #6f7b8d; }
 html[data-theme="dark"]:root ::-webkit-scrollbar-thumb { background: #2a3546; }
 html[data-theme="dark"]:root ::-webkit-scrollbar-track { background: transparent; }
 
-/* 운영 홈 동기화 버튼·주 버튼은 다크 모드에서도 밝은 색 그대로(눈에 띄게, Sellio의 파란 버튼처럼) */
-html[data-theme="dark"]:root .osync-button.is-full { color: #2b2100; background: #ffd43b; box-shadow: 0 8px 20px -8px rgba(255, 212, 59, .55); }
+/* 운영 홈 동기화 버튼·주 버튼은 다크 모드에서도 밝은 색 그대로(눈에 띄게, Sellio의 파란 버튼처럼).
+ * 2026-12-02 3D 버튼(ops-sync.css): 그라데이션·위쪽 빛·아래 두께(--osync-edge)·색 그림자(--osync-glow)·흰 3D 그림 받침도 그대로. */
+html[data-theme="dark"]:root .osync-button.is-full { --osync-hi: rgba(255, 255, 255, .7); --osync-inner: rgba(160, 115, 0, .16); --osync-edge: #b88a00; --osync-glow: rgba(255, 212, 59, .5); color: #2b2100; background: linear-gradient(180deg, #ffe680 0%, #ffd43b 52%, #f7c71c 100%); }
 html[data-theme="dark"]:root .osync-button.is-full svg { color: #6b4e00; }
-html[data-theme="dark"]:root .osync-button.is-full:hover:not(:disabled) { background: #ffcb16; }
-html[data-theme="dark"]:root .osync-button.is-orders { color: #0b1a05; background: #9fe870; box-shadow: 0 8px 20px -8px rgba(159, 232, 112, .5); }
+html[data-theme="dark"]:root .osync-button.is-full:hover:not(:disabled) { background: linear-gradient(180deg, #ffe066 0%, #ffcb16 52%, #f2bd00 100%); }
+html[data-theme="dark"]:root .osync-button.is-orders { --osync-hi: rgba(255, 255, 255, .7); --osync-inner: rgba(47, 87, 17, .14); --osync-edge: #4b9426; --osync-glow: rgba(159, 232, 112, .45); color: #0b1a05; background: linear-gradient(180deg, #c6f6a6 0%, #9fe870 52%, #8ad95c 100%); }
 html[data-theme="dark"]:root .osync-button.is-orders svg { color: #1f4d0c; }
-html[data-theme="dark"]:root .osync-button.is-working.is-full { background: #e9c93a; }
-html[data-theme="dark"]:root .osync-button.is-working.is-orders { background: #86c95e; }
+html[data-theme="dark"]:root .osync-button.is-orders:hover:not(:disabled) { background: linear-gradient(180deg, #bdf39a 0%, #94e262 52%, #7fd04f 100%); }
+html[data-theme="dark"]:root .osync-button.is-products { --osync-hi: rgba(255, 255, 255, .22); --osync-inner: rgba(0, 0, 0, .3); --osync-edge: #0a1a02; --osync-glow: rgba(159, 232, 112, .3); color: #fff; background: linear-gradient(180deg, #3f7419 0%, #24500a 55%, #1b4006 100%); }
+html[data-theme="dark"]:root .osync-button.is-products:hover:not(:disabled) { background: linear-gradient(180deg, #4a8420 0%, #2c5d0e 55%, #224c09 100%); }
+html[data-theme="dark"]:root .osync-button.is-full::before, html[data-theme="dark"]:root .osync-button.is-orders::before { background: linear-gradient(180deg, rgba(255, 255, 255, .55), rgba(255, 255, 255, 0)); }
+html[data-theme="dark"]:root .osync-button.is-products::before { background: linear-gradient(180deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, 0)); }
+html[data-theme="dark"]:root .osync-button.is-working.is-full { background: linear-gradient(180deg, #f3d867 0%, #e9c93a 55%, #dcb823 100%); }
+html[data-theme="dark"]:root .osync-button.is-working.is-orders { background: linear-gradient(180deg, #a7dc86 0%, #86c95e 55%, #74b94c 100%); }
+html[data-theme="dark"]:root .osync-button.is-working.is-products { background: linear-gradient(180deg, #557b3a 0%, #42632a 55%, #375621 100%); }
+html[data-theme="dark"]:root .osync-icon3d { background: linear-gradient(150deg, #fff 0%, #f1f3ed 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -3px 0 rgba(14, 15, 12, .08), 0 0 0 1px rgba(14, 15, 12, .1), 0 6px 12px -6px rgba(0, 0, 0, .5); }
+html[data-theme="dark"]:root .osync-button.is-products .osync-icon3d { background: linear-gradient(150deg, #f6fcf1 0%, #dff3cf 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), inset 0 -3px 0 rgba(22, 51, 0, .14), 0 0 0 1px rgba(159, 232, 112, .55), 0 6px 14px -6px rgba(0, 0, 0, .7); }
+html[data-theme="dark"]:root .osync-icon3d img { filter: drop-shadow(0 3px 3px rgba(14, 15, 12, .25)); }
+html[data-theme="dark"]:root .osync-button .osync-icon3d .osync-spin { color: #3d4a37; }
 html[data-theme="dark"]:root .primary-action:not(:disabled) { color: #0b1a05 !important; background: #8fe06a !important; }
 html[data-theme="dark"]:root .primary-action:not(:disabled):hover { background: #a3ea80 !important; }
 html[data-theme="dark"]:root .primary-action:not(:disabled) svg { color: #0b1a05; }

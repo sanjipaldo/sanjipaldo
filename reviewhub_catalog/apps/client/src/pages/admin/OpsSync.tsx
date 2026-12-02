@@ -529,6 +529,17 @@ function SyncWhen({ active, activeText, lastAt, ready }: { active: boolean; acti
   );
 }
 
+// 동기화 버튼 3D 그림(2026-12-02 관리자 요청 "동기화 버튼도 아래 발주오라 대시보드처럼 3D로"): 운영 홈 칸과 같은
+// Fluent Emoji 3D 그림(public/assets/icons3d, MIT)을 흰 받침에 올립니다. 도는 중에는 같은 받침 안에서 빙글 아이콘.
+type SyncIconName = "repeat" | "receipt" | "package";
+function SyncIcon3d({ name, spinning }: { name: SyncIconName; spinning: boolean }) {
+  return (
+    <span className="osync-icon3d" aria-hidden="true">
+      {spinning ? <Loader2 className="osync-spin" size={18} /> : <img src={`/assets/icons3d/${name}.webp`} alt="" width={27} height={27} decoding="async" draggable={false} />}
+    </span>
+  );
+}
+
 // 운영 홈 머리 오른쪽: 버튼 3개(전체 동기화 노란색 · 주문 동기화 · 상품 동기화) + 버튼마다 밑에 마지막 동기화
 export function OpsSyncButtons({ state }: { state: OpsSyncState }) {
   const { status, busy, ordersActive, productsActive, fullActive } = state;
@@ -556,21 +567,21 @@ export function OpsSyncButtons({ state }: { state: OpsSyncState }) {
     <div className="osync" role="group" aria-label="발주오라 동기화">
       <div className="osync-item is-full">
         <button type="button" className={`osync-button is-full${fullActive ? " is-working" : ""}`} onClick={() => void state.openFull()} disabled={disabled || fullActive} title="발주오라와 DB센터를 양쪽으로 모두 맞춰요: 주문·매출처·매입처·상품·카테고리·배송 정책">
-          {busy === "full-preview" || busy === "full" || fullActive ? <Loader2 className="osync-spin" size={18} aria-hidden="true" /> : <ArrowLeftRight size={18} aria-hidden="true" />}
+          <SyncIcon3d name="repeat" spinning={busy === "full-preview" || busy === "full" || fullActive} />
           <span className="osync-label"><b>전체 동기화</b><small>DB센터 ↔ 발주오라</small></span>
         </button>
         <SyncWhen active={fullActive} activeText={fullText} lastAt={fullLastAt} ready={ready} />
       </div>
       <div className="osync-item">
         <button type="button" className={`osync-button is-orders${ordersActive ? " is-working" : ""}`} onClick={() => void state.startOrders()} disabled={disabled || ordersActive} title="발주오라의 주문·매출처·매입처를 DB센터에 맞춰요(통계·거래처·정산·주문 관리)">
-          {busy === "orders" || ordersActive ? <Loader2 className="osync-spin" size={18} aria-hidden="true" /> : <ReceiptText size={18} aria-hidden="true" />}
+          <SyncIcon3d name="receipt" spinning={busy === "orders" || ordersActive} />
           <span className="osync-label"><b>주문 동기화</b><small>발주오라 → DB센터</small></span>
         </button>
         <SyncWhen active={ordersActive} activeText={ordersText} lastAt={ordersLast} ready={ready} />
       </div>
       <div className="osync-item">
         <button type="button" className={`osync-button is-products${productsActive ? " is-working" : ""}`} onClick={() => void state.openProducts()} disabled={disabled || productsActive} title="DB센터에서 바꾼 상품(신규·가격·삭제·품절·미노출·카테고리·배송 정책)을 발주오라에 맞춰요">
-          {busy === "preview" || busy === "products" || productsActive ? <Loader2 className="osync-spin" size={18} aria-hidden="true" /> : <PackageCheck size={18} aria-hidden="true" />}
+          <SyncIcon3d name="package" spinning={busy === "preview" || busy === "products" || productsActive} />
           <span className="osync-label"><b>상품 동기화</b><small>DB센터 → 발주오라</small></span>
         </button>
         <SyncWhen active={productsActive} activeText={productsText} lastAt={productsLast} ready={ready} />
