@@ -11,7 +11,8 @@
 .admin-topbar .app-install-chip small,
 .app-install-chip small { margin-top: 2px; color: #3d6b1f; font-size: 10.5px; font-weight: 600; }
 .app-install-chip .is-short { display: none; }
-@media (max-width: 389px) {
+/* 짧은 글자 '앱 설치': 예전에는 389px 이하만이었는데, 위 줄에 '발주오라'·'공급사 안내'·다크 모드 버튼이 생겨 479px 이하로 넓힘(2026-12-02) */
+@media (max-width: 479px) {
   .app-install-chip { gap: 5px; min-height: 32px; padding: 3px 9px 3px 4px; }
   .app-install-chip img { width: 22px; height: 22px; border-radius: 6px; }
   .app-install-chip .is-long { display: none; }
@@ -33,6 +34,18 @@
   }
   .admin-topbar .admin-topbar-tools:has(.app-install-chip) .admin-chip svg { display: block !important; width: 16px; height: 16px; margin: 0; }
   .admin-topbar .admin-topbar-tools:has(.app-install-chip) .admin-chip .sup-chip-name { display: none !important; }
+}
+/* 2026-12-02 고침: 위 줄에 '발주오라'(관리자)·'공급사 안내'(공급사) 버튼과 다크 모드 버튼이 더해져, 설치 칩까지 보이면(앱 미설치 휴대폰)
+   320~453px에서 위 줄이 화면보다 8~39px 넓어져 화면이 가로로 밀렸습니다(아래 탭도 함께 넓어져 오른쪽 탭이 잘림).
+   479px 이하에서 설치 칩이 보이는 동안은 이름 칩을 숨깁니다 — 설치 칩도 같은 설정 화면(관리자 설정 · 공급사 내 정보)으로 가고,
+   설정은 '전체' 메뉴 맨 아래에도 있습니다. 앱을 설치하면 설치 칩이 사라지고 이름 칩이 다시 보입니다.
+   359px 이하는 설치 칩을 앱 그림만(글자는 화면 읽기 이름으로 남음) 보여 한 줄에 맞춥니다. */
+@media (max-width: 479px) {
+  .admin-topbar .admin-topbar-tools:has(.app-install-chip) .admin-chip { display: none !important; }
+}
+@media (max-width: 359px) {
+  .admin-topbar .app-install-chip { gap: 0; padding: 3px; }
+  .admin-topbar .app-install-chip .app-install-chip-text { display: none; }
 }
 
 /* 설정 화면 설치 칸 */

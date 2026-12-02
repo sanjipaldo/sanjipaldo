@@ -13,11 +13,23 @@ const LIST_HEADERS = [
   "택배사", "상품 간략설명", "판매량", "창고", "바코드", "출고지", "제조연월일", "소비기한"
 ] as const;
 
+// 데이터센터 일괄변경 양식(상품 리스트 위 '일괄변경 양식' → 고쳐서 '엑셀 업로드').
+// 2026-12-02 관리자 신고 "일괄변경 양식에서 원가를 고쳐 올렸는데 수강생 단가가 바뀐다": 예전 양식은 '매입원가' 칸에 수강생 단가를 넣고
+// 올릴 때도 그 칸을 수강생 단가로 읽었으며 원가 칸이 없었습니다. 이제 가격 칸은 DB센터 칸 그대로 5 원가 · 6 수강생 단가 · 7 일반공급가이고
+// (괄호는 발주오라 이름 — 발주오라 매입원가 = DB센터 원가, 공급가 = 일반공급가), 예전 '부자재가'(늘 비어 있던 칸) 자리에 수강생 단가를 두어 다른 칸 위치는 그대로입니다.
 const BULK_HEADERS = [
+  "상품코드", "식별ID(수정금지)", "구분", "상품명", "원가(매입원가)", "수강생 단가", "일반공급가(공급가)",
+  "소비자가", "노출여부", "품절여부", "과세여부", "관리코드", "바코드", "출고지",
+  "제조연월일", "소비기한", "상품 간략설명", "해외배송", "발주상품명", "발주단위"
+] as const;
+// 예전 일괄변경 양식(2026-12-02 전에 받은 파일): '매입원가' 칸 = 수강생 단가라 그대로 받으면 고치지 않은 줄까지 원가가 수강생 단가 값으로 바뀔 수 있어
+// 받지 않고 새 양식을 받으라고 알립니다(단가관리 양식으로 잘못 읽히지 않게 그 검사보다 먼저 봄).
+const LEGACY_BULK_HEADERS = [
   "상품코드", "식별ID(수정금지)", "구분", "상품명", "매입원가", "부자재가", "공급가",
   "소비자가", "노출여부", "품절여부", "과세여부", "관리코드", "바코드", "출고지",
   "제조연월일", "소비기한", "상품 간략설명", "해외배송", "발주상품명", "발주단위"
 ] as const;
+export const LEGACY_BULK_TEMPLATE_MESSAGE = "예전 일괄변경 양식이에요. 예전 양식은 '매입원가' 칸에 수강생 단가가 들어 있어 그대로 올리면 원가·수강생 단가가 잘못 바뀔 수 있어요. 상품 리스트 위 '일괄변경 양식'을 다시 받아(원가·수강생 단가·일반공급가 칸이 따로 있어요) 고친 뒤 올려 주세요.";
 
 type AdminData = Awaited<ReturnType<typeof getAdminCatalog>>;
 type CatalogProduct = AdminData["products"][number];
@@ -138,7 +150,6 @@ function productCode(product: CatalogProduct) {
 
 function listRow(product: CatalogProduct, option?: CatalogProduct["options"][number]) {
   const name = option ? `${product.name} · ${option.name}` : product.name;
-  const aPrice = option?.aPrice ?? product.aPrice;
   const generalPrice = option?.generalPrice ?? product.generalPrice;
   const soldOut = option?.isSoldOut ?? product.isSoldOut;
   return [
@@ -155,7 +166,8 @@ function listRow(product: CatalogProduct, option?: CatalogProduct["options"][num
     null,
     "비과세",
     product.shippingType === "overseas" ? "해외" : "국내",
-    aPrice,
+    // 매입원가 = 원가(2026-12-02 — 예전에는 수강생 단가를 넣어 '매입원가' 이름과 달랐음. 이 파일을 다시 올리면 매입원가·총 원가 → 원가로 읽음)
+    option?.costPrice ?? product.costPrice,
     option?.costPrice ?? product.costPrice,
     generalPrice,
     null,
@@ -178,8 +190,8 @@ function bulkRow(product: CatalogProduct, option?: CatalogProduct["options"][num
     option ? `option:${option.id}` : `product:${product.id}`,
     option ? "옵션" : "상품",
     option ? `${product.name} · ${option.name}` : product.name,
+    option?.costPrice ?? product.costPrice,
     option?.aPrice ?? product.aPrice,
-    null,
     option?.generalPrice ?? product.generalPrice,
     null,
     product.isVisible ? "Y" : "N",
@@ -323,7 +335,7 @@ export async function buildBulkProductWorkbook() {
     worksheet.addRow(bulkRow(product));
     for (const option of product.options) worksheet.addRow(bulkRow(product, option));
   }
-  styleWorksheet(worksheet, [14, 24, 10, 42, 12, 12, 12, 12, 10, 10, 10, 14, 14, 14, 12, 12, 30, 10, 14, 12]);
+  styleWorksheet(worksheet, [14, 24, 10, 42, 14, 13, 14, 12, 10, 10, 10, 14, 14, 14, 12, 12, 30, 10, 14, 12]);
   [5, 6, 7, 8].forEach((index) => {
     worksheet.getColumn(index).numFmt = "#,##0";
   });
@@ -341,12 +353,20 @@ function cellText(cell: ExcelJS.Cell) {
   return String(value).trim();
 }
 
+// 칸 이름 뒤 은/는(받침이 있으면 은): "원가는", "매입원가(수강생 단가)는", "부자재가는"
+function topicParticle(label: string) {
+  const last = label.replace(/[\s)\]]+$/, "").slice(-1);
+  const offset = last ? last.charCodeAt(0) - 0xac00 : -1;
+  if (offset < 0 || offset > 11171) return "은(는)";
+  return offset % 28 === 0 ? "는" : "은";
+}
+
 function cellNumber(cell: ExcelJS.Cell, row: number, label: string, errors: BulkWorkbookPreview["errors"]) {
   const raw = cellText(cell).replace(/,/g, "");
   if (!raw) return null;
   const parsed = Number(raw);
   if (!Number.isInteger(parsed) || parsed < 0) {
-    errors.push({ row, message: `${label}은 0 이상의 정수여야 합니다.` });
+    errors.push({ row, message: `${label}${topicParticle(label)} 0 이상의 정수여야 합니다.` });
     return null;
   }
   return parsed;
@@ -384,6 +404,9 @@ async function parseWorkbook(bytes: Uint8Array) {
     return { worksheet, format: "baljuora" as const, columns };
   }
   const headers = BULK_HEADERS.map((_, index) => cellText(headerRow.getCell(index + 1)));
+  if (headers.every((header, index) => header === LEGACY_BULK_HEADERS[index])) {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", LEGACY_BULK_TEMPLATE_MESSAGE, 400);
+  }
   const isBulkLayout = headers.every((header, index) => header === BULK_HEADERS[index]);
   // 단가관리(danga-admin)·발주오라 "상품 엑셀 일괄변경" 다운로드 양식: 상품 행 + 매출처/그룹 행(그룹 공급가 = A급 단가)
   if (!isBulkLayout && ["상품코드", "구분", "상품명", "매입원가", "공급가"].every((header) => columns.has(header))) {
@@ -515,9 +538,14 @@ async function buildPreview(bytes: Uint8Array, priceFields: PriceField[] = ALL_P
         errors.push({ row: rowNumber, message: "옵션 식별ID가 현재 상품과 일치하지 않습니다." });
         continue;
       }
-      const aPrice = cellNumber(row.getCell(5), rowNumber, "매입원가(수강생 단가)", errors);
-      const generalPrice = cellNumber(row.getCell(7), rowNumber, "공급가(일반공급가)", errors);
+      const costPrice = cellNumber(row.getCell(5), rowNumber, "원가", errors);
+      const aPrice = cellNumber(row.getCell(6), rowNumber, "수강생 단가", errors);
+      const generalPrice = cellNumber(row.getCell(7), rowNumber, "일반공급가", errors);
       const soldOut = cellBoolean(row.getCell(10), rowNumber, "품절여부", errors);
+      if (costPrice !== null) {
+        recordChange(rowNumber, product, option.name, "원가", option.costPrice, costPrice);
+        option.costPrice = costPrice;
+      }
       if (aPrice !== null) {
         recordChange(rowNumber, product, option.name, "수강생 단가", option.aPrice, aPrice);
         option.aPrice = aPrice;
@@ -534,8 +562,9 @@ async function buildPreview(bytes: Uint8Array, priceFields: PriceField[] = ALL_P
     }
 
     const name = cellText(row.getCell(4));
-    const aPrice = cellNumber(row.getCell(5), rowNumber, "매입원가(수강생 단가)", errors);
-    const generalPrice = cellNumber(row.getCell(7), rowNumber, "공급가(일반공급가)", errors);
+    const costPrice = cellNumber(row.getCell(5), rowNumber, "원가", errors);
+    const aPrice = cellNumber(row.getCell(6), rowNumber, "수강생 단가", errors);
+    const generalPrice = cellNumber(row.getCell(7), rowNumber, "일반공급가", errors);
     const visible = cellBoolean(row.getCell(9), rowNumber, "노출여부", errors);
     const soldOut = cellBoolean(row.getCell(10), rowNumber, "품절여부", errors);
     const notes = cellText(row.getCell(17));
@@ -544,6 +573,10 @@ async function buildPreview(bytes: Uint8Array, priceFields: PriceField[] = ALL_P
     if (name) {
       recordChange(rowNumber, product, null, "상품명", product.name, name);
       product.name = name;
+    }
+    if (costPrice !== null) {
+      recordChange(rowNumber, product, null, "원가", product.costPrice, costPrice);
+      product.costPrice = costPrice;
     }
     if (aPrice !== null) {
       recordChange(rowNumber, product, null, "수강생 단가", product.aPrice, aPrice);
@@ -586,9 +619,9 @@ async function buildPreview(bytes: Uint8Array, priceFields: PriceField[] = ALL_P
     changes,
     errors,
     warnings: [
-      "매입원가는 수강생 단가, 공급가는 일반공급가로 반영됩니다.",
-      "부자재가·소비자가·과세여부·관리코드·바코드·출고지·제조연월일·소비기한·발주상품명·발주단위는 현재 데이터센터에 보관되지 않아 변경하지 않습니다.",
-      "발주오라 실시간 API 동기화는 별도 보안 인증 연결 후 활성화됩니다."
+      "원가(매입원가) 칸은 원가, 수강생 단가 칸은 수강생 단가, 일반공급가(공급가) 칸은 일반공급가로 반영됩니다. 값을 지운 칸은 바꾸지 않습니다.",
+      "소비자가·과세여부·관리코드·바코드·출고지·제조연월일·소비기한·발주상품명·발주단위 칸은 이 양식으로 바꾸지 않습니다.",
+      "바뀐 가격은 가격변동 이력에 남고, 발주오라에는 '상품 동기화'(또는 발주오라 동기화 화면)로 보내요."
     ]
   };
   return { preview, drafts, affected, newProducts: [] as NewProductDraft[] };
