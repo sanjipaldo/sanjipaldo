@@ -337,7 +337,8 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
     { key: "products", label: "내 상품", icon: Boxes, to: "/supplier/products", active: section === "products" },
     { key: "home", label: "홈", icon: LayoutDashboard, to: "/supplier/home", active: section === "home" },
     { key: "requests", label: "요청 내역", icon: ClipboardList, to: "/supplier/requests", active: section === "requests", badge: pendingCount },
-    { key: "sales", label: "판매·정산", icon: CalendarDays, to: "/supplier/sales", active: section === "sales" }
+    // 판매·정산은 돈 주머니 3D 그림(관리자 '판매' 탭은 오르는 그래프 — AppTabBar TAB_IMAGES)
+    { key: "sales", label: "판매·정산", icon: CalendarDays, to: "/supplier/sales", active: section === "sales", image: "money-bag" }
   ];
   return (
     <div className="admin-shell supplier-shell">

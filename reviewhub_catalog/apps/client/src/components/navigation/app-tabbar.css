@@ -55,52 +55,60 @@
   .app-tabbar > a:focus-visible,
   .app-tabbar > button:focus-visible { outline: 2px solid #7cc94a; outline-offset: -5px; border-radius: 14px; }
 
-  /* 탭마다 색(2026-12-02 관리자 요청 "아래 메뉴 아이콘을 조금 컬러감 있게 — 지금은 너무 밋밋"):
-     아이콘은 그 색 옅은 칸(--tab-soft) 안에 진한 글자색(--tab-ink), 지금 탭은 진한 색 입체 칸 + 흰 아이콘 + 색 글자. */
-  .app-tabbar > [data-tab] { --tab-tone: #16a34a; --tab-tone-2: #4ade80; --tab-ink: #15803d; --tab-soft: #e7f7ec; --tab-ring: rgba(22, 163, 74, .16); --tab-glow: rgba(22, 163, 74, .5); }
-  .app-tabbar > [data-tab="menu"] { --tab-tone: #4f46e5; --tab-tone-2: #818cf8; --tab-ink: #4338ca; --tab-soft: #eef0ff; --tab-ring: rgba(79, 70, 229, .16); --tab-glow: rgba(79, 70, 229, .5); }
-  .app-tabbar > [data-tab="products"] { --tab-tone: #ea580c; --tab-tone-2: #fb923c; --tab-ink: #c2410c; --tab-soft: #fff1e6; --tab-ring: rgba(234, 88, 12, .16); --tab-glow: rgba(234, 88, 12, .5); }
-  .app-tabbar > [data-tab="home"] { --tab-tone: #16a34a; --tab-tone-2: #4ade80; --tab-ink: #15803d; --tab-soft: #e7f7ec; --tab-ring: rgba(22, 163, 74, .16); --tab-glow: rgba(22, 163, 74, .5); }
-  .app-tabbar > [data-tab="sales"] { --tab-tone: #2563eb; --tab-tone-2: #60a5fa; --tab-ink: #1d4ed8; --tab-soft: #e8f0ff; --tab-ring: rgba(37, 99, 235, .16); --tab-glow: rgba(37, 99, 235, .5); }
-  .app-tabbar > [data-tab="settlements"] { --tab-tone: #7c3aed; --tab-tone-2: #a78bfa; --tab-ink: #6d28d9; --tab-soft: #f2ecff; --tab-ring: rgba(124, 58, 237, .16); --tab-glow: rgba(124, 58, 237, .5); }
-  .app-tabbar > [data-tab="requests"] { --tab-tone: #0d9488; --tab-tone-2: #2dd4bf; --tab-ink: #0f766e; --tab-soft: #e1f6f3; --tab-ring: rgba(13, 148, 136, .18); --tab-glow: rgba(13, 148, 136, .5); }
+  /* 탭 그림(2026-12-02 두 번째 요청 "하단 메뉴 아이콘 다른 디자인으로 — 지금 있는 건 안 어울려"): 예전 탭마다 색 칸 대신
+     운영 홈 칸과 같은 3D 그림(Fluent Emoji 3D, AppTabBar TAB_IMAGES) · 지금 탭은 연두 알약 바탕 + 진한 초록 굵은 글자 + 그림 조금 크게.
+     다른 탭 그림은 채도를 살짝 낮춰 지금 탭이 먼저 보이게. */
   .app-tabbar-icon {
     position: relative;
     display: grid;
     place-items: center;
-    width: 44px;
-    height: 30px;
-    border-radius: 11px;
-    color: var(--tab-ink);
-    background: var(--tab-soft);
-    box-shadow: inset 0 0 0 1px var(--tab-ring);
-    transition: transform .14s ease, background .14s ease, box-shadow .14s ease, color .14s ease;
+    width: 54px;
+    height: 32px;
+    border-radius: 999px;
+    color: #6f766b;
+    background: transparent;
+    transition: background .16s ease, box-shadow .16s ease;
   }
   .app-tabbar-icon svg { display: block; width: 20px; height: 20px; }
-  .app-tabbar > .is-active .app-tabbar-icon {
-    color: #fff;
-    background: linear-gradient(180deg, var(--tab-tone-2) 0%, var(--tab-tone) 100%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), inset 0 -2px 0 rgba(0, 0, 0, .14), 0 6px 12px -5px var(--tab-glow);
-    transform: translateY(-1px);
+  .app-tabbar-3d {
+    display: block;
+    width: 26px;
+    height: 26px;
+    object-fit: contain;
+    opacity: .9;
+    filter: saturate(.8) drop-shadow(0 2px 2px rgba(16, 20, 14, .16));
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-drag: none;
+    transition: transform .16s ease, filter .16s ease, opacity .16s ease;
   }
-  .app-tabbar > a:active .app-tabbar-icon,
-  .app-tabbar > button:active .app-tabbar-icon { transform: scale(.92); }
+  .app-tabbar > .is-active .app-tabbar-icon {
+    color: #163300;
+    background: linear-gradient(180deg, #effbe5 0%, #dbf2c6 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), inset 0 0 0 1px rgba(75, 154, 47, .24), 0 6px 12px -8px rgba(75, 154, 47, .75);
+  }
+  .app-tabbar > .is-active .app-tabbar-3d { opacity: 1; filter: drop-shadow(0 3px 3px rgba(22, 51, 0, .24)); transform: translateY(-1px) scale(1.1); }
+  .app-tabbar > a:active .app-tabbar-3d,
+  .app-tabbar > button:active .app-tabbar-3d { transform: scale(.9); }
   .app-tabbar-label { max-width: 100%; overflow: hidden; color: #6f766b; text-overflow: ellipsis; white-space: nowrap; line-height: 14px; }
-  .app-tabbar > .is-active .app-tabbar-label { color: var(--tab-ink); font-weight: 800; }
-  /* 다크: 자동 다크 규칙(postcss-doogo-dark)이 색 값을 어둡게 바꾸지 않게 탭 색을 모두 다시 적음 */
-  html[data-theme="dark"] .app-tabbar > [data-tab] { --tab-tone: #16a34a; --tab-tone-2: #4ade80; --tab-ink: #86efac; --tab-soft: rgba(74, 222, 128, .13); --tab-ring: rgba(74, 222, 128, .22); --tab-glow: rgba(0, 0, 0, .6); }
-  html[data-theme="dark"] .app-tabbar > [data-tab="menu"] { --tab-tone: #4f46e5; --tab-tone-2: #818cf8; --tab-ink: #a5b4fc; --tab-soft: rgba(129, 140, 248, .15); --tab-ring: rgba(129, 140, 248, .26); --tab-glow: rgba(0, 0, 0, .6); }
-  html[data-theme="dark"] .app-tabbar > [data-tab="products"] { --tab-tone: #ea580c; --tab-tone-2: #fb923c; --tab-ink: #fdba74; --tab-soft: rgba(251, 146, 60, .14); --tab-ring: rgba(251, 146, 60, .26); --tab-glow: rgba(0, 0, 0, .6); }
-  html[data-theme="dark"] .app-tabbar > [data-tab="home"] { --tab-tone: #16a34a; --tab-tone-2: #4ade80; --tab-ink: #86efac; --tab-soft: rgba(74, 222, 128, .13); --tab-ring: rgba(74, 222, 128, .22); --tab-glow: rgba(0, 0, 0, .6); }
-  html[data-theme="dark"] .app-tabbar > [data-tab="sales"] { --tab-tone: #2563eb; --tab-tone-2: #60a5fa; --tab-ink: #93c5fd; --tab-soft: rgba(96, 165, 250, .14); --tab-ring: rgba(96, 165, 250, .26); --tab-glow: rgba(0, 0, 0, .6); }
-  html[data-theme="dark"] .app-tabbar > [data-tab="settlements"] { --tab-tone: #7c3aed; --tab-tone-2: #a78bfa; --tab-ink: #c4b5fd; --tab-soft: rgba(167, 139, 250, .15); --tab-ring: rgba(167, 139, 250, .26); --tab-glow: rgba(0, 0, 0, .6); }
-  html[data-theme="dark"] .app-tabbar > [data-tab="requests"] { --tab-tone: #0d9488; --tab-tone-2: #2dd4bf; --tab-ink: #5eead4; --tab-soft: rgba(45, 212, 191, .13); --tab-ring: rgba(45, 212, 191, .24); --tab-glow: rgba(0, 0, 0, .6); }
+  .app-tabbar > .is-active .app-tabbar-label { color: #163300; font-weight: 800; }
+  /* 다크: 자동 다크 규칙(postcss-doogo-dark)이 알약을 탁하게 바꾸지 않게 손으로 적음 */
+  html[data-theme="dark"] .app-tabbar-icon { color: #8b97a8; }
+  html[data-theme="dark"] .app-tabbar > .is-active .app-tabbar-icon {
+    color: #c6f6a3;
+    background: linear-gradient(180deg, rgba(159, 232, 112, .22) 0%, rgba(159, 232, 112, .12) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), inset 0 0 0 1px rgba(159, 232, 112, .32), 0 6px 14px -8px rgba(0, 0, 0, .7);
+  }
+  html[data-theme="dark"] .app-tabbar-3d { filter: saturate(.85) drop-shadow(0 2px 3px rgba(0, 0, 0, .45)); }
+  html[data-theme="dark"] .app-tabbar > .is-active .app-tabbar-3d { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .5)); }
   html[data-theme="dark"] .app-tabbar .app-tabbar-label { color: #8b97a8; }
-  html[data-theme="dark"] .app-tabbar > .is-active .app-tabbar-label { color: var(--tab-ink); }
+  html[data-theme="dark"] .app-tabbar > .is-active .app-tabbar-label { color: #c6f6a3; }
+  /* 빨간 숫자는 그림 오른쪽 위(알약이 그림보다 넓어서 알약 끝이 아니라 그림에 붙임) */
   .app-tabbar-badge {
     position: absolute;
-    top: -6px;
-    right: -6px;
+    top: -5px;
+    right: auto;
+    left: calc(50% + 5px);
     min-width: 18px;
     height: 18px;
     padding: 0 5px;

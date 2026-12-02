@@ -15,6 +15,7 @@ vi.mock("@/lib/api", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args
 import { AdminHomeBoard, DEFAULT_HOME_LAYOUT, normalizeHomeLayout } from "@/pages/admin/AdminHomeBoard";
 import { resetBaljuoraRunnerForTest, setSyncSetupHidden } from "@/lib/baljuora-window";
 import type { AdminHomeData } from "@/pages/catalog/types";
+import { DEFAULT_SALES_BASIS } from "@repo/shared/baljuora-dashboard";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify({ ok: status < 400, data: body }), { status, headers: { "Content-Type": "application/json" } });
@@ -120,9 +121,22 @@ describe("운영 홈 배치 규칙", () => {
   it("저장한 배치가 없으면 기본 배치, 모르는 칸은 빼고 저장 뒤 새로 생긴 칸은 끝에 붙입니다", () => {
     expect(normalizeHomeLayout(null).visible).toEqual(DEFAULT_HOME_LAYOUT);
     const next = normalizeHomeLayout({ visible: ["notices", "unknown-widget", "sales-kpi", "notices"], known: ["notices", "sales-kpi", "members", "catalog-stats", "sales-today", "sales-daily", "sales-top10", "sourcing", "baljuora"], sizes: { notices: "full", "sales-kpi": "tiny" } });
-    // 저장 뒤 새로 생긴 칸(rank-buyers, 2026-11-27 '발주오라 대시보드')은 기본 배치 순서대로 끝에 붙습니다.
-    expect(next.visible).toEqual(["notices", "sales-kpi", "baljuora-dashboard", "rank-buyers"]);
+    // 저장 뒤 새로 생긴 칸(rank-buyers, 2026-12-02 발주오라 대시보드 부분별 칸 4개)은 기본 배치 순서대로 끝에 붙습니다.
+    expect(next.visible).toEqual(["notices", "sales-kpi", "baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products", "rank-buyers"]);
     expect(next.sizes).toEqual({ notices: "full" });
+  });
+
+  it("예전 한 칸 '발주오라 대시보드'를 저장한 배치는 그 자리에 부분별 칸 4개로, 빼 두었던 배치는 4칸도 빼 둔 그대로(2026-12-02)", () => {
+    const known = ["sales-kpi", "baljuora-dashboard", "members", "catalog-stats", "sales-today", "sales-daily", "sales-top10", "sourcing", "baljuora", "notices", "rank-buyers", "rank-suppliers", "rank-categories"];
+    const kept = normalizeHomeLayout({ visible: ["members", "baljuora-dashboard", "sales-kpi"], known, sizes: { "baljuora-dashboard": "half", members: "full" } });
+    expect(kept.visible).toEqual(["members", "baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products", "sales-kpi"]);
+    expect(kept.sizes).toEqual({ members: "full" });
+    const removed = normalizeHomeLayout({ visible: ["members", "sales-kpi"], known, sizes: {} });
+    expect(removed.visible).toEqual(["members", "sales-kpi"]);
+    // 나눈 칸 하나만 뺀 새 배치는 그대로(나머지 3칸만)
+    const partial = normalizeHomeLayout({ visible: ["baljuora-recent", "baljuora-sellers", "sales-kpi"], known: [...DEFAULT_HOME_LAYOUT], sizes: { "baljuora-sellers": "full" } });
+    expect(partial.visible).toEqual(["baljuora-recent", "baljuora-sellers", "sales-kpi"]);
+    expect(partial.sizes).toEqual({ "baljuora-sellers": "full" });
   });
 });
 
@@ -214,13 +228,13 @@ describe("운영 홈", () => {
     fireEvent.click(within(screen.getByText("최근 공지", { selector: ".ahb-add-list strong" }).closest("li")!).getByRole("button", { name: /넣기/ }));
     expect(widgetOrder(container).at(-1)).toBe("notices");
     fireEvent.click(screen.getByRole("button", { name: "판매 요약 뒤로" }));
-    // 기본 배치 두 번째 칸은 '발주오라 대시보드'(2026-11-27)
-    expect(widgetOrder(container).slice(0, 2)).toEqual(["baljuora-dashboard", "sales-kpi"]);
+    // 기본 배치 두 번째 칸은 발주오라 대시보드 '최근 7일간 주문 현황'(2026-12-02 부분별 칸)
+    expect(widgetOrder(container).slice(0, 2)).toEqual(["baljuora-recent", "sales-kpi"]);
     await waitFor(() => expect(puts.length).toBeGreaterThan(0), { timeout: 2000 });
-    expect(puts.at(-1)?.visible.slice(0, 2)).toEqual(["baljuora-dashboard", "sales-kpi"]);
+    expect(puts.at(-1)?.visible.slice(0, 2)).toEqual(["baljuora-recent", "sales-kpi"]);
     expect(puts.at(-1)?.visible.at(-1)).toBe("notices");
     // 이 기기에도 기억해서 다음에 바로 그 배치로 그립니다.
-    expect(JSON.parse(window.localStorage.getItem("doogo:admin-home-layout:u-admin") ?? "{}").visible.slice(0, 2)).toEqual(["baljuora-dashboard", "sales-kpi"]);
+    expect(JSON.parse(window.localStorage.getItem("doogo:admin-home-layout:u-admin") ?? "{}").visible.slice(0, 2)).toEqual(["baljuora-recent", "sales-kpi"]);
   });
 
   it("저장한 배치(서버)대로 그리고, 기본 배치로 되돌릴 수 있습니다", async () => {
@@ -232,5 +246,103 @@ describe("운영 홈", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /기본 배치로/ })); });
     expect(widgetOrder(container)).toEqual(DEFAULT_HOME_LAYOUT);
     expect(apiFetch.mock.calls.some(([path, init]) => path === "/catalog/admin/home-layout" && (init as RequestInit | undefined)?.method === "DELETE")).toBe(true);
+  });
+});
+
+// 2026-12-02 두 번째 요청 "하나로 합쳐진 칸을 3개로 쪼개서 각각 화면 편집할 수 있게 · 기간별 매출·매출처 TOP도 3D로":
+// 발주오라 대시보드가 부분별 칸 4개(최근 7일간 주문 현황 · 기간별 매출 · 매출처 TOP · 상품별 매출)로 나뉘고, 숫자는 한 번만 불러와 나눠 씁니다.
+describe("운영 홈 발주오라 대시보드 부분별 칸(2026-12-02)", () => {
+  const ourPeriod = (values: Partial<Record<string, number>>) => ({ sales: 0, purchase: 0, margin: 0, orders: 0, quantity: 0, gross: 0, shipping: 0, csAmount: 0, csLines: 0, purchaseGross: 0, purchaseShipping: 0, purchaseCs: 0, ...values });
+  const thisMonth = { key: "thisMonth", label: "이번달", sales: 1_000_000, purchase: 900_000, margin: 100_000, orders: 40, cs: 2, gross: 980_000, shipping: 60_000, csAmount: 40_000, voucher: 0, purchaseGross: 880_000, purchaseShipping: 50_000, purchaseCs: 30_000, purchaseVoucher: 0 };
+  const rankPeriod = { key: "thisMonth", from: monthStart, to: today, label: "이번달" };
+  const official = {
+    available: true,
+    today,
+    basis: DEFAULT_SALES_BASIS,
+    basisText: "배송비 포함 · 주문 상품 줄 수 · 취소·반품 줄도 셈 · 주문대기 뺌",
+    calibration: null,
+    view: {
+      at: "2026-12-02T00:12:00.000Z",
+      recentOrders: { items: [{ key: "total", label: "전체주문", count: 20 }, { key: "shipping", label: "배송중", count: 8 }, { key: "delivered", label: "배송완료", count: 12 }, { key: "returned", label: "반품", count: 1 }] },
+      periods: [thisMonth],
+      topSellers: { period: rankPeriod, rows: [{ name: "나도건강", orders: 12, amount: 400_000 }, { name: "티젠아이", orders: 8, amount: 250_000 }] },
+      topProducts: { period: rankPeriod, rows: [{ name: "토종 천마 70ml 30포", quantity: null, orders: 9, amount: 112_500 }] },
+      errors: []
+    },
+    ours: {
+      periods: [{ ...thisMonth, ours: ourPeriod({ sales: 1_000_000, purchase: 900_000, margin: 100_000, orders: 40, csLines: 2, gross: 980_000, shipping: 60_000, csAmount: 40_000, purchaseGross: 880_000, purchaseShipping: 50_000, purchaseCs: 30_000 }) }],
+      sellers: [
+        { name: "나도건강", orders: 12, amount: 400_000, ours: { name: "나도건강", orders: 12, quantity: 30, amount: 400_000 } },
+        { name: "티젠아이", orders: 8, amount: 250_000, ours: { name: "티젠아이", orders: 7, quantity: 20, amount: 250_000 } }
+      ],
+      products: [{ name: "토종 천마 70ml 30포", quantity: null, orders: 9, amount: 112_500, imageUrl: null, ours: { name: "토종 천마 70ml 30포", orders: 9, quantity: 9, amount: 112_500 } }]
+    },
+    recentOurs: { from: "2026-11-26", to: today, total: 20, orders: 15, cancelled: 0, csLines: 1, byStatus: [{ status: "shipping", label: "배송중", lines: 8 }, { status: "delivered", label: "배송완료", lines: 12 }] }
+  };
+  const officialCalls = () => apiFetch.mock.calls.filter(([path]) => path === "/baljuora/admin/sales/official").length;
+
+  it("네 칸이 숫자를 한 번만 불러와 나눠 쓰고, 칸마다 같음/다름 · 3D 카드 · 메달 — 칸 하나만 빼도 나머지는 그대로", async () => {
+    const base = apiFetch.getMockImplementation()!;
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => (path === "/baljuora/admin/sales/official" ? json(official) : base(path, init)));
+    const { container } = renderBoard();
+    const part = (id: string) => container.querySelector<HTMLElement>(`[data-widget="${id}"]`)!;
+    await waitFor(() => expect(part("baljuora-recent")?.querySelector(".bod-tile")).toBeTruthy());
+    expect(within(part("baljuora-recent")).getByRole("heading", { name: "최근 7일간 주문 현황" })).toBeTruthy();
+    expect(officialCalls()).toBe(1);
+    // 기본 배치: 판매 요약 바로 아래 4칸 · 최근 7일·기간별 매출은 한 줄 전체, 매출처 TOP·상품별 매출은 반 칸씩
+    expect(widgetOrder(container).slice(0, 5)).toEqual(["sales-kpi", "baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products"]);
+    expect(part("baljuora-periods").className).toContain("size-full");
+    expect(part("baljuora-sellers").className).toContain("size-half");
+    expect(part("baljuora-products").className).toContain("size-half");
+    // 최근 7일: 상태 칸 3개 모두 같음 · 3D 그림 · 업데이트 시각
+    const recent = part("baljuora-recent");
+    expect(within(recent).getByText(/DB센터와 모두 같음 · 3칸/)).toBeTruthy();
+    expect(recent.querySelectorAll(".bod-tile")).toHaveLength(3);
+    expect(within(recent).getByText(/발주오라 .* 업데이트/)).toBeTruthy();
+    // 기간별 매출: 큰 숫자 3D 카드 4개(주문건수·실매출·실매입·마진) + 실매출·실매입 내역 + 계산 기준
+    const periods = part("baljuora-periods");
+    expect(within(periods).getByRole("heading", { name: "기간별 매출" })).toBeTruthy();
+    expect(Array.from(periods.querySelectorAll(".bod-kpi em")).map((node) => node.textContent)).toEqual(["주문건수", "실매출", "실매입", "마진"]);
+    expect(within(periods).getByText("1,000,000")).toBeTruthy();
+    expect(within(periods).getByText("40건")).toBeTruthy();
+    expect(Array.from(periods.querySelectorAll(".bod-breakdown-card h4")).map((node) => node.textContent)).toEqual(["실매출 내역", "실매입 내역"]);
+    expect(within(periods).getByText(/DB센터 계산 기준: 배송비 포함/)).toBeTruthy();
+    // 매출처 TOP: 1·2등 3D 메달 · 티젠아이 주문 DB센터 7(다름)
+    const sellers = part("baljuora-sellers");
+    expect(within(sellers).getByRole("heading", { name: "매출처 TOP 2" })).toBeTruthy();
+    expect(Array.from(sellers.querySelectorAll(".bod-no.is-medal img")).map((node) => node.getAttribute("src"))).toEqual(["/assets/icons3d/medal-1.webp", "/assets/icons3d/medal-2.webp"]);
+    expect(within(sellers).getByText("DB센터 7")).toBeTruthy();
+    expect(within(sellers).getByText(/1칸이 DB센터와 달라요/)).toBeTruthy();
+    // 상품별 매출: 주문 9건 · 사진 없으면 상자 그림
+    const products = part("baljuora-products");
+    expect(within(products).getByText("9건")).toBeTruthy();
+    expect(products.querySelector(".sa-thumb.is-empty")).toBeTruthy();
+    // 기간별 매출 칸만 빼기 — 다른 세 칸은 그대로
+    fireEvent.click(screen.getByRole("button", { name: "기간별 매출 빼기" }));
+    expect(widgetOrder(container)).not.toContain("baljuora-periods");
+    expect(widgetOrder(container).filter((id) => id?.startsWith("baljuora-"))).toEqual(["baljuora-recent", "baljuora-sellers", "baljuora-products"]);
+    // 한 칸의 다시 불러오기 = 네 칸 함께 새 숫자
+    fireEvent.click(within(sellers).getByRole("button", { name: "매출처 TOP 2 다시 불러오기" }));
+    await waitFor(() => expect(officialCalls()).toBe(2));
+  });
+
+  it("주문 동기화 전(숫자 없음)에는 칸마다 주문 동기화 안내, 발주오라 칸이 화면에 없으면 숫자를 부르지 않아요", async () => {
+    const base = apiFetch.getMockImplementation()!;
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => (path === "/baljuora/admin/sales/official" ? json({ available: false, basis: DEFAULT_SALES_BASIS, basisText: "배송비 포함", calibration: null }) : base(path, init)));
+    const first = renderBoard();
+    const sellers = await waitFor(() => {
+      const node = first.container.querySelector<HTMLElement>('[data-widget="baljuora-sellers"] .bod-empty');
+      expect(node?.textContent).toContain("매출처 TOP 숫자가 여기 그대로 보이고");
+      return node;
+    });
+    expect(sellers).toBeTruthy();
+    first.unmount();
+    apiFetch.mockClear();
+    savedLayout = { visible: ["notices", "sales-kpi"], known: DEFAULT_HOME_LAYOUT, sizes: {} };
+    window.localStorage.clear();
+    const second = renderBoard();
+    await waitFor(() => expect(widgetOrder(second.container)).toEqual(["notices", "sales-kpi"]));
+    await screen.findByText("9,921,066원");
+    expect(officialCalls()).toBe(0);
   });
 });

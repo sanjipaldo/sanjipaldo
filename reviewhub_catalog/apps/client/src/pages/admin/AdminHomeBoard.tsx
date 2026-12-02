@@ -6,6 +6,9 @@
 // - 배치는 로그인한 아이디마다 서버(/api/catalog/admin/home-layout)에 저장되고, 이 기기에도 바로 그리려고 기억해 둡니다.
 // - 칸마다 색·3D 아이콘(2026-12-02 관리자 요청 "칸마다 색을 구분하고 3D 느낌 아이콘·카드로 가독성 있게"): 칸 색은 admin-home-board.css의
 //   data-widget별 --ahb-tone, 아이콘은 public/assets/icons3d(Microsoft Fluent Emoji 3D, MIT — 같은 폴더 LICENSE.txt).
+// - 발주오라 대시보드(2026-12-02 두 번째 요청 "하나로 합쳐진 칸을 쪼개서 각각 화면 편집할 수 있게"): 예전 한 칸 'baljuora-dashboard'를
+//   부분별 칸 4개(최근 7일간 주문 현황 · 기간별 매출 · 매출처 TOP · 상품별 매출)로 나눴습니다. 숫자는 한 번만 불러와 칸끼리 나눠 쓰고,
+//   예전 칸을 저장해 둔 배치는 그 자리에 4칸으로 바꿔 보여 줍니다(뺐던 배치는 빼 둔 그대로, normalizeHomeLayout).
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -23,13 +26,14 @@ import {
 } from "./sales-widgets";
 import { OpsSyncButtons, OpsSyncPanel, useOpsSync } from "./OpsSync";
 import { HomeSyncSetupCard } from "./baljuora-window-ui";
-import { BaljuoraOfficialPanel } from "./BaljuoraOfficialPanel";
+import { OfficialPartWidget, useOfficialDashboard } from "./BaljuoraOfficialPanel";
 import "./sales-admin.css";
 import "./admin-home-board.css";
 
 export type WidgetId =
   | "sales-kpi" | "members" | "catalog-stats" | "sales-today" | "sales-daily" | "sales-top10"
-  | "sourcing" | "baljuora" | "notices" | "rank-buyers" | "rank-suppliers" | "rank-categories" | "baljuora-dashboard";
+  | "sourcing" | "baljuora" | "notices" | "rank-buyers" | "rank-suppliers" | "rank-categories"
+  | "baljuora-recent" | "baljuora-periods" | "baljuora-sellers" | "baljuora-products";
 type WidgetSize = "full" | "half";
 type WidgetInfo = { id: WidgetId; title: string; description: string; size: WidgetSize; needs: "sales" | "members" | "overview" | "official" };
 
@@ -46,18 +50,25 @@ export const HOME_WIDGETS: WidgetInfo[] = [
   { id: "rank-buyers", title: "매출처(셀러) 순위", description: "기간에 많이 주문한 셀러 10곳", size: "half", needs: "sales" },
   { id: "rank-suppliers", title: "공급사 순위", description: "기간 판매 금액이 큰 공급사", size: "half", needs: "sales" },
   { id: "rank-categories", title: "카테고리 순위", description: "DB센터 1차 카테고리별 판매", size: "half", needs: "sales" },
-  // 2026-11-27 관리자 요청 "주문 동기화를 누르면 발주오라 대시보드 숫자까지 똑같이": 발주오라 대시보드 숫자 그대로 + DB센터 계산과 칸마다 비교
-  { id: "baljuora-dashboard", title: "발주오라 대시보드", description: "주문 동기화 때 읽은 발주오라 대시보드 숫자(최근 7일 주문·기간별 매출·매출처 TOP·상품별 매출)와 DB센터 비교", size: "full", needs: "official" }
+  // 2026-11-27 관리자 요청 "주문 동기화를 누르면 발주오라 대시보드 숫자까지 똑같이": 발주오라 대시보드 숫자 그대로 + DB센터 계산과 칸마다 비교.
+  // 2026-12-02 두 번째 요청으로 한 칸('baljuora-dashboard')을 부분별 칸 4개로 — 화면 편집에서 따로 옮기고 넓이를 바꾸고 뺄 수 있어요.
+  { id: "baljuora-recent", title: "최근 7일간 주문 현황", description: "발주오라 대시보드 최근 7일 주문 상태별 숫자(누르면 주문 목록)와 DB센터 비교", size: "full", needs: "official" },
+  { id: "baljuora-periods", title: "기간별 매출", description: "발주오라 월별 통계와 같은 주문건수·실매출·실매입·마진(오늘·어제·이번달·저번달)과 DB센터 비교", size: "full", needs: "official" },
+  { id: "baljuora-sellers", title: "매출처 TOP", description: "발주오라 대시보드 매출처 TOP 5(주문건수·실매출)와 DB센터 비교", size: "half", needs: "official" },
+  { id: "baljuora-products", title: "상품별 매출", description: "발주오라 대시보드 상품별 매출 TOP 5(썸네일·주문·실매출)와 DB센터 비교", size: "half", needs: "official" }
 ];
 const WIDGET_BY_ID = new Map(HOME_WIDGETS.map((widget) => [widget.id, widget]));
 
 // 칸 제목 옆 3D 아이콘(public/assets/icons3d/<이름>.webp, 256px — 화면에는 받침 안에 30px 안팎)
 type HomeIconName =
   | "money-bag" | "bar-chart" | "handshake" | "package" | "fire" | "calendar" | "trophy" | "inbox-tray"
-  | "arrows-cycle" | "loudspeaker" | "shopping-bags" | "farmer" | "label";
+  | "arrows-cycle" | "loudspeaker" | "shopping-bags" | "farmer" | "label" | "clipboard" | "convenience-store" | "basket";
 export const HOME_WIDGET_ICONS: Record<WidgetId, HomeIconName> = {
   "sales-kpi": "money-bag",
-  "baljuora-dashboard": "bar-chart",
+  "baljuora-recent": "clipboard",
+  "baljuora-periods": "bar-chart",
+  "baljuora-sellers": "convenience-store",
+  "baljuora-products": "basket",
   members: "handshake",
   "catalog-stats": "package",
   "sales-today": "fire",
@@ -80,7 +91,10 @@ export function HomeIcon({ name, small = false }: { name: HomeIconName; small?: 
 }
 
 const widgetIcon = (id: WidgetId) => <HomeIcon name={HOME_WIDGET_ICONS[id]} />;
-export const DEFAULT_HOME_LAYOUT: WidgetId[] = ["sales-kpi", "baljuora-dashboard", "members", "catalog-stats", "sales-today", "sales-daily", "sales-top10", "sourcing", "baljuora", "notices", "rank-buyers"];
+// 발주오라 대시보드 4칸은 판매 요약 바로 아래(2026-11-27 한 칸이던 자리): 최근 7일·기간별 매출은 한 줄 전체, 매출처 TOP·상품별 매출은 반 칸씩 나란히.
+export const DEFAULT_HOME_LAYOUT: WidgetId[] = ["sales-kpi", "baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products", "members", "catalog-stats", "sales-today", "sales-daily", "sales-top10", "sourcing", "baljuora", "notices", "rank-buyers"];
+// 예전 칸 → 나눈 칸(2026-12-02): 저장한 배치에 예전 칸이 있으면 그 자리에 나눈 칸들을 넣고, 예전 칸을 알던 배치는 나눈 칸도 아는 것으로 봅니다.
+const SPLIT_WIDGETS = new Map<string, WidgetId[]>([["baljuora-dashboard", ["baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products"]]]);
 const ALL_IDS = HOME_WIDGETS.map((widget) => widget.id);
 
 type LayoutState = { visible: WidgetId[]; sizes: Partial<Record<WidgetId, WidgetSize>> };
@@ -95,10 +109,15 @@ const isWidgetId = (value: unknown): value is WidgetId => typeof value === "stri
 const count = (value: number) => value.toLocaleString("ko-KR");
 
 // 서버에 저장한 배치 → 화면 배치. 저장한 뒤 새로 생긴 칸(known에 없는 기본 칸)은 끝에 붙여 보여 줍니다.
+// 예전 한 칸 '발주오라 대시보드'는 그 자리에 부분별 칸 4개로(SPLIT_WIDGETS) — 빼 두었던 배치는 4칸도 빼 둔 그대로.
 export function normalizeHomeLayout(stored: StoredLayout | null | undefined): LayoutState {
   if (!stored || !Array.isArray(stored.visible)) return { visible: [...DEFAULT_HOME_LAYOUT], sizes: {} };
-  const visible = stored.visible.filter(isWidgetId).filter((id, index, list) => list.indexOf(id) === index);
   const known = new Set(Array.isArray(stored.known) ? stored.known : []);
+  for (const [legacy, parts] of SPLIT_WIDGETS) if (known.has(legacy)) for (const id of parts) known.add(id);
+  const visible = stored.visible
+    .flatMap((id) => SPLIT_WIDGETS.get(id) ?? [id])
+    .filter(isWidgetId)
+    .filter((id, index, list) => list.indexOf(id) === index);
   for (const id of DEFAULT_HOME_LAYOUT) if (!known.has(id) && !visible.includes(id)) visible.push(id);
   const sizes: LayoutState["sizes"] = {};
   for (const [id, size] of Object.entries(stored.sizes ?? {})) if (isWidgetId(id) && (size === "full" || size === "half")) sizes[id] = size;
@@ -348,6 +367,9 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
   // 주문 동기화·상품 동기화(2026-11-27, 예전 아침 동기화 자리): 끝나면 판매·매출처·상품 숫자를 새로 불러옵니다.
   // 발주오라 대시보드 칸: 주문 동기화가 끝나면 다시 불러옵니다.
   const [officialStamp, setOfficialStamp] = useState(0);
+  // 발주오라 대시보드 부분별 칸(2026-12-02): 화면에 하나라도 있으면 한 번만 불러와 칸끼리 나눠 씁니다(배치를 받은 뒤 — 칸을 뺀 아이디는 부르지 않음).
+  const needsOfficial = layout.visible.some((id) => WIDGET_BY_ID.get(id)?.needs === "official");
+  const official = useOfficialDashboard(officialStamp, layoutReady && needsOfficial);
   const ops = useOpsSync(() => {
     void loadSales();
     void loadMembers();
@@ -479,8 +501,14 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
         return <SalesCard icon={widgetIcon("sales-top10")} title="상품 판매 TOP 10" subtitle={`판매 금액이 큰 순서 · ${salesSubtitle}`} link>{salesGate((summary) => <TopProductsTable summary={summary} />)}</SalesCard>;
       case "rank-buyers":
         return <SalesCard icon={widgetIcon("rank-buyers")} title="매출처(셀러) 순위" subtitle={`많이 주문한 셀러 · ${salesSubtitle}${sales?.basisText ? ` · ${sales.basisText.split(" · ").slice(0, 2).join(" · ")}` : ""}`}>{salesGate((summary) => <BuyerRankList summary={summary} />)}</SalesCard>;
-      case "baljuora-dashboard":
-        return <BaljuoraOfficialPanel stamp={officialStamp} compact icon={widgetIcon("baljuora-dashboard")} />;
+      case "baljuora-recent":
+        return <OfficialPartWidget part="recent" state={official} icon={widgetIcon("baljuora-recent")} />;
+      case "baljuora-periods":
+        return <OfficialPartWidget part="periods" state={official} icon={widgetIcon("baljuora-periods")} />;
+      case "baljuora-sellers":
+        return <OfficialPartWidget part="sellers" state={official} icon={widgetIcon("baljuora-sellers")} />;
+      case "baljuora-products":
+        return <OfficialPartWidget part="products" state={official} icon={widgetIcon("baljuora-products")} />;
       case "rank-suppliers":
         return <SalesCard icon={widgetIcon("rank-suppliers")} title="공급사 순위" subtitle={`공급사 제품 판매 금액 · ${salesSubtitle}`}>{salesGate((summary) => <SupplierRankList summary={summary} />)}</SalesCard>;
       case "rank-categories":

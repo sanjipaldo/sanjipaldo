@@ -190,6 +190,10 @@ describe("발주오라 대시보드 칸", () => {
     expect(screen.getByText("4,257,500")).toBeTruthy();
     // 기간별 매출: 처음에는 이번달 — 발주오라 월별 통계와 같은 줄
     const statement = screen.getByRole("tabpanel", { name: "이번달 매출" });
+    // 2026-12-02 두 번째 요청: 큰 숫자 3D 카드 4개(주문건수·실매출·실매입·마진, 그림·색) + 실매출·실매입 내역 — 숫자는 한 번씩만
+    expect(Array.from(statement.querySelectorAll(".bod-kpi em")).map((node) => node.textContent)).toEqual(["주문건수", "실매출", "실매입", "마진"]);
+    expect(Array.from(statement.querySelectorAll(".bod-kpi .bod-3d")).map((node) => node.getAttribute("src"))).toEqual(["/assets/icons3d/receipt.webp", "/assets/icons3d/money-bag.webp", "/assets/icons3d/package.webp", "/assets/icons3d/chart-increasing.webp"]);
+    expect(Array.from(statement.querySelectorAll(".bod-breakdown-card h4")).map((node) => node.textContent)).toEqual(["실매출 내역", "실매입 내역"]);
     expect(within(statement).getByText("12,041,497")).toBeTruthy();
     expect(within(statement).getByText("413건")).toBeTruthy();
     expect(within(statement).getByText("41건")).toBeTruthy();
@@ -238,7 +242,12 @@ describe("발주오라 대시보드 칸", () => {
     expect(within(rows[0] as HTMLElement).getByText("88건")).toBeTruthy();
     expect(within(rows[0] as HTMLElement).queryByText(/DB센터 \d/)).toBeNull();
     expect(rows[1]!.querySelector(".sa-thumb.is-empty")).toBeTruthy();
-    expect(rows[1]!.querySelector("img")).toBeNull();
+    expect(rows[1]!.querySelector("img.sa-thumb")).toBeNull();
+    // 1·2등은 3D 메달(2026-12-02 두 번째 요청 "최근 7일처럼 3D로") + 1등 대비 막대
+    expect(rows[0]!.querySelector(".bod-no.is-medal img")?.getAttribute("src")).toBe("/assets/icons3d/medal-1.webp");
+    expect(rows[1]!.querySelector(".bod-no.is-medal img")?.getAttribute("src")).toBe("/assets/icons3d/medal-2.webp");
+    expect((rows[0]!.querySelector(".bod-share i") as HTMLElement).style.width).toBe("100%");
+    expect((rows[1]!.querySelector(".bod-share i") as HTMLElement).style.width).toBe("42%");
     expect(screen.getByText(/상품별 매출 '주문' 숫자: 주문 수량\(개\)/)).toBeTruthy();
   });
 

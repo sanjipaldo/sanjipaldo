@@ -4,11 +4,11 @@
 import React, { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BarChart3, Boxes, HandCoins, LayoutDashboard, Menu } from "lucide-react";
-import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
+import { AppTabBar, TAB_IMAGES, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 
 function Where() {
   const location = useLocation();
@@ -103,17 +103,28 @@ describe("휴대폰 아래 탭(2026-12-01)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("탭마다 색(2026-12-02 \"아래 메뉴 아이콘을 컬러감 있게\"): 칸마다 data-tab이 있고 CSS가 탭 색을 모두 정해 둠", () => {
+  it("탭 그림(2026-12-02 두 번째 요청 \"하단 메뉴 아이콘 다른 디자인으로\"): 칸마다 운영 홈과 같은 3D 그림, 지금 탭은 연두 알약", () => {
     renderAt("/admin/home");
     const keys = Array.from(nav().children).map((node) => node.getAttribute("data-tab"));
     expect(keys).toEqual(["menu", "products", "home", "sales", "settlements"]);
+    const images = Array.from(nav().querySelectorAll<HTMLImageElement>("img.app-tabbar-3d")).map((node) => node.getAttribute("src"));
+    expect(images).toEqual(["menu", "products", "home", "sales", "settlements"].map((key) => `/assets/icons3d/${TAB_IMAGES[key]}.webp`));
+    // 그림 파일이 모두 있음(공급사 '요청 내역' · 판매·정산 돈 주머니 포함)
+    const iconDir = path.resolve(__dirname, "../../public/assets/icons3d");
+    for (const name of [...Object.values(TAB_IMAGES), "money-bag"]) expect(existsSync(path.join(iconDir, `${name}.webp`)), name).toBe(true);
+    // 탭에 image를 주면 그 그림(공급사 판매·정산)
+    cleanup();
+    render(
+      <MemoryRouter initialEntries={["/supplier/sales"]}>
+        <AppTabBar label="공급사 아래 메뉴" tabs={[{ key: "sales", label: "판매·정산", icon: Boxes, to: "/supplier/sales", active: true, image: "money-bag" }]} menu={{ label: "전체", icon: Menu, open: false, onToggle: () => undefined, onClose: () => undefined, current: false, controls: "menu-sheet" }} />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole("link", { name: "판매·정산" }).querySelector("img")?.getAttribute("src")).toBe("/assets/icons3d/money-bag.webp");
+    // 예전 탭마다 색 칸은 없애고 지금 탭 알약 · 다크 모드 알약을 손으로 적어 둠
     const css = readFileSync(path.resolve(__dirname, "../components/navigation/app-tabbar.css"), "utf8");
-    for (const key of ["menu", "products", "home", "sales", "settlements", "requests"]) {
-      expect(css, key).toContain(`.app-tabbar > [data-tab="${key}"] { --tab-tone:`);
-      // 다크 모드에서도 탭 색이 어둡게 바뀌지 않게 다시 적어 둠
-      expect(css, `dark ${key}`).toContain(`html[data-theme="dark"] .app-tabbar > [data-tab="${key}"] { --tab-tone:`);
-    }
+    expect(css).not.toContain("--tab-tone");
     expect(css).toContain(".app-tabbar > .is-active .app-tabbar-icon {");
+    expect(css).toContain('html[data-theme="dark"] .app-tabbar > .is-active .app-tabbar-icon {');
   });
 
   it("'전체' 메뉴는 화면 전체가 아니라 왼쪽에서 나오는 약 2/3 폭 서랍(위 줄·아래 탭은 그대로 · 나머지는 어둡게)", () => {
