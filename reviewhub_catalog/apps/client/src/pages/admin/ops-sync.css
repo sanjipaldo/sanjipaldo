@@ -2,20 +2,37 @@
 .ahb-side { display: grid; justify-items: end; gap: 10px; }
 /* 2026-11-30 "여기 여백 없애줘": 버튼 밑 마지막 시각이 버튼보다 넓어 버튼 사이가 벌어졌던 것 — 칸 폭 = 버튼 폭, 시각은 그 안에서 */
 .osync { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 8px; }
-.osync-item { display: grid; grid-template-columns: max-content; gap: 5px; min-width: 0; }
-.osync-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 50px; padding: 0 20px 0 16px; border: 0; border-radius: 999px; font: inherit; cursor: pointer; transition: transform .12s, box-shadow .12s, background .12s; }
-.osync-button.is-full { color: #2b2100; background: #ffd43b; box-shadow: 0 6px 16px rgba(176, 132, 0, .24); }
+.osync-item { display: grid; grid-template-columns: max-content; gap: 9px; min-width: 0; }
+/* 3D 버튼(2026-12-02 관리자 요청 "동기화 버튼도 아래 발주오라 대시보드처럼 3D로"): 색은 그대로(노랑·연두·진녹)에
+ * ① 위가 밝은 그라데이션 ② 위쪽 빛(::before) ③ 아래 두께(같은 색 진한 바닥, --osync-edge) ④ 색이 밴 그림자(--osync-glow).
+ * 누르면 두께만큼 내려가고(:active), 아이콘은 운영 홈 칸과 같은 3D 그림 받침(.osync-icon3d). */
+.osync-button { --osync-hi: rgba(255, 255, 255, .7); --osync-inner: rgba(14, 15, 12, .12); --osync-edge: #c9c9c9; --osync-glow: rgba(14, 15, 12, .3);
+  position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 22px 0 7px; border: 0; border-radius: 999px; font: inherit; cursor: pointer;
+  box-shadow: inset 0 1px 0 var(--osync-hi), inset 0 -2px 0 var(--osync-inner), 0 4px 0 var(--osync-edge), 0 12px 22px -8px var(--osync-glow);
+  transition: transform .12s, box-shadow .12s, filter .12s; }
+.osync-button::before { content: ""; position: absolute; z-index: -1; top: 3px; right: 16px; left: 16px; height: 46%; border-radius: 999px; background: linear-gradient(180deg, rgba(255, 255, 255, .55), rgba(255, 255, 255, 0)); pointer-events: none; }
+.osync-button.is-full { --osync-inner: rgba(160, 115, 0, .16); --osync-edge: #d6a200; --osync-glow: rgba(176, 132, 0, .45); color: #2b2100; background: linear-gradient(180deg, #ffe680 0%, #ffd43b 52%, #f7c71c 100%); }
 .osync-button.is-full svg { color: #6b4e00; }
-.osync-button.is-full:hover:not(:disabled) { background: #ffcb16; }
-.osync-button.is-orders { color: #0e0f0c; background: #9fe870; box-shadow: 0 6px 16px rgba(65, 120, 30, .18); }
-.osync-button.is-products { color: #fff; background: #163300; box-shadow: 0 6px 16px rgba(22, 51, 0, .22); }
+.osync-button.is-full:hover:not(:disabled) { background: linear-gradient(180deg, #ffe066 0%, #ffcb16 52%, #f2bd00 100%); }
+.osync-button.is-orders { --osync-inner: rgba(47, 87, 17, .14); --osync-edge: #5fae35; --osync-glow: rgba(65, 120, 30, .42); color: #0e0f0c; background: linear-gradient(180deg, #c6f6a6 0%, #9fe870 52%, #8ad95c 100%); }
+.osync-button.is-orders:hover:not(:disabled) { background: linear-gradient(180deg, #bdf39a 0%, #94e262 52%, #7fd04f 100%); }
+.osync-button.is-products { --osync-hi: rgba(255, 255, 255, .22); --osync-inner: rgba(0, 0, 0, .28); --osync-edge: #081800; --osync-glow: rgba(22, 51, 0, .55); color: #fff; background: linear-gradient(180deg, #2f5a12 0%, #163300 55%, #102700 100%); }
+.osync-button.is-products::before { background: linear-gradient(180deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, 0)); }
 .osync-button.is-products svg { color: #9fe870; }
-.osync-button:hover:not(:disabled) { transform: translateY(-1px); }
-.osync-button:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2px; }
+.osync-button.is-products:hover:not(:disabled) { background: linear-gradient(180deg, #386a17 0%, #1d4100 55%, #143000 100%); }
+.osync-button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: inset 0 1px 0 var(--osync-hi), inset 0 -2px 0 var(--osync-inner), 0 5px 0 var(--osync-edge), 0 16px 26px -10px var(--osync-glow); }
+.osync-button:active:not(:disabled) { transform: translateY(3px); box-shadow: inset 0 1px 0 var(--osync-hi), inset 0 -1px 0 var(--osync-inner), 0 1px 0 var(--osync-edge), 0 4px 10px -6px var(--osync-glow); }
+.osync-button:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 3px; }
 .osync-button:disabled { cursor: default; opacity: .78; transform: none; }
-.osync-button.is-working.is-full { background: #fff1b8; }
-.osync-button.is-working.is-orders { background: #d9f5c4; }
-.osync-button.is-working.is-products { background: #3b5a24; }
+.osync-button.is-working.is-full { background: linear-gradient(180deg, #fff7d1 0%, #fff1b8 55%, #ffe891 100%); }
+.osync-button.is-working.is-orders { background: linear-gradient(180deg, #ebfbdf 0%, #d9f5c4 55%, #c7edab 100%); }
+.osync-button.is-working.is-products { background: linear-gradient(180deg, #4f7535 0%, #3b5a24 55%, #304f1b 100%); }
+/* 3D 그림 받침: 흰 유리 같은 둥근 네모(운영 홈 칸 제목 .ahb-icon3d와 같은 모양) */
+.osync-icon3d { display: inline-grid; flex: 0 0 auto; place-items: center; width: 38px; height: 38px; border-radius: 13px; background: linear-gradient(150deg, #fff 0%, #f6f7f2 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -3px 0 rgba(14, 15, 12, .07), 0 0 0 1px rgba(14, 15, 12, .07), 0 6px 12px -6px rgba(14, 15, 12, .38); }
+.osync-icon3d img { display: block; width: 27px; height: 27px; object-fit: contain; filter: drop-shadow(0 3px 3px rgba(14, 15, 12, .22)); user-select: none; -webkit-user-drag: none; }
+.osync-button.is-products .osync-icon3d { background: linear-gradient(150deg, #f6fcf1 0%, #dff3cf 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), inset 0 -3px 0 rgba(22, 51, 0, .14), 0 0 0 1px rgba(159, 232, 112, .5), 0 6px 14px -6px rgba(0, 0, 0, .6); }
+.osync-button .osync-icon3d .osync-spin { color: #3d4a37; }
 .osync-label { display: grid; justify-items: start; gap: 1px; line-height: 1.15; text-align: left; }
 .osync-label b { font-size: 15px; font-weight: 850; letter-spacing: -.01em; }
 .osync-label small { font-size: 11px; font-weight: 700; opacity: .78; }
@@ -139,7 +156,9 @@ button.osync-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2p
   .osync { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
   .osync-item { grid-template-columns: minmax(0, 1fr); justify-items: stretch; }
   .osync-item.is-full { grid-column: 1 / -1; }
-  .osync-button { width: 100%; min-height: 54px; padding: 0 10px; gap: 7px; }
+  .osync-button { width: 100%; min-height: 56px; padding: 0 12px 0 8px; gap: 8px; }
+  .osync-icon3d { width: 38px; height: 38px; border-radius: 13px; }
+  .osync-icon3d img { width: 27px; height: 27px; }
   .osync-label b { font-size: 14px; }
   .osync-label small { font-size: 10.5px; }
   .osync-last { font-size: 11.5px; text-align: center; }
@@ -149,5 +168,5 @@ button.osync-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2p
 }
 @media (max-width: 359px) {
   .osync-button { padding: 0 8px; }
-  .osync-button > svg { display: none; }
+  .osync-button > .osync-icon3d { display: none; }
 }

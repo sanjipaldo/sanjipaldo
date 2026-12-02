@@ -239,6 +239,10 @@ describe("운영 홈 전체 동기화(노란 버튼)", () => {
     expect(buttons[0]).toContain("DB센터 ↔ 발주오라");
     expect(buttons[1]).toContain("주문 동기화");
     expect(buttons[2]).toContain("상품 동기화");
+    // 2026-12-02 3D 버튼: 버튼마다 운영 홈 칸과 같은 3D 그림 받침(전체 = 양방향 화살표 · 주문 = 영수증 · 상품 = 상자)
+    const icons = [...document.querySelectorAll(".osync-button .osync-icon3d img")].map((node) => node.getAttribute("src"));
+    expect(icons).toEqual(["/assets/icons3d/repeat.webp", "/assets/icons3d/receipt.webp", "/assets/icons3d/package.webp"]);
+    expect(document.querySelector(".osync-button .osync-icon3d")?.getAttribute("aria-hidden")).toBe("true");
     const lines = [...document.querySelectorAll(".osync-last")].map((node) => node.textContent ?? "");
     expect(lines[0]).toContain("12분 전");
     expect(lines[1]).toContain("12분 전");
