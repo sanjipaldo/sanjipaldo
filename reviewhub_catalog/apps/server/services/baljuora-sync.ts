@@ -67,6 +67,7 @@ import { EXTRAS_NOT_READY_MESSAGE, loadProductExtrasMap, saveProductExtras } fro
 import { categoryTreeReady, loadCategoryLinks, loadCategoryTree as loadDoogoCategoryTree, loadSubcategoryRows, replaceCategoryLinks } from "./category-links";
 import { mirroredNodeMap, productLinksFromBaljuora, type CategoryTreeIndex } from "@repo/shared/category-tree";
 import { bundleImageUrlFor, buildBundlePushItems, collectBundleBatch, finishBundleRead, ingestBundleResults, readBundleSnapshots, recordBundlePush, type BundlePushItem, type BundlePushLeftovers, type BundleReadState } from "./baljuora-bundles";
+import { getBaljuoraSyncTimes, recordBaljuoraPull } from "./baljuora-sync-times";
 
 const PROVIDER = "baljuora";
 const STORE_SETTINGS = "settings";
@@ -2780,7 +2781,7 @@ export async function getBaljuoraOverview() {
   return guard(async () => {
     const db = getDb();
     await expireStaleJobs();
-    const [settings, { doogoCategories, baljuoraCategories }, group, linkCount, recentJobs, active, doogoPolicies, baljuoraPolicies] = await Promise.all([
+    const [settings, { doogoCategories, baljuoraCategories }, group, linkCount, recentJobs, active, doogoPolicies, baljuoraPolicies, syncTimes] = await Promise.all([
       getBaljuoraSettings(),
       loadCategoryContext(),
       readStore<{ id: string; name: string } | null>(STORE_GROUP, null),
@@ -2788,7 +2789,8 @@ export async function getBaljuoraOverview() {
       db.select({ ...JOB_LIGHT_COLUMNS, ...JOB_META_COLUMNS }).from(baljuoraSyncJobs).orderBy(desc(baljuoraSyncJobs.createdAt)).limit(12),
       db.select({ ...JOB_LIGHT_COLUMNS, ...JOB_META_COLUMNS }).from(baljuoraSyncJobs).where(inArray(baljuoraSyncJobs.status, ["waiting", "running"])).orderBy(desc(baljuoraSyncJobs.createdAt)).limit(1),
       loadDoogoShippingPolicies(),
-      readStore<BaljuoraShippingPolicy[]>(STORE_POLICIES, [])
+      readStore<BaljuoraShippingPolicy[]>(STORE_POLICIES, []),
+      getBaljuoraSyncTimes()
     ]);
     const lastCompare = recentJobs.find((job) => job.type === "compare" && job.status === "done");
     const lastPush = recentJobs.find((job) => job.type === "push" && job.status === "done");
@@ -2815,6 +2817,8 @@ export async function getBaljuoraOverview() {
       linkedCount: Number(linkCount[0]?.count ?? 0),
       lastCompareAt: lastCompare?.finishedAt ?? null,
       lastPushAt: lastPush?.finishedAt ?? null,
+      // '동기화' 칸 머리의 마지막 동기화(방향마다, 2026-12-02 — services/baljuora-sync-times.ts)
+      syncTimes,
       activeJob: active[0] ? lightJobView(active[0]) : null,
       jobs: recentJobs.map((job) => lightJobView(job))
     };
@@ -3193,6 +3197,8 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
     }
     // 가져오면서 새로 만든 DB센터 배송 정책은 발주오라 정책과 연결해 둡니다(다음 비교부터 같은 정책으로 봄).
     if (policyContext?.changed) await saveBaljuoraSettings({ shippingPolicyMap: policyContext.map });
+    // '동기화' 칸 머리의 마지막 발주오라 → DB센터 시각: 상품을 하나라도 맞췄거나(이미 같음 포함) 등록했을 때
+    if (result.updated + result.created + result.unchanged > 0) await recordBaljuoraPull("pull");
     return result;
   });
 }

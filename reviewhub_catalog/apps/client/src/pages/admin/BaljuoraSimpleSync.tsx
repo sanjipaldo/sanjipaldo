@@ -22,7 +22,7 @@ import {
   type BaljuoraFieldDiff,
   type BaljuoraSyncField
 } from "@repo/shared/baljuora-sync";
-import type { ProductOptions } from "./OpsSync";
+import { formatSyncTime, relativeTime, type ProductOptions } from "./OpsSync";
 import "./baljuora-simple-sync.css";
 
 export type SyncDirection = "push" | "pull";
@@ -32,6 +32,8 @@ type PullSkip = { id: string; name: string; field: BaljuoraSyncField; reason: st
 type PullResult = { updated: number; created: number; unchanged?: number; restored?: number; failed: Array<{ id: string; name: string; error: string }>; skipped?: PullSkip[] };
 type PullSummary = { updated: number; created: number; restored: number; unchanged: number; categories: string | null; suppliers: string | null; failed: PullResult["failed"]; skipped: PullSkip[] };
 export type FinishedCompare = { id: string; status: string; summary: Record<string, unknown> | null } | null;
+// '동기화' 칸 머리의 마지막 동기화(2026-12-02): 방향마다 서버가 고른 가장 늦은 시각(services/baljuora-sync-times.ts)
+export type SyncTimes = { push: string | null; pull: string | null };
 
 // 옮길 것(상품 칸): 칸 묶음 하나 = 체크 하나
 type FieldOption = { key: string; label: string; hint: string; fields: BaljuoraSyncField[] };
@@ -132,7 +134,7 @@ function movable(direction: SyncDirection, diff: BaljuoraFieldDiff) {
   return direction === "pull" ? canPullDiff(diff, true) : canPushDiff(diff, true);
 }
 
-export function BaljuoraSimpleSync({ items, baljuoraOnly, compared, lastCompareAt, treeOps, disabled, finishedCompare, onStartPush, onStartCompare, onPulled }: {
+export function BaljuoraSimpleSync({ items, baljuoraOnly, compared, lastCompareAt, treeOps, disabled, finishedCompare, onStartPush, onStartCompare, onPulled, syncTimes = null }: {
   items: SimpleItem[];
   baljuoraOnly: OnlyItem[];
   compared: boolean;
@@ -147,6 +149,8 @@ export function BaljuoraSimpleSync({ items, baljuoraOnly, compared, lastCompareA
   // 발주오라 → DB센터: 읽기 작업을 만들고 작업 id를 돌려줌(못 만들면 null)
   onStartCompare: (body: { type: "compare"; sales: boolean; suppliers: boolean }) => Promise<string | null>;
   onPulled: () => Promise<void>;
+  // 머리 오른쪽 위 마지막 동기화(DB센터 → 발주오라 · 발주오라 → DB센터)
+  syncTimes?: SyncTimes | null;
 }) {
   const [direction, setDirection] = useState<SyncDirection>(readDirection);
   const [checked, setChecked] = useState<Set<string>>(() => new Set([...SIMPLE_FIELD_OPTIONS.map((option) => option.key), ...PUSH_LIST_OPTIONS.map((option) => option.key), ...PULL_LIST_OPTIONS.map((option) => option.key)].filter((key) => !DEFAULT_OFF.has(key) && key !== "suppliers")));
@@ -226,6 +230,7 @@ export function BaljuoraSimpleSync({ items, baljuoraOnly, compared, lastCompareA
   // ── 발주오라 → DB센터: 읽기가 끝나면 고른 것을 반영 ──
   const runPull = useCallback(async (plan: PullIntent) => {
     const next: PullSummary = { updated: 0, created: 0, restored: 0, unchanged: 0, categories: null, suppliers: null, failed: [], skipped: [] };
+    let categoryDone = false;
     setSummary(null);
     try {
       // 1) 카테고리: 발주오라 카테고리 목록(브랜드별 포함)을 DB센터에 똑같이 만들고 상품 카테고리도 발주오라와 같게
@@ -237,6 +242,7 @@ export function BaljuoraSimpleSync({ items, baljuoraOnly, compared, lastCompareA
               await apiFetch("/baljuora/admin/categories/align/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
             );
             if (step.done) {
+              categoryDone = true;
               const totals = step.preview.last?.totals;
               next.categories = totals ? `새 카테고리 ${count(totals.createdCategories)}개 · 상품 ${count(totals.linksChanged)}개${totals.failed ? ` · 실패 ${totals.failed}건` : ""}` : "카테고리를 맞췄어요";
               break;
@@ -281,6 +287,9 @@ export function BaljuoraSimpleSync({ items, baljuoraOnly, compared, lastCompareA
         done += part.length;
         setRunning({ step: "발주오라에만 있는 상품 등록 중", done, total });
       }
+      // 머리의 마지막 발주오라 → DB센터 시각: 바꿀 것이 없었던 회차도 적음(상품을 맞춘 때는 서버가 이미 적음). 고른 일이 모두 실패했으면 적지 않음.
+      const synced = (plan.category && categoryDone) || next.updated + next.created + next.unchanged > 0 || (total === 0 && !(plan.category && !categoryDone));
+      if (synced) await apiFetch("/baljuora/admin/sync-times/pull", { method: "POST" }).catch(() => undefined);
       setSummary(next);
       toast.success(`발주오라 → DB센터 동기화를 마쳤어요 · 상품 ${count(next.updated)}개${next.created ? ` · 새로 등록 ${count(next.created)}개` : ""}`);
     } catch (error) {
@@ -385,8 +394,11 @@ export function BaljuoraSimpleSync({ items, baljuoraOnly, compared, lastCompareA
   return (
     <section className={`admin-card bjs is-${direction}`} aria-labelledby="bjs-title">
       <div className="bjs-head">
-        <h2 id="bjs-title">동기화</h2>
-        <p>① 방향을 고르고 ② 옮길 것을 체크한 뒤 ③ <b>동기화</b>를 누르세요. 고른 것만, 지금 다른 상품만 맞춰요.</p>
+        <div className="bjs-head-text">
+          <h2 id="bjs-title">동기화</h2>
+          <p>① 방향을 고르고 ② 옮길 것을 체크한 뒤 ③ <b>동기화</b>를 누르세요. 고른 것만, 지금 다른 상품만 맞춰요.</p>
+        </div>
+        <LastSyncList times={syncTimes} direction={direction} />
       </div>
 
       <div className="bjs-direction" role="group" aria-label="동기화 방향">
@@ -494,6 +506,40 @@ export function BaljuoraSimpleSync({ items, baljuoraOnly, compared, lastCompareA
         </div>
       )}
     </section>
+  );
+}
+
+// 머리 오른쪽 위 마지막 동기화 두 칸(2026-12-02 관리자 요청 "최근에 몇월 몇일날 DB센터에서 > 발주오라에 넘겼는지 … 반대로도"):
+// "DB센터 → 발주오라 · 마지막 동기화 / 12월 2일 (수) 오전 8:41 · 3시간 전". DB센터 → 발주오라 = 초록, 발주오라 → DB센터 = 파랑(방향 표시 색과 같음),
+// 지금 고른 방향 칸은 색을 채웁니다. 'N분 전'은 1분마다 새로 셈.
+export function LastSyncList({ times, direction }: { times: SyncTimes | null; direction: SyncDirection }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const rows: Array<{ key: SyncDirection; from: string; to: string; at: string | null }> = [
+    { key: "push", from: "DB센터", to: "발주오라", at: times?.push ?? null },
+    { key: "pull", from: "발주오라", to: "DB센터", at: times?.pull ?? null }
+  ];
+  return (
+    <ul className="bjs-last" aria-label="마지막 동기화">
+      {rows.map((row) => {
+        const FromIcon = row.key === "push" ? Database : Store;
+        const ToIcon = row.key === "push" ? Store : Database;
+        return (
+          <li key={row.key} className={`bjs-last-item is-${row.key}${row.key === direction ? " is-current" : ""}`} aria-current={row.key === direction ? "true" : undefined}>
+            <span className="bjs-last-icon" aria-hidden="true"><FromIcon size={15} /><ArrowRight size={12} strokeWidth={3} /><ToIcon size={15} /></span>
+            <span className="bjs-last-text">
+              <small><b>{row.from} → {row.to}</b> 마지막 동기화</small>
+              {row.at
+                ? <strong><time dateTime={row.at}>{formatSyncTime(row.at)}</time><em>{relativeTime(row.at, now)}</em></strong>
+                : <strong className="is-none">아직 기록이 없어요</strong>}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

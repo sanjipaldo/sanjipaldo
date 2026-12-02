@@ -62,6 +62,7 @@ import { continueAllFromAdmin, continueProductSyncFromAdmin, getOpsSyncStatus, p
 import { continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
 import { getBundleOverview } from "../services/baljuora-bundles";
 import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jobs";
+import { getBaljuoraSyncTimes, recordBaljuoraPull } from "../services/baljuora-sync-times";
 
 export const baljuoraRouter = new Hono();
 // 관리자 저장·책갈피 결과가 성공하면 공개 단가표 "바뀜 표시"를 새로 적습니다(services/catalog-version.ts).
@@ -433,6 +434,14 @@ baljuoraRouter.post("/admin/pull", adminRoute, async (c) => {
   } catch (error) {
     return errorResponse(c, error);
   }
+});
+
+// '동기화' 칸 머리의 마지막 동기화 시각(2026-12-02). POST pull = 동기화 칸이 발주오라 → DB센터 반영을 마쳤음(바꿀 것이 없었던 회차도 —
+// 상품을 맞춘 때는 /admin/pull이 이미 적음). 공개 단가표와 상관없는 기록이라 바뀜 표시를 올리지 않습니다(catalog-version.ts).
+baljuoraRouter.get("/admin/sync-times", adminRoute, async (c) => c.json(apiSuccess(await getBaljuoraSyncTimes())));
+baljuoraRouter.post("/admin/sync-times/pull", adminRoute, async (c) => {
+  await recordBaljuoraPull("simple");
+  return c.json(apiSuccess(await getBaljuoraSyncTimes()));
 });
 
 // 카테고리 맞추기: 연결되지 않은 발주오라 카테고리를 DB센터에 같은 이름으로 만들고 연결합니다(발주오라는 바꾸지 않음).

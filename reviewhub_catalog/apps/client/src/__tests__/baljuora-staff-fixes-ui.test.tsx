@@ -90,7 +90,8 @@ describe("동기화 칸: 도매몰 노출 두 묶음(2026-12-02 맨 위 '동기�
     // 읽기가 끝나면(마지막으로 읽은 때가 누른 뒤) 저절로: 카테고리 맞추기 → 고른 칸 → 발주오라에만 있는 상품
     view.rerender(<BaljuoraSimpleSync {...props} lastCompareAt={new Date(Date.now() + 1000).toISOString()} finishedCompare={{ id: "job-read", status: "done", summary: null }} />);
     await waitFor(() => expect(onPulled).toHaveBeenCalled());
-    expect(bodies.map((entry) => entry.path)).toEqual(["/baljuora/admin/categories/align/run", "/baljuora/admin/pull", "/baljuora/admin/pull", "/baljuora/admin/pull"]);
+    // 끝나면 머리의 마지막 발주오라 → DB센터 시각을 적음(2026-12-02)
+    expect(bodies.map((entry) => entry.path)).toEqual(["/baljuora/admin/categories/align/run", "/baljuora/admin/pull", "/baljuora/admin/pull", "/baljuora/admin/pull", "/baljuora/admin/sync-times/pull"]);
     const pulls = bodies.slice(1).map((entry) => entry.body) as Array<{ productIds?: string[]; fields?: string[]; baljuoraIds?: string[] }>;
     expect(pulls[0]).toMatchObject({ productIds: ["p-on-1", "p-on-2"] });
     expect(pulls[0]?.fields).toContain("visible");

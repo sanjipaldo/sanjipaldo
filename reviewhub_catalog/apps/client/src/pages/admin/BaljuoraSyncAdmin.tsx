@@ -25,7 +25,7 @@ import {
   type BaljuoraSyncField
 } from "@repo/shared/baljuora-sync";
 import { certificationLabel, formatContent, formatShippingUnit } from "@repo/shared/product-extras";
-import { BaljuoraSimpleSync, type FinishedCompare } from "./BaljuoraSimpleSync";
+import { BaljuoraSimpleSync, type FinishedCompare, type SyncTimes } from "./BaljuoraSimpleSync";
 import { OpsSyncPanel, useOpsSync, type ProductOptions } from "./OpsSync";
 import { BaljuoraCategoryTreeCard, type CategoryTreeView } from "./BaljuoraCategoryTreeCard";
 import { BaljuoraAlignSettings, type BaljuoraPolicyOption, type DoogoPolicyOption } from "./BaljuoraAlignSettings";
@@ -69,6 +69,8 @@ type Overview = {
   linkedCount: number;
   lastCompareAt: string | null;
   lastPushAt: string | null;
+  // '동기화' 칸 머리의 마지막 동기화(방향마다, 2026-12-02 · 예전 서버면 없음)
+  syncTimes?: SyncTimes | null;
   activeJob: JobView | null;
   jobs: JobView[];
 };
@@ -599,6 +601,7 @@ export function BaljuoraSyncAdmin() {
         onStartPush={async (options: ProductOptions) => { await ops.startProducts(options); return true; }}
         onStartCompare={(body) => startJob(body, "compare")}
         onPulled={load}
+        syncTimes={overview?.syncTimes ?? null}
       />
 
       {/* DB센터 → 발주오라 진행·결과(운영 홈 상품 동기화와 같은 칸) · 운영 홈에서 시작한 주문·전체 동기화도 진행 중이면 보임 */}
