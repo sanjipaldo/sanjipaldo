@@ -3,7 +3,9 @@
    이제 모두 같은 칩: 높이 40px · 모서리 12px · 흰색 → 옅은 회색 면 + 위 밝은 선 + 옅은 그림자 · 칩 안 22px 3D 그림(받침 칸 없이) + 굵은 글자.
    '발주오라'만 연두 면(눈에 띄게 — 2026-12-02 "눈에 띄게" 요청), 다크 모드 버튼은 네모 칩 안 3D 달(다크 모드면 해).
    순서: (앱 설치 칩) · 발주오라 · 마스터 관리자 · 달 / 공급사: (앱 설치 칩) · 공급사 안내 · 공급사 이름 · 달.
-   휴대폰(720px 이하)은 이름 칩을 그림만 보이는 네모로(설정으로 가는 버튼은 그대로), 400px 이하는 '발주오라' ↗ 표시를 뺍니다. */
+   휴대폰도 같은 순서로 이름(마스터 관리자·공급사 이름)이 글자로 보입니다(같은 날 두 번째 — 관리자 요청 사진: 휴대폰 위 줄에서 '마스터 관리자'를
+   발주오라와 달 사이로. 첫 배포는 휴대폰에서 이름 칩을 그림만 보이는 네모로 줄여 글자가 사라졌음). 폭별로 칩을 줄여 한 줄에 맞추고(아래 휴대폰 규칙),
+   그래도 자리가 모자라면(긴 공급사 이름·큰 글씨 설정) 이름만 …으로 줄어 화면 밖으로 넘치지 않습니다. */
 .admin-topbar-tools .topbar-tool {
   display: inline-flex;
   flex: 0 0 auto;
@@ -67,21 +69,41 @@ html[data-theme="dark"] .admin-topbar-tools .topbar-tool.is-baljuora:hover { bor
 html[data-theme="dark"] .admin-topbar-tools .topbar-tool .topbar-tool-arrow { color: #b8f09a; }
 html[data-theme="dark"] .admin-topbar-tools .topbar-tool .topbar-tool-3d { filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)); }
 
-/* 휴대폰: 이름 칩은 그림만(네모 40px), 칩 조금 작게 */
+/* 휴대폰·태블릿(720px 이하): 칩 조금 작게 · 이름 칩은 그림 + 이름.
+   버튼 묶음과 이름 칩만 줄어들 수 있어(다른 칩은 그대로) 자리가 모자라면 이름이 …으로 줄어듭니다. */
 @media (max-width: 720px) {
+  .admin-topbar .admin-topbar-tools { flex: 0 1 auto; min-width: 0; }
   .admin-topbar-tools .topbar-tool { gap: 6px; height: 38px; padding: 0 11px 0 8px; border-radius: 11px; font-size: 13px; }
-  .admin-topbar-tools .topbar-tool.is-icon,
-  .admin-topbar-tools .topbar-tool.is-account { width: 38px; padding: 0; }
-  .admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { display: none; }
+  .admin-topbar-tools .topbar-tool.is-icon { width: 38px; padding: 0; }
+  .admin-topbar-tools .topbar-tool.is-account { flex: 0 1 auto; min-width: 38px; overflow: hidden; }
+  .admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { min-width: 0; max-width: 8em; }
 }
-@media (max-width: 400px) {
+/* 휴대폰(479px 이하): 이름 칩은 글자만(예전 휴대폰 '마스터 관리자' 칩처럼) · '발주오라' ↗ 표시 뺌 */
+@media (max-width: 479px) {
   .admin-topbar-tools .topbar-tool .topbar-tool-arrow { display: none; }
+  .admin-topbar-tools .topbar-tool.is-account { padding: 0 10px; }
+  .admin-topbar-tools .topbar-tool.is-account .topbar-tool-3d { display: none; }
+  .admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { max-width: 7em; }
 }
-@media (max-width: 389px) {
+/* 아이폰 13·갤럭시(411px 이하): 칩 높이 36px · 글자 12.5px */
+@media (max-width: 411px) {
   .admin-topbar-tools .topbar-tool { gap: 5px; height: 36px; padding: 0 9px 0 7px; font-size: 12.5px; }
-  .admin-topbar-tools .topbar-tool.is-icon,
-  .admin-topbar-tools .topbar-tool.is-account { width: 36px; padding: 0; }
+  .admin-topbar-tools .topbar-tool.is-icon { width: 36px; padding: 0; }
+  .admin-topbar-tools .topbar-tool.is-account { padding: 0 9px; }
   .admin-topbar-tools .topbar-tool .topbar-tool-3d { width: 20px; height: 20px; }
+}
+/* 갤럭시 기본 폭 360px 등(389px 이하): 글자 12px · 그림 18px · 칩 사이 4px */
+@media (max-width: 389px) {
+  .admin-topbar .admin-topbar-tools { gap: 4px; }
+  .admin-topbar-tools .topbar-tool { gap: 4px; padding: 0 8px 0 6px; font-size: 12px; }
+  .admin-topbar-tools .topbar-tool.is-account { padding: 0 8px; }
+  .admin-topbar-tools .topbar-tool .topbar-tool-3d { width: 18px; height: 18px; }
+}
+/* 아주 좁은 화면(359px 이하): 이름 칩은 그림만 보이는 네모(글자는 화면 읽기 이름으로 남음) */
+@media (max-width: 359px) {
+  .admin-topbar-tools .topbar-tool.is-account { width: 36px; min-width: 36px; padding: 0; }
+  .admin-topbar-tools .topbar-tool.is-account .topbar-tool-3d { display: block; }
+  .admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .admin-topbar-tools .topbar-tool { transition: none; }

@@ -188,6 +188,12 @@
   }
 }
 
+/* 389px 이하(갤럭시 기본 폭 360px 등): 로고를 조금 줄여 위 줄 '발주오라 · 마스터 관리자 · 달'이 글자째 한 줄에 들어가게(2026-12-03) */
+@media (max-width: 389px) {
+  .admin-shell .app-topbar-logo { margin-right: 0; }
+  .admin-shell .app-topbar-logo .doogo-logo { width: 96px; height: 33px; }
+}
+
 @media (max-width: 359px) {
   .admin-shell .app-topbar-logo .doogo-logo { width: 88px; height: 31px; }
   .app-tabbar > a,

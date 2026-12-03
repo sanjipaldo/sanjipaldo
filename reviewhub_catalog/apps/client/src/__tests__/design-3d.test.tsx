@@ -82,10 +82,47 @@ describe("위 줄 버튼 순서·모양", () => {
     expect([...supplierOrder].sort((a, b) => a - b)).toEqual(supplierOrder);
     const css = read("components/navigation/topbar-tools.css");
     expect(css).toMatch(/\.admin-topbar-tools \.topbar-tool \{[^}]*height: 40px;[^}]*border-radius: 12px;/);
-    // 휴대폰: 이름 칩은 그림만
-    expect(css).toContain(".admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { display: none; }");
     // 예전 짙은 초록 '발주오라' 버튼 CSS는 없앰
     expect(existsSync(path.resolve(root, "pages/admin/admin-topbar.css"))).toBe(false);
+  });
+
+  it("휴대폰에서도 이름(마스터 관리자)이 글자로 보여요 — 359px 이하만 그림, 자리가 모자라면 이름만 …으로", () => {
+    // 같은 날 두 번째(요청 사진: 휴대폰 위 줄 '발주오라 · 마스터 관리자 · 달'). 첫 배포는 720px 이하에서 이름 칩 글자를 숨겼음.
+    const css = read("components/navigation/topbar-tools.css");
+    // 같은 폭의 @media 묶음을 모두 모아 돌려줌(한 파일에 같은 폭 묶음이 여러 개일 수 있음)
+    const block = (source: string, query: string) => {
+      const parts: string[] = [];
+      for (let start = source.indexOf(`@media (${query}) {`); start >= 0; start = source.indexOf(`@media (${query}) {`, start + 1)) {
+        let depth = 0;
+        for (let index = source.indexOf("{", start); index < source.length; index += 1) {
+          if (source[index] === "{") depth += 1;
+          if (source[index] === "}" && --depth === 0) { parts.push(source.slice(start, index + 1)); break; }
+        }
+      }
+      expect(parts.length).toBeGreaterThan(0);
+      return parts.join("\n");
+    };
+    const textRule = /\.topbar-tool\.is-account \.topbar-tool-text \{[^}]*\}/g;
+    const phone = block(css, "max-width: 720px");
+    expect(phone).toContain(".admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { min-width: 0; max-width: 8em; }");
+    expect(phone).toContain(".admin-topbar-tools .topbar-tool.is-account { flex: 0 1 auto; min-width: 38px; overflow: hidden; }");
+    expect(phone).toContain(".admin-topbar .admin-topbar-tools { flex: 0 1 auto; min-width: 0; }");
+    for (const query of ["max-width: 720px", "max-width: 479px", "max-width: 411px", "max-width: 389px"]) {
+      for (const rule of block(css, query).match(textRule) ?? []) expect(rule).not.toContain("display: none");
+    }
+    // 479px 이하: 이름 칩은 글자만 · '발주오라' ↗ 뺌
+    expect(block(css, "max-width: 479px")).toContain(".admin-topbar-tools .topbar-tool.is-account .topbar-tool-3d { display: none; }");
+    expect(block(css, "max-width: 479px")).toContain(".admin-topbar-tools .topbar-tool .topbar-tool-arrow { display: none; }");
+    // 359px 이하만 그림만 보이는 네모
+    expect(block(css, "max-width: 359px")).toContain(".admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { display: none; }");
+    // 389px 이하는 로고를 조금 줄여 자리 만들기
+    expect(block(read("components/navigation/app-tabbar.css"), "max-width: 389px")).toContain(".admin-shell .app-topbar-logo .doogo-logo { width: 96px; height: 33px; }");
+    // 앱 설치 칩이 함께 보일 때(앱 미설치): 480~579px는 이름 칩 그림만, 479px 이하는 이름 칩 숨김(예전 그대로)
+    const install = read("components/app-install/app-install.css");
+    expect(block(install, "max-width: 579px")).toContain(".admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account .topbar-tool-text { display: none; }");
+    expect(block(install, "max-width: 479px")).toContain(".admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account { display: none !important; }");
+    // 예전 '버튼 묶음은 줄지 않음' 규칙은 없앰(이름 칩이 줄어들어야 넘치지 않음)
+    expect(install).not.toContain(".admin-topbar .admin-topbar-tools { flex-shrink: 0; }");
   });
 
   it("다크 모드 버튼 3D: 기본 모드는 3D 달, 누르면 다크 모드 + 3D 해 · 공개 화면용(선 아이콘)은 그대로", () => {
