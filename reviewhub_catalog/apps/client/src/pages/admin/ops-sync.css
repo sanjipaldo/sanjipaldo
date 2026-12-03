@@ -3,19 +3,40 @@
 /* 2026-11-30 "여기 여백 없애줘": 버튼 밑 마지막 시각이 버튼보다 넓어 버튼 사이가 벌어졌던 것 — 칸 폭 = 버튼 폭, 시각은 그 안에서 */
 .osync { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 8px; }
 .osync-item { display: grid; grid-template-columns: max-content; gap: 5px; min-width: 0; }
-.osync-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 50px; padding: 0 20px 0 16px; border: 0; border-radius: 999px; font: inherit; cursor: pointer; transition: transform .12s, box-shadow .12s, background .12s; }
-.osync-button.is-full { color: #2b2100; background: #ffd43b; box-shadow: 0 6px 16px rgba(176, 132, 0, .24); }
-.osync-button.is-full svg { color: #6b4e00; }
-.osync-button.is-full:hover:not(:disabled) { background: #ffcb16; }
-.osync-button.is-orders { color: #0e0f0c; background: #9fe870; box-shadow: 0 6px 16px rgba(65, 120, 30, .18); }
-.osync-button.is-products { color: #fff; background: #163300; box-shadow: 0 6px 16px rgba(22, 51, 0, .22); }
-.osync-button.is-products svg { color: #9fe870; }
-.osync-button:hover:not(:disabled) { transform: translateY(-1px); }
+/* 버튼 3개 3D(2026-12-03 관리자 요청 "메인 홈에서 이 부분만 3D가 아니다 — 3D로 더 깔끔하게"): 둥근 네모(16px) + 위에서 아래로 짙어지는 면
+   + 위 밝은 선·아래 그늘(눌리는 버튼처럼) + 색 그림자 + 3D 그림 28px(🔄 전체 · 🧾 주문 · 📦 상품). 색은 그대로(노랑 · 연두 · 짙은 초록). */
+.osync-button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 54px; padding: 0 20px 0 12px; border: 1px solid transparent; border-radius: 16px; font: inherit; cursor: pointer; transition: transform .12s, box-shadow .12s, filter .12s; }
+.osync-button.is-full {
+  color: #2b2100;
+  border-color: #e9b70c;
+  background: linear-gradient(180deg, #ffe680 0%, #ffd43b 52%, #f7c51a 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 -3px 0 rgba(150, 105, 0, .16), 0 10px 20px -10px rgba(176, 132, 0, .7);
+}
+.osync-button.is-orders {
+  color: #0e0f0c;
+  border-color: #86d258;
+  background: linear-gradient(180deg, #c3f6a0 0%, #9fe870 52%, #8ddc5c 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 -3px 0 rgba(40, 100, 10, .14), 0 10px 20px -10px rgba(65, 120, 30, .6);
+}
+.osync-button.is-products {
+  color: #fff;
+  border-color: #0f2600;
+  background: linear-gradient(180deg, #35631b 0%, #214810 50%, #163300 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), inset 0 -3px 0 rgba(0, 0, 0, .22), 0 10px 20px -10px rgba(22, 51, 0, .8);
+}
+.osync-button.is-products .osync-label small { color: #d6f5bf; opacity: .9; }
+.osync-button:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.03); }
+.osync-button:active:not(:disabled) { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), inset 0 2px 4px rgba(0, 0, 0, .12); }
 .osync-button:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2px; }
-.osync-button:disabled { cursor: default; opacity: .78; transform: none; }
-.osync-button.is-working.is-full { background: #fff1b8; }
-.osync-button.is-working.is-orders { background: #d9f5c4; }
-.osync-button.is-working.is-products { background: #3b5a24; }
+.osync-button:disabled { cursor: default; opacity: .8; transform: none; }
+.osync-button.is-working.is-full { background: linear-gradient(180deg, #fff6cf 0%, #ffeba0 100%); }
+.osync-button.is-working.is-orders { background: linear-gradient(180deg, #e8fadb 0%, #d4f4bd 100%); }
+.osync-button.is-working.is-products { background: linear-gradient(180deg, #4b6e33 0%, #3b5a24 100%); }
+/* 3D 그림(받침 없이) · 도는 중에는 같은 자리에 도는 표시 */
+.osync-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 30px; height: 30px; }
+.osync-icon img { display: block; width: 28px; height: 28px; object-fit: contain; filter: drop-shadow(0 3px 3px rgba(14, 15, 12, .25)); pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.osync-button.is-products .osync-icon img { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .45)); }
+.osync-icon.is-spinning svg { color: currentColor; opacity: .8; }
 .osync-label { display: grid; justify-items: start; gap: 1px; line-height: 1.15; text-align: left; }
 .osync-label b { font-size: 15px; font-weight: 850; letter-spacing: -.01em; }
 .osync-label small { font-size: 11px; font-weight: 700; opacity: .78; }
@@ -31,15 +52,14 @@
 .osync-panel { display: grid; gap: 10px; margin-top: 14px; padding: 16px 18px; border: 1px solid #cfdff3; background: #f5f9fe; }
 .osync-panel.is-products { border-color: #c9d8bd; background: #f6f9f3; }
 .osync-panel.is-full { border-color: #f1d77a; background: #fffbea; }
-.osync-panel.is-full .osync-panel-head > svg:first-child { color: #8a6400; }
 .osync-panel.is-full .osync-bar { background: #f5ead0; }
 .osync-panel.is-full .osync-bar > div { background: #d9a400; }
 .osync-panel.is-error { border-color: #f3d2a8; background: #fff8ef; }
 .osync-panel.is-done { border-color: #cfe5c0; background: #f4fbef; }
-.osync-panel-head { display: flex; align-items: center; gap: 8px; }
+.osync-panel-head { display: flex; align-items: center; gap: 10px; }
+/* 칸 머리 3D 그림 칸(진행 = 버튼과 같은 그림 · 완료 ✅ · 문제 ⚠️, 2026-12-03) */
+.osync-panel-head .osync-panel-icon { align-self: flex-start; }
 .osync-panel-head h2 { flex: 1 1 auto; margin: 0; color: #0e0f0c; font-size: 15px; font-weight: 800; line-height: 1.4; }
-.osync-panel.is-done .osync-panel-head > svg:first-child { color: #2f5711; }
-.osync-panel.is-error .osync-panel-head > svg:first-child { color: #b45309; }
 .osync-panel p { margin: 0; color: #454745; font-size: 13px; font-weight: 600; line-height: 1.6; }
 .osync-panel p.osync-sub { color: #5d665f; font-size: 12.5px; }
 .osync-panel p.osync-warn { color: #b45309; font-weight: 700; }
@@ -139,7 +159,9 @@ button.osync-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2p
   .osync { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
   .osync-item { grid-template-columns: minmax(0, 1fr); justify-items: stretch; }
   .osync-item.is-full { grid-column: 1 / -1; }
-  .osync-button { width: 100%; min-height: 54px; padding: 0 10px; gap: 7px; }
+  .osync-button { width: 100%; min-height: 56px; padding: 0 10px; gap: 7px; border-radius: 15px; }
+  .osync-icon { width: 26px; height: 26px; }
+  .osync-icon img { width: 25px; height: 25px; }
   .osync-label b { font-size: 14px; }
   .osync-label small { font-size: 10.5px; }
   .osync-last { font-size: 11.5px; text-align: center; }
@@ -149,5 +171,6 @@ button.osync-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2p
 }
 @media (max-width: 359px) {
   .osync-button { padding: 0 8px; }
-  .osync-button > svg { display: none; }
+  .osync-button > svg,
+  .osync-button > .osync-icon { display: none; }
 }

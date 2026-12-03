@@ -1,6 +1,7 @@
 // 휴대폰 관리자·공급사 센터 아래 앱 탭 · 위 줄 로고(2026-12-01 관리자 요청 "삼선 대신 쿠캣 앱처럼 화면 아래에, 위 왼쪽 로고는 누르면 홈").
 // 탭 4개는 바로 그 화면으로, '전체'는 모든 메뉴(예전 왼쪽 메뉴)를 열고 닫습니다. 보이는 크기(720px 이하)는 CSS가 정하므로 여기서는 동작만 봅니다.
 // 같은 날 두 번째 요청 "메뉴는 왼쪽, 홈은 가운데": 전체 · 상품 · 홈 · 판매 · 정산.
+// 2026-12-03 관리자 요청 "하단에 있는 전체 부분은 메뉴로": 보이는 이름 '메뉴' · 화면 읽기 이름 '전체 메뉴'(menu.ariaLabel).
 import React, { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -29,7 +30,7 @@ function Shell({ badge = 0 }: { badge?: number }) {
     <>
       <TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setOpen(false)} />
       <aside id="menu-sheet" data-open={open ? "yes" : "no"} />
-      <AppTabBar label="관리자 아래 메뉴" tabs={tabs} menu={{ label: "전체", icon: Menu, open, onToggle: () => setOpen((value) => !value), onClose: () => setOpen(false), current: !tabs.some((tab) => tab.active), badge, controls: "menu-sheet" }} />
+      <AppTabBar label="관리자 아래 메뉴" tabs={tabs} menu={{ label: "메뉴", ariaLabel: "전체 메뉴", icon: Menu, open, onToggle: () => setOpen((value) => !value), onClose: () => setOpen(false), current: !tabs.some((tab) => tab.active), badge, controls: "menu-sheet" }} />
       <Where />
     </>
   );
@@ -49,10 +50,10 @@ const activeLabels = () => Array.from(nav().querySelectorAll(".is-active")).map(
 afterEach(() => cleanup());
 
 describe("휴대폰 아래 탭(2026-12-01)", () => {
-  it("'전체'는 맨 왼쪽, 홈은 다섯 칸 가운데 · 지금 화면의 탭만 진하게(aria-current), 누르면 그 화면으로", () => {
+  it("'메뉴'는 맨 왼쪽, 홈은 다섯 칸 가운데 · 지금 화면의 탭만 진하게(aria-current), 누르면 그 화면으로", () => {
     renderAt("/admin/home");
     const order = Array.from(nav().children).map((node) => node.querySelector(".app-tabbar-label")?.textContent);
-    expect(order).toEqual(["전체", "상품", "홈", "판매", "정산"]);
+    expect(order).toEqual(["메뉴", "상품", "홈", "판매", "정산"]);
     expect(nav().children[0].tagName).toBe("BUTTON");
     expect(nav().children[2].getAttribute("href")).toBe("/admin/home");
     const links = Array.from(nav().querySelectorAll("a")).map((node) => [node.textContent, node.getAttribute("href")]);
@@ -64,15 +65,15 @@ describe("휴대폰 아래 탭(2026-12-01)", () => {
     expect(activeLabels()).toEqual(["정산"]);
   });
 
-  it("같은 묶음 화면(옵션 묶음 관리)이면 '상품' 탭, 어느 탭에도 없는 화면(배송 정책·설정 등)이면 '전체'가 진하게", () => {
+  it("같은 묶음 화면(옵션 묶음 관리)이면 '상품' 탭, 어느 탭에도 없는 화면(배송 정책·설정 등)이면 '메뉴'가 진하게", () => {
     renderAt("/admin/bundles");
     expect(activeLabels()).toEqual(["상품"]);
     cleanup();
     renderAt("/admin/backup");
-    expect(activeLabels()).toEqual(["전체"]);
+    expect(activeLabels()).toEqual(["메뉴"]);
   });
 
-  it("'전체'를 누르면 모든 메뉴가 열리고(그동안 '전체'만 진하게) 다시 누르거나 다른 탭을 누르면 닫힘", () => {
+  it("'메뉴'를 누르면 모든 메뉴가 열리고(그동안 '메뉴'만 진하게) 다시 누르거나 다른 탭을 누르면 닫힘", () => {
     renderAt("/admin/home");
     const menu = screen.getByRole("button", { name: "전체 메뉴" });
     expect(menu.getAttribute("aria-expanded")).toBe("false");
@@ -80,7 +81,7 @@ describe("휴대폰 아래 탭(2026-12-01)", () => {
     fireEvent.click(menu);
     expect(document.getElementById("menu-sheet")?.dataset.open).toBe("yes");
     expect(menu.getAttribute("aria-expanded")).toBe("true");
-    expect(activeLabels()).toEqual(["전체"]);
+    expect(activeLabels()).toEqual(["메뉴"]);
     fireEvent.click(menu);
     expect(document.getElementById("menu-sheet")?.dataset.open).toBe("no");
     fireEvent.click(menu);
@@ -135,7 +136,7 @@ describe("휴대폰 아래 탭(2026-12-01)", () => {
     expect(css).not.toContain(".admin-shell .admin-sidebar-backdrop { display: none !important; }");
   });
 
-  it("확인할 것 숫자(공급사 변경 요청 등)는 '전체'에 빨간 숫자, 100 이상은 99+", () => {
+  it("확인할 것 숫자(공급사 변경 요청 등)는 '메뉴'에 빨간 숫자, 100 이상은 99+", () => {
     renderAt("/admin/home", 4);
     const menu = screen.getByRole("button", { name: "전체 메뉴 · 확인할 것 4건" });
     expect(menu.querySelector(".app-tabbar-badge")?.textContent).toBe("4");
@@ -145,6 +146,20 @@ describe("휴대폰 아래 탭(2026-12-01)", () => {
     cleanup();
     renderAt("/admin/home", 0);
     expect(nav().querySelector(".app-tabbar-badge")).toBeNull();
+  });
+
+  it("관리자·공급사 센터 모두 아래 탭 이름 '메뉴'(화면 읽기 '전체 메뉴') · ariaLabel이 없으면 '<이름> 메뉴'", () => {
+    for (const file of ["../pages/admin/CatalogAdmin.tsx", "../pages/supplier/SupplierCenter.tsx"]) {
+      const source = readFileSync(path.resolve(__dirname, file), "utf8");
+      expect(source, file).toContain('label: "메뉴",\n          ariaLabel: "전체 메뉴",');
+      expect(source, file).not.toContain('label: "전체",');
+    }
+    render(
+      <MemoryRouter>
+        <AppTabBar label="다른 아래 메뉴" tabs={[]} menu={{ label: "전체", icon: Menu, open: false, onToggle: () => undefined, onClose: () => undefined, current: false, controls: "menu-sheet" }} />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole("button", { name: "전체 메뉴" })).toBeTruthy();
   });
 
   it("위 줄 왼쪽 로고를 누르면 홈으로(열려 있던 메뉴는 닫힘)", () => {

@@ -11,6 +11,7 @@ import "./app-tabbar.css";
 // 아이콘은 그 색 옅은 칸 안에, 지금 탭은 진한 색 입체 칸 + 흰 아이콘(app-tabbar.css). '전체' 메뉴는 화면 2/3 폭 서랍으로 열립니다.
 // 같은 날 두 번째 요청 "하단 메뉴 아이콘 다른 디자인으로 — 지금 있는 건 안 어울려": 색 칸 대신 운영 홈 칸과 같은 3D 그림(public/assets/icons3d,
 // Fluent Emoji 3D)으로 바꾸고, 지금 탭은 연두 알약 바탕 + 진한 초록 굵은 글자. 그림은 탭 key마다(TAB_IMAGES), 탭에 image를 주면 그 그림.
+// 2026-12-03 관리자 요청 "하단에 있는 전체 부분은 메뉴로": 보이는 이름은 '메뉴', 화면 읽기 이름은 '전체 메뉴'(menu.ariaLabel).
 
 type TabIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
 
@@ -38,6 +39,8 @@ export type AppTab = {
 
 export type AppTabMenu = {
   label: string;
+  /** 화면 읽기 이름(없으면 "<label> 메뉴") — 보이는 이름 '메뉴'를 품은 '전체 메뉴' */
+  ariaLabel?: string;
   icon: TabIcon;
   open: boolean;
   onToggle: () => void;
@@ -73,7 +76,7 @@ export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]
         className={menuActive ? "is-active" : undefined}
         aria-expanded={menu.open}
         aria-controls={menu.controls}
-        aria-label={menu.badge ? `${menu.label} 메뉴 · 확인할 것 ${menu.badge}건` : `${menu.label} 메뉴`}
+        aria-label={`${menu.ariaLabel ?? `${menu.label} 메뉴`}${menu.badge ? ` · 확인할 것 ${menu.badge}건` : ""}`}
         onClick={menu.onToggle}
       >
         <TabContent label={menu.label} icon={menu.icon} image={menu.image ?? TAB_IMAGES.menu} active={menuActive} badge={menu.badge} />

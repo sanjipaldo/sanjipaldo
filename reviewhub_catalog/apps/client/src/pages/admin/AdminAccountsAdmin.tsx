@@ -2,11 +2,12 @@
 // 계정·비밀번호는 코드에 넣지 않고 이 화면에서 만듭니다(서버는 해시로만 저장). 아이디는 대소문자를 구분하지 않고(SUBADMIN = subadmin),
 // 비밀번호는 구분합니다. 메인 마스터 계정은 지울 수 없고 그 비밀번호는 본인만 바꿉니다.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { KeyRound, ShieldCheck, Trash2, UserPlus } from "lucide-react";
+import { KeyRound, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { jsonInit, readData } from "./sales-admin-shared";
 import "./sales-admin.css";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 type AdminAccount = { id: string; username: string; name: string; createdAt: string | null; isPrimary: boolean; isSelf: boolean };
 
@@ -124,7 +125,7 @@ export function AdminAccountsAdmin() {
       </div>
 
       <section className="admin-card">
-        <div className="card-heading"><ShieldCheck size={19} aria-hidden="true" /><div><h2>관리자 목록</h2><p>메인 마스터 계정은 지울 수 없고, 그 비밀번호는 메인 마스터만 바꿀 수 있어요.</p></div></div>
+        <div className="card-heading"><Icon3D name="shield" tone="page" size="sm" className="card-heading-3d" /><div><h2>관리자 목록</h2><p>메인 마스터 계정은 지울 수 없고, 그 비밀번호는 메인 마스터만 바꿀 수 있어요.</p></div></div>
         {!admins ? <div className="admin-loading inline"><div className="spinner" /><span>불러오는 중…</span></div> : (
           <div className="admin-table-wrap">
             <table className="admin-table stackable-table sa-table aa-table">
@@ -160,7 +161,7 @@ export function AdminAccountsAdmin() {
 
       <div className="sa-grid-2">
         <section className="admin-card">
-          <div className="card-heading"><UserPlus size={19} aria-hidden="true" /><div><h2>새 관리자 계정 만들기</h2><p>예: 아이디 subadmin · 이름 MD. 만들면 바로 같은 권한으로 로그인할 수 있어요.</p></div></div>
+          <div className="card-heading"><Icon3D name="office-worker" tone="page" size="sm" className="card-heading-3d" /><div><h2>새 관리자 계정 만들기</h2><p>예: 아이디 subadmin · 이름 MD. 만들면 바로 같은 권한으로 로그인할 수 있어요.</p></div></div>
           <form className="sa-form-grid aa-form" onSubmit={(event) => void create(event)}>
             <label><span>아이디 <b>*</b></span><input autoComplete="off" value={form.username} onChange={(event) => setForm({ ...form, username: event.target.value })} placeholder="영문·숫자 3~30자" required /><small>대문자로 써도 소문자로 저장돼요.</small></label>
             <label><span>이름</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="예: MD" maxLength={40} /><small>관리자 화면 위쪽에 보이는 이름이에요.</small></label>
@@ -172,7 +173,7 @@ export function AdminAccountsAdmin() {
         </section>
 
         <section className="admin-card">
-          <div className="card-heading"><KeyRound size={19} aria-hidden="true" /><div><h2>내 비밀번호 바꾸기</h2><p>바꾸면 이 기기는 그대로이고, 다른 기기의 로그인은 끊겨요.</p></div></div>
+          <div className="card-heading"><Icon3D name="key" tone="page" size="sm" className="card-heading-3d" /><div><h2>내 비밀번호 바꾸기</h2><p>바꾸면 이 기기는 그대로이고, 다른 기기의 로그인은 끊겨요.</p></div></div>
           <form className="sa-form-grid aa-form" onSubmit={(event) => void changeMine(event)}>
             <label className="is-wide"><span>지금 비밀번호 <b>*</b></span><input type="password" autoComplete="current-password" value={mine.currentPassword} onChange={(event) => setMine({ ...mine, currentPassword: event.target.value })} required /></label>
             <label><span>새 비밀번호 <b>*</b></span><input type="password" autoComplete="new-password" value={mine.newPassword} onChange={(event) => setMine({ ...mine, newPassword: event.target.value })} required /><small>{PASSWORD_MIN}자 이상 · 대소문자를 구분해요.</small></label>

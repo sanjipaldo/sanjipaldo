@@ -3,7 +3,7 @@
 /* 칸 사이는 grid 간격만(카드 위 간격 .admin-card + .admin-card 16px가 더해져 32px가 되지 않게) */
 .admin-settings-page > .admin-card + .admin-card { margin-top: 0; }
 .admin-settings-account { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 20px 24px; }
-.admin-settings-avatar { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; color: #163300; background: #e2f6d5; }
+.admin-settings-avatar { align-self: center; } /* 3D 방패 칸(Icon3D lg, 2026-12-03) */
 .admin-settings-who { display: grid; gap: 2px; min-width: 0; }
 .admin-settings-who small { color: #3d8f2a; font-size: 11.5px; font-weight: 800; letter-spacing: .08em; }
 .admin-settings-who strong { overflow: hidden; color: var(--w-ink, #0e0f0c); font-size: 18px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
@@ -13,12 +13,8 @@
 .admin-settings-button:hover { background: #f6fbf1; }
 .admin-settings-button.is-quiet { border-color: #d8dcd5; color: #454745; }
 .admin-settings-button:focus-visible { outline: 3px solid rgba(75, 154, 47, .45); outline-offset: 2px; }
-a.admin-chip { text-decoration: none; cursor: pointer; }
-a.admin-chip:hover { filter: brightness(.97); }
-a.admin-chip:focus-visible { outline: 3px solid rgba(75, 154, 47, .45); outline-offset: 2px; }
 @media (max-width: 720px) {
   .admin-settings-account { grid-template-columns: auto minmax(0, 1fr); gap: 12px 14px; padding: 16px; }
-  .admin-settings-avatar { width: 46px; height: 46px; border-radius: 14px; }
   .admin-settings-actions { grid-column: 1 / -1; }
   .admin-settings-actions > * { flex: 1 1 0; }
 }

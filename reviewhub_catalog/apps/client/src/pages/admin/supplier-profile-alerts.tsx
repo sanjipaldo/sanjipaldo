@@ -6,11 +6,12 @@
 // 숫자(확인 전 알림 수)는 관리자 화면 틀이 1분마다 받는 /catalog/admin/supplier-requests/summary의 profileChanges입니다.
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Bell, CheckCheck, History, Landmark, X } from "lucide-react";
+import { ArrowRight, Bell, CheckCheck, History, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { SUPPLIER_PROFILE_FIELD_LABELS, profileChangeAction, profileChangeText, type SupplierProfileChange } from "@repo/shared/supplier-profile";
 import "./supplier-profile-alerts.css";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 type ChangeList = { available: boolean; unchecked: number; changes: SupplierProfileChange[] };
 
@@ -174,7 +175,7 @@ export function SupplierProfileChangeLog({ onChecked }: { onChecked?: () => void
   return (
     <section className="admin-card spc-log" id="profile-changes" aria-labelledby="spc-log-title">
       <div className="card-heading">
-        <Landmark size={19} aria-hidden="true" />
+        <Icon3D name="bank" tone="page" size="sm" className="card-heading-3d" />
         <div>
           <h2 id="spc-log-title">공급사 정보 변경 기록</h2>
           <p>공급사가 공급사 센터에서 사업자등록번호·정산 계좌를 등록하거나 바꾼 기록이에요. 계좌번호는 끝 4자리만 보여요(전체 번호는 거래명세서의 입금 계좌).</p>

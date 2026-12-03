@@ -3,9 +3,10 @@
 // - 날짜별 판매 막대: 마우스를 올리거나(PC) 누르거나(휴대폰) 키보드로 고르면 그날 판매 금액(원 단위)·주문·수량 말풍선
 // - TOP 10 수량·판매 금액 글씨를 키움
 import { useMemo, useRef, useState } from "react";
-import { BadgePercent, Boxes, CheckCircle2, Crown, Package, Truck, Wallet } from "lucide-react";
+import { BadgePercent, Boxes, CheckCircle2, Package, Truck, Wallet } from "lucide-react";
 import { addDays, monthRange, nextMonthKey, weekdayOf } from "@repo/shared/supplier-portal";
 import { compactWon, percent, won, type SalesSyncState } from "./sales-admin-shared";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 // amount = 판매 금액(발주오라 실매출 = 매출 gross + 배송비 shipping − 취소·반품 returnAmount) · orders = 주문건수 · csLines = 취소·반품 줄 수 · purchase = 실매입
 export type SalesTotals = { amount: number; quantity: number; orders: number; buyers: number; cost: number; returnAmount: number; lines: number; gross?: number; shipping?: number; csLines?: number; purchase?: number };
@@ -198,7 +199,7 @@ export function TodayTopList({ summary, limit = 5 }: { summary: SalesSummary; li
 export function TodayTopCard({ summary, limit = 5 }: { summary: SalesSummary; limit?: number }) {
   return (
     <section className="admin-card sa-today">
-      <div className="card-heading"><Crown size={19} aria-hidden="true" /><div><h2>오늘 잘 팔린 상품</h2><p>{summary.today} · 판매 {won(summary.todaySales.totals.amount)} · 주문 {count(summary.todaySales.totals.orders)}건</p></div></div>
+      <div className="card-heading"><Icon3D name="fire" tone="page" size="sm" className="card-heading-3d" /><div><h2>오늘 잘 팔린 상품</h2><p>{summary.today} · 판매 {won(summary.todaySales.totals.amount)} · 주문 {count(summary.todaySales.totals.orders)}건</p></div></div>
       <TodayTopList summary={summary} limit={limit} />
     </section>
   );

@@ -2,9 +2,7 @@ import { FormEvent, Fragment, lazy, Suspense, type Dispatch, type PointerEvent a
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown,
-  RefreshCw,
   ArrowUp,
-  Bell,
   Boxes,
   CalendarDays,
   ChevronDown,
@@ -13,11 +11,9 @@ import {
   GripVertical,
   ChevronsRight,
   ChevronRight,
-  CircleHelp,
   ClipboardList,
   Download,
   FileSpreadsheet,
-  History,
   LogOut,
   Menu,
   PackagePlus,
@@ -26,36 +22,25 @@ import {
   Plus,
   Save,
   Search,
-  Settings,
   ShieldCheck,
   ShoppingCart,
   Store,
-  Tags,
-  TrendingUp,
   Trash2,
   Truck,
   Upload,
   X,
   LayoutDashboard,
   DatabaseBackup,
-  Sparkles,
   Eye,
   EyeOff,
   ExternalLink,
   ArrowUpRight,
-  BookOpen,
   FileText,
   Mail,
-  Video,
-  Inbox,
   KeyRound,
   Layers,
   BarChart3,
-  Users,
-  Receipt,
   HandCoins,
-  MailCheck,
-  UserCog,
   BadgePercent
 } from "lucide-react";
 import { toast } from "sonner";
@@ -73,6 +58,8 @@ import { COURIER_SUGGESTIONS, DOMESTIC_REGIONS, ORIGIN_KINDS, emptyProductExtras
 import { isSupplierAccount } from "@/components/auth/AdminGuard";
 import { AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
+import { Icon3D, icon3dSrc, pageIconProps } from "@/components/icon3d/Icon3D";
+import { ADMIN_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { SupplierProfileAlert, SupplierProfileChangeLog } from "./supplier-profile-alerts";
 import { RATE_TYPE_LABELS, RATE_TYPE_OPTIONS, SHIPPING_UNIT_LABELS, effectiveRate, rangeUnit, rateTierLines } from "@/lib/shipping-rates";
@@ -92,7 +79,7 @@ import { AutoDisplayOrderCard } from "./AutoDisplayOrderCard";
 import { baljuoraHomeUrl, listenBaljuoraRunner, whenBookmarkletTested } from "@/lib/baljuora-window";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
-import "./admin-topbar.css";
+import "@/components/navigation/topbar-tools.css";
 import { NEW_PRODUCT_DEFAULT_DAYS, NEW_PRODUCT_MAX_DAYS, NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, seoulDayKey, shortDayLabel } from "@/lib/new-products";
 import type { AdminCatalogData, AdminHomeData, Category, GuideContent, Notice, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
 
@@ -659,32 +646,34 @@ export function AdminLoginPage() {
 // 주문 자료가 들어오지 않던 "통계"를 빼고, 실제로 동작하는 "발주오라 동기화" 하나로 합쳤습니다.
 type AdminNavGroup = "product" | "baljuora" | "supplier" | "operations";
 const adminNavGroupLabels: Record<AdminNavGroup, string> = { product: "상품 관리", baljuora: "발주오라 도매몰", supplier: "공급사·입점", operations: "공지·운영" };
-const adminNav: Array<{ section: AdminSection; label: string; icon: typeof Boxes; group?: AdminNavGroup }> = [
-  { section: "home", label: "홈", icon: LayoutDashboard },
-  { section: "products", label: "상품 리스트", icon: Boxes, group: "product" },
-  { section: "bundles", label: "옵션 묶음 관리", icon: Layers, group: "product" },
-  { section: "newProducts", label: "신규상품 관리", icon: Sparkles, group: "product" },
-  { section: "sort", label: "상품 진열순서 설정", icon: ArrowDown, group: "product" },
-  { section: "categories", label: "상품 카테고리", icon: Tags, group: "product" },
-  { section: "shippingPolicies", label: "배송 정책", icon: Truck, group: "product" },
-  { section: "history", label: "가격변동 이력", icon: History, group: "product" },
-  { section: "sync", label: "발주오라 동기화", icon: RefreshCw, group: "baljuora" },
-  { section: "sales", label: "판매 현황", icon: BarChart3, group: "baljuora" },
-  { section: "buyers", label: "매출처(셀러)", icon: Users, group: "baljuora" },
-  { section: "taxInvoices", label: "세금계산서 신고", icon: Receipt, group: "baljuora" },
-  { section: "suppliers", label: "공급사 관리", icon: Store, group: "supplier" },
-  { section: "settlements", label: "공급사 정산", icon: HandCoins, group: "supplier" },
+// 메뉴 그림은 3D(2026-12-03, lib/section-icons.ts — 페이지 제목 받침·휴대폰 메뉴 서랍과 같은 그림)
+const ADMIN_ICONS: Record<AdminSection, SectionIcon> = ADMIN_SECTION_ICONS;
+const adminNav: Array<{ section: AdminSection; label: string; group?: AdminNavGroup }> = [
+  { section: "home", label: "홈" },
+  { section: "products", label: "상품 리스트", group: "product" },
+  { section: "bundles", label: "옵션 묶음 관리", group: "product" },
+  { section: "newProducts", label: "신규상품 관리", group: "product" },
+  { section: "sort", label: "상품 진열순서 설정", group: "product" },
+  { section: "categories", label: "상품 카테고리", group: "product" },
+  { section: "shippingPolicies", label: "배송 정책", group: "product" },
+  { section: "history", label: "가격변동 이력", group: "product" },
+  { section: "sync", label: "발주오라 동기화", group: "baljuora" },
+  { section: "sales", label: "판매 현황", group: "baljuora" },
+  { section: "buyers", label: "매출처(셀러)", group: "baljuora" },
+  { section: "taxInvoices", label: "세금계산서 신고", group: "baljuora" },
+  { section: "suppliers", label: "공급사 관리", group: "supplier" },
+  { section: "settlements", label: "공급사 정산", group: "supplier" },
   // 정산서 발송내역(2026-12-01): 정산일 자동 메일로 보낸 정산서·판매 수수료 청구서 기록(날짜·검색, 누르면 보낸 메일 그대로)
-  { section: "settlementMails", label: "정산서 발송내역", icon: MailCheck, group: "supplier" },
-  { section: "supplierRequests", label: "변경 요청", icon: Inbox, group: "supplier" },
-  { section: "sourcing", label: "입점·소싱 요청", icon: ClipboardList, group: "supplier" },
-  { section: "notices", label: "공지·필독", icon: Bell, group: "operations" },
-  { section: "usageGuide", label: "사용방법 관리", icon: BookOpen, group: "operations" },
-  { section: "encyclopedia", label: "백과사전 검색량", icon: Search, group: "operations" },
-  { section: "backup", label: "DB 백업", icon: DatabaseBackup, group: "operations" },
-  { section: "admins", label: "관리자 계정", icon: UserCog, group: "operations" },
+  { section: "settlementMails", label: "정산서 발송내역", group: "supplier" },
+  { section: "supplierRequests", label: "변경 요청", group: "supplier" },
+  { section: "sourcing", label: "입점·소싱 요청", group: "supplier" },
+  { section: "notices", label: "공지·필독", group: "operations" },
+  { section: "usageGuide", label: "사용방법 관리", group: "operations" },
+  { section: "encyclopedia", label: "백과사전 검색량", group: "operations" },
+  { section: "backup", label: "DB 백업", group: "operations" },
+  { section: "admins", label: "관리자 계정", group: "operations" },
   // 마이페이지 · 설정(2026-11-26): 앱으로 설치(홈 화면에 추가) — 묶음 밖이라 묶음을 접어도 보입니다.
-  { section: "settings", label: "설정", icon: Settings }
+  { section: "settings", label: "설정" }
 ];
 
 // 왼쪽 메뉴 묶음을 접어 둔 상태는 이 기기에 기억합니다(노트북처럼 화면이 낮으면 잘 안 쓰는 묶음을 접어 한 화면에 맞춤).
@@ -945,7 +934,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     navigate("/admin", { replace: true });
   };
 
-  // 휴대폰 아래 탭(2026-12-01): 전체(모든 메뉴, 맨 왼쪽) · 상품(상품 관리) · 홈(가운데) · 판매(발주오라 도매몰) · 정산(공급사·입점)
+  // 휴대폰 아래 탭(2026-12-01): 메뉴(모든 메뉴, 맨 왼쪽 — 2026-12-03 이름 '전체' → '메뉴') · 상품(상품 관리) · 홈(가운데) · 판매(발주오라 도매몰) · 정산(공급사·입점)
   const currentGroup = adminNav.find((item) => item.section === section)?.group;
   const mobileTabs: AppTab[] = [
     { key: "products", label: "상품", icon: Boxes, to: "/admin/products", active: currentGroup === "product" },
@@ -958,11 +947,10 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     <div className="admin-shell">
       <aside id="admin-menu-sheet" className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`}>
         <div className="admin-brand"><Link to="/admin/home" aria-label="관리자 홈으로 이동"><DoogoLogo /></Link><button onClick={() => setSidebarOpen(false)} aria-label="메뉴 닫기"><X size={20} /></button></div>
-        <div className="admin-role"><ShieldCheck size={17} /><span><small>{isPrimaryAdmin ? "MASTER" : "SUB MASTER"}</small><strong>{adminName}</strong></span></div>
+        <div className="admin-role"><img className="admin-role-3d" src={icon3dSrc("shield")} alt="" width="24" height="24" decoding="async" draggable={false} /><span><small>{isPrimaryAdmin ? "MASTER" : "SUB MASTER"}</small><strong>{adminName}</strong></span></div>
         <Link to="/admin/products" className="admin-sidebar-primary" onClick={() => setSidebarOpen(false)}><Plus size={17} /> 상품 등록</Link>
         <nav ref={navRef} onScroll={updateNavScroll} className={`${navScroll.up ? "can-scroll-up" : ""} ${navScroll.down ? "can-scroll-down" : ""}`} aria-label="관리자 메뉴">
           {adminNav.map((item, index) => {
-            const Icon = item.icon;
             const previousGroup = adminNav[index - 1]?.group;
             const groupCaption = item.group && item.group !== previousGroup
               ? <button
@@ -978,15 +966,21 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
             const groupOpen = !item.group || openNavGroups[item.group];
             const badge = item.section === "supplierRequests" && supplierPending > 0 ? <span className="admin-nav-badge" aria-label={`승인 대기 ${supplierPending}건`}>{supplierPending}</span>
               : item.section === "suppliers" && profileChanges > 0 ? <span className="admin-nav-badge" aria-label={`공급사 정보 변경 알림 ${profileChanges}건`}>{profileChanges}</span> : null;
-            return <Fragment key={item.section}>{groupCaption}{groupOpen && <Link to={`/admin/${item.section}`} className={`${section === item.section ? "active" : ""} ${item.group ? "nav-child" : ""}`} data-group={item.group ?? "home"} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className="admin-nav-icon" aria-hidden="true"><Icon size={20} strokeWidth={1.8} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>}</Fragment>;
+            return <Fragment key={item.section}>{groupCaption}{groupOpen && <Link to={`/admin/${item.section}`} className={`${section === item.section ? "active" : ""} ${item.group ? "nav-child" : ""}`} data-group={item.group ?? "home"} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className="admin-nav-icon" aria-hidden="true"><img src={icon3dSrc(ADMIN_ICONS[item.section].name)} alt="" width="22" height="22" decoding="async" draggable={false} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>}</Fragment>;
           })}
         </nav>
         <div className="sidebar-bottom"><Link to="/" onClick={() => setSidebarOpen(false)} title="공개 페이지 보기"><Truck size={17} /> 공개 페이지</Link><button onClick={() => void signOut()}><LogOut size={17} /> 로그아웃</button></div>
       </aside>
       {sidebarOpen && <button className="admin-sidebar-backdrop" type="button" onClick={() => setSidebarOpen(false)} aria-label="관리자 메뉴 닫기" />}
       <main className="admin-main">
-        <header className="admin-topbar"><TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setSidebarOpen(false)} /><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{adminNav.find((item) => item.section === section)?.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools"><AppInstallChip area="admin" /><a className="baljuora-chip" href={baljuoraHomeUrl()} target="_blank" rel="noopener noreferrer" title="발주오라 두고푸드 관리자 페이지(새 창)" aria-label="발주오라 두고푸드 관리자 페이지 새 창으로 열기"><span className="baljuora-chip-icon" aria-hidden="true"><img src="/assets/icons3d/shopping-cart.webp" alt="" width="22" height="22" decoding="async" draggable={false} /></span><span className="baljuora-chip-text">발주오라</span><ArrowUpRight size={15} strokeWidth={2.4} className="baljuora-chip-arrow" aria-hidden="true" /></a><ThemeToggle /><Link to="/admin/settings" className="admin-chip" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><ShieldCheck size={15} /> {adminName}</Link></div></header>
-        <div className="admin-content">
+        <header className="admin-topbar"><TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setSidebarOpen(false)} /><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{adminNav.find((item) => item.section === section)?.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools">
+          <AppInstallChip area="admin" />
+          {/* 위 줄 버튼(2026-12-03 관리자 요청 "발주오라 / 마스터 관리자 / 달 순서로, 더 깔끔하게"): 같은 높이·모양의 3D 칩(topbar-tools.css) */}
+          <a className="topbar-tool is-baljuora" href={baljuoraHomeUrl()} target="_blank" rel="noopener noreferrer" title="발주오라 두고푸드 관리자 페이지(새 창)" aria-label="발주오라 두고푸드 관리자 페이지 새 창으로 열기"><img className="topbar-tool-3d" src={icon3dSrc("shopping-cart")} alt="" width="22" height="22" decoding="async" draggable={false} /><span className="topbar-tool-text">발주오라</span><ArrowUpRight size={14} strokeWidth={2.5} className="topbar-tool-arrow" aria-hidden="true" /></a>
+          <Link to="/admin/settings" className="topbar-tool is-account" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><img className="topbar-tool-3d" src={icon3dSrc("shield")} alt="" width="22" height="22" decoding="async" draggable={false} /><span className="topbar-tool-text">{adminName}</span></Link>
+          <ThemeToggle look="3d" />
+        </div></header>
+        <div className="admin-content" {...pageIconProps(ADMIN_ICONS[section].name, ADMIN_ICONS[section].tone)}>
           {loading ? <div className="admin-loading inline"><div className="spinner" /><span>데이터 불러오는 중…</span></div> : (
             <>
               {section === "home" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>운영 홈을 불러오는 중…</span></div>}><AdminHomeBoard overview={homeData} onRefresh={() => void refresh(true)} /></Suspense>}
@@ -1024,7 +1018,8 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
         label="관리자 아래 메뉴"
         tabs={mobileTabs}
         menu={{
-          label: "전체",
+          label: "메뉴",
+          ariaLabel: "전체 메뉴",
           icon: Menu,
           open: sidebarOpen,
           onToggle: () => setSidebarOpen((open) => !open),
@@ -1869,10 +1864,10 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
     <>
       <div className="admin-page-heading"><div><span>PRODUCT MANAGEMENT</span><h1>{sortOnly ? "상품 진열순서 설정" : "상품 리스트"}</h1><p>{sortOnly ? "전체·카테고리에서 공통으로 적용되는 노출 순서를 설정합니다." : "상품은 간결하게 노출하고 사이즈별 옵션과 가격은 한 화면에서 관리합니다."}</p></div><div className="admin-heading-actions">{!sortOnly && <><button className="display-order-action" type="button" onClick={openSortManager}><ArrowUp size={17} /> 노출순서 관리</button><button className="primary-action" onClick={() => startEdit()}><PackagePlus size={17} /> 신규 상품 등록</button><button className="display-order-action excel-bulk-action" type="button" onClick={() => fileInputRef.current?.click()} disabled={excelBusy} title="공급사 단가표·발주오라 엑셀로 가격 변경·신규 등록"><Upload size={17} /> 엑셀 대량 업로드</button></>}</div></div>
       <div className="admin-stat-grid">
-        <button type="button" className={`admin-stat-card featured ${statusFilter === "all" ? "selected" : ""}`} onClick={() => showProductStatus("all")}><div><span>등록 상품</span><strong>{(data.catalogTotals?.productCount ?? data.products.length).toLocaleString("ko-KR")}</strong><small>전체 상품 DB와 동일한 원본</small></div><Boxes size={24} /></button>
-        <button type="button" className={`admin-stat-card ${statusFilter === "visible" ? "selected" : ""}`} onClick={() => showProductStatus("visible")}><div><span>노출 상품</span><strong>{(data.catalogTotals?.visibleProductCount ?? data.products.filter((item) => item.isVisible).length).toLocaleString("ko-KR")}</strong><small>공개 단가표 상품 보기</small></div><TrendingUp size={22} /></button>
-        <button type="button" className={`admin-stat-card ${statusFilter === "soldout" ? "selected" : ""}`} onClick={() => showProductStatus("soldout")}><div><span>품절 상품·옵션</span><strong>{(data.catalogTotals?.soldOutProductCount ?? (data.products.filter((item) => item.isSoldOut).length + data.products.reduce((total, item) => total + (item.options?.filter((option) => option.isSoldOut).length ?? 0), 0))).toLocaleString("ko-KR")}</strong><small>{hydrating ? "전체 상품 목록 준비 중…" : "판매 중지 상품 보기"}</small></div><PackagePlus size={22} /></button>
-        <Link className="admin-stat-card" to="/admin/history"><div><span>최근 가격변동</span><strong>{(data.priceHistoryCount ?? data.priceHistory.length).toLocaleString("ko-KR")}</strong><small>변경 이력 바로가기</small></div><History size={22} /></Link>
+        <button type="button" className={`admin-stat-card featured ${statusFilter === "all" ? "selected" : ""}`} onClick={() => showProductStatus("all")}><div><span>등록 상품</span><strong>{(data.catalogTotals?.productCount ?? data.products.length).toLocaleString("ko-KR")}</strong><small>전체 상품 DB와 동일한 원본</small></div><Icon3D name="package" tone="page" className="stat-card-3d" /></button>
+        <button type="button" className={`admin-stat-card ${statusFilter === "visible" ? "selected" : ""}`} onClick={() => showProductStatus("visible")}><div><span>노출 상품</span><strong>{(data.catalogTotals?.visibleProductCount ?? data.products.filter((item) => item.isVisible).length).toLocaleString("ko-KR")}</strong><small>공개 단가표 상품 보기</small></div><Icon3D name="eyes" tone="blue" className="stat-card-3d" /></button>
+        <button type="button" className={`admin-stat-card ${statusFilter === "soldout" ? "selected" : ""}`} onClick={() => showProductStatus("soldout")}><div><span>품절 상품·옵션</span><strong>{(data.catalogTotals?.soldOutProductCount ?? (data.products.filter((item) => item.isSoldOut).length + data.products.reduce((total, item) => total + (item.options?.filter((option) => option.isSoldOut).length ?? 0), 0))).toLocaleString("ko-KR")}</strong><small>{hydrating ? "전체 상품 목록 준비 중…" : "판매 중지 상품 보기"}</small></div><Icon3D name="cross-mark" tone="rose" className="stat-card-3d" /></button>
+        <Link className="admin-stat-card" to="/admin/history"><div><span>최근 가격변동</span><strong>{(data.priceHistoryCount ?? data.priceHistory.length).toLocaleString("ko-KR")}</strong><small>변경 이력 바로가기</small></div><Icon3D name="mantelpiece-clock" tone="slate" className="stat-card-3d" /></Link>
       </div>
       <section className="admin-card">
         <div className="excel-sync-panel">
@@ -1956,7 +1951,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
               <Fragment key={product.id}>
                 <tr className={`${expanded ? "expanded " : ""}${rowStatus !== "on_sale" ? `is-unavailable is-${rowStatus}` : ""}`.trim()}>
                   <td className="product-select-cell" data-label="선택">{baljuoraNumber.has(product.id) && <span className="product-no" title="발주오라 번호(발주오라 상품 리스트 줄 앞 숫자와 같음)" aria-label={`발주오라 번호 ${baljuoraNumber.get(product.id)}`}>{baljuoraNumber.get(product.id)}</span>}<label className="product-select-control"><input type="checkbox" checked={selectedProductIds.has(product.id)} onChange={() => toggleProductSelection(product.id)} aria-label={`${product.name} 선택`} /><span>선택</span></label></td>
-                  <td className="admin-product-primary"><div className="admin-product-cell">{product.imageUrl ? <img src={product.imageUrl} alt="" /> : <span className="admin-image-placeholder"><Boxes size={20} /></span>}<div className="admin-product-copy"><strong>{product.name}</strong><small>{product.productCode || product.id} · {product.origin || "-"}</small><GroupTag membership={groupTools.memberships[product.id]} auto={groupTools.auto[product.id]} excluded={groupTools.excluded.has(product.id)} />{options.length > 0 && <button type="button" className="admin-option-toggle" onClick={() => setExpandedProductId(expanded ? null : product.id)} aria-expanded={expanded}>{expanded ? "옵션 접기" : `옵션 ${options.length}개 보기`} <ChevronRight size={14} /></button>}</div></div>{optionPanel && <div className="admin-inline-options">{optionPanel}</div>}</td>
+                  <td className="admin-product-primary"><div className="admin-product-cell">{product.imageUrl ? <img src={product.imageUrl} alt="" /> : <span className="admin-image-placeholder"><img className="admin-image-placeholder-3d" src={icon3dSrc("package")} alt="" width="36" height="36" decoding="async" draggable={false} /></span>}<div className="admin-product-copy"><strong>{product.name}</strong><small>{product.productCode || product.id} · {product.origin || "-"}</small><GroupTag membership={groupTools.memberships[product.id]} auto={groupTools.auto[product.id]} excluded={groupTools.excluded.has(product.id)} />{options.length > 0 && <button type="button" className="admin-option-toggle" onClick={() => setExpandedProductId(expanded ? null : product.id)} aria-expanded={expanded}>{expanded ? "옵션 접기" : `옵션 ${options.length}개 보기`} <ChevronRight size={14} /></button>}</div></div>{optionPanel && <div className="admin-inline-options">{optionPanel}</div>}</td>
                   <td data-label="노출순서"><strong className="display-order-number">{productOrderMap.get(product.id) ?? "-"}</strong></td>
                   <td data-label="배송·카테고리"><strong>{product.shippingType === "domestic" ? "국내배송" : "해외배송"}</strong><small>{category?.name || "-"}</small>{(() => {
                     // 함께 넣은 카테고리(대표 카테고리 말고): '+N 카테고리'에 마우스를 올리면(휴대폰은 누르면) 경로
@@ -2596,36 +2591,36 @@ function NoticesAdmin({ data, refresh }: { data: AdminCatalogData; refresh: () =
     <>
       <div className="admin-page-heading"><div><span>CONTENT</span><h1>공지 · 필독사항</h1><p>공개 페이지의 공지, 발주 안내, CS 기준과 FAQ를 모두 관리합니다.</p></div><button className="primary-action" onClick={() => void saveGuide()} disabled={savingGuide}><Save size={16} /> {savingGuide ? "저장 중…" : "전체 안내 저장"}</button></div>
       <div className="notice-admin-grid">
-        <section className="admin-card notice-manager"><div className="card-heading"><Bell size={19} /><div><h2>{editingNoticeId ? "공지 수정" : "공지 등록"}</h2><p>텍스트·이미지·YouTube 주소를 함께 저장합니다.</p></div></div><form className="stack-form" onSubmit={create}><input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="공지 제목" required /><textarea value={content} onChange={(event) => setContent(event.target.value)} rows={5} placeholder="공지 내용" required /><input value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} placeholder="공지 이미지 URL (선택)" /><div className="image-upload-row"><button type="button" onClick={() => noticeImageInputRef.current?.click()} disabled={noticeImageBusy}><Upload size={14} /> {noticeImageBusy ? "업로드 중…" : "공지 이미지 업로드"}</button><input ref={noticeImageInputRef} type="file" accept="image/jpeg,image/png" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadNoticeImage(file); }} />{imageUrl && <img src={imageUrl} alt="공지 이미지 미리보기" />}</div><input value={youtubeUrl} onChange={(event) => setYoutubeUrl(event.target.value)} inputMode="url" placeholder="YouTube 영상 URL (youtu.be 또는 youtube.com)" /><small className="notice-youtube-help">공개 팝업에는 공지 제목 → YouTube 영상 → 본문 순서로 표시됩니다.</small><div className="notice-form-actions"><button className="primary-action" type="submit"><Plus size={16} /> {editingNoticeId ? "공지 수정" : "공지 등록"}</button>{editingNoticeId && <button type="button" onClick={() => { setEditingNoticeId(null); setTitle(""); setContent(""); setImageUrl(""); setYoutubeUrl(""); }}>취소</button>}</div></form><div className="admin-notice-list">{data.notices.map((notice) => <div key={notice.id}><span className={`status-pill ${notice.isActive ? "active" : ""}`}>{notice.isActive ? "노출" : "숨김"}</span><div><strong>{notice.title}</strong><small>{notice.content}</small>{notice.youtubeUrl && <em className="notice-media-chip">YouTube 포함</em>}</div><div className="notice-row-actions"><button onClick={() => { setEditingNoticeId(notice.id); setTitle(notice.title); setContent(notice.content); setImageUrl(notice.imageUrl || ""); setYoutubeUrl(notice.youtubeUrl || ""); }}>수정</button><button onClick={() => void toggle(notice)}>{notice.isActive ? "숨기기" : "노출"}</button></div></div>)}</div></section>
+        <section className="admin-card notice-manager"><div className="card-heading"><Icon3D name="loudspeaker" tone="page" size="sm" className="card-heading-3d" /><div><h2>{editingNoticeId ? "공지 수정" : "공지 등록"}</h2><p>텍스트·이미지·YouTube 주소를 함께 저장합니다.</p></div></div><form className="stack-form" onSubmit={create}><input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="공지 제목" required /><textarea value={content} onChange={(event) => setContent(event.target.value)} rows={5} placeholder="공지 내용" required /><input value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} placeholder="공지 이미지 URL (선택)" /><div className="image-upload-row"><button type="button" onClick={() => noticeImageInputRef.current?.click()} disabled={noticeImageBusy}><Upload size={14} /> {noticeImageBusy ? "업로드 중…" : "공지 이미지 업로드"}</button><input ref={noticeImageInputRef} type="file" accept="image/jpeg,image/png" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadNoticeImage(file); }} />{imageUrl && <img src={imageUrl} alt="공지 이미지 미리보기" />}</div><input value={youtubeUrl} onChange={(event) => setYoutubeUrl(event.target.value)} inputMode="url" placeholder="YouTube 영상 URL (youtu.be 또는 youtube.com)" /><small className="notice-youtube-help">공개 팝업에는 공지 제목 → YouTube 영상 → 본문 순서로 표시됩니다.</small><div className="notice-form-actions"><button className="primary-action" type="submit"><Plus size={16} /> {editingNoticeId ? "공지 수정" : "공지 등록"}</button>{editingNoticeId && <button type="button" onClick={() => { setEditingNoticeId(null); setTitle(""); setContent(""); setImageUrl(""); setYoutubeUrl(""); }}>취소</button>}</div></form><div className="admin-notice-list">{data.notices.map((notice) => <div key={notice.id}><span className={`status-pill ${notice.isActive ? "active" : ""}`}>{notice.isActive ? "노출" : "숨김"}</span><div><strong>{notice.title}</strong><small>{notice.content}</small>{notice.youtubeUrl && <em className="notice-media-chip">YouTube 포함</em>}</div><div className="notice-row-actions"><button onClick={() => { setEditingNoticeId(notice.id); setTitle(notice.title); setContent(notice.content); setImageUrl(notice.imageUrl || ""); setYoutubeUrl(notice.youtubeUrl || ""); }}>수정</button><button onClick={() => void toggle(notice)}>{notice.isActive ? "숨기기" : "노출"}</button></div></div>)}</div></section>
         <div className="guide-editor-stack">
           <section className="admin-card guide-editor-card">
-            <div className="card-heading"><ClipboardList size={19} /><div><h2>상단 필독 문구</h2><p>필독사항 첫 화면에서 가장 강조되는 문구입니다.</p></div></div>
+            <div className="card-heading"><Icon3D name="memo" tone="page" size="sm" className="card-heading-3d" /><div><h2>상단 필독 문구</h2><p>필독사항 첫 화면에서 가장 강조되는 문구입니다.</p></div></div>
             <div className="repeat-editor">{guide.highlights.map((item, index) => <div key={`highlight-${index}`}><input value={item} onChange={(event) => updateStringList("highlights", index, event.target.value)} /><button onClick={() => removeStringList("highlights", index)} aria-label="필독 문구 삭제"><Trash2 size={15} /></button></div>)}</div>
             <button className="add-line" onClick={() => setGuide({ ...guide, highlights: [...guide.highlights, ""] })}><Plus size={15} /> 문구 추가</button>
           </section>
           <section className="admin-card guide-editor-card">
-            <div className="card-heading"><Truck size={19} /><div><h2>발주 정보</h2><p>발주 마감, 송장, 발주 원칙 등의 항목을 편집합니다.</p></div></div>
+            <div className="card-heading"><Icon3D name="delivery-truck" tone="page" size="sm" className="card-heading-3d" /><div><h2>발주 정보</h2><p>발주 마감, 송장, 발주 원칙 등의 항목을 편집합니다.</p></div></div>
             <div className="pair-editor">{guide.orderInfo.map((item, index) => <div key={`order-info-${index}`}><input value={item.label} onChange={(event) => setGuide({ ...guide, orderInfo: guide.orderInfo.map((row, rowIndex) => rowIndex === index ? { ...row, label: event.target.value } : row) })} placeholder="항목명" /><textarea value={item.value} onChange={(event) => setGuide({ ...guide, orderInfo: guide.orderInfo.map((row, rowIndex) => rowIndex === index ? { ...row, value: event.target.value } : row) })} rows={2} placeholder="내용" /><button onClick={() => setGuide({ ...guide, orderInfo: guide.orderInfo.filter((_, rowIndex) => rowIndex !== index) })} aria-label="발주 정보 삭제"><Trash2 size={15} /></button></div>)}</div>
             <button className="add-line" onClick={() => setGuide({ ...guide, orderInfo: [...guide.orderInfo, { label: "", value: "" }] })}><Plus size={15} /> 발주 정보 추가</button>
           </section>
           <section className="admin-card guide-editor-card">
-            <div className="card-heading"><Boxes size={19} /><div><h2>발주 방법</h2><p>공개 페이지에 순서대로 표시됩니다.</p></div></div>
+            <div className="card-heading"><Icon3D name="package" tone="page" size="sm" className="card-heading-3d" /><div><h2>발주 방법</h2><p>공개 페이지에 순서대로 표시됩니다.</p></div></div>
             <div className="repeat-editor numbered">{guide.orderMethod.map((item, index) => <div key={`method-${index}`}><span>{index + 1}</span><input value={item} onChange={(event) => updateStringList("orderMethod", index, event.target.value)} /><button onClick={() => removeStringList("orderMethod", index)} aria-label="발주 방법 삭제"><Trash2 size={15} /></button></div>)}</div>
             <button className="add-line" onClick={() => setGuide({ ...guide, orderMethod: [...guide.orderMethod, ""] })}><Plus size={15} /> 단계 추가</button>
           </section>
           <section className="admin-card guide-editor-card">
-            <div className="card-heading"><CircleHelp size={19} /><div><h2>CS 안내</h2><p>접수 기준, 접수 방법과 처리 규칙을 관리합니다.</p></div></div>
+            <div className="card-heading"><Icon3D name="question" tone="page" size="sm" className="card-heading-3d" /><div><h2>CS 안내</h2><p>접수 기준, 접수 방법과 처리 규칙을 관리합니다.</p></div></div>
             <div className="stack-form"><label>접수 기준<input value={guide.csSummary} onChange={(event) => setGuide({ ...guide, csSummary: event.target.value })} /></label><label>접수 방법<textarea rows={3} value={guide.csHow} onChange={(event) => setGuide({ ...guide, csHow: event.target.value })} /></label></div>
             <div className="repeat-editor">{guide.csRules.map((item, index) => <div key={`rule-${index}`}><input value={item} onChange={(event) => updateStringList("csRules", index, event.target.value)} /><button onClick={() => removeStringList("csRules", index)} aria-label="CS 규칙 삭제"><Trash2 size={15} /></button></div>)}</div>
             <button className="add-line" onClick={() => setGuide({ ...guide, csRules: [...guide.csRules, ""] })}><Plus size={15} /> CS 규칙 추가</button>
           </section>
           <section className="admin-card guide-editor-card">
-            <div className="card-heading"><ClipboardList size={19} /><div><h2>기타 안내</h2><p>세금계산서, 상품 이미지, 배송비 등의 안내입니다.</p></div></div>
+            <div className="card-heading"><Icon3D name="clipboard" tone="page" size="sm" className="card-heading-3d" /><div><h2>기타 안내</h2><p>세금계산서, 상품 이미지, 배송비 등의 안내입니다.</p></div></div>
             <div className="pair-editor">{guide.etc.map((item, index) => <div key={`etc-${index}`}><input value={item.label} onChange={(event) => setGuide({ ...guide, etc: guide.etc.map((row, rowIndex) => rowIndex === index ? { ...row, label: event.target.value } : row) })} placeholder="항목명" /><textarea value={item.value} onChange={(event) => setGuide({ ...guide, etc: guide.etc.map((row, rowIndex) => rowIndex === index ? { ...row, value: event.target.value } : row) })} rows={2} placeholder="내용" /><button onClick={() => setGuide({ ...guide, etc: guide.etc.filter((_, rowIndex) => rowIndex !== index) })} aria-label="기타 안내 삭제"><Trash2 size={15} /></button></div>)}</div>
             <button className="add-line" onClick={() => setGuide({ ...guide, etc: [...guide.etc, { label: "", value: "" }] })}><Plus size={15} /> 기타 안내 추가</button>
           </section>
           <section className="admin-card guide-editor-card faq-editor-card">
-            <div className="card-heading"><CircleHelp size={19} /><div><h2>FAQ 편집</h2><p>질문과 답변을 추가하거나 삭제할 수 있습니다.</p></div></div>
+            <div className="card-heading"><Icon3D name="question" tone="page" size="sm" className="card-heading-3d" /><div><h2>FAQ 편집</h2><p>질문과 답변을 추가하거나 삭제할 수 있습니다.</p></div></div>
             <div className="faq-editor-list">{guide.faq.map((item, index) => <article key={`faq-${index}`}><div className="faq-editor-number">Q{index + 1}</div><label>질문<input value={item.q} onChange={(event) => setGuide({ ...guide, faq: guide.faq.map((row, rowIndex) => rowIndex === index ? { ...row, q: event.target.value } : row) })} /></label><label>답변<textarea rows={3} value={item.a} onChange={(event) => setGuide({ ...guide, faq: guide.faq.map((row, rowIndex) => rowIndex === index ? { ...row, a: event.target.value } : row) })} /></label><button onClick={() => setGuide({ ...guide, faq: guide.faq.filter((_, rowIndex) => rowIndex !== index) })} aria-label={`${index + 1}번 FAQ 삭제`}><Trash2 size={15} /></button></article>)}</div>
             <button className="add-line" onClick={() => setGuide({ ...guide, faq: [...guide.faq, { q: "", a: "" }] })}><Plus size={15} /> FAQ 추가</button>
           </section>
@@ -3356,7 +3351,7 @@ function GuideVideoEditor({ videos, groups, hasDemo, demoNote, onChange }: {
   };
   return (
     <section className="admin-card usage-admin-card">
-      <div className="card-heading"><Video size={19} /><div><h2>사용법 영상 ({videos.length}/30)</h2><p>{demoNote}</p></div></div>
+      <div className="card-heading"><Icon3D name="clapper-board" tone="page" size="sm" className="card-heading-3d" /><div><h2>사용법 영상 ({videos.length}/30)</h2><p>{demoNote}</p></div></div>
       <div className="usage-admin-videos">
         {videos.map((video, index) => {
           const status = embedLabel(video.url, video.id);
@@ -3417,7 +3412,7 @@ function SupplierGuideAdmin({ data, refresh }: { data: AdminCatalogData; refresh
   return (
     <>
       <section className="admin-card usage-admin-card">
-        <div className="card-heading"><ClipboardList size={19} /><div><h2>운영 기준(주문 처리·정산)</h2><p>마감 시간·정산 주기·지급일·판매 수수료 등을 실제 계약 조건에 맞게 확인해 주세요. 저장하면 사용방법 화면에 바로 반영됩니다.</p></div></div>
+        <div className="card-heading"><Icon3D name="clipboard" tone="page" size="sm" className="card-heading-3d" /><div><h2>운영 기준(주문 처리·정산)</h2><p>마감 시간·정산 주기·지급일·판매 수수료 등을 실제 계약 조건에 맞게 확인해 주세요. 저장하면 사용방법 화면에 바로 반영됩니다.</p></div></div>
         <div className="usage-admin-terms">
           {termKeys.map((key) => (
             <label key={key} className={key === "taxInvoice" || key === "deductions" || key === "returnPolicy" || key === "settlementBasis" || key === "settlementOption" || key === "commission" || key === "settlementPayDay" ? "is-wide" : ""}>

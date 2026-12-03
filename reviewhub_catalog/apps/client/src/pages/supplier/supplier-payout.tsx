@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { COMMON_BANKS, type SupplierBankAccount } from "@repo/shared/supplier-invoice";
 import { parseBusinessNumber, parseRequiredBankAccount, type SupplierProfileField } from "@repo/shared/supplier-profile";
 import { supplierPut, type SupplierPayout, type SupplierProfile } from "./supplier-api";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 type Draft = { businessNumber: string; bankName: string; accountNumber: string; accountHolder: string };
 type FieldKey = keyof Draft;
@@ -199,7 +200,7 @@ export function SupplierPayoutCard({ profile, onSaved }: { profile: SupplierProf
   return (
     <section className="admin-card sup-payout-card" id="payout" aria-labelledby="sup-payout-card-title">
       <div className="card-heading">
-        <Landmark size={19} aria-hidden="true" />
+        <Icon3D name="bank" tone="page" size="sm" className="card-heading-3d" />
         <div><h2 id="sup-payout-card-title">사업자등록번호 · 정산 계좌</h2><p>거래명세서와 정산 대금 입금에 쓰여요. 바꾸면 두고푸드 담당자에게도 알림이 가요.</p></div>
         {!editing && payout && <button type="button" className="sup-payout-edit" onClick={() => setEditing(true)}><Pencil size={14} aria-hidden="true" /> 수정</button>}
       </div>

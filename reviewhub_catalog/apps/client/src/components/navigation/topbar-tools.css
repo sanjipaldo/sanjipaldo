@@ -1,0 +1,90 @@
+/* 관리자·공급사 센터 위 줄 오른쪽 버튼(2026-12-03 관리자 요청 "발주오라 / 마스터 관리자 / 달 순서로 — 3D로 했는데 조금 이상하니 더 깔끔하게"
+   + "마스터·공급사 화면을 같은 디자인으로"). 예전: 짙은 초록 버튼 안 흰 칸 3D 장바구니(발주오라) · 연두 글자 칩(이름) · 선 아이콘 네모(달) — 높이·모서리·색이 제각각.
+   이제 모두 같은 칩: 높이 40px · 모서리 12px · 흰색 → 옅은 회색 면 + 위 밝은 선 + 옅은 그림자 · 칩 안 22px 3D 그림(받침 칸 없이) + 굵은 글자.
+   '발주오라'만 연두 면(눈에 띄게 — 2026-12-02 "눈에 띄게" 요청), 다크 모드 버튼은 네모 칩 안 3D 달(다크 모드면 해).
+   순서: (앱 설치 칩) · 발주오라 · 마스터 관리자 · 달 / 공급사: (앱 설치 칩) · 공급사 안내 · 공급사 이름 · 달.
+   휴대폰(720px 이하)은 이름 칩을 그림만 보이는 네모로(설정으로 가는 버튼은 그대로), 400px 이하는 '발주오라' ↗ 표시를 뺍니다. */
+.admin-topbar-tools .topbar-tool {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 40px;
+  margin: 0;
+  padding: 0 13px 0 9px;
+  border: 1px solid #e1e5dc;
+  border-radius: 12px;
+  color: #10140e;
+  background: linear-gradient(180deg, #ffffff 0%, #f4f6f1 100%);
+  box-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(16, 24, 14, .06), 0 6px 14px -10px rgba(16, 24, 14, .4);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform .12s, box-shadow .15s, border-color .15s, filter .15s;
+  -webkit-tap-highlight-color: transparent;
+}
+/* 위 줄 공용 글자 규칙(.admin-topbar span = 작은 회색 글자 · 휴대폰에서 숨김)이 칩 글자에 닿지 않게 */
+.admin-topbar .admin-topbar-tools .topbar-tool .topbar-tool-text { display: inline; overflow: hidden; max-width: 200px; margin: 0; color: inherit; font-size: inherit; font-weight: inherit; letter-spacing: inherit; text-overflow: ellipsis; }
+.admin-topbar-tools .topbar-tool .topbar-tool-3d { display: block; flex: 0 0 auto; width: 22px; height: 22px; object-fit: contain; filter: drop-shadow(0 2px 2px rgba(14, 15, 12, .2)); pointer-events: none; user-select: none; }
+.admin-topbar-tools .topbar-tool:hover { border-color: #c9d1c1; transform: translateY(-1px); box-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(16, 24, 14, .08), 0 9px 18px -10px rgba(16, 24, 14, .45); }
+.admin-topbar-tools .topbar-tool:active { transform: translateY(0) scale(.97); }
+.admin-topbar-tools .topbar-tool:focus-visible { outline: 3px solid #9fe870; outline-offset: 2px; }
+
+/* 발주오라(새 창): 연두 면 + 진한 초록 글자 + ↗ */
+.admin-topbar-tools .topbar-tool.is-baljuora {
+  border-color: #b5dc95;
+  color: #163300;
+  background: linear-gradient(180deg, #f5fdec 0%, #ddf3c8 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), 0 1px 2px rgba(22, 51, 0, .08), 0 6px 14px -9px rgba(22, 51, 0, .5);
+}
+.admin-topbar-tools .topbar-tool.is-baljuora:hover { border-color: #8fc76a; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), 0 1px 2px rgba(22, 51, 0, .1), 0 9px 18px -9px rgba(22, 51, 0, .55); }
+.admin-topbar-tools .topbar-tool .topbar-tool-arrow { flex: 0 0 auto; margin-left: -3px; color: #3f8f1f; }
+
+/* 다크 모드 버튼: 네모 칩 */
+.admin-topbar-tools .topbar-tool.is-icon { width: 40px; padding: 0; }
+
+/* 다크 모드 */
+html[data-theme="dark"] .admin-topbar-tools .topbar-tool {
+  border-color: #2a3548;
+  color: #e6edf6;
+  background: linear-gradient(180deg, #1d2839 0%, #151f2d 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 6px 14px -10px rgba(0, 0, 0, .85);
+}
+html[data-theme="dark"] .admin-topbar-tools .topbar-tool:hover { border-color: #3b4960; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 9px 18px -10px rgba(0, 0, 0, .9); }
+html[data-theme="dark"] .admin-topbar-tools .topbar-tool.is-baljuora {
+  border-color: rgba(159, 232, 112, .42);
+  color: #dbf7c6;
+  background: linear-gradient(180deg, #284a1a 0%, #1b3512 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 6px 14px -10px rgba(0, 0, 0, .85);
+}
+html[data-theme="dark"] .admin-topbar-tools .topbar-tool.is-baljuora:hover { border-color: rgba(159, 232, 112, .6); }
+html[data-theme="dark"] .admin-topbar-tools .topbar-tool .topbar-tool-arrow { color: #b8f09a; }
+html[data-theme="dark"] .admin-topbar-tools .topbar-tool .topbar-tool-3d { filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)); }
+
+/* 휴대폰: 이름 칩은 그림만(네모 40px), 칩 조금 작게 */
+@media (max-width: 720px) {
+  .admin-topbar-tools .topbar-tool { gap: 6px; height: 38px; padding: 0 11px 0 8px; border-radius: 11px; font-size: 13px; }
+  .admin-topbar-tools .topbar-tool.is-icon,
+  .admin-topbar-tools .topbar-tool.is-account { width: 38px; padding: 0; }
+  .admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { display: none; }
+}
+@media (max-width: 400px) {
+  .admin-topbar-tools .topbar-tool .topbar-tool-arrow { display: none; }
+}
+@media (max-width: 389px) {
+  .admin-topbar-tools .topbar-tool { gap: 5px; height: 36px; padding: 0 9px 0 7px; font-size: 12.5px; }
+  .admin-topbar-tools .topbar-tool.is-icon,
+  .admin-topbar-tools .topbar-tool.is-account { width: 36px; padding: 0; }
+  .admin-topbar-tools .topbar-tool .topbar-tool-3d { width: 20px; height: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-topbar-tools .topbar-tool { transition: none; }
+  .admin-topbar-tools .topbar-tool:hover,
+  .admin-topbar-tools .topbar-tool:active { transform: none; }
+}

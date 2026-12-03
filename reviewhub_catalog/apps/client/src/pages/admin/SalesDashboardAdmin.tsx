@@ -2,7 +2,7 @@
 // 공급사·카테고리·매출처(셀러) 순위를 봅니다. 주문대기(입금 전)·취소·삭제는 매출에서 빼고, 취소·반품 수량은 뺀 수량으로 셉니다.
 // 2026-11-24: 화면 조각을 sales-widgets.tsx로 옮겨 운영 홈과 같이 씁니다(막대 금액 말풍선·상품 썸네일·TOP 10 큰 글씨).
 import { useCallback, useEffect, useState } from "react";
-import { BarChart3, CalendarDays, Info, Package, Store, Tags, Users } from "lucide-react";
+import { BarChart3, CalendarDays, Info } from "lucide-react";
 import { toast } from "sonner";
 import { seoulDateKey } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
@@ -10,6 +10,7 @@ import { SalesSyncCard, readData, won } from "./sales-admin-shared";
 import { BuyerRankList, CategoryRankList, DailySalesChart, ProfitBreakdownCards, SalesKpiCards, SupplierRankList, TodayTopCard, TopProductsTable, salesRangeFor, type SalesPreset, type SalesSummary } from "./sales-widgets";
 import { BaljuoraOfficialPanel } from "./BaljuoraOfficialPanel";
 import "./sales-admin.css";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 const PRESETS: Array<{ key: SalesPreset; label: string }> = [
   { key: "today", label: "오늘" },
@@ -76,27 +77,27 @@ export function SalesDashboardAdmin() {
           <div className="sa-grid-2">
             <TodayTopCard summary={summary} />
             <section className="admin-card sa-daily">
-              <div className="card-heading"><BarChart3 size={19} aria-hidden="true" /><div><h2>날짜별 판매</h2><p>{summary.from} ~ {summary.to} · 막대에 마우스를 올리면 그날 판매 금액이 보여요</p></div></div>
+              <div className="card-heading"><Icon3D name="calendar" tone="page" size="sm" className="card-heading-3d" /><div><h2>날짜별 판매</h2><p>{summary.from} ~ {summary.to} · 막대에 마우스를 올리면 그날 판매 금액이 보여요</p></div></div>
               <DailySalesChart summary={summary} />
             </section>
           </div>
 
           <section className="admin-card sa-top10">
-            <div className="card-heading"><Package size={19} aria-hidden="true" /><div><h2>상품 판매 TOP 10</h2><p>판매 금액이 큰 순서 · {summary.from === summary.to ? summary.from : `${summary.from} ~ ${summary.to}`}</p></div></div>
+            <div className="card-heading"><Icon3D name="trophy" tone="page" size="sm" className="card-heading-3d" /><div><h2>상품 판매 TOP 10</h2><p>판매 금액이 큰 순서 · {summary.from === summary.to ? summary.from : `${summary.from} ~ ${summary.to}`}</p></div></div>
             <TopProductsTable summary={summary} />
           </section>
 
           <div className="sa-grid-3">
             <section className="admin-card">
-              <div className="card-heading"><Store size={19} aria-hidden="true" /><div><h2>공급사 순위</h2><p>공급사 제품 판매 금액</p></div></div>
+              <div className="card-heading"><Icon3D name="farmer" tone="page" size="sm" className="card-heading-3d" /><div><h2>공급사 순위</h2><p>공급사 제품 판매 금액</p></div></div>
               <SupplierRankList summary={summary} />
             </section>
             <section className="admin-card">
-              <div className="card-heading"><Tags size={19} aria-hidden="true" /><div><h2>카테고리 순위</h2><p>DB센터 1차 카테고리 기준</p></div></div>
+              <div className="card-heading"><Icon3D name="label" tone="page" size="sm" className="card-heading-3d" /><div><h2>카테고리 순위</h2><p>DB센터 1차 카테고리 기준</p></div></div>
               <CategoryRankList summary={summary} />
             </section>
             <section className="admin-card">
-              <div className="card-heading"><Users size={19} aria-hidden="true" /><div><h2>매출처(셀러) 순위</h2><p>많이 주문한 셀러</p></div></div>
+              <div className="card-heading"><Icon3D name="shopping-bags" tone="page" size="sm" className="card-heading-3d" /><div><h2>매출처(셀러) 순위</h2><p>많이 주문한 셀러</p></div></div>
               <BuyerRankList summary={summary} />
             </section>
           </div>

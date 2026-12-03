@@ -35,6 +35,7 @@ import {
   useUserscriptVersion
 } from "@/lib/baljuora-window";
 import { AdminSheetModal } from "./admin-sheet-modal";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 import "./baljuora-window.css";
 
 const BOOKMARK_NAME = "두고동기화";
@@ -430,7 +431,8 @@ export function HomeSyncSetupCard({ origin }: { origin: string }) {
   return (
     <section className="bjw-home" aria-labelledby="bjw-home-title">
       <div className="bjw-home-head">
-        <span className="bjw-home-icon" aria-hidden="true">{mobile ? <Smartphone size={18} /> : <Bookmark size={18} />}</span>
+        {/* 3D 그림(2026-12-03 관리자 요청 "메인 홈 동기화 칸도 3D로"): 휴대폰 📱 · 컴퓨터 🔖 */}
+        <Icon3D name={mobile ? "mobile-phone" : "bookmark"} tone="green" className="bjw-home-icon" />
         <div className="bjw-home-title">
           <h2 id="bjw-home-title">이 {place}에서 동기화 준비</h2>
           <p>

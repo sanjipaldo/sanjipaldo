@@ -393,9 +393,11 @@ body { color: var(--w-ink); background: var(--w-soft); font-family: var(--w-font
   .sales-calendar article { min-height: 78px !important; padding: 7px !important; }
   .sales-calendar article b { font-size: 14px; }
   .sales-calendar article small { font-size: 10px; line-height: 1.35; }
-  /* 소싱 요청 관리(모바일): 탭 4개 한 줄, 카드 글씨 확대 */
-  .request-status-tabs { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 4px !important; border-radius: 999px; }
-  .request-status-tabs button { grid-column: auto !important; min-height: 44px; padding: 0 4px; font-size: 14px; white-space: nowrap; }
+  /* 상태 탭(소싱 요청·변경 요청·공급사 요청 내역, 모바일): 2026-12-03 관리자 신고 "변경 요청 탭이 휴대폰에서 깨진다" —
+     예전 4칸 격자 + 알약 모서리(999px)라 탭이 5개(승인 대기·승인 완료·반려·요청 취소·전체)면 5번째가 둥근 바탕 밖 아래 줄로 삐져나갔습니다.
+     이제 칸 수와 상관없이 줄을 꽉 채워 접히는 둥근 네모 묶음(16px) · 탭 12px 모서리. */
+  .request-status-tabs { display: flex !important; flex-wrap: wrap; gap: 4px !important; border-radius: 16px; }
+  .request-status-tabs button { flex: 1 1 auto; grid-column: auto !important; min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: 14px; white-space: nowrap; }
   .request-status-tabs small { margin-left: 3px; }
   .request-board-table tbody tr { border-color: var(--w-line) !important; border-radius: var(--w-radius-lg) !important; box-shadow: none !important; }
   .request-board-table tbody td { padding: 12px 14px !important; font-size: 16px !important; }
@@ -729,9 +731,9 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
   .product-admin-table { width: 100%; }
 }
 @media (min-width: 1051px) {
-  .product-admin-table { min-width: 1260px; }
+  .product-admin-table { min-width: 1272px; }
   .product-admin-table th:first-child { width: 50px; }
-  .product-admin-table th:nth-child(2) { width: 212px; }
+  .product-admin-table th:nth-child(2) { width: 224px; } /* 2026-12-03 썸네일 72px로 212 → 224 */
   .product-admin-table th:nth-child(3) { width: 68px; }
   .product-admin-table th:nth-child(4) { width: 100px; }
   .product-admin-table th:nth-child(5) { width: 92px; }
@@ -987,7 +989,6 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
 @media (max-width: 359px) {
   .catalog-pagination nav { gap: 4px; }
   .catalog-pagination button, .catalog-pagination .catalog-page-step { min-width: 32px; height: 34px; padding: 0 6px; }
-  .admin-topbar .admin-chip { display: none !important; }
 }
 /* 관리자 홈 발주오라 연동: "연결 상품 / 전송 대기"를 붙어 있는 한 줄 대신 두 칸으로 */
 .admin-home-connection-meta { grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -1884,7 +1885,7 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
 .partner-deal-history b { color: var(--w-ink); }
 .partner-deal-history small { flex: 1 1 100%; padding-left: 2px; color: var(--w-body); font-size: 12.5px; }
 @media (max-width: 720px) {
-  .partner-stage-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; border-radius: 16px !important; }
+  .partner-stage-tabs { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)) !important; border-radius: 16px !important; }
   .partner-stage-tabs button { white-space: normal; }
   .request-export-button { justify-content: center; width: 100%; }
   .partner-stage-stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -3656,9 +3657,14 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
   font-weight: 500;
   line-height: 22px;
 }
-.admin-sidebar.is-master .admin-nav-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 22px; height: 22px; color: var(--sb-icon); }
+.admin-sidebar.is-master .admin-nav-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 24px; height: 24px; color: var(--sb-icon); }
 .admin-sidebar.is-master nav a .admin-nav-icon svg,
 .admin-sidebar.is-master nav a.nav-child .admin-nav-icon svg:first-child { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; color: inherit; opacity: 1; stroke-width: 1.8; }
+/* 메뉴 그림 3D(2026-12-03 관리자 요청 "모든 메뉴를 메인 홈처럼 3D로 통일" — 아래 탭·페이지 제목과 같은 Fluent 3D 그림, 받침 칸 없이 22px) */
+.admin-sidebar.is-master .admin-nav-icon img { display: block; width: 22px; height: 22px; object-fit: contain; filter: drop-shadow(0 2px 2px rgba(14, 15, 12, .18)); pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.admin-sidebar.is-master nav a.active .admin-nav-icon img { filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .45)); }
+.admin-sidebar.is-master .admin-role .admin-role-3d { flex: 0 0 auto; width: 24px; height: 24px; object-fit: contain; filter: drop-shadow(0 2px 2px rgba(14, 15, 12, .2)); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon img { filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)); }
 .admin-sidebar.is-master nav a:hover { color: var(--sb-text); background: var(--sb-hover); }
 .admin-sidebar.is-master nav a.active,
 .admin-sidebar.is-master nav a.nav-child.active {
@@ -3996,6 +4002,19 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
   /* 카드 칸(stackable-table td)은 세로 쌓기라, 번호와 '선택' 알약은 가로로 나란히 */
   .product-admin-table tbody > tr:not(.admin-option-detail-row) > .product-select-cell { display: flex; flex-direction: row; align-items: center; gap: 8px; }
   .product-admin-table tbody > tr:not(.admin-option-detail-row) > .product-select-cell .product-no { display: inline-flex; align-items: center; min-height: 38px; margin: 0; padding: 0 12px; border: 1px solid var(--w-line); border-radius: 999px; color: var(--w-ink); background: var(--w-soft-2, #f2f4f1); font-size: 14px !important; font-weight: 800; }
+}
+
+/* 상품 리스트 썸네일 크게(2026-12-03 관리자 요청 "썸네일을 크게 — 상품이 훨씬 잘 보이게, 크기는 표시한 만큼"):
+   PC·태블릿 표 64 → 72px(상품 칸 폭도 12px 넓힘 · 사진이 눌리지 않게 고정), 휴대폰 카드 58 → 약 120px(화면 폭의 30%, 96~120px). 휴대폰은 사진을 카드 맨 위 왼쪽부터 두고
+   (예전에는 오른쪽 위 '번호·선택' 알약 자리 60px를 비우고 그 아래에 작은 사진), 상품명·코드·묶음 표시는 사진 오른쪽 알약 아래부터. */
+.admin-product-cell > img, .admin-product-cell > .admin-image-placeholder { flex: 0 0 auto; width: 72px; height: 72px; border-radius: 12px; }
+/* 사진 없는 상품: 3D 상자 그림(가운데, 칸의 46%) */
+.admin-image-placeholder .admin-image-placeholder-3d { width: 46%; height: 46%; border-radius: 0; object-fit: contain; box-shadow: none; opacity: .9; filter: drop-shadow(0 2px 2px rgba(14, 15, 12, .18)); }
+@media (max-width: 720px) {
+  .product-admin-table tbody > tr:not(.admin-option-detail-row) > .admin-product-primary { padding-top: 14px !important; }
+  .admin-product-cell { --thumb: clamp(96px, 30vw, 120px); grid-template-columns: var(--thumb) minmax(0, 1fr); align-items: start; gap: 12px; }
+  .admin-product-cell > img, .admin-product-cell > .admin-image-placeholder { width: var(--thumb); height: var(--thumb); border-radius: 16px; box-shadow: 0 8px 18px -12px rgba(16, 24, 14, .5); }
+  .admin-product-cell > .admin-product-copy { padding-top: 44px; }
 }
 
 /* ---------- 상품 리스트 선택 바(2026-11-30 관리자 요청 "화면이 잘리는데, 더 크게 해서 버튼이 잘리는 부분 없도록 간격을 맞춰 줘") ----------

@@ -9,6 +9,7 @@ import { nextMonthKey, seoulDateKey } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
 import { SalesSyncCard, jsonInit, monthLabel, readData, saveResponseFile, won, type SalesSyncState } from "./sales-admin-shared";
 import "./sales-admin.css";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 type InvoiceSummary = {
   buyerKey: string;
@@ -226,7 +227,7 @@ export function TaxInvoiceAdmin() {
           </div>
           {preview.skipped.length > 0 && (
             <section className="admin-card sa-unknown">
-              <div className="card-heading"><AlertTriangle size={19} aria-hidden="true" /><div><h2>엑셀에서 뺀 매출처 {preview.skipped.length}곳</h2><p>공급받는자 필수 칸(사업자등록번호·상호·대표자 성명)이 비어 있어요. <a href="/admin/buyers">매출처</a>에서 채우면 바로 들어갑니다.</p></div></div>
+              <div className="card-heading"><Icon3D name="warning" tone="page" size="sm" className="card-heading-3d" /><div><h2>엑셀에서 뺀 매출처 {preview.skipped.length}곳</h2><p>공급받는자 필수 칸(사업자등록번호·상호·대표자 성명)이 비어 있어요. <a href="/admin/buyers">매출처</a>에서 채우면 바로 들어갑니다.</p></div></div>
               <ul>{preview.skipped.map((skip) => <li key={`${skip.kind}-${skip.buyerKey}`}><strong>{skip.buyerName}</strong><span>{HOMETAX_KIND_LABELS[skip.kind]} · {won(skip.grossTotal)} · {skip.reasons.join(", ")}</span></li>)}</ul>
             </section>
           )}

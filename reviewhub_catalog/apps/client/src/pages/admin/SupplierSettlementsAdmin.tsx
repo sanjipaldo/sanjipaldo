@@ -51,6 +51,7 @@ import { carryLabel, dayTitle, periodTitle, shortDay } from "./settlement-labels
 import { SettlementMailStrip } from "./settlement-mail-admin";
 import { CommissionAppliedTag, CommissionFeeHatch } from "@/components/settlement/CommissionFee";
 import "./sales-admin.css";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 type Row = {
   supplierName: string;
@@ -195,7 +196,7 @@ function FeeInvoicePanel({ info, month, busy, downloaded, onVatMode, onDownload,
   const blocked = info.supplierProblems.length > 0;
   return (
     <section className="admin-card ssa-invoice-panel">
-      <div className="card-heading"><Receipt size={19} aria-hidden="true" /><div><h2>{info.item} 세금계산서 (두고푸드 → 공급사)</h2><p>입금을 확인한 공급사에 {monthLabel(month)}분 수수료 세금계산서(과세)를 발행해요. 작성일자 {info.writeDate.replace(/-/g, ".")}(월 합계) · 영수</p></div></div>
+      <div className="card-heading"><Icon3D name="receipt" tone="page" size="sm" className="card-heading-3d" /><div><h2>{info.item} 세금계산서 (두고푸드 → 공급사)</h2><p>입금을 확인한 공급사에 {monthLabel(month)}분 수수료 세금계산서(과세)를 발행해요. 작성일자 {info.writeDate.replace(/-/g, ".")}(월 합계) · 영수</p></div></div>
       <div className="ssa-vat" role="radiogroup" aria-label="판매 수수료 부가세">
         <span>판매 수수료 부가세</span>
         <label className={info.vatIncluded ? "is-active" : ""}><input type="radio" name="ssa-vat" checked={info.vatIncluded} onChange={() => onVatMode(true)} disabled={busy !== ""} /> 수수료에 포함 <small>공급사가 수수료만큼 입금 · 공급가액 = 수수료 ÷ 1.1</small></label>

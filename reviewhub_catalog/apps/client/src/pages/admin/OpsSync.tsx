@@ -9,7 +9,7 @@
 // 주문·매출처·매입처·상품·카테고리·배송 정책을 읽고 → 발주오라 변경을 DB센터에 반영 → 같은 창에서 DB센터 변경을 발주오라로 보냅니다.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, ArrowLeftRight, CheckCircle2, Clock3, ExternalLink, Loader2, PackageCheck, ReceiptText, RefreshCw, X } from "lucide-react";
+import { Clock3, ExternalLink, Loader2, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { BALJUORA_FIELD_SHORT_LABELS, type BaljuoraSyncField } from "@repo/shared/baljuora-sync";
 import { DEFAULT_FULL_SYNC_OPTIONS, FULL_SYNC_IMPORT_LABELS, FULL_SYNC_INITIAL_LABELS, type FullSyncApplyStep, type FullSyncApplyTotals, type FullSyncImportVisibility, type FullSyncInitialPolicy, type FullSyncOptions } from "@repo/shared/baljuora-full-sync";
@@ -21,6 +21,7 @@ import { AdminSheetModal } from "./admin-sheet-modal";
 import { SalesOrdersModal, salesOrderTabFor, type SalesOrderTab } from "./sales-orders-modal";
 import { BaljuoraRunnerHint, BaljuoraWindowLink, useBaljuoraOpener } from "./baljuora-window-ui";
 import { BaljuoraJobCode, type ReissuedJobCode } from "./BaljuoraJobCode";
+import { Icon3D, icon3dSrc, type Icon3DName } from "@/components/icon3d/Icon3D";
 import "./ops-sync.css";
 
 type JobStatus = "waiting" | "running" | "done" | "failed" | "expired" | "cancelled";
@@ -520,6 +521,15 @@ const FULL_PHASE_TEXT: Partial<Record<FullPhase, string>> = {
 };
 
 // 버튼 밑 한 줄(버튼 폭 안 — 2026-11-30 "여기 여백 없애줘"): 진행 중이면 할 일, 아니면 마지막 동기화(시계 + 짧은 시각 · N분 전)
+// 동기화 버튼·칸 3D 그림(2026-12-03 관리자 요청 "메인 홈에서 이 부분만 3D가 아니다 — 3D로 더 깔끔하게"):
+// 전체 동기화 🔄 · 주문 동기화 🧾 · 상품 동기화 📦 (운영 홈 칸과 같은 Fluent 3D, ops-sync.css). 도는 중에는 그림 대신 도는 표시.
+const SYNC_ICONS = { full: "arrows-cycle", orders: "receipt", products: "package" } as const satisfies Record<string, Icon3DName>;
+
+function SyncButtonIcon({ name, spinning }: { name: Icon3DName; spinning: boolean }) {
+  if (spinning) return <span className="osync-icon is-spinning" aria-hidden="true"><Loader2 className="osync-spin" size={20} /></span>;
+  return <span className="osync-icon" aria-hidden="true"><img src={icon3dSrc(name)} alt="" width="28" height="28" decoding="async" draggable={false} /></span>;
+}
+
 function SyncWhen({ active, activeText, lastAt, ready }: { active: boolean; activeText: string; lastAt: string | null; ready: boolean }) {
   const warn = ready && !active && (!lastAt || !isTodaySeoul(lastAt));
   return (
@@ -556,21 +566,21 @@ export function OpsSyncButtons({ state }: { state: OpsSyncState }) {
     <div className="osync" role="group" aria-label="발주오라 동기화">
       <div className="osync-item is-full">
         <button type="button" className={`osync-button is-full${fullActive ? " is-working" : ""}`} onClick={() => void state.openFull()} disabled={disabled || fullActive} title="발주오라와 DB센터를 양쪽으로 모두 맞춰요: 주문·매출처·매입처·상품·카테고리·배송 정책">
-          {busy === "full-preview" || busy === "full" || fullActive ? <Loader2 className="osync-spin" size={18} aria-hidden="true" /> : <ArrowLeftRight size={18} aria-hidden="true" />}
+          <SyncButtonIcon name={SYNC_ICONS.full} spinning={busy === "full-preview" || busy === "full" || fullActive} />
           <span className="osync-label"><b>전체 동기화</b><small>DB센터 ↔ 발주오라</small></span>
         </button>
         <SyncWhen active={fullActive} activeText={fullText} lastAt={fullLastAt} ready={ready} />
       </div>
       <div className="osync-item">
         <button type="button" className={`osync-button is-orders${ordersActive ? " is-working" : ""}`} onClick={() => void state.startOrders()} disabled={disabled || ordersActive} title="발주오라의 주문·매출처·매입처를 DB센터에 맞춰요(통계·거래처·정산·주문 관리)">
-          {busy === "orders" || ordersActive ? <Loader2 className="osync-spin" size={18} aria-hidden="true" /> : <ReceiptText size={18} aria-hidden="true" />}
+          <SyncButtonIcon name={SYNC_ICONS.orders} spinning={busy === "orders" || ordersActive} />
           <span className="osync-label"><b>주문 동기화</b><small>발주오라 → DB센터</small></span>
         </button>
         <SyncWhen active={ordersActive} activeText={ordersText} lastAt={ordersLast} ready={ready} />
       </div>
       <div className="osync-item">
         <button type="button" className={`osync-button is-products${productsActive ? " is-working" : ""}`} onClick={() => void state.openProducts()} disabled={disabled || productsActive} title="DB센터에서 바꾼 상품(신규·가격·삭제·품절·미노출·카테고리·배송 정책)을 발주오라에 맞춰요">
-          {busy === "preview" || busy === "products" || productsActive ? <Loader2 className="osync-spin" size={18} aria-hidden="true" /> : <PackageCheck size={18} aria-hidden="true" />}
+          <SyncButtonIcon name={SYNC_ICONS.products} spinning={busy === "preview" || busy === "products" || productsActive} />
           <span className="osync-label"><b>상품 동기화</b><small>DB센터 → 발주오라</small></span>
         </button>
         <SyncWhen active={productsActive} activeText={productsText} lastAt={productsLast} ready={ready} />
@@ -609,7 +619,7 @@ function OrdersPanel({ state }: { state: OpsSyncState }) {
     return (
       <section className="admin-card osync-panel" aria-live="polite">
         <div className="osync-panel-head">
-          <ReceiptText size={18} aria-hidden="true" />
+          <Icon3D name={SYNC_ICONS.orders} tone="blue" size="sm" className="osync-panel-icon" />
           <h2>{job.status === "waiting" ? `주문 동기화 · ${runner ? RUNNER_WAITING_TEXT : "발주오라 창에서 책갈피를 눌러 주세요"}` : "주문 동기화 · 발주오라 주문을 읽는 중"}</h2>
           <button type="button" className="osync-close" onClick={() => void state.cancel(job.id)} disabled={busy === "cancel"} aria-label="주문 동기화 취소" title="취소"><X size={17} /></button>
         </div>
@@ -627,7 +637,7 @@ function OrdersPanel({ state }: { state: OpsSyncState }) {
   if (job && (job.status === "failed" || job.status === "expired") && !dismissed.has(job.id) && Date.now() - parseTime(job.createdAt).getTime() < 12 * 3600_000) {
     return (
       <section className="admin-card osync-panel is-error" role="status">
-        <div className="osync-panel-head"><AlertTriangle size={18} aria-hidden="true" /><h2>{job.status === "expired" ? "책갈피를 누르지 않아 주문 동기화가 만료됐어요" : "발주오라 주문을 다 읽지 못했어요"}</h2><button type="button" className="osync-close" onClick={() => state.dismiss(job.id)} aria-label="닫기"><X size={17} /></button></div>
+        <div className="osync-panel-head"><Icon3D name="warning" tone="amber" size="sm" className="osync-panel-icon" /><h2>{job.status === "expired" ? "책갈피를 누르지 않아 주문 동기화가 만료됐어요" : "발주오라 주문을 다 읽지 못했어요"}</h2><button type="button" className="osync-close" onClick={() => state.dismiss(job.id)} aria-label="닫기"><X size={17} /></button></div>
         <p>{job.status === "failed" && typeof job.summary?.error === "string" ? job.summary.error : "주문 동기화를 다시 눌러 주세요. 발주오라 관리자 창에 로그인돼 있는지도 확인해 주세요."}</p>
       </section>
     );
@@ -641,7 +651,7 @@ function OrdersPanel({ state }: { state: OpsSyncState }) {
   const recentFrom = recent?.from ?? addDays(recentTo, -6);
   return (
     <section className="admin-card osync-panel is-done" role="status">
-      <div className="osync-panel-head"><CheckCircle2 size={18} aria-hidden="true" /><h2>주문 동기화 완료 · {formatSyncTime(summary.finishedAt)}</h2><button type="button" className="osync-close" onClick={state.closeOrders} aria-label="닫기"><X size={17} /></button></div>
+      <div className="osync-panel-head"><Icon3D name="check-mark-button" tone="green" size="sm" className="osync-panel-icon" /><h2>주문 동기화 완료 · {formatSyncTime(summary.finishedAt)}</h2><button type="button" className="osync-close" onClick={state.closeOrders} aria-label="닫기"><X size={17} /></button></div>
       <p className="osync-sub">발주오라 → DB센터 · 주문일 {shortDate(summary.start)} ~ {shortDate(summary.end)}</p>
       <ul className="osync-facts">
         <li><span>주문</span><b>{count(summary.lines)}줄</b><em>{summary.newLines > 0 ? `새로 들어온 주문 ${count(summary.newOrders)}건 · ${count(summary.newLines)}줄` : "새로 들어온 주문 없음"}</em></li>
@@ -712,7 +722,7 @@ function ProductsPanel({ state }: { state: OpsSyncState }) {
     return (
       <section className="admin-card osync-panel is-products" aria-live="polite">
         <div className="osync-panel-head">
-          <PackageCheck size={18} aria-hidden="true" />
+          <Icon3D name={SYNC_ICONS.products} tone="green" size="sm" className="osync-panel-icon" />
           <h2>{phase === "waiting" ? `상품 동기화 · ${runner ? RUNNER_WAITING_TEXT : "발주오라 창에서 책갈피를 눌러 주세요"}` : stalled ? "상품 동기화 · 발주오라 창이 보내기로 이어 가지 못했어요" : "상품 동기화 · DB센터 → 발주오라"}</h2>
           {activeJob && isActiveJob(activeJob) && <button type="button" className="osync-close" onClick={() => void state.cancel(activeJob.id)} disabled={busy === "cancel"} aria-label="상품 동기화 취소" title="취소"><X size={17} /></button>}
         </div>
@@ -738,7 +748,7 @@ function ProductsPanel({ state }: { state: OpsSyncState }) {
   if (products && failedJob && failedJob.status !== "cancelled" && !dismissed.has(failedJob.id) && Date.now() - parseTime(failedJob.createdAt).getTime() < 12 * 3600_000) {
     return (
       <section className="admin-card osync-panel is-error" role="status">
-        <div className="osync-panel-head"><AlertTriangle size={18} aria-hidden="true" /><h2>{failedJob.status === "expired" ? "책갈피를 누르지 않아 상품 동기화가 만료됐어요" : failedJob.type === "push" ? "발주오라로 다 보내지 못했어요" : "발주오라 상품을 다 읽지 못했어요"}</h2><button type="button" className="osync-close" onClick={() => state.dismiss(failedJob.id)} aria-label="닫기"><X size={17} /></button></div>
+        <div className="osync-panel-head"><Icon3D name="warning" tone="amber" size="sm" className="osync-panel-icon" /><h2>{failedJob.status === "expired" ? "책갈피를 누르지 않아 상품 동기화가 만료됐어요" : failedJob.type === "push" ? "발주오라로 다 보내지 못했어요" : "발주오라 상품을 다 읽지 못했어요"}</h2><button type="button" className="osync-close" onClick={() => state.dismiss(failedJob.id)} aria-label="닫기"><X size={17} /></button></div>
         <p>{typeof failedJob.summary?.error === "string" ? failedJob.summary.error : products.error ?? "상품 동기화를 다시 눌러 주세요. 발주오라 관리자 창에 로그인돼 있는지도 확인해 주세요."}</p>
       </section>
     );
@@ -746,7 +756,7 @@ function ProductsPanel({ state }: { state: OpsSyncState }) {
   if (linkingExpired && compareJob && !dismissed.has(compareJob.id)) {
     return (
       <section className="admin-card osync-panel is-error" role="status">
-        <div className="osync-panel-head"><AlertTriangle size={18} aria-hidden="true" /><h2>상품을 읽은 지 오래돼 보내지 않았어요</h2><button type="button" className="osync-close" onClick={() => state.dismiss(compareJob.id)} aria-label="닫기"><X size={17} /></button></div>
+        <div className="osync-panel-head"><Icon3D name="warning" tone="amber" size="sm" className="osync-panel-icon" /><h2>상품을 읽은 지 오래돼 보내지 않았어요</h2><button type="button" className="osync-close" onClick={() => state.dismiss(compareJob.id)} aria-label="닫기"><X size={17} /></button></div>
         <p>발주오라 창이 보내기로 이어 가지 못한 채 30분이 지났어요. 최신 값으로 보내도록 상품 동기화를 다시 눌러 주세요.</p>
       </section>
     );
@@ -756,7 +766,7 @@ function ProductsPanel({ state }: { state: OpsSyncState }) {
   const left = leftoverText(summary.leftovers);
   return (
     <section className="admin-card osync-panel is-done" role="status">
-      <div className="osync-panel-head"><CheckCircle2 size={18} aria-hidden="true" /><h2>상품 동기화 완료 · {formatSyncTime(summary.finishedAt)}</h2><button type="button" className="osync-close" onClick={state.closeProducts} aria-label="닫기"><X size={17} /></button></div>
+      <div className="osync-panel-head"><Icon3D name="check-mark-button" tone="green" size="sm" className="osync-panel-icon" /><h2>상품 동기화 완료 · {formatSyncTime(summary.finishedAt)}</h2><button type="button" className="osync-close" onClick={state.closeProducts} aria-label="닫기"><X size={17} /></button></div>
       <p className="osync-sub">DB센터 → 발주오라{summary.received !== null ? ` · 발주오라 상품 ${count(summary.received)}개를 새로 읽음` : ""}</p>
       {summary.nothing || !summary.result ? (
         <p>보낼 변경이 없었어요. DB센터와 발주오라 상품이 같아요.</p>
@@ -933,7 +943,7 @@ function FullSyncPanel({ state }: { state: OpsSyncState }) {
     return (
       <section className="admin-card osync-panel is-full" aria-live="polite">
         <div className="osync-panel-head">
-          <ArrowLeftRight size={18} aria-hidden="true" />
+          <Icon3D name={SYNC_ICONS.full} tone="amber" size="sm" className="osync-panel-icon" />
           <h2>{phase === "waiting" ? `전체 동기화 · ${runner ? RUNNER_WAITING_TEXT : "발주오라 창에서 책갈피를 눌러 주세요"}` : stalled ? "전체 동기화 · 발주오라 창이 이어 가지 못했어요" : "전체 동기화 · DB센터 ↔ 발주오라"}</h2>
           {activeJob && isActiveJob(activeJob) && <button type="button" className="osync-close" onClick={() => void state.cancel(activeJob.id)} disabled={busy === "cancel"} aria-label="전체 동기화 취소" title="취소"><X size={17} /></button>}
         </div>
@@ -967,7 +977,7 @@ function FullSyncPanel({ state }: { state: OpsSyncState }) {
   if (failedJob && failedJob.status !== "cancelled" && !dismissed.has(failedJob.id) && Date.now() - parseTime(failedJob.createdAt).getTime() < 12 * 3600_000) {
     return (
       <section className="admin-card osync-panel is-error" role="status">
-        <div className="osync-panel-head"><AlertTriangle size={18} aria-hidden="true" /><h2>{failedJob.status === "expired" ? "책갈피를 누르지 않아 전체 동기화가 만료됐어요" : failedJob.type === "push" ? "발주오라로 다 보내지 못했어요" : "발주오라 값을 다 읽지 못했어요"}</h2><button type="button" className="osync-close" onClick={() => state.dismiss(failedJob.id)} aria-label="닫기"><X size={17} /></button></div>
+        <div className="osync-panel-head"><Icon3D name="warning" tone="amber" size="sm" className="osync-panel-icon" /><h2>{failedJob.status === "expired" ? "책갈피를 누르지 않아 전체 동기화가 만료됐어요" : failedJob.type === "push" ? "발주오라로 다 보내지 못했어요" : "발주오라 값을 다 읽지 못했어요"}</h2><button type="button" className="osync-close" onClick={() => state.dismiss(failedJob.id)} aria-label="닫기"><X size={17} /></button></div>
         <p>{typeof failedJob.summary?.error === "string" ? failedJob.summary.error : full.error ?? "전체 동기화를 다시 눌러 주세요. 발주오라 관리자 창에 로그인돼 있는지도 확인해 주세요."}</p>
       </section>
     );
@@ -975,7 +985,7 @@ function FullSyncPanel({ state }: { state: OpsSyncState }) {
   if (fullExpired && compareJob && !dismissed.has(compareJob.id)) {
     return (
       <section className="admin-card osync-panel is-error" role="status">
-        <div className="osync-panel-head"><AlertTriangle size={18} aria-hidden="true" /><h2>발주오라 값을 읽은 지 오래돼 맞추지 않았어요</h2><button type="button" className="osync-close" onClick={() => state.dismiss(compareJob.id)} aria-label="닫기"><X size={17} /></button></div>
+        <div className="osync-panel-head"><Icon3D name="warning" tone="amber" size="sm" className="osync-panel-icon" /><h2>발주오라 값을 읽은 지 오래돼 맞추지 않았어요</h2><button type="button" className="osync-close" onClick={() => state.dismiss(compareJob.id)} aria-label="닫기"><X size={17} /></button></div>
         <p>발주오라 창이 이어 가지 못한 채 30분이 지났어요. 최신 값으로 맞추도록 전체 동기화를 다시 눌러 주세요.</p>
       </section>
     );
@@ -989,7 +999,7 @@ function FullSyncPanel({ state }: { state: OpsSyncState }) {
   const inCategory = categories ? categoryText(categories) : "";
   return (
     <section className="admin-card osync-panel is-done is-full-done" role="status">
-      <div className="osync-panel-head"><CheckCircle2 size={18} aria-hidden="true" /><h2>전체 동기화 완료 · {formatSyncTime(summary.finishedAt)}</h2><button type="button" className="osync-close" onClick={state.closeFull} aria-label="닫기"><X size={17} /></button></div>
+      <div className="osync-panel-head"><Icon3D name="check-mark-button" tone="green" size="sm" className="osync-panel-icon" /><h2>전체 동기화 완료 · {formatSyncTime(summary.finishedAt)}</h2><button type="button" className="osync-close" onClick={state.closeFull} aria-label="닫기"><X size={17} /></button></div>
       <p className="osync-sub">DB센터 ↔ 발주오라{summary.received !== null ? ` · 발주오라 상품 ${count(summary.received)}개를 새로 읽음` : ""}{orders ? ` · 주문일 ${shortDate(orders.start)} ~ ${shortDate(orders.end)}` : ""}</p>
       <div className="osync-dir">
         <span className="osync-dir-title">발주오라 → DB센터</span>

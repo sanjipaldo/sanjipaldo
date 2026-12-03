@@ -2,7 +2,7 @@
 // 변경 요청(수정) · 신규 상품 등록 요청 창. 상품 값은 바로 바뀌지 않고 두고푸드 승인 후 반영됩니다.
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { BadgeCheck, Boxes, CircleAlert, Clock3, ImagePlus, PackagePlus, Pencil, Search, Send, X } from "lucide-react";
+import { Boxes, CircleAlert, Clock3, ImagePlus, PackagePlus, Pencil, Search, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { SUPPLIER_UPDATE_FIELDS, supplierChangeRows, type SupplierProductChanges } from "@repo/shared/supplier-portal";
 import { SUPPLY_STATUS_LABELS, type SupplyStatus } from "@/lib/supply-status";
@@ -21,6 +21,7 @@ import {
   type SupplierRequestItem
 } from "./supplier-api";
 import { ChangeRowList, RequestStatusPill, SupplierPager, SupplierPageSize, useSupplierPaging } from "./supplier-ui";
+import { Icon3D, type Icon3DName, type Icon3DTone } from "@/components/icon3d/Icon3D";
 
 // ── 입력 값 ─────────────────────────────────────────────────────────────
 type ProductDraft = {
@@ -523,11 +524,12 @@ export function SupplierProducts({ reloadKey, onCreate, onChanged }: { reloadKey
   // 쪽 나누기: 기본 10개씩, 공급사가 개수를 바꿀 수 있어요(이 브라우저에 기억). 검색·상태 칸을 바꾸면 1쪽부터.
   const paging = useSupplierPaging(filtered, "supplier-products");
 
-  const filterCards: Array<{ key: ProductFilter; label: string; value: number; note: string; icon: typeof Boxes }> = [
-    { key: "all", label: "내 상품", value: counts.all, note: "두고푸드에 등록된 상품", icon: Boxes },
-    { key: "on_sale", label: "판매중", value: counts.on_sale, note: "단가표에서 판매 중", icon: BadgeCheck },
-    { key: "unavailable", label: "품절·시즌 종료", value: counts.unavailable, note: "지금 판매하지 않는 상품", icon: CircleAlert },
-    { key: "pending", label: "승인 대기", value: counts.pending, note: "변경 요청을 확인하는 중", icon: Clock3 }
+  // 숫자 카드 그림은 3D(2026-12-03, 관리자 상품 리스트 숫자 카드와 같은 모양)
+  const filterCards: Array<{ key: ProductFilter; label: string; value: number; note: string; icon: Icon3DName; tone: Icon3DTone }> = [
+    { key: "all", label: "내 상품", value: counts.all, note: "두고푸드에 등록된 상품", icon: "package", tone: "page" },
+    { key: "on_sale", label: "판매중", value: counts.on_sale, note: "단가표에서 판매 중", icon: "check-mark-button", tone: "green" },
+    { key: "unavailable", label: "품절·시즌 종료", value: counts.unavailable, note: "지금 판매하지 않는 상품", icon: "cross-mark", tone: "rose" },
+    { key: "pending", label: "승인 대기", value: counts.pending, note: "변경 요청을 확인하는 중", icon: "hourglass", tone: "violet" }
   ];
 
   return (
@@ -544,11 +546,10 @@ export function SupplierProducts({ reloadKey, onCreate, onChanged }: { reloadKey
         <>
           <section className="admin-stat-grid sup-filter-grid" aria-label="상품 상태로 거르기">
             {filterCards.map((card, index) => {
-              const Icon = card.icon;
               return (
                 <button key={card.key} type="button" className={`admin-stat-card ${index === 0 ? "featured" : ""} ${filter === card.key ? "selected" : ""}`} onClick={() => { setFilter(filter === card.key ? "all" : card.key); paging.resetPage(); }} aria-pressed={filter === card.key}>
                   <div><span>{card.label}</span><strong>{card.value.toLocaleString("ko-KR")}</strong><small>{card.note}</small></div>
-                  <Icon size={22} aria-hidden="true" />
+                  <Icon3D name={card.icon} tone={card.tone} className="stat-card-3d" />
                 </button>
               );
             })}

@@ -17,7 +17,6 @@
 /* ---------- 화면 틀 ---------- */
 .supplier-shell button.admin-sidebar-primary { width: calc(100% - 6px); border: 0; cursor: pointer; font-family: inherit; }
 .sup-nav-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 2px; padding: 0 6px; border-radius: 999px; color: var(--w-ink); background: var(--w-warning); font-size: 11px; font-weight: 800; line-height: 1; }
-.supplier-shell .admin-topbar .sup-chip-name { display: inline-block !important; overflow: hidden; max-width: 220px; margin: 0; color: inherit; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .supplier-shell .empty-state { padding: 40px 16px; text-align: center; }
 .supplier-shell .empty-state .primary-action { margin-top: 8px; }
 .sup-retry { min-height: 40px; margin-top: 6px; padding: 0 16px; border: 1px solid var(--w-ink); border-radius: 999px; color: var(--w-ink); background: var(--w-canvas); font-weight: 700; cursor: pointer; }
@@ -391,7 +390,6 @@
 @media (max-width: 720px) {
   /* 휴대폰: 요청·계정 창도 다른 관리자 팝업처럼 화면 전체(위 제목·아래 버튼 고정) */
   .editor-panel.sup-request-editor, .editor-panel.sup-request-detail, .editor-panel.sup-account-panel { width: 100vw; }
-  .supplier-shell .admin-topbar .sup-chip-name { max-width: 108px; }
   .sup-kpi article { padding: 16px; }
   .sup-kpi strong { font-size: 20px !important; white-space: nowrap; }
   .sup-ranking-card .admin-table-wrap { display: none; }
@@ -553,9 +551,7 @@
   .sup-cal-fee { padding: 1px 4px; font-size: 9px; }
 }
 
-/* ---------- 위 줄 "공급사 안내" 버튼(설명서 PDF, 2026-11-26) — 관리자 "오늘 운영" 버튼(.today-chip)과 같은 모양 ---------- */
-.supplier-shell .admin-topbar .sup-guide-chip { flex: 0 0 auto; font-family: inherit; text-decoration: none; white-space: nowrap; cursor: pointer; }
-.supplier-shell .admin-topbar .sup-guide-chip svg { flex: 0 0 auto; }
+/* ---------- 위 줄 "공급사 안내" 버튼(설명서 PDF, 2026-11-26) — 2026-12-03부터 관리자 위 줄과 같은 3D 칩(components/navigation/topbar-tools.css) ---------- */
 
 /* 사업자등록번호 · 정산 계좌(2026-11-27): 로그인 직후 닫을 수 없는 입력 팝업 + 내 정보 칸 */
 .sup-payout-overlay { position: fixed; z-index: 80; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px 16px; overflow-y: auto; background: rgba(14, 26, 10, .58); backdrop-filter: blur(3px); }

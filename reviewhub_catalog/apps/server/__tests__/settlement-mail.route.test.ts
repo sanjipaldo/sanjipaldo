@@ -479,6 +479,9 @@ describe("정산일 아침 8시 공급사 자동 메일", () => {
   it("매월 1일 판매 수수료 청구서: 입금 계좌가 없으면 안 보냄 → 계좌를 넣으면 판매수수료 공급사에게 청구서 · 청구함으로 · 한 번만 · 입금 확인·도매 공급사·4일부터는 없음", async () => {
     const admin = await adminToken();
     await setup(admin);
+    // 관리자 상태(/admin)는 오늘 날짜로 청구 기간(1~3일)을 봅니다 — 테스트를 돌리는 날과 상관없이 12월 2일로 고정(2026-12-04에 깨졌던 것)
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-02T09:00:00+09:00"));
     const fake = fakeSender();
     // 12월 1일: 계좌가 없어 청구서는 보내지 않고 안내만(월 정산 정산서는 그대로 나감)
     const first = await mail.runSettlementMail({ trigger: "cron", today: "2026-12-01", sender: fake.send });

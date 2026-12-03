@@ -87,7 +87,7 @@
 /* 운영 홈 '이 기기에서 동기화 준비'(2026-11-29) — 준비된 기기에서는 그리지 않음 */
 .bjw-home { display: grid; gap: 12px; min-width: 0; padding: 16px 18px; border: 1px solid #cfe3c4; border-radius: 16px; background: #fbfdf8; box-shadow: 0 1px 2px rgba(22, 51, 0, .05); }
 .bjw-home-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
-.bjw-home-icon { flex: 0 0 auto; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #163300; color: #9fe870; }
+.bjw-home-icon { flex: 0 0 auto; } /* 3D 그림 칸(Icon3D, 2026-12-03) */
 .bjw-home-title { flex: 1 1 auto; min-width: 0; }
 .bjw-home-title h2 { margin: 0; color: #163300; font-size: 16px; font-weight: 800; line-height: 1.35; }
 .bjw-home-title p { margin: 3px 0 0; color: #4f5d4c; font-size: 13px; line-height: 1.55; }

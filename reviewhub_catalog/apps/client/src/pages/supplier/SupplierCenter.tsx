@@ -9,11 +9,9 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  Banknote,
   BookOpen,
   Boxes,
   CalendarDays,
-  ChevronRight,
   CircleAlert,
   ClipboardList,
   KeyRound,
@@ -24,7 +22,6 @@ import {
   ShieldAlert,
   Store,
   Truck,
-  UserRound,
   X
 } from "lucide-react";
 import { toast } from "sonner";
@@ -45,6 +42,9 @@ import { SupplierGuideButton } from "./supplier-guide";
 import { AppInstallCard, AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
+import { Icon3D, icon3dSrc, pageIconProps } from "@/components/icon3d/Icon3D";
+import { SUPPLIER_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
+import "@/components/navigation/topbar-tools.css";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
 import { forgetSupplierReturn, rememberSupplierReturn } from "./supplier-return";
 import { CreateRequestModal, SupplierProducts } from "./SupplierProducts";
@@ -57,12 +57,14 @@ import "./supplier-center.css";
 export const SUPPLIER_SECTIONS = ["home", "products", "requests", "sales", "account"] as const;
 export type SupplierSection = (typeof SUPPLIER_SECTIONS)[number];
 
-const supplierNav: Array<{ section: SupplierSection; label: string; icon: typeof Boxes }> = [
-  { section: "home", label: "대시보드", icon: LayoutDashboard },
-  { section: "products", label: "내 상품", icon: Boxes },
-  { section: "requests", label: "변경 요청 내역", icon: ClipboardList },
-  { section: "sales", label: "판매·정산", icon: CalendarDays },
-  { section: "account", label: "내 정보", icon: UserRound }
+// 메뉴 그림은 3D(2026-12-03 관리자 요청 "마스터·공급사 화면을 같은 디자인으로", lib/section-icons.ts — 페이지 제목 받침과 같은 그림)
+const SUPPLIER_ICONS: Record<SupplierSection, SectionIcon> = SUPPLIER_SECTION_ICONS;
+const supplierNav: Array<{ section: SupplierSection; label: string }> = [
+  { section: "home", label: "대시보드" },
+  { section: "products", label: "내 상품" },
+  { section: "requests", label: "변경 요청 내역" },
+  { section: "sales", label: "판매·정산" },
+  { section: "account", label: "내 정보" }
 ];
 
 function DoogoLogo() {
@@ -332,7 +334,7 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
   };
 
   const current = supplierNav.find((item) => item.section === section);
-  // 휴대폰 아래 탭(2026-12-01): 전체(내 정보·상품 등록 요청·사용방법·로그아웃, 맨 왼쪽) · 내 상품 · 홈(가운데) · 요청 내역 · 판매·정산
+  // 휴대폰 아래 탭(2026-12-01): 메뉴(내 정보·상품 등록 요청·사용방법·로그아웃, 맨 왼쪽 — 2026-12-03 이름 '전체' → '메뉴') · 내 상품 · 홈(가운데) · 요청 내역 · 판매·정산
   const mobileTabs: AppTab[] = [
     { key: "products", label: "내 상품", icon: Boxes, to: "/supplier/products", active: section === "products" },
     { key: "home", label: "홈", icon: LayoutDashboard, to: "/supplier/home", active: section === "home" },
@@ -342,15 +344,15 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
   ];
   return (
     <div className="admin-shell supplier-shell">
-      <aside id="supplier-menu-sheet" className={`admin-sidebar ${sidebarOpen ? "open" : ""}`} aria-label="공급사 센터 메뉴">
+      {/* 왼쪽 메뉴는 마스터 관리자와 같은 모양(is-master 규칙 — 흰 바탕 · 3D 그림 · 지금 메뉴 검은 알약, 2026-12-03) */}
+      <aside id="supplier-menu-sheet" className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`} aria-label="공급사 센터 메뉴">
         <div className="admin-brand"><Link to="/supplier/home" aria-label="공급사 대시보드로 이동"><DoogoLogo /></Link><button onClick={() => setSidebarOpen(false)} aria-label="메뉴 닫기"><X size={20} /></button></div>
-        <div className="admin-role"><Store size={17} /><span><small>SUPPLIER</small><strong>{profile.supplier.name}</strong></span></div>
+        <div className="admin-role"><img className="admin-role-3d" src={icon3dSrc("convenience-store")} alt="" width="24" height="24" decoding="async" draggable={false} /><span><small>SUPPLIER</small><strong>{profile.supplier.name}</strong></span></div>
         <button type="button" className="admin-sidebar-primary" onClick={openCreate}><PackagePlus size={16} /> 상품 등록 요청</button>
         <nav>
           {supplierNav.map((item) => {
-            const Icon = item.icon;
-            const badge = item.section === "requests" && pendingCount > 0 ? <span className="sup-nav-badge" aria-label={`승인 대기 ${pendingCount}건`}>{pendingCount}</span> : null;
-            return <Link key={item.section} to={`/supplier/${item.section}`} className={section === item.section ? "active" : ""} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><Icon size={18} />{item.label}{badge}<ChevronRight size={15} /></Link>;
+            const badge = item.section === "requests" && pendingCount > 0 ? <span className="admin-nav-badge sup-nav-badge" aria-label={`승인 대기 ${pendingCount}건`}>{pendingCount}</span> : null;
+            return <Link key={item.section} to={`/supplier/${item.section}`} className={section === item.section ? "active" : ""} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className="admin-nav-icon" aria-hidden="true"><img src={icon3dSrc(SUPPLIER_ICONS[item.section].name)} alt="" width="22" height="22" decoding="async" draggable={false} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>;
           })}
         </nav>
         <div className="sidebar-bottom">
@@ -365,9 +367,15 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
           <TopbarHomeLogo to="/supplier/home" label="공급사 대시보드로" onNavigate={() => setSidebarOpen(false)} />
           <button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button>
           <div><strong>{current?.label}</strong><span>DOOGO FOOD 공급사 센터</span></div>
-          <div className="admin-topbar-tools"><AppInstallChip area="supplier" /><SupplierGuideButton /><ThemeToggle /><Link to="/supplier/account" className="admin-chip sup-chip" title="내 정보" aria-label={`${profile.supplier.name} · 내 정보`}><Store size={15} /> <span className="sup-chip-name">{profile.supplier.name}</span></Link></div>
+          {/* 위 줄 버튼(2026-12-03): 관리자와 같은 3D 칩 — 공급사 안내 → 공급사 이름 → 달(다크 모드) */}
+          <div className="admin-topbar-tools">
+            <AppInstallChip area="supplier" />
+            <SupplierGuideButton />
+            <Link to="/supplier/account" className="topbar-tool is-account sup-chip" title="내 정보" aria-label={`${profile.supplier.name} · 내 정보`}><img className="topbar-tool-3d" src={icon3dSrc("convenience-store")} alt="" width="22" height="22" decoding="async" draggable={false} /><span className="topbar-tool-text sup-chip-name">{profile.supplier.name}</span></Link>
+            <ThemeToggle look="3d" />
+          </div>
         </header>
-        <div className="admin-content">
+        <div className="admin-content" {...pageIconProps(SUPPLIER_ICONS[section].name, SUPPLIER_ICONS[section].tone)}>
           {section === "home" && <SupplierHome profile={profile} reloadKey={reloadKey} onCreate={openCreate} />}
           {section === "products" && <SupplierProducts reloadKey={reloadKey} onCreate={openCreate} onChanged={changed} />}
           {section === "requests" && <SupplierRequests reloadKey={reloadKey} onChanged={changed} />}
@@ -379,7 +387,8 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
         label="공급사 센터 아래 메뉴"
         tabs={mobileTabs}
         menu={{
-          label: "전체",
+          label: "메뉴",
+          ariaLabel: "전체 메뉴",
           icon: Menu,
           open: sidebarOpen,
           onToggle: () => setSidebarOpen((open) => !open),
@@ -455,11 +464,11 @@ function SupplierAccount({ profile, onPayoutSaved }: { profile: SupplierProfile;
       <div className="sup-account-grid">
         {profile.payout && <SupplierPayoutCard profile={profile} onSaved={onPayoutSaved} />}
         <section className="admin-card">
-          <div className="card-heading"><Store size={19} aria-hidden="true" /><div><h2>공급사 정보</h2><p>정보가 바뀌었으면 두고푸드 담당자에게 알려 주세요.</p></div></div>
+          <div className="card-heading"><Icon3D name="convenience-store" tone="page" size="sm" className="card-heading-3d" /><div><h2>공급사 정보</h2><p>정보가 바뀌었으면 두고푸드 담당자에게 알려 주세요.</p></div></div>
           <dl className="sup-info-list">{infoRows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || "-"}</dd></div>)}</dl>
         </section>
         <section className="admin-card">
-          <div className="card-heading"><Banknote size={19} aria-hidden="true" /><div><h2>계정·정산</h2><p>정산 방식과 수수료는 두고푸드와 계약한 기준이에요.</p></div></div>
+          <div className="card-heading"><Icon3D name="money-bag" tone="page" size="sm" className="card-heading-3d" /><div><h2>계정·정산</h2><p>정산 방식과 수수료는 두고푸드와 계약한 기준이에요.</p></div></div>
           <dl className="sup-info-list">
             <div><dt>아이디</dt><dd>{account.username}</dd></div>
             <div><dt>정산 방식</dt><dd>{SUPPLIER_SETTLEMENT_TYPE_LABELS[settlement.type]}</dd></div>
@@ -471,7 +480,7 @@ function SupplierAccount({ profile, onPayoutSaved }: { profile: SupplierProfile;
           <p className="sup-policy"><ShieldAlert size={15} aria-hidden="true" /><span>{SUPPLIER_RETURN_POLICY}</span></p>
         </section>
         <form className="admin-card sup-password-card" onSubmit={submit}>
-          <div className="card-heading"><KeyRound size={19} aria-hidden="true" /><div><h2>비밀번호 바꾸기</h2><p>바꾸면 이 기기를 뺀 다른 기기는 로그아웃돼요.</p></div></div>
+          <div className="card-heading"><Icon3D name="key" tone="page" size="sm" className="card-heading-3d" /><div><h2>비밀번호 바꾸기</h2><p>바꾸면 이 기기를 뺀 다른 기기는 로그아웃돼요.</p></div></div>
           <div className="editor-grid sup-password-grid">
             <label className="full">지금 비밀번호<input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required /></label>
             <label>새 비밀번호<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" minLength={SUPPLIER_PASSWORD_MIN} maxLength={128} required /><small>{SUPPLIER_PASSWORD_RECOMMENDED}자 이상, 영문·숫자를 섞으면 더 안전해요.</small></label>

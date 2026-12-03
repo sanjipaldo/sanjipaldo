@@ -4,13 +4,14 @@
 // 카테고리를 추가하거나 이름을 바꾸면 발주오라 동기화로 보낼 때 발주오라 상품 카테고리도 똑같이 바뀝니다(브랜드별은 발주오라가 기준이라 보내지 않음).
 // 맨 위 '발주오라 카테고리와 똑같이 맞추기'는 반대로 발주오라 카테고리(브랜드별 포함)와 상품 카테고리를 DB센터에 똑같이 가져옵니다.
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { Check, CornerDownRight, Pencil, Plus, Trash2, Truck, X } from "lucide-react";
+import { Check, CornerDownRight, Pencil, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { DEFAULT_CATEGORY_TREE_EXCLUDE, isExcludedCategoryName } from "@repo/shared/baljuora-sync";
 import { apiFetch } from "@/lib/api";
 import type { AdminCatalogData, Category, ShippingType, Subcategory } from "../catalog/types";
 import { BaljuoraCategoryAlignCard } from "./BaljuoraCategoryAlignCard";
 import { CategoryCompareCard } from "./CategoryCompareCard";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 // 분류 전 상품 모음(📦 기타·미분류)은 DB센터 안에서만 쓰는 칸이라 발주오라 카테고리로 보내지 않습니다(서버와 같은 기준).
 const INTERNAL_CATEGORY_NAMES = new Set(["📦 기타", "미분류"]);
@@ -152,7 +153,7 @@ export function CategoriesAdmin({ data, refresh }: { data: AdminCatalogData; ref
           const list = data.categories.filter((item) => item.shippingType === type);
           return (
             <section className="admin-card" key={type}>
-              <div className="card-heading"><Truck size={19} /><div><h2>{type === "domestic" ? "국내배송" : "해외배송"}</h2><p>{list.length}개 카테고리</p></div></div>
+              <div className="card-heading"><Icon3D name="delivery-truck" tone="page" size="sm" className="card-heading-3d" /><div><h2>{type === "domestic" ? "국내배송" : "해외배송"}</h2><p>{list.length}개 카테고리</p></div></div>
               <div className="category-admin-list">
                 {list.map((category) => {
                   const children = subs.filter((sub) => sub.categoryId === category.id && !sub.parentId).sort(byOrder);

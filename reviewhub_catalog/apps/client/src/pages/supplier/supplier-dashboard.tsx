@@ -7,7 +7,7 @@
 // 2026-11-30: 다음 정산 띠 아래 '세금계산서 발행할 것'(supplier-goods-invoice.tsx) — 입금 완료 기간의 물품 대금 세금계산서 발행 대기·확인 중.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, BadgePercent, Banknote, BookOpen, Boxes, CalendarDays, CircleAlert, ClipboardList, PackagePlus, ShieldAlert, Trophy } from "lucide-react";
+import { ArrowRight, BadgePercent, BookOpen, Boxes, CalendarDays, CircleAlert, ClipboardList, PackagePlus, ShieldAlert } from "lucide-react";
 import {
   COMMISSION_INVOICE_ITEM,
   SUPPLIER_FEE_STATUS_LABELS,
@@ -49,6 +49,7 @@ import { rememberSupplierReturn } from "./supplier-return";
 import { SupplierContractCard } from "./supplier-contract";
 import { CommissionAppliedTag } from "@/components/settlement/CommissionFee";
 import { GoodsInvoiceTodoCard } from "./supplier-goods-invoice";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -294,36 +295,36 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
       {/* 입금 완료한 기간의 물품 대금 세금계산서(2026-11-30): 발행 대기·두고푸드 확인 중인 것만 */}
       <GoodsInvoiceTodoCard items={data.goodsInvoiceTodo ?? []} />
       <section className="admin-home-stat-grid">
-        <Link to="/supplier/sales" className="admin-home-stat featured"><span>{monthLabel(data.month)} {amountLabel}</span><strong>{won(sales.totals.netAmount)}</strong><small>{commission ? "판매" : "공급"} {won(sales.totals.saleAmount)} · 반품 {won(sales.totals.returnAmount)}</small></Link>
-        <Link to="/supplier/sales" className="admin-home-stat"><span>{upcomingPaid !== null ? (daily ? "오늘 입금" : "이번 정산 입금") : daily ? "오늘 입금 예정" : "다음 정산 입금"}</span><strong>{won(upcomingPaid ?? upcoming.payoutAmount)}</strong><small>{formatPayoutLabel(upcoming)} · <PayoutStatus state={upcoming.state} /></small></Link>
+        <Link to="/supplier/sales" className="admin-home-stat featured"><span>{monthLabel(data.month)} {amountLabel}</span><strong>{won(sales.totals.netAmount)}</strong><small>{commission ? "판매" : "공급"} {won(sales.totals.saleAmount)} · 반품 {won(sales.totals.returnAmount)}</small><Icon3D name="money-bag" tone="green" className="stat-card-3d" /></Link>
+        <Link to="/supplier/sales" className="admin-home-stat"><span>{upcomingPaid !== null ? (daily ? "오늘 입금" : "이번 정산 입금") : daily ? "오늘 입금 예정" : "다음 정산 입금"}</span><strong>{won(upcomingPaid ?? upcoming.payoutAmount)}</strong><small>{formatPayoutLabel(upcoming)} · <PayoutStatus state={upcoming.state} /></small><Icon3D name="bank" tone="violet" className="stat-card-3d" /></Link>
         {commission ? (
-          <Link to="/supplier/sales" className="admin-home-stat"><span>{monthLabel(data.month)} 판매 수수료</span><strong>{won(thisMonthFee?.commission ?? sales.totals.commission)}</strong><small>{settings.commissionRate}% · {nextMonthKey(data.month).slice(5).replace(/^0/, "")}월 1~3일 두고푸드로 · {COMMISSION_INVOICE_ITEM} 세금계산서</small></Link>
+          <Link to="/supplier/sales" className="admin-home-stat"><span>{monthLabel(data.month)} 판매 수수료</span><strong>{won(thisMonthFee?.commission ?? sales.totals.commission)}</strong><small>{settings.commissionRate}% · {nextMonthKey(data.month).slice(5).replace(/^0/, "")}월 1~3일 두고푸드로 · {COMMISSION_INVOICE_ITEM} 세금계산서</small><Icon3D name="receipt" tone="violet" className="stat-card-3d" /></Link>
         ) : (
-          <Link to="/supplier/account" className="admin-home-stat"><span>정산 방식</span><strong className="is-text">일반 도매(매입)</strong><small>공급가 × 판매 수량 · 판매 수수료 없음</small></Link>
+          <Link to="/supplier/account" className="admin-home-stat"><span>정산 방식</span><strong className="is-text">일반 도매(매입)</strong><small>공급가 × 판매 수량 · 판매 수수료 없음</small><Icon3D name="handshake" tone="violet" className="stat-card-3d" /></Link>
         )}
-        <Link to="/supplier/products" className="admin-home-stat"><span>판매 중인 상품</span><strong>{count(onSale)}</strong><small>내 상품 {count(products.total)} · 품절 {count(products.soldOut)} · 승인 대기 {count(requests.pending, "건")}</small></Link>
+        <Link to="/supplier/products" className="admin-home-stat"><span>판매 중인 상품</span><strong>{count(onSale)}</strong><small>내 상품 {count(products.total)} · 품절 {count(products.soldOut)} · 승인 대기 {count(requests.pending, "건")}</small><Icon3D name="package" tone="amber" className="stat-card-3d" /></Link>
       </section>
 
       <div className="sup-dash-sales">
         <section className="admin-card sup-dash-chart">
-          <div className="card-heading"><CalendarDays size={19} aria-hidden="true" /><div><h2>날짜별 {amountLabel}</h2><p>{monthLabel(data.month)} · 막대에 마우스를 올리거나 누르면 그날 금액이 보여요</p></div><Link to="/supplier/sales">판매·정산 <ArrowRight size={13} /></Link></div>
+          <div className="card-heading"><Icon3D name="bar-chart" tone="page" size="sm" className="card-heading-3d" /><div><h2>날짜별 {amountLabel}</h2><p>{monthLabel(data.month)} · 막대에 마우스를 올리거나 누르면 그날 금액이 보여요</p></div><Link to="/supplier/sales">판매·정산 <ArrowRight size={13} /></Link></div>
           {sales.hasAnySales ? <DailySalesChart summary={chart} /> : <div className="admin-home-unavailable"><CalendarDays size={17} aria-hidden="true" /> 아직 판매 내역이 없어요. 두고푸드 주문이 들어오면 날짜별 금액이 자동으로 채워져요.</div>}
         </section>
         <section className="admin-card sup-dash-calendar">
-          <div className="card-heading"><CalendarDays size={19} aria-hidden="true" /><div><h2>판매 달력</h2><p>날짜마다 {amountLabel} · 정산 입금일</p></div><Link to="/supplier/sales">크게 보기 <ArrowRight size={13} /></Link></div>
+          <div className="card-heading"><Icon3D name="calendar" tone="page" size="sm" className="card-heading-3d" /><div><h2>판매 달력</h2><p>날짜마다 {amountLabel} · 정산 입금일</p></div><Link to="/supplier/sales">크게 보기 <ArrowRight size={13} /></Link></div>
           <SupplierMiniCalendar month={data.month} today={data.today} days={sales.days} payoutDays={sales.payoutDays ?? []} fees={commission ? data.fees : undefined} />
         </section>
       </div>
 
       <div className="admin-home-grid">
         <section className="admin-card admin-home-panel">
-          <div className="card-heading"><Trophy size={19} aria-hidden="true" /><div><h2>이번 달 잘 팔린 상품</h2><p>{amountLabel}이 큰 순서 TOP 5</p></div><Link to="/supplier/sales">전체 순위 <ArrowRight size={13} /></Link></div>
+          <div className="card-heading"><Icon3D name="trophy" tone="page" size="sm" className="card-heading-3d" /><div><h2>이번 달 잘 팔린 상품</h2><p>{amountLabel}이 큰 순서 TOP 5</p></div><Link to="/supplier/sales">전체 순위 <ArrowRight size={13} /></Link></div>
           {sales.ranking.length === 0 ? (
             <div className="admin-home-unavailable"><CalendarDays size={17} aria-hidden="true" /> 아직 이번 달 판매 내역이 없어요. 판매가 들어오면 순위가 자동으로 채워져요.</div>
           ) : <TopProducts items={sales.ranking} amountLabel={amountLabel} />}
         </section>
         <section className="admin-card admin-home-panel sup-settle-panel">
-          <div className="card-heading"><Banknote size={19} aria-hidden="true" /><div><h2>정산 금액(자동 계산)</h2><p>{formatPeriodLabel(upcoming)} 판매분 → {formatPayoutLabel(upcoming)} 입금</p></div><Link to="/supplier/sales">정산 달력 <ArrowRight size={13} /></Link></div>
+          <div className="card-heading"><Icon3D name="money-bag" tone="page" size="sm" className="card-heading-3d" /><div><h2>정산 금액(자동 계산)</h2><p>{formatPeriodLabel(upcoming)} 판매분 → {formatPayoutLabel(upcoming)} 입금</p></div><Link to="/supplier/sales">정산 달력 <ArrowRight size={13} /></Link></div>
           <p className="sup-settle-state"><PayoutStatus state={upcoming.state} done={upcoming.payoutEnd < data.today} /></p>
           <SettlementMoneyList summary={upcoming} settings={settings} />
           {commission && fees.length > 0 && (
@@ -336,7 +337,7 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
           <p className="sup-policy"><ShieldAlert size={15} aria-hidden="true" /><span>{SUPPLIER_RETURN_POLICY}</span></p>
         </section>
         <section className="admin-card admin-home-panel">
-          <div className="card-heading"><ClipboardList size={19} aria-hidden="true" /><div><h2>최근 변경 요청</h2><p>승인 대기 {requests.pending}건</p></div><Link to="/supplier/requests">요청 내역 <ArrowRight size={13} /></Link></div>
+          <div className="card-heading"><Icon3D name="clipboard" tone="page" size="sm" className="card-heading-3d" /><div><h2>최근 변경 요청</h2><p>승인 대기 {requests.pending}건</p></div><Link to="/supplier/requests">요청 내역 <ArrowRight size={13} /></Link></div>
           {requests.recent.length === 0 ? (
             <div className="admin-home-unavailable"><ClipboardList size={17} aria-hidden="true" /> 아직 보낸 요청이 없어요. 내 상품에서 변경 요청을 보내거나 새 상품 등록을 요청해 보세요.</div>
           ) : (
@@ -353,7 +354,7 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
           )}
         </section>
         <section className="admin-card admin-home-panel">
-          <div className="card-heading"><Boxes size={19} aria-hidden="true" /><div><h2>바로 가기</h2><p>자주 쓰는 메뉴</p></div></div>
+          <div className="card-heading"><Icon3D name="package" tone="page" size="sm" className="card-heading-3d" /><div><h2>바로 가기</h2><p>자주 쓰는 메뉴</p></div></div>
           <div className="sup-quick-grid">
             <button type="button" onClick={onCreate}><PackagePlus size={18} /><span><strong>상품 등록 요청</strong><small>새 상품 정보를 보내요</small></span></button>
             <Link to="/supplier/products"><Boxes size={18} /><span><strong>공급가·판매가 확인</strong><small>내 상품 {count(products.total)}</small></span></Link>

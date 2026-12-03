@@ -14,6 +14,7 @@ import {
   type SupplierSettlementCycle
 } from "@repo/shared/supplier-portal";
 import { supplierPost, won, type GoodsInvoiceTodoItem } from "./supplier-api";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 function shortDay(value: string | null | undefined) {
   if (!value) return "";
@@ -98,7 +99,7 @@ export function GoodsInvoiceTodoCard({ items }: { items: GoodsInvoiceTodoItem[] 
   return (
     <section className="admin-card sup-gi-todo" aria-label="세금계산서 발행할 것">
       <div className="card-heading">
-        <Receipt size={19} aria-hidden="true" />
+        <Icon3D name="receipt" tone="page" size="sm" className="card-heading-3d" />
         <div>
           <h2>세금계산서 발행할 것{waiting > 0 ? ` ${waiting}건` : ""}</h2>
           <p>두고푸드가 입금한 금액으로 물품 대금 세금계산서를 발행하고 '발행했어요'를 눌러 주세요.</p>

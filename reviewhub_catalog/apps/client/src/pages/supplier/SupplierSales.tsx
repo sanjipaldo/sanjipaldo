@@ -26,6 +26,7 @@ import { compactWon, count, dayLabel, monthLabel, supplierGet, won, type SalesMo
 import { FeeList, FeeStatus, PayoutStatus, SettlementMoneyList, feeDueMap, feePayable } from "./supplier-dashboard";
 import { SupplierDayDetail } from "./supplier-day-detail";
 import { GoodsInvoiceBox } from "./supplier-goods-invoice";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 type PayoutDay = SalesMonth["payoutDays"][number];
 type PeriodSettlement = SalesMonth["settlements"][number];
@@ -248,7 +249,7 @@ export function SupplierSales() {
           </div>
           {/* 정산: 달력 아래 전체 너비. 판매가 있는 기간은 칸으로 나란히, 판매가 없는 기간(0원)은 한 칸에 모아 짧게 보여 줘요. */}
           <section className="admin-card sup-settle-card">
-            <div className="card-heading"><Banknote size={19} aria-hidden="true" /><div><h2>{monthLabel(month)} 판매분 정산</h2><p>{settlementSettingsLabel(settings)} · 자동 계산</p></div></div>
+            <div className="card-heading"><Icon3D name="money-bag" tone="page" size="sm" className="card-heading-3d" /><div><h2>{monthLabel(month)} 판매분 정산</h2><p>{settlementSettingsLabel(settings)} · 자동 계산</p></div></div>
             <div className="sup-settle-list">
               {daily && totals && (
                 <article>
@@ -283,7 +284,7 @@ export function SupplierSales() {
             </div>
           </section>
           <section className="admin-card sup-ranking-card">
-            <div className="card-heading"><Trophy size={19} aria-hidden="true" /><div><h2>{monthLabel(month)} 상품 판매 순위</h2><p>{commission ? "순매출(판매 − 반품)" : "공급 금액(공급가 × 판매 수량, 반품 뺌)"}이 큰 순서예요.</p></div></div>
+            <div className="card-heading"><Icon3D name="trophy" tone="page" size="sm" className="card-heading-3d" /><div><h2>{monthLabel(month)} 상품 판매 순위</h2><p>{commission ? "순매출(판매 − 반품)" : "공급 금액(공급가 × 판매 수량, 반품 뺌)"}이 큰 순서예요.</p></div></div>
             {view.ranking.length === 0 ? (
               <div className="sales-empty"><Trophy size={28} /><strong>이 달 판매 내역이 없어요.</strong><p>판매가 들어오면 가장 잘 팔린 상품부터 순위가 보여요.</p></div>
             ) : (

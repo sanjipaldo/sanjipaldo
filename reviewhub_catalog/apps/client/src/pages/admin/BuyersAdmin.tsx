@@ -7,6 +7,7 @@ import { BUYER_FIELD_LABELS, BUYER_OVERRIDE_FIELDS, type BuyerOverrideField, typ
 import { apiFetch } from "@/lib/api";
 import { SalesSyncCard, formatDateTime, jsonInit, monthLabel, readData, won, type SalesSyncState } from "./sales-admin-shared";
 import "./sales-admin.css";
+import { Icon3D } from "@/components/icon3d/Icon3D";
 
 type Buyer = {
   id: string;
@@ -186,7 +187,7 @@ export function BuyersAdmin() {
           )}
           {data.unknownSellers.length > 0 && (
             <section className="admin-card sa-unknown">
-              <div className="card-heading"><AlertTriangle size={19} aria-hidden="true" /><div><h2>매출처 목록에 없는 주문처 {data.unknownSellers.length}곳</h2><p>판매 줄에는 있는데 매출처 회원으로 찾지 못했어요. 매출처를 다시 불러오면 대부분 연결됩니다.</p></div></div>
+              <div className="card-heading"><Icon3D name="warning" tone="page" size="sm" className="card-heading-3d" /><div><h2>매출처 목록에 없는 주문처 {data.unknownSellers.length}곳</h2><p>판매 줄에는 있는데 매출처 회원으로 찾지 못했어요. 매출처를 다시 불러오면 대부분 연결됩니다.</p></div></div>
               <ul>{data.unknownSellers.map((seller) => <li key={seller.name}><strong>{seller.name}</strong><span>{seller.orders.toLocaleString("ko-KR")}건 · {won(seller.amount)}</span></li>)}</ul>
             </section>
           )}
