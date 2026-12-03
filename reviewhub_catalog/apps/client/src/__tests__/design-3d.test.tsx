@@ -123,6 +123,10 @@ describe("위 줄 버튼 순서·모양", () => {
     expect(block(install, "max-width: 479px")).toContain(".admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account { display: none !important; }");
     // 예전 '버튼 묶음은 줄지 않음' 규칙은 없앰(이름 칩이 줄어들어야 넘치지 않음)
     expect(install).not.toContain(".admin-topbar .admin-topbar-tools { flex-shrink: 0; }");
+    // 운영 홈 제목 글자 묶음 flex-basis 360px는 제목 줄이 가로인 721px 이상에서만(휴대폰은 세로라 높이 360px 빈칸이 생겼음)
+    const home = read("pages/admin/admin-home-board.css");
+    expect(block(home, "min-width: 721px")).toContain(".ahb-heading > div:first-child { flex: 1 1 360px; }");
+    expect(home.replace(block(home, "min-width: 721px"), "")).not.toMatch(/\.ahb-heading > div:first-child \{[^}]*flex: 1 1 360px/);
   });
 
   it("다크 모드 버튼 3D: 기본 모드는 3D 달, 누르면 다크 모드 + 3D 해 · 공개 화면용(선 아이콘)은 그대로", () => {
