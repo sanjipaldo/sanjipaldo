@@ -1,0 +1,31 @@
+/* 상품 리스트 선택 막대 '엑셀로 가격 바꾸기' 창(2026-12-03, bulk-price-excel.tsx) — 받기 → 고치기 → 올리기 세 단계 */
+.asm-dialog.bpx-dialog { width: min(600px, 100%); }
+.bpx-dialog .asm-head p b { color: #0b6b3a; font-weight: 850; }
+.bpx-steps { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.bpx-steps > li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; align-items: start; padding: 14px 16px; border: 1px solid #e3e9dc; border-radius: 16px; background: #fbfdf8; }
+.bpx-steps > li.is-done { border-color: #b7dfa0; background: #f3fbec; }
+.bpx-step-no { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; color: #fff; background: #163300; font-size: 14px; font-weight: 850; font-variant-numeric: tabular-nums; }
+.bpx-steps > li.is-done .bpx-step-no { color: #163300; background: #9fe870; }
+.bpx-step-body { display: grid; justify-items: start; gap: 8px; min-width: 0; }
+.bpx-step-body > strong { color: #0e0f0c; font-size: 15px; font-weight: 850; line-height: 30px; }
+.bpx-step-body > p { margin: 0; color: #454745; font-size: 13.5px; font-weight: 600; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
+.bpx-columns { display: flex; flex-wrap: wrap; gap: 6px; }
+.bpx-columns span { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px 0 4px; border: 1px solid #b7dfa0; border-radius: 999px; color: #163300; background: #effbe6; font-size: 13px; font-weight: 750; white-space: nowrap; }
+.bpx-columns b { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; color: #fff; background: #4b9a2f; font-size: 12px; font-weight: 900; }
+.bpx-primary, .bpx-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 18px; border-radius: 999px; font: inherit; font-size: 14.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.bpx-primary { border: 0; color: #163300; background: #9fe870; box-shadow: 0 6px 16px rgba(75, 154, 47, .22); }
+.bpx-primary:hover:not(:disabled) { background: #8bd65c; }
+.bpx-secondary { border: 1px solid #163300; color: #163300; background: #fff; }
+.bpx-secondary:hover:not(:disabled) { background: #f4fbef; }
+.bpx-primary:disabled, .bpx-secondary:disabled { opacity: .55; cursor: progress; }
+.bpx-primary:focus-visible, .bpx-secondary:focus-visible, .bpx-close:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2px; }
+.bpx-done { color: #0b6b3a; font-size: 12.5px; font-weight: 700; line-height: 1.5; overflow-wrap: anywhere; }
+.bpx-close { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 22px; border: 1px solid #d5ddd0; border-radius: 999px; color: #26302a; background: #fff; font: inherit; font-size: 14px; font-weight: 750; cursor: pointer; }
+.bpx-close:hover { border-color: #163300; }
+@media (max-width: 720px) {
+  .bpx-steps { gap: 10px; }
+  .bpx-steps > li { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 12px 14px; }
+  .bpx-step-no { width: 28px; height: 28px; font-size: 13px; }
+  .bpx-step-body > strong { line-height: 28px; }
+  .bpx-primary, .bpx-secondary { width: 100%; }
+}

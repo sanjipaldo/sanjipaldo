@@ -79,6 +79,7 @@ import { RATE_TYPE_LABELS, RATE_TYPE_OPTIONS, SHIPPING_UNIT_LABELS, effectiveRat
 import { authClient, clearAuthToken } from "@/lib/auth";
 import { SUPPLY_STATUS_LABELS, supplyStatus, type SupplyStatus } from "@/lib/supply-status";
 import { GroupTag, ProductGroupField, SINGLE_GROUP_VALUE, suggestGroupFor, useGroupMemberships } from "./product-group-tools";
+import { BulkPriceExcelModal } from "./bulk-price-excel";
 import { PARTNER_CONTRACT_LABELS, PARTNER_CONTRACT_TYPES, PARTNER_STAGES, PARTNER_STAGE_LABELS, partnerContractSummary, type PartnerContractType, type PartnerStage } from "@repo/shared/partner-deal";
 import { DEFAULT_SUPPLIER_GUIDE, SUPPLIER_GUIDE_SETTING_KEY, SUPPLIER_TERM_LABELS, SUPPLIER_VIDEO_GROUPS, hasSupplierDemo, parseSupplierGuide, supplierVideoEmbed, type SupplierGuideSettings, type SupplierGuideTerms, type SupplierGuideVideo } from "@repo/shared/supplier-guide";
 import { SELLER_GUIDE_SETTING_KEY, SELLER_VIDEO_GROUPS, hasSellerDemo, parseSellerGuide, type SellerGuideSettings } from "@repo/shared/seller-guide";
@@ -1070,6 +1071,8 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
   // 옵션 묶음(migration 033): 상품마다 들어 있는 묶음, "옵션 묶기" 창, 상품 등록 창의 묶음 선택
   const groupTools = useGroupMemberships();
   const [groupSelectionOpen, setGroupSelectionOpen] = useState(false);
+  // 선택 막대 '엑셀로 가격 바꾸기' 창(체크한 상품만 일괄변경 양식 받기 → 원가·수강생 단가·기본가 고치기 → 올리기, 2026-12-03)
+  const [priceExcelOpen, setPriceExcelOpen] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState("");
   const [originalGroupId, setOriginalGroupId] = useState("");
   const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
@@ -1709,6 +1712,36 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
     }
   };
 
+  // 체크한 상품만 일괄변경 양식(원가·수강생 단가·기본가(일반공급가) 칸)으로 받기 — 고쳐서 '엑셀 업로드'로 올리면 세 가격이 한 번에 바뀝니다.
+  const downloadSelectedBulkWorkbook = async () => {
+    const ids = Array.from(selectedProductIds);
+    if (ids.length === 0) {
+      toast.info("엑셀로 받을 상품을 먼저 체크해 주세요.");
+      return false;
+    }
+    setExcelBusy(true);
+    try {
+      const response = await apiFetch("/catalog/admin/products/export-bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids })
+      });
+      if (!response.ok) return false;
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      const today = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      anchor.href = url;
+      anchor.download = `상품가격변경_선택${ids.length}개_${today}.xlsx`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      toast.success(`체크한 ${ids.length.toLocaleString("ko-KR")}개 상품 양식을 받았어요. 원가·수강생 단가·기본가 칸을 고친 뒤 올려 주세요.`);
+      return true;
+    } finally {
+      setExcelBusy(false);
+    }
+  };
+
   const previewWorkbook = async (file: File, fields: PriceField[] = priceFields, contract: ContractOptions = contractOptions, codes: Record<string, string> = newCodes) => {
     setExcelBusy(true);
     try {
@@ -1845,12 +1878,12 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
         <div className="excel-sync-panel">
           <div>
             <span className="excel-icon"><FileSpreadsheet size={21} /></span>
-            <div><strong>발주오라형 엑셀 상품 관리</strong><small>발주오라 상품리스트 엑셀을 그대로 올리면 가격·품절·노출이 반영되고 신규 상품이 등록됩니다. 가격 변경은 가격변동 이력에 자동 기록됩니다. "일괄변경 양식"은 받은 파일에서 원가(매입원가)·수강생 단가·일반공급가(공급가) 칸을 고쳐 올리면 고친 칸만 바뀝니다. 단가관리(danga-admin) "엑셀 일괄변경" 파일도 그대로 올리면 매입원가·수강생 단가(단가관리의 황금농부 수강생 그룹 공급가)·공급가를 골라 한 번에 바꿉니다. 공급사 "단가표" 엑셀은 "엑셀 대량 업로드"로 올리면 공급가(A급단가가 있으면 A급단가)를 원가로 넣고, 미리보기에서 입력한 마진(기본 수강생 단가 10%·일반공급가 20%) 이상으로 끝자리 00원에 맞춰 계산하며 없는 상품은 신규 등록합니다.</small></div>
+            <div><strong>발주오라형 엑셀 상품 관리</strong><small>발주오라 상품리스트 엑셀을 그대로 올리면 가격·품절·노출이 반영되고 신규 상품이 등록됩니다. 가격 변경은 가격변동 이력에 자동 기록됩니다. "일괄변경 양식"은 받은 파일에서 원가(매입원가)·수강생 단가·기본가(일반공급가) 칸을 고쳐 올리면 고친 칸만 한 번에 바뀝니다(상품을 체크하면 아래 선택 막대 "엑셀로 가격 바꾸기"로 체크한 상품만 받을 수 있어요). 단가관리(danga-admin) "엑셀 일괄변경" 파일도 그대로 올리면 매입원가·수강생 단가(단가관리의 황금농부 수강생 그룹 공급가)·공급가를 골라 한 번에 바꿉니다. 공급사 "단가표" 엑셀은 "엑셀 대량 업로드"로 올리면 공급가(A급단가가 있으면 A급단가)를 원가로 넣고, 미리보기에서 입력한 마진(기본 수강생 단가 10%·일반공급가 20%) 이상으로 끝자리 00원에 맞춰 계산하며 없는 상품은 신규 등록합니다.</small></div>
           </div>
           <div className="excel-actions">
             <button type="button" className="selected-excel-action" title="체크한 상품을 발주오라 대량상품등록 양식으로 받습니다" onClick={() => void downloadSelectedWorkbook()} disabled={excelBusy || selectedProductIds.size === 0}><Download size={15} /> 선택 상품 {selectedProductIds.size > 0 ? `(${selectedProductIds.size})` : ""} 다운로드</button>
             <button onClick={() => void downloadWorkbook("list")} disabled={excelBusy}><Download size={15} /> 상품 리스트</button>
-            <button onClick={() => void downloadWorkbook("bulk")} disabled={excelBusy}><FileSpreadsheet size={15} /> 일괄변경 양식</button>
+            <button onClick={() => void downloadWorkbook("bulk")} disabled={excelBusy} title="전체 상품을 일괄변경 양식으로 받습니다(체크한 상품만은 선택 막대 '엑셀로 가격 바꾸기')"><FileSpreadsheet size={15} /> 일괄변경 양식</button>
             <button className="excel-upload-action" onClick={() => fileInputRef.current?.click()} disabled={excelBusy}><Upload size={15} /> 엑셀 업로드</button>
             <input ref={fileInputRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) { setNewCodes({}); void previewWorkbook(file, priceFields, contractOptions, {}); } }} />
           </div>
@@ -1888,6 +1921,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
             <div className="bulk-quick-group is-more">
               <button type="button" className="bulk-season-quick" disabled={quickBusy} onClick={() => setBulkEditOpen("seasonInfo")}><CalendarDays size={15} /> 제철 월·상품 안내</button>
               <button type="button" className="bulk-price-quick" disabled={quickBusy} onClick={() => setBulkEditOpen("pricing")} title="원가 기준: 수강생 단가 = 원가 +10% · 일반공급가 = 원가 +20% (10원 단위 올림)"><BadgePercent size={15} /> 원가 기준 가격</button>
+              <button type="button" className="bulk-excel-quick" disabled={quickBusy || excelBusy} onClick={() => setPriceExcelOpen(true)} title="체크한 상품만 엑셀(일괄변경 양식)로 받아 원가·수강생 단가·기본가를 고친 뒤 올리면 세 가격이 한 번에 바뀝니다"><FileSpreadsheet size={15} /> 엑셀로 가격 바꾸기</button>
             </div>
           </div>
         </div>}
@@ -2127,6 +2161,17 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
           />
         </Suspense>
       )}
+      {priceExcelOpen && selectedProductIds.size > 0 && (() => {
+        const chosen = data.products.filter((product) => selectedProductIds.has(product.id));
+        return <BulkPriceExcelModal
+          productCount={selectedProductIds.size}
+          rowCount={chosen.reduce((sum, product) => sum + 1 + (product.options?.length ?? 0), 0) + Math.max(0, selectedProductIds.size - chosen.length)}
+          busy={excelBusy}
+          onDownload={downloadSelectedBulkWorkbook}
+          onUpload={() => { setPriceExcelOpen(false); fileInputRef.current?.click(); }}
+          onClose={() => setPriceExcelOpen(false)}
+        />;
+      })()}
       {bulkEditOpen && <BulkEditModal ids={Array.from(selectedProductIds)} products={data.products.filter((product) => selectedProductIds.has(product.id))} categories={data.categories} shippingPolicies={shippingPolicies} suppliers={suppliers} preset={bulkEditOpen === "seasonInfo" || bulkEditOpen === "pricing" ? bulkEditOpen : undefined} onClose={() => setBulkEditOpen(false)} onDone={() => { setBulkEditOpen(false); setSelectedProductIds(new Set()); void refresh(true); }} />}
       {bulkPreview && <div className="editor-overlay"><section className="excel-preview-panel"><div className="editor-header"><div><span>EXCEL PREVIEW</span><h2>상품 일괄변경 미리보기</h2></div><button type="button" onClick={() => { setBulkPreview(null); setBulkFile(null); }} aria-label="닫기"><X size={21} /></button></div>
         <div className="excel-preview-summary"><article><span>읽은 행</span><strong>{bulkPreview.totalRows}</strong></article><article><span>매칭 행</span><strong>{bulkPreview.matchedRows}</strong></article><article><span>변경 상품</span><strong>{bulkPreview.affectedProducts}</strong></article><article><span>변경 항목</span><strong>{bulkPreview.changes.length}</strong></article>{bulkPreview.newProducts ? <article><span>신규 상품</span><strong>{bulkPreview.newProducts}</strong></article> : null}{bulkPreview.restoredProducts ? <article><span>복원 상품</span><strong>{bulkPreview.restoredProducts}</strong></article> : null}</div>

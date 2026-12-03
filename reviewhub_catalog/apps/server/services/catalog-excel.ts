@@ -17,11 +17,18 @@ const LIST_HEADERS = [
 // 2026-12-02 관리자 신고 "일괄변경 양식에서 원가를 고쳐 올렸는데 수강생 단가가 바뀐다": 예전 양식은 '매입원가' 칸에 수강생 단가를 넣고
 // 올릴 때도 그 칸을 수강생 단가로 읽었으며 원가 칸이 없었습니다. 이제 가격 칸은 DB센터 칸 그대로 5 원가 · 6 수강생 단가 · 7 일반공급가이고
 // (괄호는 발주오라 이름 — 발주오라 매입원가 = DB센터 원가, 공급가 = 일반공급가), 예전 '부자재가'(늘 비어 있던 칸) 자리에 수강생 단가를 두어 다른 칸 위치는 그대로입니다.
+// 2026-12-03 관리자 요청 "원가·수강생 단가·기본가를 한 번에 엑셀로": 상품 리스트가 일반공급가 칸 아래에 '기본가'라고 보여 주어
+// 7번째 칸 이름을 '기본가(일반공급가)'로 바꿨습니다(값·위치는 그대로). 하루 전(2026-12-02) 받은 양식의 '일반공급가(공급가)'도 같은 양식으로 받습니다.
 const BULK_HEADERS = [
-  "상품코드", "식별ID(수정금지)", "구분", "상품명", "원가(매입원가)", "수강생 단가", "일반공급가(공급가)",
+  "상품코드", "식별ID(수정금지)", "구분", "상품명", "원가(매입원가)", "수강생 단가", "기본가(일반공급가)",
   "소비자가", "노출여부", "품절여부", "과세여부", "관리코드", "바코드", "출고지",
   "제조연월일", "소비기한", "상품 간략설명", "해외배송", "발주상품명", "발주단위"
 ] as const;
+// 같은 칸으로 받는 예전 이름(칸 번호 0부터 → 이름들)
+const BULK_HEADER_ALIASES: Record<number, readonly string[]> = { 6: ["일반공급가(공급가)"] };
+function isBulkHeaderRow(headers: string[]) {
+  return headers.every((header, index) => header === BULK_HEADERS[index] || (BULK_HEADER_ALIASES[index] ?? []).includes(header));
+}
 // 예전 일괄변경 양식(2026-12-02 전에 받은 파일): '매입원가' 칸 = 수강생 단가라 그대로 받으면 고치지 않은 줄까지 원가가 수강생 단가 값으로 바뀔 수 있어
 // 받지 않고 새 양식을 받으라고 알립니다(단가관리 양식으로 잘못 읽히지 않게 그 검사보다 먼저 봄).
 const LEGACY_BULK_HEADERS = [
@@ -29,7 +36,7 @@ const LEGACY_BULK_HEADERS = [
   "소비자가", "노출여부", "품절여부", "과세여부", "관리코드", "바코드", "출고지",
   "제조연월일", "소비기한", "상품 간략설명", "해외배송", "발주상품명", "발주단위"
 ] as const;
-export const LEGACY_BULK_TEMPLATE_MESSAGE = "예전 일괄변경 양식이에요. 예전 양식은 '매입원가' 칸에 수강생 단가가 들어 있어 그대로 올리면 원가·수강생 단가가 잘못 바뀔 수 있어요. 상품 리스트 위 '일괄변경 양식'을 다시 받아(원가·수강생 단가·일반공급가 칸이 따로 있어요) 고친 뒤 올려 주세요.";
+export const LEGACY_BULK_TEMPLATE_MESSAGE = "예전 일괄변경 양식이에요. 예전 양식은 '매입원가' 칸에 수강생 단가가 들어 있어 그대로 올리면 원가·수강생 단가가 잘못 바뀔 수 있어요. 상품 리스트 위 '일괄변경 양식'(또는 상품을 체크한 뒤 선택 막대의 '엑셀로 가격 바꾸기')을 다시 받아(원가·수강생 단가·기본가(일반공급가) 칸이 따로 있어요) 고친 뒤 올려 주세요.";
 
 type AdminData = Awaited<ReturnType<typeof getAdminCatalog>>;
 type CatalogProduct = AdminData["products"][number];
@@ -326,12 +333,19 @@ export async function buildBaljuoraRegisterWorkbook(selectedProductIds: string[]
   return new Uint8Array(await workbook.xlsx.writeBuffer());
 }
 
-export async function buildBulkProductWorkbook() {
+// selectedProductIds가 있으면 그 상품(과 옵션)만 담습니다 — 상품 리스트에서 체크한 상품 → 선택 막대 '엑셀로 가격 바꾸기'(2026-12-03).
+// 상품 순서는 전체 양식과 같은 진열순서이고, 지운 상품·없는 id는 담지 않습니다.
+export async function buildBulkProductWorkbook(selectedProductIds?: string[]) {
   const { products } = await getAdminCatalog();
+  const selectedIds = selectedProductIds && selectedProductIds.length > 0 ? new Set(selectedProductIds) : null;
+  const exportProducts = selectedIds ? products.filter((product) => selectedIds.has(product.id)) : products;
+  if (selectedIds && exportProducts.length === 0) {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", "체크한 상품을 찾지 못했어요. 상품 리스트를 새로 고친 뒤 다시 체크해 주세요.", 404);
+  }
   const workbook = new ExcelJS.Workbook();
   const worksheet = workbook.addWorksheet("기본 양식");
   worksheet.addRow([...BULK_HEADERS]);
-  for (const product of products) {
+  for (const product of exportProducts) {
     worksheet.addRow(bulkRow(product));
     for (const option of product.options) worksheet.addRow(bulkRow(product, option));
   }
@@ -407,7 +421,7 @@ async function parseWorkbook(bytes: Uint8Array) {
   if (headers.every((header, index) => header === LEGACY_BULK_HEADERS[index])) {
     throw new DatabaseError("DATABASE_QUERY_FAILED", LEGACY_BULK_TEMPLATE_MESSAGE, 400);
   }
-  const isBulkLayout = headers.every((header, index) => header === BULK_HEADERS[index]);
+  const isBulkLayout = isBulkHeaderRow(headers);
   // 단가관리(danga-admin)·발주오라 "상품 엑셀 일괄변경" 다운로드 양식: 상품 행 + 매출처/그룹 행(그룹 공급가 = A급 단가)
   if (!isBulkLayout && ["상품코드", "구분", "상품명", "매입원가", "공급가"].every((header) => columns.has(header))) {
     return { worksheet, format: "danga" as const, columns };
@@ -619,7 +633,7 @@ async function buildPreview(bytes: Uint8Array, priceFields: PriceField[] = ALL_P
     changes,
     errors,
     warnings: [
-      "원가(매입원가) 칸은 원가, 수강생 단가 칸은 수강생 단가, 일반공급가(공급가) 칸은 일반공급가로 반영됩니다. 값을 지운 칸은 바꾸지 않습니다.",
+      "원가(매입원가) 칸은 원가, 수강생 단가 칸은 수강생 단가, 기본가(일반공급가) 칸은 일반공급가(상품 리스트의 기본가)로 한 번에 반영됩니다. 값을 지운 칸은 바꾸지 않습니다.",
       "소비자가·과세여부·관리코드·바코드·출고지·제조연월일·소비기한·발주상품명·발주단위 칸은 이 양식으로 바꾸지 않습니다.",
       "바뀐 가격은 가격변동 이력에 남고, 발주오라에는 '상품 동기화'(또는 발주오라 동기화 화면)로 보내요."
     ]

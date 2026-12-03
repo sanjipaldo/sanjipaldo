@@ -1046,6 +1046,30 @@ catalogRouter.post("/admin/products/export-selected", adminRoute, async (c) => {
   });
 });
 
+// 체크한 상품만 일괄변경 양식으로(2026-12-03 관리자 요청 "원가·수강생 단가·기본가를 엑셀로 한 번에"):
+// 상품 리스트 선택 막대 '엑셀로 가격 바꾸기' → 받은 파일의 원가·수강생 단가·기본가(일반공급가) 칸을 고쳐 '엑셀 업로드'로 올리면 세 가격이 한 번에 바뀝니다.
+// 파일만 만들고 상품은 바꾸지 않아 공개 단가표 버전을 올리지 않습니다(catalog-version NON_CATALOG_ADMIN_PATH).
+catalogRouter.post("/admin/products/export-bulk", adminRoute, async (c) => {
+  const parsed = z.object({
+    ids: z.array(z.string().trim().min(1)).min(1).max(5000)
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json(apiFailure("INVALID_INPUT", "엑셀로 받을 상품을 하나 이상(최대 5,000개) 체크해 주세요."), 400);
+  }
+  try {
+    const workbook = await buildBulkProductWorkbook(parsed.data.ids);
+    const today = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    return c.body(workbook, 200, {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`상품가격변경_선택${parsed.data.ids.length}개_${today}.xlsx`)}`,
+      "Cache-Control": "no-store"
+    });
+  } catch (error) {
+    if (error instanceof DatabaseError) return errorResponse(c, error);
+    throw error;
+  }
+});
+
 // 단가관리 엑셀에서 반영할 가격 항목(쉼표 구분: cost,a,general). 없으면 세 항목 모두 반영합니다.
 function priceFieldsFrom(value: unknown): PriceField[] | undefined {
   if (typeof value !== "string") return undefined;

@@ -1,6 +1,8 @@
 // 상품 리스트 위 '일괄변경 양식' → 고쳐서 '엑셀 업로드'(2026-12-02 관리자 신고 "일괄변경 양식에서 원가를 고쳐 올렸는데 수강생 단가가 바뀐다").
 // 예전 양식은 '매입원가' 칸에 수강생 단가를 넣고 올릴 때도 그 칸을 수강생 단가로 읽었으며 원가 칸이 없었습니다.
-// 이제 5 원가(매입원가) · 6 수강생 단가 · 7 일반공급가(공급가)를 실제 API로 받고 → 고치고 → 올려서 DB까지 확인합니다.
+// 이제 5 원가(매입원가) · 6 수강생 단가 · 7 기본가(일반공급가)를 실제 API로 받고 → 고치고 → 올려서 DB까지 확인합니다.
+// 2026-12-03 관리자 요청 "원가·수강생 단가·기본가를 엑셀로 한 번에": 7번째 칸 이름 '일반공급가(공급가)' → '기본가(일반공급가)'(예전 이름도 받음),
+// 상품 리스트에서 체크한 상품만 받기(POST /admin/products/export-bulk, 선택 막대 '엑셀로 가격 바꾸기').
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,10 +75,10 @@ describe("데이터센터 일괄변경 양식: 원가·수강생 단가·일반�
   };
   const prices = async (table: "products" | "product_options", id: string) => (await executeSql(`SELECT costPrice, aPrice, generalPrice FROM ${table} WHERE id = ?`, [id])).rows[0];
 
-  it("양식: 5 원가(매입원가) · 6 수강생 단가 · 7 일반공급가(공급가) 칸에 그 값이 들어가요(옵션 줄도)", async () => {
+  it("양식: 5 원가(매입원가) · 6 수강생 단가 · 7 기본가(일반공급가) 칸에 그 값이 들어가요(옵션 줄도)", async () => {
     const token = await adminToken();
     const sheet = (await download(token, "bulk")).worksheets[0];
-    expect(values(sheet, 1).slice(0, 8)).toEqual(["상품코드", "식별ID(수정금지)", "구분", "상품명", "원가(매입원가)", "수강생 단가", "일반공급가(공급가)", "소비자가"]);
+    expect(values(sheet, 1).slice(0, 8)).toEqual(["상품코드", "식별ID(수정금지)", "구분", "상품명", "원가(매입원가)", "수강생 단가", "기본가(일반공급가)", "소비자가"]);
     expect(values(sheet, rowOf(sheet, "product:bt-1")).slice(0, 7)).toEqual(["BT-001", "product:bt-1", "상품", "시험 사과 5kg", 5000, 5500, 6000]);
     expect(values(sheet, rowOf(sheet, "option:bt-2-big")).slice(0, 7)).toEqual(["BT-002", "option:bt-2-big", "옵션", "시험 배 7kg · 대과", 9000, 9900, 10800]);
   });
@@ -152,7 +154,7 @@ describe("데이터센터 일괄변경 양식: 원가·수강생 단가·일반�
       const res = await upload(token, step, bytes);
       expect(res.status).toBe(400);
       expect(res.body.error?.message).toContain("예전 일괄변경 양식");
-      expect(res.body.error?.message).toContain("'일괄변경 양식'을 다시 받아");
+      expect(res.body.error?.message).toContain("상품 리스트 위 '일괄변경 양식'(또는 상품을 체크한 뒤 선택 막대의 '엑셀로 가격 바꾸기')을 다시 받아");
     }
     expect(await prices("products", "bt-1")).toMatchObject({ costPrice: 5000, aPrice: 5500, generalPrice: 6000 });
   });
@@ -170,6 +172,108 @@ describe("데이터센터 일괄변경 양식: 원가·수강생 단가·일반�
     const preview = await upload(token, "preview", await bytesOf(book));
     expect(preview.body.data.format).toBe("baljuora");
     expect(preview.body.data.changes.filter((change) => change.field === "원가")).toEqual([]);
+  });
+
+  // 상품 리스트에서 체크한 상품만 받기(선택 막대 '엑셀로 가격 바꾸기')
+  async function downloadSelected(token: string, ids: unknown) {
+    const res = await fetchWithAuth(app, token, "/api/catalog/admin/products/export-bulk", { method: "POST", body: JSON.stringify({ ids }) });
+    return res;
+  }
+  const revision = async () => (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = 'catalog_revision'")).rows[0]?.value ?? null;
+
+  it("체크한 상품만 받아 원가·수강생 단가·기본가를 한 번에 고쳐 올리면 세 가격이 한 번에 바뀌어요(옵션 포함 · 가격변동 이력)", async () => {
+    const token = await adminToken();
+    const res = await downloadSelected(token, ["bt-2"]);
+    expect(res.status).toBe(200);
+    expect(decodeURIComponent(res.headers.get("Content-Disposition") ?? "")).toContain("상품가격변경_선택1개_");
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await res.arrayBuffer());
+    const sheet = book.worksheets[0];
+    // 머리 줄은 전체 양식과 같고, 체크한 상품(과 옵션)만 담김
+    expect(values(sheet, 1).slice(4, 7)).toEqual(["원가(매입원가)", "수강생 단가", "기본가(일반공급가)"]);
+    const identifiers = Array.from({ length: sheet.rowCount - 1 }, (_, index) => sheet.getRow(index + 2).getCell(2).value);
+    expect(identifiers).toEqual(["product:bt-2", "option:bt-2-big", "option:bt-2-small"]);
+
+    const pear = sheet.getRow(rowOf(sheet, "product:bt-2"));
+    pear.getCell(5).value = 7100;
+    pear.getCell(6).value = 7900;
+    pear.getCell(7).value = 8600;
+    const big = sheet.getRow(rowOf(sheet, "option:bt-2-big"));
+    big.getCell(5).value = 9200;
+    big.getCell(6).value = 10100;
+    big.getCell(7).value = 11000;
+    const bytes = await bytesOf(book);
+
+    const preview = await upload(token, "preview", bytes);
+    expect(preview.status).toBe(200);
+    expect(preview.body.data).toMatchObject({ totalRows: 3, matchedRows: 3, affectedProducts: 1, errors: [] });
+    expect(preview.body.data.changes.map((change) => [change.optionName, change.field, change.before, change.after])).toEqual([
+      [null, "원가", 7000, 7100],
+      [null, "수강생 단가", 7700, 7900],
+      [null, "일반공급가", 8400, 8600],
+      ["대과", "원가", 9000, 9200],
+      ["대과", "수강생 단가", 9900, 10100],
+      ["대과", "일반공급가", 10800, 11000]
+    ]);
+    expect(preview.body.data.warnings[0]).toContain("기본가(일반공급가) 칸은 일반공급가");
+
+    const applied = await upload(token, "apply", bytes);
+    expect(applied.status).toBe(200);
+    expect(await prices("products", "bt-2")).toMatchObject({ costPrice: 7100, aPrice: 7900, generalPrice: 8600 });
+    expect(await prices("product_options", "bt-2-big")).toMatchObject({ costPrice: 9200, aPrice: 10100, generalPrice: 11000 });
+    expect(await prices("product_options", "bt-2-small")).toMatchObject({ costPrice: 6000, aPrice: 6600, generalPrice: 7200 });
+    // 체크하지 않은 상품은 그대로
+    expect(await prices("products", "bt-1")).toMatchObject({ costPrice: 5000, aPrice: 5500, generalPrice: 6000 });
+    const history = await executeSql("SELECT optionName, field, oldPrice, newPrice FROM price_histories WHERE productId = 'bt-2' ORDER BY optionName IS NOT NULL, field");
+    expect(history.rows.map((row) => [row.optionName, row.field, row.oldPrice, row.newPrice])).toEqual([
+      [null, "aPrice", 7700, 7900],
+      [null, "costPrice", 7000, 7100],
+      [null, "generalPrice", 8400, 8600],
+      ["대과", "aPrice", 9900, 10100],
+      ["대과", "costPrice", 9000, 9200],
+      ["대과", "generalPrice", 10800, 11000]
+    ]);
+  });
+
+  it("여러 상품을 체크하면 진열순서대로 모두 담기고 지운 상품·없는 id는 빼요", async () => {
+    const token = await adminToken();
+    await executeSql("INSERT INTO products (id, productCode, name, costPrice, aPrice, generalPrice, salePriceMode, shippingType, categoryId, isVisible, isSoldOut, isAlwaysOnSale, displayOrder, deletedAt) VALUES ('bt-3', 'BT-003', '지운 상품', 1000, 1100, 1200, 'autonomous', 'domestic', 'cat-domestic-farm', 0, 0, 1, 3, ?)", [new Date().toISOString()]);
+    const res = await downloadSelected(token, ["bt-2", "bt-1", "bt-3", "없는-상품"]);
+    expect(res.status).toBe(200);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await res.arrayBuffer());
+    const sheet = book.worksheets[0];
+    expect(Array.from({ length: sheet.rowCount - 1 }, (_, index) => sheet.getRow(index + 2).getCell(2).value)).toEqual(["product:bt-1", "product:bt-2", "option:bt-2-big", "option:bt-2-small"]);
+  });
+
+  it("어제(12-02) 받은 양식 — 7번째 칸 이름 '일반공급가(공급가)' — 도 그대로 받아요", async () => {
+    const token = await adminToken();
+    const book = await download(token, "bulk");
+    const sheet = book.worksheets[0];
+    sheet.getRow(1).getCell(7).value = "일반공급가(공급가)";
+    sheet.getRow(rowOf(sheet, "product:bt-1")).getCell(7).value = 6100;
+    const preview = await upload(token, "preview", await bytesOf(book));
+    expect(preview.status).toBe(200);
+    expect(preview.body.data.format).toBeUndefined();
+    expect(preview.body.data.changes.map((change) => [change.productName, change.field, change.before, change.after])).toEqual([["시험 사과 5kg", "일반공급가", 6000, 6100]]);
+    await upload(token, "apply", await bytesOf(book));
+    expect(await prices("products", "bt-1")).toMatchObject({ costPrice: 5000, aPrice: 5500, generalPrice: 6100 });
+  });
+
+  it("체크한 상품 받기: 빈 목록·잘못된 본문 400 · 찾지 못한 상품만이면 404 · 공개 단가표 버전은 그대로 · 로그인 없음 401", async () => {
+    const token = await adminToken();
+    expect((await downloadSelected(token, [])).status).toBe(400);
+    expect((await downloadSelected(token, "bt-1")).status).toBe(400);
+    const missing = await downloadSelected(token, ["없는-상품"]);
+    expect(missing.status).toBe(404);
+    expect(((await missing.json()) as { error?: { message?: string } }).error?.message).toContain("체크한 상품을 찾지 못했어요");
+
+    const before = await revision();
+    expect((await downloadSelected(token, ["bt-1"])).status).toBe(200);
+    expect(await revision()).toBe(before);
+
+    const anonymous = await app.fetch(new Request("http://localhost/api/catalog/admin/products/export-bulk", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: ["bt-1"] }) }));
+    expect(anonymous.status).toBe(401);
   });
 
   it("로그인 없이 받기·올리기는 401", async () => {

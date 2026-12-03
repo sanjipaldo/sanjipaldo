@@ -178,7 +178,7 @@
   /* ── 본문·화면 아래에 붙는 것들이 탭에 가리지 않게 ─────────── */
   .admin-shell .admin-content { padding-bottom: calc(var(--app-tabbar-space) + 28px); }
   /* 상품 리스트 선택 바는 탭 위를 덮는 시트(선택을 끝내면 탭이 다시 보임) */
-  .admin-shell .admin-content:has(.bulk-selection-bar) { padding-bottom: 250px; }
+  .admin-shell .admin-content:has(.bulk-selection-bar) { padding-bottom: 300px; }
   .admin-shell .display-order-page .editor-footer,
   .admin-shell .usage-admin-savebar { bottom: var(--app-tabbar-space); }
   .admin-shell .spc-alert { bottom: calc(var(--app-tabbar-space) + 10px); }

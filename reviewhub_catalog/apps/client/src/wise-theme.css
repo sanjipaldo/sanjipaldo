@@ -4000,7 +4000,7 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
 
 /* ---------- 상품 리스트 선택 바(2026-11-30 관리자 요청 "화면이 잘리는데, 더 크게 해서 버튼이 잘리는 부분 없도록 간격을 맞춰 줘") ----------
    예전 알약 모양(border-radius 999px)은 버튼이 두 줄로 넘어가면 양 끝 버튼이 둥근 모서리에 가려졌습니다.
-   이제 모서리가 둥근 네모 두 줄: ① 선택 수 · 선택 해제 | 옵션 묶기 · 선택 삭제 · 상세 일괄 변경 ② 빠른 변경(판매 상태 · 노출 · 제철 월·상품 안내 · 원가 기준 가격).
+   이제 모서리가 둥근 네모 두 줄: ① 선택 수 · 선택 해제 | 옵션 묶기 · 선택 삭제 · 상세 일괄 변경 ② 빠른 변경(판매 상태 · 노출 · 제철 월·상품 안내 · 원가 기준 가격 · 엑셀로 가격 바꾸기(2026-12-03)).
    PC는 왼쪽 메뉴(240px)를 뺀 본문 가운데에 넓게, 720px 이하는 화면 아래 시트. */
 .bulk-selection-bar {
   position: fixed; top: auto; bottom: 18px; left: calc(50% + 120px); z-index: 45;
@@ -4031,6 +4031,10 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
 .bulk-selection-bar .bulk-quick-actions .bulk-season-quick { border-color: var(--w-ink-deep); color: var(--w-ink-deep); background: var(--w-primary-pale); }
 .bulk-selection-bar .bulk-quick-actions .bulk-price-quick { border-color: #6fb046; color: #163300; background: #eef8e4; }
 .bulk-selection-bar .bulk-quick-actions .bulk-price-quick:hover:not(:disabled) { background: #dff2cc; }
+/* 엑셀로 가격 바꾸기(2026-12-03): 체크한 상품만 일괄변경 양식 받기 → 원가·수강생 단가·기본가 고치기 → 올리기 창(bulk-price-excel.tsx) */
+.bulk-selection-bar .bulk-quick-actions .bulk-excel-quick { border-color: #4b9a2f; color: #163300; background: #fff; }
+.bulk-selection-bar .bulk-quick-actions .bulk-excel-quick svg { color: #1d6f42; }
+.bulk-selection-bar .bulk-quick-actions .bulk-excel-quick:hover:not(:disabled) { background: #f4fbef; }
 @media (max-width: 1050px) {
   .bulk-selection-bar { left: 50%; width: calc(100% - 32px); }
 }
@@ -4041,7 +4045,7 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
     border-width: 1px 0 0; border-radius: 20px 20px 0 0;
   }
   @keyframes bulk-bar-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
-  .admin-content:has(.bulk-selection-bar) { padding-bottom: 250px; }
+  .admin-content:has(.bulk-selection-bar) { padding-bottom: 300px; }
   .bulk-selection-bar button { min-height: 42px; padding: 0 8px; font-size: 14px; }
   .bulk-bar-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .bulk-main-actions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); width: 100%; margin: 0; }
@@ -4052,6 +4056,7 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
   .bulk-quick-group + .bulk-quick-group { padding-left: 0; border-left: 0; }
   .bulk-quick-group.is-status { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .bulk-quick-group.is-more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bulk-quick-group.is-more .bulk-excel-quick { grid-column: 1 / -1; }
   .bulk-quick-group button { min-width: 0; padding: 0 4px; font-size: 13.5px; }
 }
 @media (max-width: 359px) {
