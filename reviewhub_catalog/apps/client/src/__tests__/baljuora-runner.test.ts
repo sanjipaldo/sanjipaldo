@@ -1537,7 +1537,7 @@ describe("주소의 작업 코드(#doogo-sync=)", () => {
 
 // ─── 판매·매출처 읽기(1.7.0, 2026-11-23 관리자 요청 "1차 개발") ─────────────────
 // 발주오라 주문 목록 화면 공용 코드(GET orders/items, 커서 meta.nextCursor)와 매출처 상세 화면 칸(merchant/sellers)을 흉내 냅니다.
-function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCursor?: string; suppliers?: any[] | "fail"; priorStart?: string; priorItems?: any[] | "fail"; purchaseItems?: any[] | "fail" } = {}) {
+function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCursor?: string; suppliers?: any[] | "fail"; priorStart?: string; priorItems?: any[] | "fail"; purchaseItems?: any[] | "fail"; settlementSuppliers?: any[] | "fail"; ledger?: Record<string, any[] | "fail"> } = {}) {
   const sellers: any[] = [
     {
       id: "s-1", merchantId: "m-1", groupId: "grp-1", username: "greenmarket", name: "박담당", phone: "010-1111-2222", email: "green@example.com",
@@ -1579,6 +1579,25 @@ function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCurso
       if (options.suppliers === "fail" || !options.suppliers) return jsonResponse(404, { statusCode: 404, message: "Not Found" });
       return jsonResponse(200, { statusCode: 200, data: { items: options.suppliers, meta: { page: 1, limit: 100, total: options.suppliers.length, totalPages: 1, hasNext: false } } });
     }
+    // 발주오라 정산 > 매입처관리대장(1.19.0): 정산 매입처 목록 · 매입처마다 장부(커서, 이 흉내는 한 쪽에 2줄)
+    if (method === "GET" && path === "merchant/settlements/suppliers") {
+      if (!options.settlementSuppliers || options.settlementSuppliers === "fail") return jsonResponse(500, { statusCode: 500, message: "Internal Server Error" });
+      return jsonResponse(200, { statusCode: 200, data: { items: options.settlementSuppliers, meta: { nextCursor: null } } });
+    }
+    if (method === "GET" && path.startsWith("merchant/settlements/ledger/supplier/")) {
+      const id = decodeURIComponent(path.slice("merchant/settlements/ledger/supplier/".length));
+      const rows = options.ledger?.[id];
+      if (!rows) return jsonResponse(404, { statusCode: 404, message: "Not Found" });
+      if (rows === "fail") return jsonResponse(500, { statusCode: 500, message: "Internal Server Error" });
+      const cursor = url.searchParams.get("cursor");
+      const start = cursor ? Number(cursor.slice(1)) : 0;
+      const next = start + 2 < rows.length ? `c${start + 2}` : null;
+      return jsonResponse(200, { statusCode: 200, data: {
+        items: rows.slice(start, start + 2),
+        summary: { underlyingBond: 120000, phone: "010-5555-6666", email: "boss@example.com", address: "경북 어딘가", businessNumber: "111-22-33333", representativeName: "최대표", remark: "비밀 메모" },
+        meta: { nextCursor: next }
+      } });
+    }
     if (method === "GET" && path.startsWith("merchant/sellers/")) {
       const detail = sellerDetails[decodeURIComponent(path.slice("merchant/sellers/".length))];
       return detail ? jsonResponse(200, { statusCode: 200, data: detail }) : jsonResponse(404, { statusCode: 404, message: "Not Found" });
@@ -1617,6 +1636,95 @@ function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCurso
 function salesRunner(fake: ReturnType<typeof createSalesFake>) {
   return internals.createRunner({ fetch: fake.fetch, locks: undefined, consoleOrigin: "https://console.baljuora.com", apiBase: "https://api.baljuora.com/", doogoOrigin: "https://doogofood.test" });
 }
+
+// 2026-12-04 관리자 요청 "정산이 계속 틀려 맞추기 어려우니, 정산서를 공급사에게 발급할 때 발주오라 매입 정산 데이터와 똑같이":
+// 책갈피 1.19.0은 주문 동기화(step.supplierLedger) 때 발주오라 정산 > 매입처관리대장을 매입처마다 읽어 보냅니다.
+describe("매입처관리대장 읽기(1.19.0)", () => {
+  const baseStep = { start: "2026-11-01", end: "2026-12-04", buyers: false, knownTax: ["bj-a", "bj-b", "bj-c"] };
+  const suppliers = [
+    { id: "sup-1", companyName: "봄날농원", representativeName: "김대표", phone: "010-1111-0000", isActive: true },
+    { id: "sup-2", companyName: "바다수산", isActive: true },
+    { id: "sup-3", companyName: "쉬는농장", isActive: true }
+  ];
+  const ledgerRow = (extra: Record<string, unknown>) => ({ id: "l", typeString: "발주", purchaseAmount: 10000, paymentAmount: 0, outstandingBond: 10000, memo: "비밀 메모", managerPhone: "010-7777-8888", ...extra });
+
+  it("움직인 매입처 + DB센터가 준 이름의 매입처만 골라 커서로 끝까지 읽고, 날짜·구분·매입·지급·잔액·회계 코드만 판매 줄 다음·끝 보고 앞에 보냅니다", async () => {
+    const fake = createSalesFake({
+      suppliers,
+      settlementSuppliers: [{ supplierId: "sup-2", supplierName: "바다수산", purchaseAmount: 50000 }, { supplierId: "sup-3", supplierName: "쉬는농장", purchaseAmount: 0, paymentAmount: 0 }, { supplierId: "zzz", purchaseAmount: 9 }],
+      ledger: {
+        "sup-1": [
+          ledgerRow({ accountingCode: "20261102-09-01234438", createdAt: "2026-11-01T16:00:00.000Z" }),
+          ledgerRow({ typeString: "반품", purchaseAmount: -3000, accountingCode: "R-1", createdAt: "2026-11-03T16:30:00.000Z" }),
+          ledgerRow({ typeString: "지급", purchaseAmount: 0, paymentAmount: 7000, transactionDate: "2026-11-09" })
+        ],
+        "sup-2": [ledgerRow({ purchaseAmount: "50,000", accountingCode: "20261110-01" })],
+        "sup-3": [ledgerRow({})]
+      }
+    });
+    const report = createReport();
+    const result = await salesRunner(fake).runSales({ ...baseStep, suppliers: true, supplierLedger: { start: "2026-10-26", end: "2026-12-04", names: ["봄날 농원(주)"] } }, report, { final: true });
+    expect(result).toMatchObject({ complete: true, lines: 5 });
+    const ledgerCalls = fake.calls.filter((call) => call.url.pathname.startsWith("/merchant/settlements/ledger/supplier/"));
+    // 쉬는농장(움직임 0)·목록에 없는 id는 읽지 않음, 봄날농원은 2쪽(커서)
+    expect(ledgerCalls.map((call) => [call.url.pathname.split("/").pop(), call.url.searchParams.get("cursor") ?? "-"]).sort()).toEqual([["sup-1", "-"], ["sup-1", "c2"], ["sup-2", "-"]]);
+    expect(ledgerCalls[0].url.searchParams.get("startDate")).toBe("2026-10-26");
+    expect(ledgerCalls[0].url.searchParams.get("endDate")).toBe("2026-12-04");
+    expect(ledgerCalls[0].url.searchParams.get("limit")).toBe("500");
+    const activityCall = fake.calls.find((call) => call.url.pathname === "/merchant/settlements/suppliers")!;
+    expect(activityCall.url.searchParams.get("startDate")).toBe("2026-10-26");
+    expect(fake.calls.some((call) => call.method !== "GET" && call.url.origin === "https://api.baljuora.com")).toBe(false);
+    const batches = report.posted.filter((body) => body.supplierLedger).flatMap((body) => body.supplierLedger);
+    const spring = batches.find((entry: any) => entry.supplierId === "sup-1");
+    expect(spring).toMatchObject({ name: "봄날농원", from: "2026-10-26", to: "2026-12-04", complete: true, underlyingBond: 120000 });
+    expect(spring.items).toEqual([
+      { date: "2026-11-02", type: "발주", purchase: 10000, payment: 0, balance: 10000, code: "20261102-09-01234438" },
+      { date: "2026-11-03T16:30:00.000Z", type: "반품", purchase: -3000, payment: 0, balance: 10000, code: "R-1" },
+      { date: "2026-11-09", type: "지급", purchase: 0, payment: 7000, balance: 10000, code: null }
+    ]);
+    expect(batches.find((entry: any) => entry.supplierId === "sup-2").items[0]).toMatchObject({ date: "2026-11-10", purchase: 50000 });
+    expect(JSON.stringify(batches)).not.toMatch(/비밀 메모|010-|boss@|경북|111-22|최대표|김대표/);
+    const done = report.posted.find((body) => body.supplierLedgerDone)!.supplierLedgerDone;
+    expect(done).toMatchObject({ complete: true, error: null, from: "2026-10-26", to: "2026-12-04" });
+    expect(done.list.sort()).toEqual(["sup-1", "sup-2"]);
+    const kinds = report.posted.map((body) => body.suppliers ? "suppliers" : body.productTax ? "tax" : body.salesLines ? "lines" : body.supplierLedger ? "ledger" : body.supplierLedgerDone ? "ledgerDone" : body.salesDone ? "done" : "other");
+    expect(kinds.slice(kinds.indexOf("lines"))).toEqual(["lines", "ledger", "ledgerDone", "done"]);
+    const last = report.posted[report.posted.length - 1];
+    expect(last.diagnostics.extra.sales.supplierLedger).toMatchObject({ chosen: 2, read: 2, items: 4, failed: 0, complete: true });
+    expect(last.diagnostics.structure.supplierLedger.typeString).toBe("string");
+    expect(last.diagnostics.structure.supplierLedgerSummary).toContain("underlyingBond");
+    expect(JSON.stringify(last.diagnostics)).not.toMatch(/비밀 메모|010-5555|최대표/);
+  });
+
+  it("한 매입처를 못 읽으면 그 매입처만 빼고 보내고(끝 보고 complete false), 정산 목록을 못 읽으면 이름이 맞는 매입처만 — 주문 동기화는 끝까지", async () => {
+    const fake = createSalesFake({ suppliers, settlementSuppliers: "fail", ledger: { "sup-1": "fail", "sup-2": [ledgerRow({ accountingCode: "20261110-01" })] } });
+    const report = createReport();
+    const result = await salesRunner(fake).runSales({ ...baseStep, suppliers: true, supplierLedger: { start: "2026-11-01", end: "2026-12-04", names: ["봄날농원", "바다 수산"] } }, report, { final: true });
+    expect(result).toMatchObject({ complete: true });
+    const batches = report.posted.filter((body) => body.supplierLedger).flatMap((body) => body.supplierLedger);
+    expect(batches.map((entry: any) => entry.supplierId)).toEqual(["sup-2"]);
+    expect(fake.calls.some((call) => call.url.pathname.endsWith("/sup-3"))).toBe(false);
+    expect(report.posted.find((body) => body.supplierLedgerDone)!.supplierLedgerDone).toMatchObject({ complete: false, error: expect.stringContaining("1곳") });
+    expect(report.posted[report.posted.length - 1]).toMatchObject({ final: true, salesDone: { complete: true } });
+
+    // 단계가 없으면(예전 계획·043 전 DB) 읽지 않음
+    const plain = createSalesFake({ suppliers, ledger: { "sup-1": [] } });
+    const plainReport = createReport();
+    await salesRunner(plain).runSales({ ...baseStep, suppliers: true }, plainReport, { final: true });
+    expect(plain.calls.some((call) => call.url.pathname.startsWith("/merchant/settlements"))).toBe(false);
+    expect(plainReport.posted.some((body) => body.supplierLedger || body.supplierLedgerDone)).toBe(false);
+  });
+
+  it("매입처 목록을 읽지 않은 판매 읽기면 매입처관리대장을 위해 목록만 따로 읽습니다", async () => {
+    const fake = createSalesFake({ suppliers, settlementSuppliers: [{ supplier: { id: "sup-3", companyName: "쉬는농장" }, totalCount: 2 }], ledger: { "sup-3": [ledgerRow({ accountingCode: "20261105-1" })] } });
+    const report = createReport();
+    await salesRunner(fake).runSales({ ...baseStep, supplierLedger: { start: "2026-11-01", end: "2026-12-04", names: [] } }, report, { final: true });
+    expect(report.posted.some((body) => body.suppliers)).toBe(false);
+    expect(fake.calls.filter((call) => call.url.pathname === "/merchant/suppliers").length).toBe(1);
+    const batches = report.posted.filter((body) => body.supplierLedger).flatMap((body) => body.supplierLedger);
+    expect(batches.map((entry: any) => [entry.supplierId, entry.name, entry.items.length])).toEqual([["sup-3", "쉬는농장", 1]]);
+  });
+});
 
 // 2026-11-27 관리자 신고 "주문 동기화를 최신으로 했는데 나도건강 금액이 발주오라 대시보드와 다르다 — 주문 동기화를 누르면 대시보드 숫자까지":
 // 책갈피 1.11.0은 판매 읽기(step.dashboard) 때 발주오라 대시보드와 같은 API(statistics/…)를 읽어 그대로 보냅니다(받는 사람 정보 칸은 뺌).
@@ -2235,7 +2343,7 @@ describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보�
     expect(panelText).toContain("발주오라에서 바뀐 상품 반영 25 / 60");
     expect(panelText).toContain("DB센터 반영을 마쳤습니다");
     expect(panelText).toContain("성공 1개");
-    expect(internals.VERSION).toBe("1.18.0");
+    expect(internals.VERSION).toBe("1.19.0");
   }, 10_000);
 
   it("보낼 변경이 없으면 보내지 않고 그 안내로 끝냅니다", async () => {

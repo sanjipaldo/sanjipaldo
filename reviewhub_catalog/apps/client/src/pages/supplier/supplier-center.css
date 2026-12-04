@@ -272,7 +272,7 @@
 /* 한 상품: 왼쪽 썸네일, 오른쪽에 이름 → 단가 × 수량(반품·반품 뺀 금액) → 배송비.
    목록 폭이 좁으면(PC 달력 옆 칸·작은 휴대폰) 계산 줄을 썸네일 아래 전체 너비로 내려 '단가 × 수량 … 금액'이 한 줄에 들어가게 */
 .sup-day-lines > li { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: start; column-gap: 10px; row-gap: 2px; padding: 10px; border-radius: 10px; background: var(--w-canvas); }
-.sup-day-lines > li > .sa-thumb { grid-row: 1 / span 3; }
+.sup-day-lines > li > .sa-thumb, .sup-day-lines > li > .sup-day-adjust-mark { grid-row: 1 / span 3; }
 .sup-day-line-head, .sup-day-line-calc, .sup-day-line-ship { grid-column: 2; min-width: 0; }
 .sup-day-line-head { display: grid; gap: 1px; }
 .sup-day-line-name { color: var(--w-ink); font-size: 14px; font-weight: 800; line-height: 1.35; overflow-wrap: anywhere; }
@@ -288,13 +288,16 @@
 .sup-day-line-calc .is-subtotal dd { color: var(--w-positive-deep); font-weight: 800; }
 .sup-day-line-ship { display: inline-flex; align-items: center; justify-self: start; gap: 4px; margin-top: 2px; color: var(--w-mute); font-size: 12.5px; }
 .sup-day-line-ship svg { flex: 0 0 auto; }
+/* 정산 조정 줄(2026-12-04) */
+.sup-day-lines > li.is-adjust { background: var(--w-warning-pale, #fff6e8); }
+.sup-day-adjust-mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: var(--w-warning-content, #7a3a06); background: #fff; font-size: 18px; font-weight: 800; }
 .sup-day-sum { margin-top: 10px; padding: 0 12px; border-radius: 10px; background: var(--w-canvas); }
 .sup-day-sum > div { padding: 9px 0; }
 .sup-day-detail-warn { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; color: var(--w-warning-content); background: var(--w-warning-pale); font-size: 12.5px; line-height: 1.5; }
 .sup-day-detail-note { margin: 8px 0 0; color: var(--w-body); font-size: 12.5px; line-height: 1.55; }
 .sup-day-detail-error { display: grid; justify-items: start; gap: 4px; color: var(--w-body); font-size: 13px; }
 @container (max-width: 300px) {
-  .sup-day-lines > li > .sa-thumb { grid-row: 1; }
+  .sup-day-lines > li > .sa-thumb, .sup-day-lines > li > .sup-day-adjust-mark { grid-row: 1; }
   .sup-day-line-head { align-self: center; }
   .sup-day-line-calc, .sup-day-line-ship { grid-column: 1 / -1; }
   .sup-day-line-calc { margin-top: 6px; }

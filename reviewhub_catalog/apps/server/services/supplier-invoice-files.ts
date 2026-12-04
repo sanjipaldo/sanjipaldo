@@ -288,7 +288,8 @@ function drawRow(pdf: InvoicePdf, row: PreparedRow, columns: PlacedColumn[]) {
   row.meta.forEach((text, index) => pdf.text(text, cellX(at("product")), metaTop + index * META_LINE, { size: META, color: cs ? COLOR.red : COLOR.mute }));
   pdf.text(formatNumber(line.quantity), cellX(at("qty")), first, { size: TEXT, align: "right", color: cs ? COLOR.red : COLOR.ink });
   if (line.returnQuantity > 0 && !cs) pdf.text(`반품 ${formatNumber(line.returnQuantity)}`, cellX(at("qty")), first + META_LINE, { size: META, color: COLOR.red, align: "right" });
-  if (line.unitPrice === null) pdf.text("확인 필요", cellX(at("unit")), first, { size: META, color: COLOR.red, align: "right" });
+  if (line.kind === "adjust") pdf.text("-", cellX(at("unit")), first, { size: TEXT, align: "right", color: COLOR.mute });
+  else if (line.unitPrice === null) pdf.text("확인 필요", cellX(at("unit")), first, { size: META, color: COLOR.red, align: "right" });
   else pdf.text(formatNumber(line.unitPrice), cellX(at("unit")), first, { size: TEXT, align: "right" });
   pdf.text(formatNumber(line.amount), cellX(at("amount")), first, { size: TEXT, align: "right" });
   pdf.text(formatNumber(line.shippingFee), cellX(at("ship")), first, { size: TEXT, align: "right", color: line.shippingFee ? COLOR.ink : COLOR.mute });
@@ -555,6 +556,8 @@ function lineNote(line: SupplierInvoiceLine) {
   // 취소·반품 줄(2026-12-01, 발주오라에서 처리한 날 마이너스 줄): "반품 · 10.27 주문분"
   const cs = invoiceLineCsLabel(line);
   if (cs) return cs;
+  // 정산 조정 줄(2026-12-04)
+  if (line.kind === "adjust") return "정산 금액 조정";
   return [
     invoiceLineOrderNote(line) ?? "",
     line.returnQuantity > 0 ? (line.quantity === 0 ? `전량 반품(주문 ${line.orderedQuantity}개)` : `반품 ${line.returnQuantity}개(주문 ${line.orderedQuantity}개)`) : "",

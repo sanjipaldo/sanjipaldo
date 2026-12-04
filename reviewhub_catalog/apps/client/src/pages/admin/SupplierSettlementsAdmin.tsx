@@ -17,6 +17,8 @@
 //   보여 주고, 누르면 공급사마다 보낼 금액·입금 계좌·송금 진행·지급 완료 목록을 열어요.
 // - 송금 진행(2026-11-30): 지급 대기 줄의 '송금 진행'(supplier-transfer-modal.tsx) — 보낼 금액·계좌를 복사해 은행에서 보내고 '보냈어요'로 입금 기록.
 // - 물품 대금 세금계산서(2026-11-30): 지급 완료 줄의 상태 칸에 발행 대기 → 공급사 발행 알림 → 발행 완료(supplier-goods-invoice-admin.tsx).
+// - 정산서 = 발주오라 매입처관리대장 · 정산서 수정(2026-12-04, supplier-settlement-adjust.tsx): 표 위 '정산서 금액 기준'(발주오라와 같게 / DB센터 계산 그대로),
+//   지급 합계 아래 '발주오라 매입 · 맞춤 · 수정', 줄마다 '정산서 수정'(물품 대금·배송비를 고치고 이유를 남김 → 거래명세서·공급사 센터·정산서 메일에 '정산 조정').
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, BadgePercent, BellRing, CalendarCheck, CalendarRange, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, HandCoins, PencilLine, Receipt, Send, Truck, Undo2, Wallet } from "lucide-react";
@@ -50,6 +52,7 @@ import { GoodsInvoiceChip, GoodsInvoiceConfirmModal, type GoodsInvoiceConfirmTar
 import { carryLabel, dayTitle, periodTitle, shortDay } from "./settlement-labels";
 import { SettlementMailStrip } from "./settlement-mail-admin";
 import { CommissionAppliedTag, CommissionFeeHatch } from "@/components/settlement/CommissionFee";
+import { LedgerMatchLine, LedgerModeStrip, SettlementAdjustModal, type AdjustTarget, type LedgerMatch, type LedgerMode } from "./supplier-settlement-adjust";
 import "./sales-admin.css";
 import { Icon3D } from "@/components/icon3d/Icon3D";
 
@@ -109,6 +112,8 @@ type Row = {
   goodsInvoice?: GoodsInvoiceView | null;
   /** 지급 탭: 공급사 입금 계좌('송금 진행') */
   account?: SupplierBankAccount | null;
+  /** 지급 탭: 발주오라 매입처관리대장 맞춤 · 직접 고친 정산서(2026-12-04, 예전 서버·판매 수수료 탭이면 없음) */
+  ledgerMatch?: LedgerMatch | null;
 };
 type InvoiceInfo = {
   vatIncluded: boolean;
@@ -134,6 +139,8 @@ type Data = {
   /** 매일 정산 탭: 최근 14일 중 지급 대기인 날 */
   pendingDays?: Array<{ date: string; suppliers: number; payoutAmount: number }>;
   sync: SalesSyncState;
+  /** 정산서 금액 기준(2026-12-04): 발주오라 매입처관리대장과 같게 / DB센터 계산 그대로 */
+  ledgerMode?: LedgerMode;
 };
 
 /** 지급 탭의 한 공급사 · 한 기간(거래명세서·세금계산서 확인 창) */
@@ -239,6 +246,8 @@ export function SupplierSettlementsAdmin() {
   const [transferFor, setTransferFor] = useState<{ view: SupplierTransferTarget; payout: SupplierPayoutTarget; invoice: InvoiceTarget } | null>(null);
   // 물품 대금 세금계산서 '발행 확인' 창
   const [giFor, setGiFor] = useState<(GoodsInvoiceConfirmTarget & InvoiceTarget) | null>(null);
+  // '정산서 수정' 창(발주오라 매입처관리대장과 맞추거나 직접 고침)
+  const [adjustFor, setAdjustFor] = useState<AdjustTarget | null>(null);
   const today = seoulDateKey();
 
   const load = useCallback(async () => {
@@ -636,6 +645,7 @@ export function SupplierSettlementsAdmin() {
                 : <span>{view.otherCycle.suppliers.toLocaleString("ko-KR")}곳 · {won(view.otherCycle.payoutAmount)}</span>}
             </p>
           )}
+          {!isFee && <LedgerModeStrip onChanged={() => void Promise.all([load(), loadDue()])} />}
           {view.rows.length === 0 ? (
             <section className="admin-card sa-empty"><HandCoins size={30} aria-hidden="true" /><strong>{periodTitle(kind, period)} {isFee ? "받을 판매 수수료가" : "지급할 공급사가"} 없어요.</strong><p>발주오라 판매를 불러오면 DB센터 상품의 공급사로 나눠 정산 금액이 계산됩니다. 정산 방식은 공급사 관리에서 정해요.</p>{period < currentPeriod && <button type="button" className="outline-button" onClick={showCurrent}>진행 중인 {CURRENT_NAME[kind]} 판매분 보기</button>}</section>
           ) : (
@@ -690,6 +700,7 @@ export function SupplierSettlementsAdmin() {
                                 {row.payoutAmount < 0 && <small className="ssa-minus">취소·반품만 있어 공급사가 돌려줄 금액 · 다음 지급에서 빼요</small>}
                                 {row.status === "pending" && (row.carryBefore ?? 0) !== 0 && <small className={`ssa-carry ${(row.carryBefore ?? 0) < 0 ? "is-less" : "is-more"}`}>{carryLabel(row.carryBefore ?? 0, row.carryMinus ?? 0)}</small>}
                                 {row.type === "commission" && row.goodsAmount !== 0 && <CommissionFeeHatch goodsAmount={row.goodsAmount} rate={row.commissionRate} cycle={kind as SupplierSettlementCycle} />}
+                                <LedgerMatchLine match={row.ledgerMatch} />
                               </td>
                             </>
                           )}
@@ -724,6 +735,11 @@ export function SupplierSettlementsAdmin() {
                               {!isFee && row.status === "pending" && owed && <button type="button" className="outline-button ssa-transfer-open" onClick={() => openTransfer(row)} disabled={busy === row.supplierName} aria-label={`${row.supplierName} 송금 진행`}><Send size={14} aria-hidden="true" /> 송금 진행</button>}
                               {next && <button type="button" className="primary-action" onClick={() => void change(row, next)} disabled={busy === row.supplierName || (!owed && row.status === "pending") || (isFee && row.status === "pending" && !view.closed)} title={isFee && row.status === "pending" && !view.closed ? "달이 끝난 뒤(다음 달 1일부터) 청구할 수 있어요" : undefined}>{NEXT_LABEL[kind][row.status]}</button>}
                               {!isFee && row.status !== "pending" && <button type="button" className="outline-button ssa-pay-edit" onClick={() => openPayout(row)} disabled={busy === row.supplierName} aria-label={`${row.supplierName} 입금액 고치기`}><PencilLine size={14} aria-hidden="true" /> 입금액</button>}
+                              {!isFee && row.supplierName !== UNNAMED_SUPPLIER && row.ledgerMatch !== undefined && (
+                                <button type="button" className={`outline-button ssa-adjust-btn${row.ledgerMatch?.adjust ? " is-adjusted" : ""}`} onClick={() => setAdjustFor({ kind: kind as AdjustTarget["kind"], period: rowPeriod(row), supplierName: row.supplierName, periodLabel: periodTitle(kind, rowPeriod(row)) })} disabled={busy === row.supplierName} aria-label={`${row.supplierName} 정산서 수정`} title="발주오라 매입처관리대장과 맞추거나 물품 대금·배송비를 직접 고쳐요">
+                                  <FileText size={14} aria-hidden="true" /> {row.ledgerMatch?.adjust ? "정산서 수정됨" : "정산서 수정"}
+                                </button>
+                              )}
                               {previous && <button type="button" className="sa-icon-button" onClick={() => void change(row, previous)} disabled={busy === row.supplierName} aria-label={`${row.supplierName} ${statusLabel(kind, previous)}로 되돌리기`} title="되돌리기"><Undo2 size={15} /></button>}
                             </div>
                           </td>
@@ -764,6 +780,7 @@ export function SupplierSettlementsAdmin() {
           onAddAccount={() => { setInvoiceFor(transferFor.invoice); setTransferFor(null); }}
         />
       )}
+      {adjustFor && <SettlementAdjustModal target={adjustFor} onClose={() => setAdjustFor(null)} onSaved={() => void Promise.all([load(), loadDue()])} />}
       {giFor && <GoodsInvoiceConfirmModal target={giFor} busy={busy === giFor.supplierName} onClose={() => setGiFor(null)} onSubmit={(value) => void saveGoodsInvoice({ supplierName: giFor.supplierName, kind: giFor.kind, period: giFor.period }, "confirmed", value)} />}
     </div>
   );

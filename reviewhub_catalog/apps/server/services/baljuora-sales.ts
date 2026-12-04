@@ -101,6 +101,8 @@ import { DatabaseError, getDb } from "../_core/db";
 import {
   emptyLedgerRow,
   feeState,
+  ledgerOfEntries,
+  loadLedgerEntries,
   goodsInvoiceView,
   invoiceState,
   ledgerBySupplier,
@@ -125,6 +127,22 @@ import {
   type SupplierTaxProfile
 } from "./supplier-settlement";
 import { salesCsColumnsReady, salesPurchaseColumnReady } from "./sales-line-columns";
+import {
+  baljuoraLedgerLines,
+  coverageFor,
+  dailyBaljuoraPurchase,
+  getSupplierLedgerMode,
+  readSupplierAdjust,
+  readSupplierAdjusts,
+  readSupplierLedgerCoverage,
+  setSupplierLedgerMode,
+  supplierLedgerReady,
+  writeSupplierAdjust,
+  type BaljuoraDailyPurchase,
+  type SupplierAdjustRow,
+  type SupplierLedgerCoverage,
+  type SupplierLedgerMode
+} from "./baljuora-supplier-ledger";
 import type { SupplierBankAccount } from "@repo/shared/supplier-invoice";
 import { readSupplierBankAccounts } from "./supplier-invoice";
 import { autoArrangeAfterSalesSync } from "./auto-display-order";
@@ -1623,6 +1641,67 @@ function belongsTo(kind: SettlementRecordKind, settings: SupplierSettlementSetti
   return settings.cycle === kind;
 }
 
+// ── 발주오라 매입처관리대장 맞춤 · 정산서 수정(2026-12-04 관리자 요청 "정산서를 발주오라 매입·매출 정산과 똑같이, 안 맞으면 DB센터에서 고칠 수 있게") ──
+type SettlementLedgerInfo = {
+  mode: SupplierLedgerMode;
+  coverage: SupplierLedgerCoverage | null;
+  adjusts: Map<string, SupplierAdjustRow>;
+  baljuora: BaljuoraDailyPurchase;
+};
+
+/** 정산 목록·정산서 수정 창이 함께 쓰는 맞춤 자료(043 표가 없거나 못 읽으면 빈 값 — 정산은 DB센터 계산 그대로) */
+async function settlementLedgerInfo(recordKeys: string[], from: string, to: string): Promise<SettlementLedgerInfo> {
+  const empty: SettlementLedgerInfo = { mode: "baljuora", coverage: null, adjusts: new Map(), baljuora: { covered: new Map(), sums: new Map() } };
+  try {
+    const [mode, ready, adjusts] = await Promise.all([getSupplierLedgerMode(), supplierLedgerReady(), readSupplierAdjusts(recordKeys)]);
+    const [coverage, baljuora] = ready ? await Promise.all([readSupplierLedgerCoverage(), dailyBaljuoraPurchase(from, to)]) : [null, empty.baljuora];
+    return { mode, coverage, adjusts: new Map(adjusts.map((row) => [`${row.supplierName}|${row.recordKey}`, row])), baljuora };
+  } catch (error) {
+    console.warn("[supplier-settlement] 발주오라 매입처관리대장 맞춤 자료를 읽지 못했어요", error instanceof Error ? error.message : String(error));
+    return empty;
+  }
+}
+
+/** 한 공급사·기간의 발주오라 매입(끝까지 읽은 매입처만) */
+function baljuoraPurchaseOf(info: SettlementLedgerInfo, supplierName: string, start: string, end: string) {
+  const coverage = info.coverage ? coverageFor(info.coverage, supplierName, start, end) : "none";
+  const key = supplierNameKey(supplierName);
+  const cover = info.baljuora.covered.get(key);
+  if (!cover || (coverage !== "full" && coverage !== "partial")) return { coverage, amount: null as number | null, from: cover?.from ?? null, to: cover?.to ?? null };
+  let amount = 0;
+  for (const [date, value] of info.baljuora.sums.get(key) ?? []) if (date >= start && date <= end) amount += value;
+  return { coverage, amount: Math.round(amount), from: cover.from, to: cover.to };
+}
+
+function ledgerMatchOf(info: SettlementLedgerInfo, supplierName: string, recordKey: string, window: { start: string; end: string }, ledger: LedgerRow, payoutAmount: number) {
+  const adjust = info.adjusts.get(`${supplierName.trim()}|${recordKey}`) ?? null;
+  const baljuora = baljuoraPurchaseOf(info, supplierName, window.start, window.end);
+  const autoAdjust = ledger.autoAdjust ?? 0;
+  const manualGoods = ledger.manualAdjust ?? 0;
+  const manualShipping = ledger.manualShipping ?? 0;
+  // 수정 전 금액(DB센터 계산 + 발주오라 맞춤) — 고친 뒤 판매 줄이 바뀌면 '수정 뒤 바뀜'으로 알려 줌
+  const beforeManual = payoutAmount - manualGoods - manualShipping;
+  return {
+    mode: info.mode,
+    coverage: baljuora.coverage,
+    baljuoraPurchase: baljuora.amount,
+    readFrom: baljuora.from,
+    readTo: baljuora.to,
+    doogoPayout: beforeManual - autoAdjust,
+    autoAdjust,
+    manualGoods,
+    manualShipping,
+    adjust: adjust ? {
+      reason: adjust.reason,
+      updatedAt: adjust.updatedAt,
+      updatedBy: adjust.updatedBy,
+      target: adjust.target,
+      basePayout: adjust.base.payout,
+      baseChanged: adjust.base.payout !== beforeManual
+    } : null
+  };
+}
+
 async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
   const window = settlementWindow(kind, period);
   const key = settlementRecordKey(kind, period);
@@ -1655,6 +1734,8 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       ? { period: tuePeriod as string, key: tueKey as string, window: tueWindow as ReturnType<typeof settlementWindow>, ledgers: tueLedgers }
       : { period, key, window, ledgers };
   };
+  // 발주오라 매입처관리대장 맞춤·정산서 수정(2026-12-04, 지급 탭만)
+  const ledgerInfo = kind === "fee" ? null : await settlementLedgerInfo(keys, tueWindow && tueWindow.start < window.start ? tueWindow.start : window.start, tueWindow && tueWindow.end > window.end ? tueWindow.end : window.end);
   const minusBefore = kind === "fee" ? new Map<string, number>() : await pendingMinusBySupplier(earlierDays, directory, {
     today: seoulDateKey(),
     endBefore: (settings) => (tueWindow && settings.cycle === "weekly" && weekStartOfValue(settings.weekStart) === "tue" ? tueWindow.start : window.start)
@@ -1755,10 +1836,12 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       // 물품 대금 세금계산서(공급사 → 두고푸드): 지급 완료한 기간만 — 발행 대기 · 공급사 발행 알림 · 발행 완료
       goodsInvoice: kind === "fee" ? null : goodsInvoiceView(state, goodsInvoices.get(`${supplierName}|${key}`) ?? null),
       // 공급사 입금 계좌(공급사 관리·거래명세서·공급사 센터 내 정보에서 넣은 것) — '송금 진행' 창
-      account: kind === "fee" || !settings.supplierId ? null : accounts.get(settings.supplierId) ?? null
+      account: kind === "fee" || !settings.supplierId ? null : accounts.get(settings.supplierId) ?? null,
+      // 발주오라 매입처관리대장 맞춤(2026-12-04): DB센터 계산 · 발주오라 맞춤 · 정산서 수정 · 발주오라 매입
+      ledgerMatch: ledgerInfo ? ledgerMatchOf(ledgerInfo, supplierName, key, own.window, ledger, amounts.payoutAmount) : null
     };
   });
-  return { window, key, rows, otherCycle, directory };
+  return { window, key, rows, otherCycle, directory, ledgerMode: ledgerInfo?.mode ?? null };
 }
 
 // 매일 정산: 최근 14일(오늘 포함) 중 아직 지급하지 않은 날(매일 정산 공급사의 지급할 금액이 있는 날) — 빠뜨리지 않게 탭 위에 알려 줍니다.
@@ -1819,7 +1902,7 @@ export async function listSupplierSettlements(input: SettlementListInput) {
         sync: await getSalesSyncState()
       };
     }
-    const { window, rows: baseRows, otherCycle, directory } = await settlementRowsFor(kind, period);
+    const { window, rows: baseRows, otherCycle, directory, ledgerMode } = await settlementRowsFor(kind, period);
     // 판매 수수료: 세금계산서(두고푸드 → 공급사) 금액·공급받는자 정보 확인을 함께 붙입니다.
     const hometax = kind === "fee" ? await getHometaxSettings() : null;
     const profiles = kind === "fee" ? await supplierTaxProfiles() : new Map<string, SupplierTaxProfile>();
@@ -1876,9 +1959,164 @@ export async function listSupplierSettlements(input: SettlementListInput) {
       // 정산 시작일(이날 전 판매분·취소·반품은 정산에 없음) — 화면이 그 앞 기간으로 넘어가지 않게
       settlementStart: settlementStartDate(),
       beforeStart: false,
+      // 정산서 금액 기준(2026-12-04): baljuora = 발주오라 매입처관리대장에 맞춤 · doogo = DB센터 계산 그대로(지급 탭만)
+      ledgerMode,
       sync: await getSalesSyncState()
     };
   });
+}
+
+// ── 정산서 수정(관리자, 2026-12-04) ─────────────────────────────────────────────────────────
+// 정산서(거래명세서·공급사 센터·정산서 메일)에 들어가는 물품 대금·배송비를 관리자가 직접 고칩니다. 고친 금액은 '정산 조정(수정)' 줄로
+// 그 정산 기간 마지막 날에 들어가고(supplier-settlement.ts adjustEntries), 저장은 바꾼 금액(+/−)만 — 판매 줄이 나중에 바뀌어도 그만큼 더해집니다.
+export type SettlementAdjustQuery = { kind: "weekly" | "monthly" | "daily"; period: string; supplierName: string };
+export type SettlementAdjustSave = SettlementAdjustQuery & { goodsAmount?: number; shippingFee?: number; reason?: string; reset?: boolean };
+
+async function adjustContext(query: SettlementAdjustQuery) {
+  if (!isSettlementPeriod(query.kind, query.period)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 기간을 확인해 주세요.", 400);
+  const supplierName = query.supplierName.trim();
+  if (!supplierName || supplierName === "(공급사 미지정)") throw new DatabaseError("DATABASE_QUERY_FAILED", "공급사를 확인해 주세요.", 400);
+  const directory = await loadSettlementDirectory();
+  const settings = directory.resolve(supplierName);
+  const own = periodForSupplier(query.kind, query.period, settings);
+  assertSettlementOpen(query.kind, own);
+  const window = settlementWindow(query.kind, own);
+  const recordKey = settlementRecordKey(query.kind, own);
+  const [entries, records, paidInfos] = await Promise.all([
+    loadLedgerEntries({ start: window.start, end: window.end, supplierName }),
+    settlementRecords([recordKey], supplierName),
+    readPaidInfos([recordKey])
+  ]);
+  const ledger = ledgerOfEntries(entries);
+  const amounts = settlementAmounts(ledger, settings);
+  const state = payoutState(records.get(`${supplierName}|${recordKey}`), paidInfos.get(`${supplierName}|${recordKey}`) ?? null);
+  return { supplierName, settings, own, window, recordKey, ledger, amounts, status: state?.status ?? "pending" as SupplierSettlementStatus };
+}
+
+/** 정산서 수정 창: DB센터 계산 · 발주오라 맞춤 · 고친 금액 · 발주오라 매입처관리대장 줄 */
+export async function getSettlementAdjust(query: SettlementAdjustQuery) {
+  return guarded(async () => {
+    const context = await adjustContext(query);
+    const { ledger, amounts, window } = context;
+    const [info, existing, ledgerLines] = await Promise.all([
+      settlementLedgerInfo([context.recordKey], window.start, window.end),
+      readSupplierAdjust(context.recordKey, context.supplierName).catch(() => null),
+      baljuoraLedgerLines(context.supplierName, window.start, window.end).catch(() => ({ ready: false, lines: [], covered: null }))
+    ]);
+    const match = ledgerMatchOf(info, context.supplierName, context.recordKey, window, ledger, amounts.payoutAmount);
+    const manualGoods = ledger.manualAdjust ?? 0;
+    const manualShipping = ledger.manualShipping ?? 0;
+    const autoAdjust = ledger.autoAdjust ?? 0;
+    const sums = { purchase: 0, cancel: 0, return: 0, voucher: 0, payment: 0, other: 0 };
+    for (const line of ledgerLines.lines) {
+      if (!line.date) continue;
+      if (line.kind === "payment") sums.payment += line.payment;
+      else sums[line.kind] += line.purchase;
+    }
+    return {
+      kind: query.kind,
+      period: context.own,
+      recordKey: context.recordKey,
+      supplierName: context.supplierName,
+      supplierId: context.settings.supplierId,
+      type: context.settings.type,
+      cycle: context.settings.cycle,
+      commissionRate: context.settings.commissionRate,
+      start: window.start,
+      end: window.end,
+      payoutFrom: window.payoutStart,
+      payoutTo: window.payoutEnd,
+      status: context.status,
+      // 지금 정산서 금액(고친 금액 포함)
+      current: { goods: amounts.goodsAmount, shipping: amounts.shippingFee, payout: amounts.payoutAmount, commission: amounts.commission },
+      // DB센터 계산(판매 줄 그대로) · 발주오라 맞춤 · 고친 금액
+      doogo: { goods: amounts.goodsAmount - autoAdjust - manualGoods, shipping: amounts.shippingFee - manualShipping },
+      autoAdjust,
+      manualGoods,
+      manualShipping,
+      match,
+      baljuora: {
+        ready: ledgerLines.ready,
+        mode: info.mode,
+        coverage: match.coverage,
+        purchase: match.baljuoraPurchase,
+        readAt: info.coverage?.at ?? null,
+        readFrom: match.readFrom,
+        readTo: match.readTo,
+        sums,
+        undated: ledgerLines.lines.filter((line) => !line.date).length,
+        lines: ledgerLines.lines.slice(0, 500)
+      },
+      adjust: existing ? { ...existing, baseChanged: match.adjust?.baseChanged ?? false } : null
+    };
+  });
+}
+
+const ADJUST_LIMIT = 10_000_000_000;
+
+/** 정산서 수정 저장: 고친 뒤 금액(물품 대금·배송비)을 받아 바꾼 금액만 저장(reset = 되돌리기) */
+export async function saveSettlementAdjust(input: SettlementAdjustSave, updatedBy: string | null) {
+  return guarded(async () => {
+    const context = await adjustContext(input);
+    const existing = await readSupplierAdjust(context.recordKey, context.supplierName);
+    if (input.reset) {
+      await writeSupplierAdjust(context.recordKey, context.supplierName, null, existing);
+      console.info(`[supplier-settlement] ${input.kind} ${context.own} adjust reset`);
+      return getSettlementAdjust(input);
+    }
+    const goods = Math.round(Number(input.goodsAmount));
+    const shipping = Math.round(Number(input.shippingFee));
+    if (!Number.isFinite(goods) || !Number.isFinite(shipping) || Math.abs(goods) > ADJUST_LIMIT || Math.abs(shipping) > ADJUST_LIMIT) {
+      throw new DatabaseError("DATABASE_QUERY_FAILED", "물품 대금·배송비를 숫자로 적어 주세요.", 400);
+    }
+    const reason = String(input.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+    // 수정 전 금액 = 지금 정산서 금액 − 지금까지 고친 금액
+    const baseGoods = context.amounts.goodsAmount - (existing?.goodsDelta ?? 0);
+    const baseShipping = context.amounts.shippingFee - (existing?.shippingDelta ?? 0);
+    const goodsDelta = goods - baseGoods;
+    const shippingDelta = shipping - baseShipping;
+    if ((goodsDelta !== 0 || shippingDelta !== 0) && reason.length < 2) {
+      throw new DatabaseError("DATABASE_QUERY_FAILED", "고친 이유를 적어 주세요(예: 발주오라 매입처관리대장 11월 2주 금액).", 400);
+    }
+    await writeSupplierAdjust(context.recordKey, context.supplierName, goodsDelta === 0 && shippingDelta === 0 ? null : {
+      goodsDelta,
+      shippingDelta,
+      reason,
+      base: { goods: baseGoods, shipping: baseShipping, payout: baseGoods + baseShipping },
+      target: { goods, shipping },
+      updatedAt: new Date().toISOString(),
+      updatedBy: updatedBy ? updatedBy.slice(0, 120) : null
+    }, existing);
+    console.info(`[supplier-settlement] ${input.kind} ${context.own} adjust saved ${JSON.stringify({ goodsDelta, shippingDelta, status: context.status })}`);
+    return getSettlementAdjust(input);
+  });
+}
+
+/** 정산서 금액 기준(발주오라 매입처관리대장 맞춤 켜기·끄기)과 마지막으로 읽은 매입처관리대장 요약 */
+export async function getSettlementLedgerState() {
+  const [mode, ready] = await Promise.all([getSupplierLedgerMode(), supplierLedgerReady()]);
+  const coverage = ready ? await readSupplierLedgerCoverage() : null;
+  const suppliers = coverage ? Object.values(coverage.suppliers) : [];
+  return {
+    mode,
+    ready,
+    readAt: coverage?.at ?? null,
+    from: coverage?.from ?? null,
+    to: coverage?.to ?? null,
+    complete: coverage?.complete ?? false,
+    error: coverage?.error ?? null,
+    listed: coverage?.listed ?? 0,
+    suppliers: suppliers.length,
+    matched: suppliers.filter((item) => item.complete && item.undated === 0).length,
+    undated: suppliers.filter((item) => item.undated > 0).length,
+    incomplete: suppliers.filter((item) => !item.complete).length
+  };
+}
+
+export async function updateSettlementLedgerMode(mode: SupplierLedgerMode, updatedBy: string | null) {
+  await setSupplierLedgerMode(mode, updatedBy);
+  console.info(`[supplier-settlement] ledger mode ${mode}`);
+  return getSettlementLedgerState();
 }
 
 // ── 물품 대금 세금계산서 확인(관리자, 2026-11-30) ─────────────────────────────────────────────

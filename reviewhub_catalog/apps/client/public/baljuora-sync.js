@@ -25,11 +25,14 @@
  *     버립니다(2026-12-01 운영 '전체 동기화' 400 "productIds must contain at least 1 elements" — 1.16.0은 products 칸으로 보냄).
  * 13) (1.18.0) 입금·정산 반영 도우미(입/출금 계좌 조회 화면 버튼 대신 누르기, 1.3.0~1.17.1)를 없앴습니다(2026-12-02 관리자 요청).
  *     #doogo-settle 주소·입/출금 계좌 조회 화면에서도 이제 작업 코드 동기화만 합니다.
+ * 14) (1.19.0) 주문 동기화·전체 동기화 때 발주오라 정산 > 매입처관리대장(GET merchant/settlements/ledger/supplier/:id)을 매입처마다 읽어
+ *     DB센터로 보냅니다(2026-12-04 관리자 요청 "공급사 정산서를 발주오라 매입 정산 데이터와 똑같이"). 날짜·구분·매입·지급·잔액·회계 코드만 —
+ *     매입처 연락처·주소·사업자번호·메모는 보내지 않고, 못 읽어도 주문 동기화는 그대로 끝납니다.
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.18.0";
+  var VERSION = "1.19.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -924,6 +927,42 @@
   // 매입처 이름 비교(1.8.0): 띄어쓰기·기호·(주)·㈜·주식회사·(유)·유한회사는 빼고 비교합니다("봄날 농원(주)" = "봄날농원").
   function supplierNameKey(value) {
     return String(value || "").toLowerCase().replace(/\(주\)|㈜|주식회사|\(유\)|유한회사/g, "").replace(/[^0-9a-z가-힣]/g, "");
+  }
+
+  // 매입처관리대장 줄(1.19.0): 날짜(일자 칸 → 회계 코드 안 날짜 → 만든 시각, 서버가 한국 날짜로 바꿈)·구분·매입·지급·잔액·회계 코드만 보냅니다.
+  var LEDGER_DATE_FIELDS = ["date", "ledgerDate", "transactionDate", "accountingDate", "settlementDate", "tradeDate", "occurredAt", "purchasedAt", "orderDate"];
+  function ledgerDateOf(record) {
+    var explicit = pickString(record, LEDGER_DATE_FIELDS);
+    if (explicit) return explicit;
+    var code = pickString(record, ["accountingCode", "code"]);
+    var match = code ? code.match(/(20\d{2})[-./]?([01]\d)[-./]?([0-3]\d)/) : null;
+    if (match && Number(match[2]) >= 1 && Number(match[2]) <= 12 && Number(match[3]) >= 1 && Number(match[3]) <= 31) return match[1] + "-" + match[2] + "-" + match[3];
+    return pickString(record, ["createdAt", "created_at", "updatedAt"]);
+  }
+
+  function normalizeLedgerItem(record) {
+    if (!isObject(record)) return null;
+    return {
+      date: ledgerDateOf(record),
+      type: pickString(record, ["typeString", "type", "typeName", "category"]) || "",
+      purchase: toNumber(record.purchaseAmount !== undefined ? record.purchaseAmount : record.purchase),
+      payment: toNumber(record.paymentAmount !== undefined ? record.paymentAmount : record.payment),
+      balance: toNumber(record.outstandingBond !== undefined ? record.outstandingBond : record.balance),
+      code: pickString(record, ["accountingCode", "code"])
+    };
+  }
+
+  // 정산 매입처 목록(merchant/settlements/suppliers) 한 줄에서 발주오라 매입처 id·이름·움직임(0이 아닌 금액·건수)을 꺼냅니다.
+  var SETTLEMENT_ACTIVITY_FIELDS = ["purchaseAmount", "totalPurchaseAmount", "paymentAmount", "totalPaymentAmount", "purchase", "payment", "amount", "totalAmount", "count", "totalCount", "outstandingBond"];
+  function settlementSupplierOf(record) {
+    if (!isObject(record)) return null;
+    var nested = isObject(record.supplier) ? record.supplier : null;
+    var id = pickString(record, ["supplierId"]) || (nested ? pickString(nested, ["id"]) : null) || pickString(record, ["id"]);
+    var name = pickString(record, ["supplierName", "companyName", "name"]) || (nested ? pickString(nested, ["companyName", "name"]) : null);
+    if (!id) return null;
+    var known = SETTLEMENT_ACTIVITY_FIELDS.filter(function (key) { return key in record; });
+    var active = known.length === 0 ? null : known.some(function (key) { var value = toNumber(record[key]); return value !== null && value !== 0; });
+    return { id: id, name: name, active: active };
   }
 
   // 상품명 비교(1.9.2): 발주오라는 상품명이 같은 상품의 신규 등록을 거절합니다("이미 존재하는 상품 명 입니다: …").
@@ -1972,6 +2011,144 @@
       return { at: new Date(clock()).toISOString(), page: String(env.pagePath || "").slice(0, 120), responses: responses };
     }
 
+    // 매입처관리대장(1.19.0): 정산 매입처 목록으로 이 기간 움직인 매입처 + DB센터가 알려 준 이름(step.names)의 매입처를 골라
+    // 매입처마다 끝까지(커서) 읽어, 매입처 하나는 늘 한 묶음으로 보냅니다(서버는 끝까지 읽은 매입처만 그 기간 줄을 바꿈). 실패해도 멈추지 않습니다.
+    async function readSupplierLedger(ledgerStep, report, knownSuppliers) {
+      var out = { listed: 0, chosen: 0, read: 0, items: 0, failed: 0, undated: 0, activity: null, complete: false, error: null };
+      var start = ledgerStep.start;
+      var end = ledgerStep.end;
+      report.progress(0, 0, "발주오라 매입처관리대장(" + start + " ~ " + end + ")을 읽을 매입처를 고르는 중…");
+      var suppliers = Array.isArray(knownSuppliers) ? knownSuppliers.map(function (item) { return { id: item.id, name: item.name }; }) : null;
+      if (!suppliers) {
+        try {
+          var raw = await listAll("merchant/suppliers", {}, { limit: 100, maxPages: 100, onStructure: function (shape) { if (!state.structure.supplierList) state.structure.supplierList = shape; } });
+          suppliers = raw.map(normalizeSupplier).filter(Boolean).map(function (item) { return { id: item.id, name: item.name }; });
+        } catch (error) {
+          state.errors.push({ path: "GET merchant/suppliers (ledger)", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+          suppliers = [];
+        }
+      }
+      var byId = {};
+      suppliers.forEach(function (item) { byId[item.id] = item; });
+      var chosen = {};
+      try {
+        var activity = await listAll("merchant/settlements/suppliers", { startDate: start, endDate: end }, {
+          limit: 100,
+          maxPages: 50,
+          optionalParams: ["startDate", "endDate"],
+          onStructure: function (shape) { state.structure.settlementSuppliers = shape; }
+        });
+        var rows = activity.map(settlementSupplierOf).filter(Boolean);
+        out.activity = rows.length;
+        var knownList = suppliers.length > 0;
+        rows.forEach(function (row) {
+          // 매입처 목록을 읽었으면 그 목록에 있는 id만(정산 줄 id를 매입처 id로 잘못 쓰지 않게)
+          if (!byId[row.id]) {
+            if (knownList) return;
+            byId[row.id] = { id: row.id, name: row.name };
+          } else if (!byId[row.id].name && row.name) byId[row.id].name = row.name;
+          if (row.active !== false) chosen[row.id] = true;
+        });
+      } catch (error) {
+        state.errors.push({ path: "GET merchant/settlements/suppliers", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+        out.activity = null;
+      }
+      var wanted = {};
+      (ledgerStep.names || []).forEach(function (name) { var key = supplierNameKey(name); if (key) wanted[key] = true; });
+      Object.keys(byId).forEach(function (id) { if (wanted[supplierNameKey(byId[id].name)]) chosen[id] = true; });
+      // 움직인 매입처도 이름도 모르면(목록을 못 읽음) 매입처 전부를 읽습니다
+      if (Object.keys(chosen).length === 0 && out.activity === null) Object.keys(byId).forEach(function (id) { chosen[id] = true; });
+      var list = Object.keys(chosen).map(function (id) { return byId[id]; }).filter(function (item) { return item && item.name; }).slice(0, 400);
+      out.listed = Object.keys(byId).length;
+      out.chosen = list.length;
+      var pending = [];
+      var pendingItems = 0;
+      async function flush() {
+        if (pending.length === 0) return;
+        var batch = pending;
+        pending = [];
+        pendingItems = 0;
+        await sendResults(report, { final: false, supplierLedger: batch });
+      }
+      var done = 0;
+      var sendChain = Promise.resolve();
+      await mapLimit(list, 3, async function (supplier) {
+        var entry = { supplierId: supplier.id, name: supplier.name, from: start, to: end, complete: false, underlyingBond: null, items: [] };
+        try {
+          var items = [];
+          var cursor = null;
+          var limit = 500;
+          for (var round = 0; round < 40; round += 1) {
+            var params = { limit: limit, startDate: start, endDate: end };
+            if (cursor) params.cursor = cursor;
+            var payload;
+            try {
+              payload = unwrap(await api("GET", "merchant/settlements/ledger/supplier/" + encodeURIComponent(supplier.id), undefined, { params: params }));
+            } catch (error) {
+              if (error.status === 400 && items.length === 0 && limit > 50) {
+                limit = limit === 500 ? 100 : 50;
+                round -= 1;
+                continue;
+              }
+              throw error;
+            }
+            var page = pickArray(payload);
+            if (round === 0) {
+              if (!state.structure.supplierLedger && page[0]) state.structure.supplierLedger = structureOf(page[0]);
+              if (isObject(payload) && isObject(payload.summary)) {
+                if (!state.structure.supplierLedgerSummary) state.structure.supplierLedgerSummary = Object.keys(payload.summary).slice(0, 40);
+                entry.underlyingBond = toNumber(payload.summary.underlyingBond);
+              }
+            }
+            items = items.concat(page.map(normalizeLedgerItem).filter(Boolean));
+            var meta = isObject(payload) && isObject(payload.meta) ? payload.meta : {};
+            var next = typeof meta.nextCursor === "string" && meta.nextCursor ? meta.nextCursor : null;
+            if (page.length === 0 || !next || next === cursor) {
+              entry.complete = true;
+              break;
+            }
+            cursor = next;
+          }
+          if (items.length > 6000) {
+            entry.complete = false;
+            items = items.slice(0, 6000);
+          }
+          entry.items = items;
+          if (entry.complete) {
+            out.read += 1;
+            out.items += items.length;
+            out.undated += items.filter(function (item) { return !item.date; }).length;
+          } else {
+            out.failed += 1;
+          }
+        } catch (error) {
+          out.failed += 1;
+          if (error && error.status === 401) throw error;
+          if (state.errors.length < 30) state.errors.push({ path: "GET merchant/settlements/ledger/supplier/:id", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+          entry.items = [];
+        } finally {
+          done += 1;
+          if (done % 5 === 0 || done === list.length) report.progress(done, list.length, "매입처관리대장 " + done + " / " + list.length + "곳 읽음");
+        }
+        if (entry.complete) {
+          pending.push(entry);
+          pendingItems += entry.items.length;
+          if (pendingItems >= 2000 || pending.length >= 40) {
+            sendChain = sendChain.then(flush);
+            await sendChain;
+          }
+        }
+      });
+      await sendChain;
+      await flush();
+      out.complete = out.failed === 0 && list.length > 0;
+      if (list.length === 0) out.error = "매입처관리대장을 읽을 매입처를 찾지 못했습니다.";
+      else if (out.failed > 0) out.error = "매입처 " + out.failed + "곳의 매입처관리대장을 끝까지 읽지 못했습니다.";
+      await sendResults(report, { final: false, supplierLedgerDone: { complete: out.complete, error: out.error, from: start, to: end, list: list.map(function (item) { return item.id; }).slice(0, 2000) } });
+      report.log("매입처관리대장 " + out.read + "곳(" + out.items + "줄)을 보냈습니다." + (out.failed ? " 못 읽은 매입처 " + out.failed + "곳" : ""), out.failed > 0);
+      return out;
+    }
+
     async function runSales(step, report, options) {
       var opts = options || {};
       if (!opts.taxMap) watchThrottle(report, { done: 0, total: 0, label: "판매·매출처 읽기" });
@@ -2158,11 +2335,25 @@
           report.log("앞 달 취소·반품을 읽지 못했습니다(주문 동기화는 그대로): " + describeError(error), true);
         }
       }
+      // 1.19.0: 발주오라 정산 > 매입처관리대장(공급사 정산서를 발주오라 매입 금액과 같게). 못 읽어도 주문 동기화는 그대로.
+      var ledgerStats = null;
+      if (step.supplierLedger && step.supplierLedger.start && step.supplierLedger.end) {
+        try {
+          ledgerStats = await readSupplierLedger(step.supplierLedger, report, supplierRows);
+        } catch (error) {
+          state.errors.push({ path: "supplierLedger", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+          report.log("매입처관리대장을 읽지 못했습니다(주문 동기화는 그대로): " + describeError(error), true);
+          ledgerStats = { error: describeError(error) };
+          try {
+            await sendResults(report, { final: false, supplierLedgerDone: { complete: false, error: describeError(error), from: step.supplierLedger.start, to: step.supplierLedger.end, list: [] } });
+          } catch (ignored) { /* 끝 보고가 실패해도 주문 동기화는 계속 */ }
+        }
+      }
       var isFinal = opts.final !== false;
       await sendResults(report, {
         final: isFinal,
         salesDone: { complete: result.complete, error: result.error },
-        diagnostics: isFinal ? diagnostics({ sales: { start: step.start, end: step.end, lines: result.lines, buyers: result.buyers, suppliers: result.suppliers, taxRead: unknown.length, complete: result.complete, csLines: lines.filter(function (line) { return line.cs && line.cs.length > 0; }).length, priorCsLines: priorCount, statusPairs: statusPairs, purchase: purchaseStats(lines, purchaseExtra) } }) : undefined
+        diagnostics: isFinal ? diagnostics({ sales: { start: step.start, end: step.end, lines: result.lines, buyers: result.buyers, suppliers: result.suppliers, taxRead: unknown.length, complete: result.complete, csLines: lines.filter(function (line) { return line.cs && line.cs.length > 0; }).length, priorCsLines: priorCount, statusPairs: statusPairs, purchase: purchaseStats(lines, purchaseExtra), supplierLedger: ledgerStats } }) : undefined
       });
       return result;
     }

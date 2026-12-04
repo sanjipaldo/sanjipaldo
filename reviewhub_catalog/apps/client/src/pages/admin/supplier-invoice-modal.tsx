@@ -110,7 +110,7 @@ function LineRow({ line, wholesale }: { line: SupplierInvoiceLine; wholesale: bo
   // 발주 줄 날짜는 발주일(2026-12-01 '발주일 기준 주 정산') — 주문일이 다르면 "11.1 주문"
   const orderNote = invoiceLineOrderNote(line);
   return (
-    <tr className={`inv-line${cs ? " is-cs" : ""}`}>
+    <tr className={`inv-line${cs ? " is-cs" : ""}${line.kind === "adjust" ? " is-adjust" : ""}`}>
       <td className="inv-c-date"><span>{month}.{day}</span><small>{invoiceDayLabel(line.date).replace(/^[^(]*/, "")}</small></td>
       <td className="inv-c-buyer">{line.buyer}</td>
       <td className="inv-c-product">
@@ -120,7 +120,7 @@ function LineRow({ line, wholesale }: { line: SupplierInvoiceLine; wholesale: bo
         {cs && <small className="inv-cs-label">{cs}</small>}
       </td>
       <td className="inv-c-num inv-c-qty" data-label="수량">{num(line.quantity)}{!cs && line.returnQuantity > 0 && <small className="is-return">반품 {num(line.returnQuantity)}</small>}</td>
-      <td className="inv-c-num inv-c-unit" data-label={wholesale ? "공급가" : "단가"}>{line.unitPrice === null ? <small className="is-return">확인 필요</small> : num(line.unitPrice)}</td>
+      <td className="inv-c-num inv-c-unit" data-label={wholesale ? "공급가" : "단가"}>{line.kind === "adjust" ? "-" : line.unitPrice === null ? <small className="is-return">확인 필요</small> : num(line.unitPrice)}</td>
       <td className="inv-c-num inv-c-amount" data-label="금액">{num(line.amount)}</td>
       <td className="inv-c-num inv-c-ship" data-label="배송비">{num(line.shippingFee)}</td>
       <td className="inv-c-num inv-c-total" data-label="합계"><b>{num(line.total)}</b></td>

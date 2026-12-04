@@ -58,6 +58,8 @@ import {
 } from "@repo/shared/baljuora-sync";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncJobs, baljuoraSyncStore, categories, externalProductLinks, products, shippingPolicies, type BaljuoraSyncJob } from "../db/schema";
+import { finishSupplierLedger, ingestSupplierLedger, supplierLedgerReady, supplierLedgerStepNames } from "./baljuora-supplier-ledger";
+import { settlementStartDate } from "./supplier-settlement";
 import { addSuppliersFromSalesLines, finalizeSalesSync, ingestBaljuoraDashboard, ingestBaljuoraSuppliers, ingestBuyers, ingestPriorCsLines, ingestProductTax, ingestSalesLines, isMissingSalesTable, knownTaxProductIds, orderSyncFacts, salesRangeFor } from "./baljuora-sales";
 import { asProductInput } from "./catalog-excel";
 import { createCategoryFallback } from "./category-fallback";
@@ -165,7 +167,9 @@ export type PushPlanItem = {
 // dashboard = 발주오라 대시보드 숫자(statistics/…)도 읽어 DB센터 판매 숫자와 맞춰 봄(책갈피 1.11.0, 2026-11-27).
 // priorCs(1.13.1): 기간 앞 달 주문 중 취소·반품 요청이 있는 줄만 따로 읽음(처리일 기준 취소·반품 규칙용, 판매 줄 표에는 넣지 않음)
 // purchases(책갈피 1.17.0, 2026-12-01 '발주일 기준 주 정산'): 발주일 기준으로도 한 번 더 읽어 기간 앞에 주문했지만 기간 안에 발주한 줄까지 받음
-export type SalesStep = { start: string; end: string; buyers: boolean; knownTax: string[]; suppliers?: boolean; dashboard?: boolean; priorCs?: { start: string; end: string } | null; purchases?: boolean };
+// supplierLedger(책갈피 1.19.0, 2026-12-04 '정산서 = 발주오라 매입처관리대장'): 발주오라 정산 > 매입처관리대장을 매입처마다 start~end로 읽음.
+//   names = 이 기간 DB센터 판매 줄의 매입처 이름(발주오라 정산 목록에 안 보여도 그 매입처는 읽음)
+export type SalesStep = { start: string; end: string; buyers: boolean; knownTax: string[]; suppliers?: boolean; dashboard?: boolean; priorCs?: { start: string; end: string } | null; purchases?: boolean; supplierLedger?: { start: string; end: string; names: string[] } | null };
 // 운영 홈 동기화 버튼(2026-11-27): orders = 주문 동기화(발주오라 → DB센터 주문·매출처·매입처), products = 상품 동기화(비교 → DB센터 변경 보내기)
 // full = 전체 동기화(2026-11-30): 비교 + 주문·매출처·매입처를 한 번에 읽고 → 발주오라 변경을 DB센터에 반영 → 같은 창에서 DB센터 변경 보내기
 export type OpsSyncKind = "orders" | "products" | "full";
@@ -234,6 +238,9 @@ export type RunnerResultInput = {
   dashboard?: unknown;
   // 앞 달 취소·반품 줄(1.13.1): { start, end, complete, lines }
   priorCs?: unknown;
+  // 발주오라 매입처관리대장(1.19.0): 매입처마다 { supplierId, name, from, to, complete, underlyingBond, items } · 다 읽음 { complete, error, from, to, list }
+  supplierLedger?: unknown[];
+  supplierLedgerDone?: unknown;
   // 발주오라 묶음상품(1.16.0): 비교 때 읽은 묶음(여러 번에 나눠 옴) · 다 읽음(complete·error·등록 본문 모양) · 보내기 결과
   bundles?: unknown[];
   bundlesDone?: { complete?: unknown; error?: unknown; shape?: unknown } | null;
@@ -250,6 +257,8 @@ export type CategoryTreeResult = {
 // 주문 동기화의 발주오라 매입처: read = 매입처 목록에서 읽은 수, added = DB센터 공급사 관리에 새로 등록한 수(names = 그 이름 앞 30개),
 // fromLines = 주문 줄에서 본 매입처 이름 수(목록을 못 읽어도 주문 줄의 매입처는 등록), error = 목록을 읽지 못한 까닭
 export type SupplierSyncResult = { read: number; added: number; names: string[]; fromLines: number; error: string | null };
+// 발주오라 매입처관리대장(1.19.0): saved = 끝까지 읽어 바꾼 매입처 수, items = 줄 수, skipped = 끝까지 못 읽어 그대로 둔 매입처, done·complete·error = 끝 보고
+export type SupplierLedgerSyncResult = { saved: number; items: number; skipped: number; undated: number; done: boolean; complete: boolean; error: string | null };
 
 // 한국 날짜(YYYY-MM-DD)
 function seoulToday() {
@@ -263,7 +272,7 @@ type JobResults = {
   received: number;
   bundles?: number;
   categoryTree?: CategoryTreeResult;
-  sales?: { lines: number; buyers: number; taxRead: number; done: boolean; complete: boolean; error: string | null; suppliers?: SupplierSyncResult; dashboard?: { read: number; failed: number }; priorCs?: number };
+  sales?: { lines: number; buyers: number; taxRead: number; done: boolean; complete: boolean; error: string | null; suppliers?: SupplierSyncResult; dashboard?: { read: number; failed: number }; priorCs?: number; supplierLedger?: SupplierLedgerSyncResult };
   // 비교 때 읽은 발주오라 상품 수(묶음 제외): 전체 · 판매중 · 품절 · 노출 · 미노출 · 미노출이면서 품절(2026-11-27)
   states?: BaljuoraStateCounts;
   // 비교 중에만: 발주오라 상품 id → [등록일시 ms, 목록 순서]. 끝까지 읽으면 STORE_ORDER로 옮기고 작업 기록에서는 뺍니다.
@@ -764,7 +773,10 @@ async function buildSalesStep(months: number): Promise<SalesStep | null> {
     // priorCs: 앞 달 1일 ~ 기간 시작 전날 주문의 취소·반품 요청(책갈피 1.13.1, 처리일 기준 취소·반품 규칙용)
     const priorCs = { start: `${nextMonthKey(range.start.slice(0, 7), -1)}-01`, end: addDays(range.start, -1) };
     // purchases: 공급사 정산은 발주오라 매입처관리대장처럼 발주일 기준 — 기간 앞에 주문하고 기간 안에 발주한 줄도 받습니다(책갈피 1.17.0).
-    return { ...range, buyers: true, knownTax: await knownTaxProductIds(), dashboard: true, priorCs, purchases: true };
+    // supplierLedger: 정산서를 발주오라 매입처관리대장과 같게(2026-12-04) — 기간 앞 주(정산 기간이 걸친 주)부터, 정산 시작일 전은 읽지 않음
+    const ledgerStart = addDays(range.start, -7) < settlementStartDate() ? settlementStartDate() : addDays(range.start, -7);
+    const supplierLedger = ledgerStart <= range.end && (await supplierLedgerReady()) ? { start: ledgerStart, end: range.end, names: await supplierLedgerStepNames(ledgerStart) } : null;
+    return { ...range, buyers: true, knownTax: await knownTaxProductIds(), dashboard: true, priorCs, purchases: true, supplierLedger };
   } catch (error) {
     if (isMissingSalesTable(error)) return null;
     throw error;
@@ -1696,6 +1708,29 @@ export async function ingestRunnerResults(code: string, input: RunnerResultInput
       if (Array.isArray(input.salesLines) && input.salesLines.length > 0) sales.lines += await ingestSalesLines(row.id, input.salesLines);
       // 앞 달 취소·반품 줄(1.13.1) — 판매 줄을 다 받기 전(salesDone보다 먼저) 옵니다
       if (salesStep.priorCs && input.priorCs !== undefined && input.priorCs !== null) sales.priorCs = await ingestPriorCsLines(row.id, salesStep.priorCs, input.priorCs);
+      // 발주오라 매입처관리대장(1.19.0) — 정산서 금액 맞춤. 못 읽어도 주문 동기화는 그대로 끝납니다.
+      if (salesStep.supplierLedger && (Array.isArray(input.supplierLedger) || input.supplierLedgerDone)) {
+        const ledgerState: SupplierLedgerSyncResult = sales.supplierLedger ?? { saved: 0, items: 0, skipped: 0, undated: 0, done: false, complete: false, error: null };
+        try {
+          if (Array.isArray(input.supplierLedger) && input.supplierLedger.length > 0) {
+            const got = await ingestSupplierLedger(row.id, input.supplierLedger);
+            ledgerState.saved += got.saved;
+            ledgerState.items += got.items;
+            ledgerState.skipped += got.skipped;
+            ledgerState.undated += got.undated;
+          }
+          if (input.supplierLedgerDone && !ledgerState.done) {
+            const done = await finishSupplierLedger(row.id, input.supplierLedgerDone);
+            ledgerState.done = true;
+            ledgerState.complete = Boolean(done?.complete);
+            ledgerState.error = done?.error ?? null;
+          }
+        } catch (error) {
+          ledgerState.error = collapseName(error instanceof Error ? error.message : String(error)).slice(0, 300);
+          console.warn("[baljuora-supplier-ledger] 저장하지 못했어요", ledgerState.error);
+        }
+        sales.supplierLedger = ledgerState;
+      }
       const finishing = Boolean(input.salesDone) || (Boolean(input.final) && (sales.lines > 0 || sales.buyers > 0));
       if (finishing && !sales.done) {
         sales.done = true;
@@ -1723,7 +1758,8 @@ export async function ingestRunnerResults(code: string, input: RunnerResultInput
     };
     if (final) {
       update.finishedAt = nowIso();
-      const salesSummary = results.sales ? { lines: results.sales.lines, buyers: results.sales.buyers, complete: results.sales.complete, error: results.sales.error } : null;
+      // 발주오라 매입처관리대장(1.19.0)을 읽었으면 요약에 남김(saved·items·skipped·undated·complete — 금액·이름 없음)
+      const salesSummary = results.sales ? { lines: results.sales.lines, buyers: results.sales.buyers, complete: results.sales.complete, error: results.sales.error, ...(results.sales.supplierLedger ? { supplierLedger: results.sales.supplierLedger } : {}) } : null;
       const salesText = results.sales ? ` · 판매 ${results.sales.lines.toLocaleString("ko-KR")}줄 · 매출처 ${results.sales.buyers.toLocaleString("ko-KR")}곳${results.sales.complete ? "" : " (일부만)"}` : "";
       update.status = fatal && (plan.type === "compare" ? results.received === 0 : plan.type === "sales" ? !results.sales || (results.sales.lines === 0 && results.sales.buyers === 0) : results.items.length === 0 && !(results.categoryTree?.applied.length) && !(results.bundleResults?.length)) ? "failed" : "done";
       if (plan.type === "compare") {

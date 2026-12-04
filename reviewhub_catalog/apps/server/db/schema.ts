@@ -904,3 +904,31 @@ export const settlementMailHistory = sqliteTable(
 );
 
 export type SettlementMailHistoryRow = typeof settlementMailHistory.$inferSelect;
+
+// 발주오라 매입처관리대장(migration 043, 2026-12-04): 책갈피가 읽은 발주오라 '매입정산 > 매입처관리대장' 줄 그대로.
+// 공급사 정산서를 발주오라 매입 금액과 같게 맞출 때 씁니다(services/baljuora-supplier-ledger.ts).
+export const baljuoraSupplierLedger = sqliteTable(
+  "baljuora_supplier_ledger",
+  {
+    id: text("id").primaryKey(),
+    supplierBaljuoraId: text("supplierBaljuoraId").notNull(),
+    supplierName: text("supplierName").notNull(),
+    supplierKey: text("supplierKey").notNull(),
+    entryDate: text("entryDate"),
+    kind: text("kind").notNull(),
+    typeString: text("typeString").notNull().default(""),
+    purchaseAmount: integer("purchaseAmount").notNull().default(0),
+    paymentAmount: integer("paymentAmount").notNull().default(0),
+    balance: integer("balance"),
+    accountingCode: text("accountingCode"),
+    position: integer("position").notNull().default(0),
+    jobId: text("jobId"),
+    createdAt: text("createdAt").notNull().default(sql`CURRENT_TIMESTAMP`)
+  },
+  (table) => [
+    index("idx_baljuora_supplier_ledger_key_date").on(table.supplierKey, table.entryDate),
+    index("idx_baljuora_supplier_ledger_supplier").on(table.supplierBaljuoraId, table.entryDate)
+  ]
+);
+
+export type BaljuoraSupplierLedgerRow = typeof baljuoraSupplierLedger.$inferSelect;

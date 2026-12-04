@@ -1,0 +1,323 @@
+// 공급사 정산서 = 발주오라 매입처관리대장 · 정산서 수정(2026-12-04) 화면 시험:
+// 정산 표 위 '정산서 금액 기준' 한 줄 · 지급 합계 칸 아래 맞춤/수정 표시 · '정산서 수정' 창 · 공급사 센터 날짜 세부내역의 '정산 조정' 줄.
+import React from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), toast), Toaster: () => null }));
+const apiFetch = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/api", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }));
+
+import { LedgerMatchLine, LedgerModeStrip, SettlementAdjustModal, parseSignedWon, type LedgerMatch } from "@/pages/admin/supplier-settlement-adjust";
+import { SupplierDayDetail } from "@/pages/supplier/supplier-day-detail";
+
+function json(data: unknown, status = 200, message = "잠시 후 다시 시도해 주세요.") {
+  return new Response(JSON.stringify(status < 400 ? { ok: true, data } : { ok: false, error: { message } }), { status, headers: { "Content-Type": "application/json" } });
+}
+
+const SUPPLIER = "장부맞춤상회(테스트)";
+const TARGET = { kind: "weekly" as const, period: "2026-11-09", supplierName: SUPPLIER, periodLabel: "11월 2주" };
+
+const ledgerState = (mode: "baljuora" | "doogo" = "baljuora") => ({
+  mode, ready: true, readAt: "2026-12-04T03:00:00.000Z", from: "2026-11-01", to: "2026-12-04", complete: true, error: null,
+  listed: 2, suppliers: 1, matched: 1, undated: 0, incomplete: 0
+});
+
+const baseMatch: LedgerMatch = {
+  mode: "baljuora", coverage: "full", baljuoraPurchase: 35500, readFrom: "2026-11-02", readTo: "2026-11-15",
+  doogoPayout: 36000, autoAdjust: -500, manualGoods: 0, manualShipping: 0, adjust: null
+};
+
+function adjustView(overrides: Record<string, unknown> = {}) {
+  return {
+    kind: "weekly", period: "2026-11-09", recordKey: "w:2026-11-09", supplierName: SUPPLIER, supplierId: "sup-ledger",
+    type: "wholesale", commissionRate: 10, start: "2026-11-09", end: "2026-11-15", payoutFrom: "2026-11-16", payoutTo: "2026-11-16",
+    status: "pending",
+    current: { goods: 29500, shipping: 6000, payout: 35500, commission: 0 },
+    doogo: { goods: 30000, shipping: 6000 },
+    autoAdjust: -500, manualGoods: 0, manualShipping: 0,
+    match: baseMatch,
+    baljuora: {
+      ready: true, mode: "baljuora", coverage: "full", purchase: 35500, readAt: "2026-12-04T03:00:00.000Z", readFrom: "2026-11-02", readTo: "2026-11-15",
+      sums: { purchase: 37500, cancel: 0, return: -2000, voucher: 0, payment: 30000, other: 0 }, undated: 0,
+      lines: [
+        { date: "2026-11-09", kind: "purchase", type: "발주", purchase: 23000, payment: 0, balance: 23000, code: "P-1109" },
+        { date: "2026-11-11", kind: "purchase", type: "발주", purchase: 14500, payment: 0, balance: 37500, code: "P-1111" },
+        { date: "2026-11-12", kind: "payment", type: "지급", purchase: 0, payment: 30000, balance: 7500, code: null },
+        { date: "2026-11-13", kind: "return", type: "반품", purchase: -2000, payment: 0, balance: 5500, code: null }
+      ]
+    },
+    adjust: null,
+    ...overrides
+  };
+}
+
+const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
+const putCalls = () => apiFetch.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
+const bodyOf = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).body));
+
+const confirm = vi.fn((_message?: string) => true);
+beforeEach(() => {
+  confirm.mockReset();
+  confirm.mockReturnValue(true);
+  vi.stubGlobal("confirm", confirm);
+});
+
+afterEach(() => {
+  cleanup();
+  apiFetch.mockReset();
+  toast.success.mockReset();
+  toast.error.mockReset();
+  vi.unstubAllGlobals();
+});
+
+describe("정산서 금액 기준(정산 표 위 한 줄)", () => {
+  it("마지막으로 읽은 매입처관리대장을 보여 주고, 'DB센터 계산 그대로'를 고르면 확인 뒤 바꾸고 표를 다시 불러옵니다", async () => {
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/baljuora/admin/settlements/ledger" && init?.method === "PUT") return json(ledgerState(JSON.parse(String(init.body)).mode));
+      if (path === "/baljuora/admin/settlements/ledger") return json(ledgerState());
+      return json(null, 404);
+    });
+    const onChanged = vi.fn();
+    render(<LedgerModeStrip onChanged={onChanged} />);
+    const strip = await screen.findByRole("region", { name: "정산서 금액 기준" });
+    expect(strip.textContent).toContain("마지막으로 읽은 매입처관리대장");
+    expect(strip.textContent).toContain("매입처 1곳");
+    const baljuora = within(strip).getByRole("radio", { name: "발주오라 매입처관리대장과 같게" });
+    const doogo = within(strip).getByRole("radio", { name: "DB센터 계산 그대로" });
+    expect(baljuora.getAttribute("aria-checked")).toBe("true");
+
+    // 이미 고른 기준을 다시 누르면 아무것도 하지 않음
+    fireEvent.click(baljuora);
+    expect(putCalls()).toHaveLength(0);
+
+    fireEvent.click(doogo);
+    await waitFor(() => expect(doogo.getAttribute("aria-checked")).toBe("true"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(bodyOf(putCalls()[0])).toEqual({ mode: "doogo" });
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(strip.className).toContain("is-doogo");
+  });
+
+  it("확인 창에서 취소하면 바꾸지 않고, 043 전(운영 배포 전)이면 안내 문구를 보여 줍니다", async () => {
+    confirm.mockReturnValue(false);
+    apiFetch.mockImplementation(async () => json({ ...ledgerState(), ready: false, readAt: null }));
+    render(<LedgerModeStrip onChanged={vi.fn()} />);
+    const strip = await screen.findByRole("region", { name: "정산서 금액 기준" });
+    expect(strip.textContent).toContain("운영 배포 뒤 주문 동기화 때부터");
+    fireEvent.click(within(strip).getByRole("radio", { name: "DB센터 계산 그대로" }));
+    expect(putCalls()).toHaveLength(0);
+  });
+
+  it("상태를 못 읽으면(권한·서버 오류) 줄을 그리지 않습니다", async () => {
+    apiFetch.mockImplementation(async () => json(null, 500));
+    const { container } = render(<LedgerModeStrip onChanged={vi.fn()} />);
+    await waitFor(() => expect(container.querySelector(".ssl-strip")).toBeNull());
+  });
+});
+
+describe("지급 합계 칸 아래 맞춤·수정 표시", () => {
+  it("발주오라 매입 · 맞춤 ± · 수정 ± · 고친 뒤 판매가 바뀜", () => {
+    const { container, rerender } = render(<LedgerMatchLine match={baseMatch} />);
+    expect(container.textContent).toContain("발주오라 매입 35,500원");
+    expect(container.textContent).toContain("맞춤 −500원");
+
+    rerender(<LedgerMatchLine match={{ ...baseMatch, autoAdjust: 0, baljuoraPurchase: 36000 }} />);
+    expect(container.querySelector(".ssl-chip.is-same")?.textContent).toContain("36,000원");
+    expect(container.textContent).not.toContain("맞춤");
+
+    rerender(<LedgerMatchLine match={{ ...baseMatch, manualGoods: 500, manualShipping: -1000, adjust: { reason: "회수비 공급사 부담", updatedAt: "2026-12-04T03:10:00.000Z", updatedBy: null, target: { goods: 30000, shipping: 5000 }, basePayout: 35500, baseChanged: true } }} />);
+    expect(container.querySelector(".ssl-chip.is-manual")?.textContent).toBe("수정 −500원");
+    expect(container.querySelector(".ssl-chip.is-manual")?.getAttribute("title")).toBe("회수비 공급사 부담");
+    expect(container.textContent).toContain("고친 뒤 판매 금액이 바뀌었어요");
+
+    rerender(<LedgerMatchLine match={{ ...baseMatch, baljuoraPurchase: null, coverage: "none", autoAdjust: 0 }} />);
+    expect(container.textContent).toContain("발주오라 매입 아직 없음");
+    rerender(<LedgerMatchLine match={{ ...baseMatch, baljuoraPurchase: null, coverage: "undated", autoAdjust: 0 }} />);
+    expect(container.textContent).toContain("발주오라 장부 날짜 확인 필요");
+
+    // DB센터 계산 그대로 + 수정 없음 → 아무것도 없음 · 판매 수수료 탭(없음)
+    rerender(<LedgerMatchLine match={{ ...baseMatch, mode: "doogo" }} />);
+    expect(container.textContent).toBe("");
+    rerender(<LedgerMatchLine match={null} />);
+    expect(container.textContent).toBe("");
+  });
+});
+
+describe("정산서 수정 창", () => {
+  it("parseSignedWon: 숫자·앞의 − 만 읽음", () => {
+    expect(parseSignedWon("29,500")).toBe(29500);
+    expect(parseSignedWon("-1,000원")).toBe(-1000);
+    expect(parseSignedWon("−2000")).toBe(-2000);
+    expect(parseSignedWon("")).toBeNull();
+    expect(parseSignedWon("원")).toBeNull();
+  });
+
+  it("세 금액을 나란히 보여 주고, 물품 대금·배송비를 고치면 이유가 있어야 저장 → 같은 금액으로 다시 그림", async () => {
+    let saved: Record<string, unknown> | null = null;
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith("/baljuora/admin/settlements/adjust") && init?.method === "PUT") {
+        saved = JSON.parse(String(init.body));
+        return json(adjustView({
+          current: { goods: 30000, shipping: 5000, payout: 35000, commission: 0 },
+          manualGoods: 500, manualShipping: -1000,
+          adjust: { goodsDelta: 500, shippingDelta: -1000, reason: "12/3 반품 회수비 공급사 부담", base: { goods: 29500, shipping: 6000, payout: 35500 }, target: { goods: 30000, shipping: 5000 }, updatedAt: "2026-12-04T03:10:00.000Z", updatedBy: "관리자", history: [], baseChanged: false }
+        }));
+      }
+      if (path.startsWith("/baljuora/admin/settlements/adjust")) return json(adjustView());
+      return json(null, 404);
+    });
+    const onSaved = vi.fn();
+    render(<SettlementAdjustModal target={TARGET} onClose={vi.fn()} onSaved={onSaved} />);
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("발주오라 매입처관리대장");
+    expect(apiFetch.mock.calls[0][0]).toBe(`/baljuora/admin/settlements/adjust?${new URLSearchParams({ kind: "weekly", period: "2026-11-09", supplier: SUPPLIER }).toString()}`);
+    expect(dialog.textContent).toContain(`${SUPPLIER} 정산서`);
+    expect(dialog.textContent).toContain("35,500원"); // 발주오라 · 지금 정산서
+    expect(dialog.textContent).toContain("36,000원"); // DB센터 계산
+    expect(dialog.textContent).toContain("발주오라 맞춤 −500원");
+    expect(field("고친 뒤 물품 대금").value).toBe("29,500");
+    expect(field("고친 뒤 배송비").value).toBe("6,000");
+
+    const save = within(dialog).getByRole("button", { name: /정산서 고치기/ });
+    expect((save as HTMLButtonElement).disabled).toBe(true); // 바꾼 것 없음
+
+    fireEvent.change(field("고친 뒤 물품 대금"), { target: { value: "30000" } });
+    fireEvent.change(field("고친 뒤 배송비"), { target: { value: "5,000원" } });
+    expect(field("고친 뒤 물품 대금").value).toBe("30,000");
+    expect(field("고친 뒤 배송비").value).toBe("5,000");
+    expect(dialog.textContent).toContain("35,000원");
+    expect(dialog.textContent).toContain("수정 전보다 −500원");
+    expect(dialog.textContent).toContain("(필수)");
+    expect((save as HTMLButtonElement).disabled).toBe(true); // 이유 없음
+
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /고친 이유/ }), { target: { value: "12/3 반품 회수비 공급사 부담" } });
+    expect((save as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(saved).toEqual({ kind: "weekly", period: "2026-11-09", supplierName: SUPPLIER, goodsAmount: 30000, shippingFee: 5000, reason: "12/3 반품 회수비 공급사 부담" });
+    expect(confirm).not.toHaveBeenCalled(); // 정산 대기면 묻지 않음
+    expect(toast.success).toHaveBeenCalled();
+    // 저장한 금액으로 다시 그림 · 고친 기록 · 되돌리기 버튼
+    expect(field("고친 뒤 물품 대금").value).toBe("30,000");
+    expect(dialog.textContent).toContain("고친 기록");
+    expect(dialog.textContent).toContain("물품 대금 +500원 · 배송비 −1,000원 — 12/3 반품 회수비 공급사 부담");
+    expect(within(dialog).getByRole("button", { name: /되돌리기/ })).toBeTruthy();
+  });
+
+  it("빠르게 채우기: 발주오라 매입으로(이유 채움) · DB센터 계산으로 · 처음 값", async () => {
+    apiFetch.mockImplementation(async () => json(adjustView({ current: { goods: 30000, shipping: 6000, payout: 36000, commission: 0 }, autoAdjust: 0, match: { ...baseMatch, mode: "doogo", autoAdjust: 0 } })));
+    render(<SettlementAdjustModal target={TARGET} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("발주오라 매입처관리대장");
+    expect(dialog.textContent).toContain("'DB센터 계산 그대로'라 발주오라 맞춤은 더하지 않아요");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "합계를 발주오라 매입 35,500원으로" }));
+    expect(field("고친 뒤 물품 대금").value).toBe("29,500");
+    expect(field("고친 뒤 배송비").value).toBe("6,000");
+    expect((within(dialog).getByRole("textbox", { name: /고친 이유/ }) as HTMLTextAreaElement).value).toBe("발주오라 매입처관리대장 금액(35,500원)으로");
+    expect((within(dialog).getByRole("button", { name: /정산서 고치기/ }) as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.change(field("고친 뒤 배송비"), { target: { value: "0" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "DB센터 계산으로" }));
+    expect([field("고친 뒤 물품 대금").value, field("고친 뒤 배송비").value]).toEqual(["30,000", "6,000"]);
+    fireEvent.change(field("고친 뒤 물품 대금"), { target: { value: "1" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "처음 값" }));
+    expect(field("고친 뒤 물품 대금").value).toBe("30,000");
+  });
+
+  it("이미 지급한 정산을 고치면 한 번 더 묻고, 되돌리기는 확인 뒤 reset을 보냅니다 · 고친 뒤 판매가 바뀌면 알림", async () => {
+    const adjusted = adjustView({
+      status: "paid",
+      current: { goods: 30000, shipping: 5000, payout: 35000, commission: 0 }, manualGoods: 500, manualShipping: -1000,
+      adjust: { goodsDelta: 500, shippingDelta: -1000, reason: "회수비", base: { goods: 29500, shipping: 6000, payout: 35500 }, target: { goods: 30000, shipping: 5000 }, updatedAt: "2026-12-04T03:10:00.000Z", updatedBy: null, history: [{ at: "2026-12-04T03:00:00.000Z", by: null, goodsDelta: 0, shippingDelta: -500, reason: "처음" }, { at: "2026-12-04T03:10:00.000Z", by: null, goodsDelta: 500, shippingDelta: -1000, reason: "회수비" }], baseChanged: true }
+    });
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return json(JSON.parse(String(init.body)).reset ? adjustView({ status: "paid" }) : adjusted);
+      return json(adjusted);
+    });
+    render(<SettlementAdjustModal target={TARGET} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("고친 기록");
+    expect(dialog.textContent).toContain("이미 지급 완료인 정산이에요");
+    expect(dialog.textContent).toContain("고친 뒤 판매 금액이 바뀌었어요(고칠 때 35,500원)");
+    expect(dialog.querySelectorAll(".ssl-history li")).toHaveLength(1); // 지난 기록(마지막 빼고)
+
+    // 지급 완료 정산 고치기 → 한 번 더 묻고, 취소하면 보내지 않음
+    confirm.mockReturnValueOnce(false);
+    fireEvent.change(field("고친 뒤 물품 대금"), { target: { value: "31000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /정산서 고치기/ }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(putCalls()).toHaveLength(0);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /되돌리기/ }));
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    expect(bodyOf(putCalls()[0])).toEqual({ kind: "weekly", period: "2026-11-09", supplierName: SUPPLIER, reset: true });
+    await waitFor(() => expect(within(dialog).queryByRole("button", { name: /되돌리기/ })).toBeNull());
+    expect(field("고친 뒤 물품 대금").value).toBe("29,500");
+  });
+
+  it("발주오라 장부가 없으면 '아직 없음'과 이유, 매입처관리대장 줄 · 불러오기 실패면 다시 불러오기", async () => {
+    let fail = true;
+    apiFetch.mockImplementation(async () => {
+      if (fail) {
+        fail = false;
+        return json(null, 400, "정산 시작(2026-11-01) 전 기간은 고칠 수 없습니다.");
+      }
+      return json(adjustView({ baljuora: { ...adjustView().baljuora, purchase: null, coverage: "none", lines: [], readAt: null } }));
+    });
+    render(<SettlementAdjustModal target={TARGET} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const dialog = await screen.findByRole("dialog");
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("정산 시작(2026-11-01) 전 기간은 고칠 수 없습니다.");
+    fireEvent.click(within(dialog).getByRole("button", { name: /다시 불러오기/ }));
+    await within(dialog).findByText("아직 없음");
+    expect(dialog.textContent).toContain("운영 홈 '주문 동기화'를 하면");
+    expect(within(dialog).queryByRole("button", { name: /합계를 발주오라 매입/ })).toBeNull();
+    expect(dialog.textContent).toContain("이 기간에 읽은 줄이 없어요.");
+  });
+
+  it("매입처관리대장 줄 표: 발주·지급·반품과 합계", async () => {
+    apiFetch.mockImplementation(async () => json(adjustView()));
+    render(<SettlementAdjustModal target={TARGET} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("발주오라 매입처관리대장 줄 4개");
+    const rows = Array.from(dialog.querySelectorAll(".ssl-ledger-table tbody tr"));
+    expect(rows.map((row) => row.className)).toEqual(["is-purchase", "is-purchase", "is-payment", "is-return"]);
+    expect(rows[3].textContent).toContain("-2,000원");
+    expect(dialog.querySelector(".ssl-sums")?.textContent).toContain("반품·교환 -2,000원");
+    expect(dialog.querySelector(".ssl-sums")?.textContent).toContain("지급 30,000원");
+  });
+});
+
+describe("공급사 센터 날짜 세부내역 '정산 조정' 줄", () => {
+  it("수량·단가 없이 금액만 · '발주오라' 글자 없음", async () => {
+    apiFetch.mockImplementation(async (path: string) => {
+      if (path === "/supplier/sales/day?date=2026-11-15") {
+        return json({
+          date: "2026-11-15", type: "wholesale", settings: { type: "wholesale", commissionRate: 10, cycle: "weekly" },
+          lines: [
+            { key: "adjust:manual", adjust: true, productId: null, productCode: null, imageUrl: null, productName: "정산 조정", unitPrice: null, quantity: 0, netQuantity: 0, orders: 0, saleAmount: 500, returnAmount: 0, returnQuantity: 0, netAmount: 500, shippingFee: -1000, costMissing: false }
+          ],
+          totals: { date: "2026-11-15", saleAmount: 500, saleQuantity: 0, returnAmount: 0, returnQuantity: 0, orderCount: 0, netAmount: 500, goodsAmount: 500, shippingFee: -1000, payoutAmount: -500, costMissing: 0 }
+        });
+      }
+      return json(null, 404);
+    });
+    render(<SupplierDayDetail date="2026-11-15" settings={{ type: "wholesale", commissionRate: 10, cycle: "weekly", weekStart: "mon" } as never} />);
+    const toggle = screen.getByRole("button", { name: "세부내역 보기" });
+    fireEvent.click(toggle);
+    const panel = document.getElementById(toggle.getAttribute("aria-controls")!) as HTMLElement;
+    const item = await waitFor(() => {
+      const found = panel.querySelector("li.is-adjust");
+      if (!found) throw new Error("정산 조정 줄 없음");
+      return found as HTMLElement;
+    });
+    expect(item.textContent).toContain("정산 조정");
+    expect(item.textContent).toContain("두고푸드가 이 기간 정산 금액을 맞췄어요");
+    expect(item.textContent).toContain("공급 금액 조정+500원");
+    expect(item.textContent).toContain("배송비 조정-1,000원");
+    expect(item.textContent).not.toMatch(/×|개/);
+    expect(panel.textContent).not.toContain("발주오라");
+  });
+});

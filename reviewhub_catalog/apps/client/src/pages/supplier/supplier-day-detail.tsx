@@ -35,6 +35,23 @@ function DetailBody({ detail, settings }: { detail: SalesDayDetail; settings: Su
       <p className="sup-day-detail-caption">{wholesale ? "공급가(원가) × 수량으로 계산했어요." : "판매가 × 수량으로 계산했어요."}</p>
       <ul className="sup-day-lines">
         {detail.lines.map((line) => {
+          // 정산 조정(2026-12-04): 두고푸드가 이 기간 정산 금액을 맞춘 줄 — 수량·단가 없이 금액만
+          if (line.adjust) {
+            const signed = (value: number) => `${value > 0 ? "+" : value < 0 ? "-" : ""}${won(Math.abs(value))}`;
+            return (
+              <li key={line.key} className="is-adjust">
+                <span className="sup-day-adjust-mark" aria-hidden="true">±</span>
+                <div className="sup-day-line-head">
+                  <strong className="sup-day-line-name">{line.productName}</strong>
+                  <small className="sup-day-line-code">두고푸드가 이 기간 정산 금액을 맞췄어요</small>
+                </div>
+                <dl className="sup-day-line-calc">
+                  {line.netAmount !== 0 && <div><dt>{wholesale ? "공급 금액" : "판매 대금"} 조정</dt><dd>{signed(line.netAmount)}</dd></div>}
+                  {line.shippingFee !== 0 && <div><dt>배송비 조정</dt><dd>{signed(line.shippingFee)}</dd></div>}
+                </dl>
+              </li>
+            );
+          }
           const unknown = line.unitPrice === null;
           return (
             <li key={line.key}>

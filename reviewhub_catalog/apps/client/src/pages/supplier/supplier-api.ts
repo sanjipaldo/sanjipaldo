@@ -211,6 +211,8 @@ export type SalesDayLine = {
   shippingFee: number; // 배송비(100% 입금)
   orders: number;
   costMissing: boolean;
+  /** 정산 조정 줄(2026-12-04): 수량·단가 없이 물품 대금 차이(netAmount)와 배송비 차이(shippingFee)만 */
+  adjust?: boolean;
 };
 
 export type SalesDayDetail = {

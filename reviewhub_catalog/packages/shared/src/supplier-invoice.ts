@@ -96,8 +96,13 @@ export type InvoiceParty = {
  * 거래명세서 줄 종류(2026-12-01, 발주오라 매입처관리대장 상세내역과 같게): 발주 = 발주한 날(발주 시각을 모르는 예전 줄은 주문한 날) 주문 수량 그대로,
  * 취소·반품·교환 = 발주오라에서 처리한 날 마이너스 줄(수량·금액·배송비 −). 요청을 읽지 못한 예전 줄은 발주 줄에서 남은 수량으로 셉니다.
  */
-export type InvoiceLineKind = "order" | "cancel" | "return" | "exchange" | "cs";
-export const INVOICE_LINE_KIND_LABELS: Record<InvoiceLineKind, string> = { order: "발주", cancel: "취소", return: "반품", exchange: "교환", cs: "취소·반품" };
+export type InvoiceLineKind = "order" | "cancel" | "return" | "exchange" | "cs" | "adjust";
+export const INVOICE_LINE_KIND_LABELS: Record<InvoiceLineKind, string> = { order: "발주", cancel: "취소", return: "반품", exchange: "교환", cs: "취소·반품", adjust: "정산 조정" };
+
+/** 정산 조정 줄(2026-12-04 — 기간 정산 금액 맞춤·정산서 수정, 수량·단가 없음)인지 */
+export function isAdjustLine(line: Pick<SupplierInvoiceLine, "kind">) {
+  return line.kind === "adjust";
+}
 
 export type SupplierInvoiceLine = {
   id: string;
@@ -241,7 +246,7 @@ export function invoiceLineOrderNote(line: Pick<SupplierInvoiceLine, "kind" | "o
 
 /** 취소·반품 줄 표시(발주 줄은 null): "반품 · 10.27 주문분" · 같은 날 주문이면 "취소" */
 export function invoiceLineCsLabel(line: Pick<SupplierInvoiceLine, "kind" | "orderDate" | "date">) {
-  if (!line.kind || line.kind === "order") return null;
+  if (!line.kind || line.kind === "order" || line.kind === "adjust") return null;
   const label = INVOICE_LINE_KIND_LABELS[line.kind] ?? "취소·반품";
   if (!line.orderDate || line.orderDate === line.date) return label;
   const [, month, day] = line.orderDate.split("-").map(Number);

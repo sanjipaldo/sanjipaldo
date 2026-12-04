@@ -47,7 +47,11 @@ import {
   saveHometaxSettings,
   updateBuyer,
   updateSupplierSettlement,
-  updateSupplierSettlementsBulk
+  updateSupplierSettlementsBulk,
+  getSettlementAdjust,
+  saveSettlementAdjust,
+  getSettlementLedgerState,
+  updateSettlementLedgerMode
 } from "../services/baljuora-sales";
 import { BUYER_OVERRIDE_FIELDS } from "@repo/shared/baljuora-sales";
 import { SUPPLIER_SETTLEMENT_STATUSES } from "@repo/shared/supplier-portal";
@@ -778,6 +782,63 @@ baljuoraRouter.put("/admin/settlements/goods-invoice", adminRoute, async (c) => 
   }
 });
 
+// 정산서 수정(2026-12-04): 지급 탭 공급사 한 곳의 DB센터 계산 · 발주오라 매입처관리대장 맞춤 · 고친 금액 · 매입처관리대장 줄
+const AdjustQuerySchema = z.object({
+  kind: z.enum(["weekly", "monthly", "daily"]),
+  period: z.string().trim().min(7).max(10),
+  supplierName: z.string().trim().min(1).max(120)
+});
+
+baljuoraRouter.get("/admin/settlements/adjust", adminRoute, async (c) => {
+  const parsed = AdjustQuerySchema.safeParse({ kind: c.req.query("kind"), period: c.req.query("period"), supplierName: c.req.query("supplier") });
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "공급사와 정산 기간을 확인해 주세요."), 400);
+  try {
+    c.header("Cache-Control", "no-store");
+    return c.json(apiSuccess(await getSettlementAdjust(parsed.data)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 고친 뒤 금액(물품 대금·배송비)과 이유 — 서버가 바꾼 금액만 저장. reset = 되돌리기(DB센터·발주오라 맞춤 금액으로)
+baljuoraRouter.put("/admin/settlements/adjust", adminRoute, async (c) => {
+  const parsed = AdjustQuerySchema.extend({
+    goodsAmount: z.number().int().min(-10_000_000_000).max(10_000_000_000).optional(),
+    shippingFee: z.number().int().min(-10_000_000_000).max(10_000_000_000).optional(),
+    reason: z.string().max(600).optional(),
+    reset: z.boolean().optional()
+  }).refine((value) => value.reset === true || (value.goodsAmount !== undefined && value.shippingFee !== undefined))
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "고칠 금액(물품 대금·배송비)을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await saveSettlementAdjust(parsed.data, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 정산서 금액 기준: baljuora = 발주오라 매입처관리대장에 맞춤(기본) · doogo = DB센터 계산 그대로 + 마지막으로 읽은 매입처관리대장 요약
+baljuoraRouter.get("/admin/settlements/ledger", adminRoute, async (c) => {
+  try {
+    c.header("Cache-Control", "no-store");
+    return c.json(apiSuccess(await getSettlementLedgerState()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.put("/admin/settlements/ledger", adminRoute, async (c) => {
+  const parsed = z.object({ mode: z.enum(["baljuora", "doogo"]) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "정산서 금액 기준을 골라 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await updateSettlementLedgerMode(parsed.data.mode, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
 // 공급사 정산 목록: kind = weekly(주 정산 지급, period = 판매 주 월요일 YYYY-MM-DD) · monthly(월 정산 지급, YYYY-MM)
 // · daily(매일 정산 지급, period = 판매일 YYYY-MM-DD, 비우면 오늘) · fee(판매 수수료 청구, YYYY-MM).
 // 예전처럼 ?month=YYYY-MM만 주면 월 정산입니다. period를 비우면 지난주·지난달.
@@ -868,6 +929,9 @@ baljuoraRouter.post("/runner/:code/results", publicRoute, async (c) => {
       dashboard: body.dashboard && typeof body.dashboard === "object" && !Array.isArray(body.dashboard) ? body.dashboard : undefined,
       // 앞 달 취소·반품 줄(1.13.1, 주문 동기화 — 서비스에서 줄을 정리함)
       priorCs: body.priorCs && typeof body.priorCs === "object" && !Array.isArray(body.priorCs) ? body.priorCs : undefined,
+      // 발주오라 매입처관리대장(1.19.0, 정산서 금액 맞춤 — 서비스에서 칸을 정리함)
+      supplierLedger: Array.isArray(body.supplierLedger) ? body.supplierLedger : undefined,
+      supplierLedgerDone: body.supplierLedgerDone && typeof body.supplierLedgerDone === "object" && !Array.isArray(body.supplierLedgerDone) ? body.supplierLedgerDone : undefined,
       // 발주오라 묶음상품(1.16.0 — 서비스에서 칸을 정리함): 비교 때 읽은 묶음 · 다 읽음 · 보내기 결과
       bundles: Array.isArray(body.bundles) ? body.bundles : undefined,
       bundlesDone: body.bundlesDone && typeof body.bundlesDone === "object" && !Array.isArray(body.bundlesDone) ? body.bundlesDone as { complete?: unknown; error?: unknown; shape?: unknown } : undefined,

@@ -11,7 +11,7 @@
 //   지급 완료 때 관리자가 적은 입금액·입금일을 마이그레이션 없이 baljuora_sync_store "supplier_paid:<기록 열쇠>|<공급사 이름>"에 둡니다
 //   (그때 계산한 지급 합계·기간 첫날도 함께 — 차이와 지난 정산까지 쌓인 차이를 셈). 지급 대기로 되돌리면 지웁니다.
 import { and, eq, gte, inArray, like, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
-import { SALES_EXCLUDED_STATUSES, cleanCsRequests, csRequestAmounts, csRequestDone, isRevenueStatus, purchaseEntryDate, seoulDateOf, seoulDayStartIso, type BaljuoraCsRequest } from "@repo/shared/baljuora-sales";
+import { SALES_EXCLUDED_STATUSES, cleanCsRequests, csRequestAmounts, csRequestDone, isRevenueStatus, purchaseEntryDate, seoulDateOf, seoulDayStartIso, supplierNameKey, type BaljuoraCsRequest } from "@repo/shared/baljuora-sales";
 import type { SettlementShippingMode } from "@repo/shared/baljuora-dashboard";
 import {
   DEFAULT_SETTLEMENT_SETTINGS,
@@ -42,6 +42,7 @@ import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncStore, products, supplierAccounts, supplierSettlements, suppliers } from "../db/schema";
 import { readPriorCs, settlementShippingMode } from "./sales-basis";
 import { salesCsColumnsReady, salesPurchaseColumnReady } from "./sales-line-columns";
+import { dailyBaljuoraPurchase, getSupplierLedgerMode, readSupplierAdjusts } from "./baljuora-supplier-ledger";
 
 export const SETTLEMENT_SETTINGS_KEY = "supplier_settlement_settings";
 
@@ -239,8 +240,11 @@ export function setSettlementStartForTest(date: string | null) {
   settlementStartOverride = date;
 }
 
-/** 정산 장부 기록 하나(발주 또는 취소·반품·교환, cs = 종류를 모르는 요청, legacy = 요청을 읽지 못한 예전 줄의 '남은 수량으로 뺌') */
-export type LedgerEntryKind = "order" | "cancel" | "return" | "exchange" | "cs" | "legacy";
+/**
+ * 정산 장부 기록 하나(발주 또는 취소·반품·교환, cs = 종류를 모르는 요청, legacy = 요청을 읽지 못한 예전 줄의 '남은 수량으로 뺌',
+ * adjust = 정산 조정 — 2026-12-04 발주오라 매입처관리대장 맞춤(auto)·관리자 정산서 수정(manual), `baljuora-supplier-ledger.ts`)
+ */
+export type LedgerEntryKind = "order" | "cancel" | "return" | "exchange" | "cs" | "legacy" | "adjust";
 export type LedgerEntry = {
   kind: LedgerEntryKind;
   date: string; // 이 기록이 들어가는 날(발주 = 발주일(모르면 주문일), 취소·반품 = 처리일 — 한국 날짜)
@@ -267,6 +271,12 @@ export type LedgerEntry = {
   shippingFee: number; // 발주: 매입 배송비 · 취소·반품: −(환불 − 회수비)
   shippingReceived: number; // 발주: 매출 배송비 · 취소·반품: −(환불 − 회수비)
   costMissing: boolean; // 원가를 모르는 발주(남은 수량이 있는 줄)
+  /** 정산 조정(adjust)만: 물품 대금 바꾼 금액(+/−) — 판매·원가 쪽에 함께 들어가(+면 판매·원가, −면 취소·반품 쪽) 두 정산 방식 모두 지급이 그만큼 바뀜 */
+  adjustAmount?: number;
+  /** 정산 조정(adjust)만: auto = 발주오라 매입처관리대장 맞춤, manual = 관리자 정산서 수정 */
+  adjustSource?: "auto" | "manual";
+  /** 정산 조정(adjust)만: 관리자가 적은 까닭 */
+  note?: string | null;
 };
 
 type EntryLine = {
@@ -549,14 +559,137 @@ export async function loadLedgerEntries(query: EntryQuery): Promise<LedgerEntry[
       }, range, false));
     }
   }
+  // 정산 조정(2026-12-04): 공급사 정산(basis purchase)만 — 판매 분석에는 넣지 않음
+  if (basis === "purchase") entries.push(...await adjustEntries(entries, { from, to, supplier }));
   const timeOf = (entry: LedgerEntry) => String(entry.kind === "order" ? entry.purchasedAt ?? entry.orderedAt ?? "" : entry.csAt ?? "");
   return entries.sort((first, second) => first.date.localeCompare(second.date)
-    || (first.kind === "order" ? 0 : 1) - (second.kind === "order" ? 0 : 1)
+    || (first.kind === "order" ? 0 : first.kind === "adjust" ? 2 : 1) - (second.kind === "order" ? 0 : second.kind === "adjust" ? 2 : 1)
     || timeOf(first).localeCompare(timeOf(second))
     || first.lineId.localeCompare(second.lineId));
 }
 
-export type LedgerRow = SettlementLedger & { quantity: number; netQuantity: number; returnQuantity: number; orders: number };
+export const ADJUST_PRODUCT_NAME = "정산 조정";
+export const MANUAL_ADJUST_PRODUCT_NAME = "정산 조정(수정)";
+
+/** 정산 조정 기록 하나(물품 대금 차이는 +면 판매·원가, −면 취소·반품 쪽으로 — 판매 − 취소·반품 = 순매출이 그대로 맞음) */
+function adjustEntry(input: { date: string; supplierName: string; goods: number; shipping: number; source: "auto" | "manual"; note?: string | null; key: string }): LedgerEntry {
+  const plus = Math.max(0, input.goods);
+  const minus = Math.max(0, -input.goods);
+  return {
+    kind: "adjust",
+    date: input.date,
+    lineId: input.key,
+    orderId: null,
+    saleDate: input.date,
+    orderedAt: null,
+    purchasedAt: null,
+    csAt: null,
+    supplierName: input.supplierName,
+    sellerName: null,
+    productKey: input.source === "auto" ? "adjust" : "adjust:manual",
+    productId: null,
+    productCode: null,
+    productName: input.source === "auto" ? ADJUST_PRODUCT_NAME : MANUAL_ADJUST_PRODUCT_NAME,
+    imageUrl: null,
+    unitPrice: 0,
+    unitCost: null,
+    quantity: 0,
+    saleAmount: plus,
+    returnAmount: minus,
+    costAmount: plus,
+    costReturnAmount: minus,
+    shippingFee: input.shipping,
+    shippingReceived: 0,
+    costMissing: false,
+    adjustAmount: input.goods,
+    adjustSource: input.source,
+    note: input.note ?? null
+  };
+}
+
+/** 기록 하나가 공급사 지급(물품 대금 + 배송비)에 더하는 금액 — 판매수수료 = 판매 금액, 일반 도매 = 원가 */
+function payoutOfEntry(entry: LedgerEntry, type: SupplierSettlementType) {
+  const goods = type === "wholesale" ? entry.costAmount - entry.costReturnAmount : entry.saleAmount - entry.returnAmount;
+  return goods + entry.shippingFee;
+}
+
+/**
+ * 정산 조정 기록(2026-12-04):
+ *  ① auto — 발주오라 매입처관리대장을 끝까지 읽은 매입처·날짜마다 '발주오라 매입 − DB센터 지급'(맞춤 방식이 발주오라일 때)
+ *  ② manual — 관리자가 정산서를 고친 금액을 그 정산 기간 마지막 날에
+ */
+async function adjustEntries(entries: LedgerEntry[], range: { from: string; to: string; supplier: string | null }): Promise<LedgerEntry[]> {
+  const result: LedgerEntry[] = [];
+  try {
+    const mode = await getSupplierLedgerMode();
+    if (mode === "baljuora") {
+      const onlyKey = range.supplier === null ? null : supplierNameKey(range.supplier);
+      const baljuora = await dailyBaljuoraPurchase(range.from, range.to, onlyKey);
+      if (baljuora.covered.size > 0) {
+        const directory = await loadSettlementDirectory();
+        const registeredByKey = new Map<string, string>();
+        for (const name of directory.byName.keys()) if (!registeredByKey.has(supplierNameKey(name))) registeredByKey.set(supplierNameKey(name), name.trim());
+        // 이름 열쇠 → 날짜 → DB센터 지급 · 이름(그 열쇠의 가장 많은 이름)
+        const ours = new Map<string, Map<string, number>>();
+        const names = new Map<string, Map<string, number>>();
+        for (const entry of entries) {
+          if (entry.supplierName === UNNAMED_SUPPLIER) continue;
+          const key = supplierNameKey(entry.supplierName);
+          if (!baljuora.covered.has(key)) continue;
+          const byDate = ours.get(key) ?? new Map<string, number>();
+          byDate.set(entry.date, (byDate.get(entry.date) ?? 0) + payoutOfEntry(entry, directory.resolve(entry.supplierName).type));
+          ours.set(key, byDate);
+          const counts = names.get(key) ?? new Map<string, number>();
+          counts.set(entry.supplierName, (counts.get(entry.supplierName) ?? 0) + 1);
+          names.set(key, counts);
+        }
+        for (const [key, cover] of baljuora.covered) {
+          const from = cover.from > range.from ? cover.from : range.from;
+          const to = cover.to < range.to ? cover.to : range.to;
+          if (from > to) continue;
+          const theirs = baljuora.sums.get(key) ?? new Map<string, number>();
+          const mine = ours.get(key) ?? new Map<string, number>();
+          const counts = names.get(key);
+          const supplierName = counts ? [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0] : registeredByKey.get(key) ?? cover.name;
+          if (range.supplier !== null && supplierNameOf(supplierName) !== supplierNameOf(range.supplier) && supplierNameKey(supplierName) !== supplierNameKey(range.supplier)) continue;
+          const dates = new Set([...theirs.keys(), ...mine.keys()]);
+          for (const date of [...dates].sort()) {
+            if (date < from || date > to) continue;
+            const delta = Math.round((theirs.get(date) ?? 0) - (mine.get(date) ?? 0));
+            if (delta === 0) continue;
+            result.push(adjustEntry({ date, supplierName: range.supplier ?? supplierName, goods: delta, shipping: 0, source: "auto", key: `adjust:auto:${key}:${date}` }));
+          }
+        }
+      }
+    }
+    const manual = await readSupplierAdjusts();
+    for (const item of manual) {
+      const period = payoutPeriodOfKey(item.recordKey);
+      if (!period) continue;
+      const date = period.end;
+      if (date < range.from || date > range.to) continue;
+      if (range.supplier !== null && supplierNameOf(item.supplierName) !== supplierNameOf(range.supplier)) continue;
+      result.push(adjustEntry({ date, supplierName: supplierNameOf(item.supplierName), goods: item.goodsDelta, shipping: item.shippingDelta, source: "manual", note: item.reason, key: `adjust:manual:${item.recordKey}` }));
+    }
+  } catch (error) {
+    // 맞춤 자료를 못 읽어도 정산 장부는 DB센터 계산으로 보여 줌(서버 기록만)
+    console.warn("[supplier-settlement] 정산 조정 기록을 읽지 못했어요", error instanceof Error ? error.message : String(error));
+  }
+  return result;
+}
+
+export type LedgerRow = SettlementLedger & {
+  quantity: number;
+  netQuantity: number;
+  returnQuantity: number;
+  orders: number;
+  /** 발주오라 매입처관리대장 맞춤으로 더한 물품 대금(+/−, 2026-12-04) */
+  autoAdjust: number;
+  /** 관리자 정산서 수정으로 바꾼 물품 대금(+/−) */
+  manualAdjust: number;
+  /** 관리자 정산서 수정으로 바꾼 배송비(+/−) */
+  manualShipping: number;
+};
 
 type LedgerAcc = {
   saleAmount: number;
@@ -569,13 +702,28 @@ type LedgerAcc = {
   quantity: number;
   returnQuantity: number;
   orders: Set<string>;
+  autoAdjust: number;
+  manualAdjust: number;
+  manualShipping: number;
 };
 
 function newAcc(): LedgerAcc {
-  return { saleAmount: 0, returnAmount: 0, costGross: 0, costReturnAmount: 0, costMissing: 0, shippingFee: 0, shippingReceived: 0, quantity: 0, returnQuantity: 0, orders: new Set() };
+  return { saleAmount: 0, returnAmount: 0, costGross: 0, costReturnAmount: 0, costMissing: 0, shippingFee: 0, shippingReceived: 0, quantity: 0, returnQuantity: 0, orders: new Set(), autoAdjust: 0, manualAdjust: 0, manualShipping: 0 };
 }
 
 function addEntry(acc: LedgerAcc, entry: LedgerEntry) {
+  if (entry.kind === "adjust") {
+    acc.saleAmount += entry.saleAmount;
+    acc.costGross += entry.costAmount;
+    acc.returnAmount += entry.returnAmount;
+    acc.costReturnAmount += entry.costReturnAmount;
+    acc.shippingFee += entry.shippingFee;
+    if (entry.adjustSource === "manual") {
+      acc.manualAdjust += entry.adjustAmount ?? 0;
+      acc.manualShipping += entry.shippingFee;
+    } else acc.autoAdjust += entry.adjustAmount ?? 0;
+    return;
+  }
   if (entry.kind === "order") {
     acc.saleAmount += entry.saleAmount;
     acc.costGross += entry.costAmount;
@@ -604,7 +752,10 @@ function finishAcc(acc: LedgerAcc): LedgerRow {
     quantity: acc.quantity,
     netQuantity: acc.quantity - acc.returnQuantity,
     returnQuantity: acc.returnQuantity,
-    orders: acc.orders.size
+    orders: acc.orders.size,
+    autoAdjust: acc.autoAdjust,
+    manualAdjust: acc.manualAdjust,
+    manualShipping: acc.manualShipping
   };
 }
 
@@ -628,12 +779,13 @@ export function ledgerOfEntries(entries: LedgerEntry[]): LedgerRow {
 }
 
 export function emptyLedgerRow(): LedgerRow {
-  return { ...emptyLedger(), quantity: 0, netQuantity: 0, returnQuantity: 0, orders: 0 };
+  return { ...emptyLedger(), quantity: 0, netQuantity: 0, returnQuantity: 0, orders: 0, autoAdjust: 0, manualAdjust: 0, manualShipping: 0 };
 }
 
 /** 장부에 무엇이든 있는지(발주·취소·반품·배송비) — 취소·반품만 있는 기간도 정산에 보입니다. */
 export function ledgerHasActivity(row: LedgerRow) {
-  return row.quantity > 0 || row.returnQuantity > 0 || row.saleAmount !== 0 || row.returnAmount !== 0 || row.costAmount !== 0 || row.shippingFee !== 0;
+  return row.quantity > 0 || row.returnQuantity > 0 || row.saleAmount !== 0 || row.returnAmount !== 0 || row.costAmount !== 0 || row.shippingFee !== 0
+    || (row.autoAdjust ?? 0) !== 0 || (row.manualAdjust ?? 0) !== 0 || (row.manualShipping ?? 0) !== 0;
 }
 
 /** 한 공급사의 날짜별 장부 */
@@ -673,6 +825,8 @@ export type SupplierDayLine = {
   shippingFee: number; // 공급사 매입 배송비(100% 지급, 취소·반품 환불 − 회수비를 뺌)
   orders: number;
   costMissing: boolean; // 일반 도매인데 공급가(원가)를 모르는 줄
+  /** 정산 조정 줄(2026-12-04): 수량·단가 없이 물품 대금 차이(netAmount, +/−)와 배송비 차이(shippingFee)만 */
+  adjust?: boolean;
 };
 
 /**
@@ -711,7 +865,8 @@ export async function supplierDayLines(supplierName: string, date: string, type:
       netAmount: wholesale ? row.costAmount : row.netAmount,
       shippingFee: row.shippingFee,
       orders: row.orders,
-      costMissing: wholesale && unitPrice === null && row.netQuantity > 0
+      costMissing: wholesale && unitPrice === null && row.netQuantity > 0 && group.meta.kind !== "adjust",
+      ...(group.meta.kind === "adjust" ? { adjust: true } : {})
     };
   }).sort((first, second) => second.netAmount - first.netAmount || second.quantity - first.quantity || first.productName.localeCompare(second.productName, "ko"));
 }
@@ -747,6 +902,9 @@ export function sumLedgers(rows: Iterable<LedgerRow>) {
     total.netQuantity += row.netQuantity;
     total.returnQuantity += row.returnQuantity;
     total.orders += row.orders;
+    total.autoAdjust += row.autoAdjust ?? 0;
+    total.manualAdjust += row.manualAdjust ?? 0;
+    total.manualShipping += row.manualShipping ?? 0;
   }
   return total;
 }

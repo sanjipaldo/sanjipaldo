@@ -161,6 +161,31 @@ async function invoiceLines(supplierName: string, start: string, end: string, wh
       });
       continue;
     }
+    // 정산 조정(2026-12-04): 수량·단가 없이 금액만(+/−) — 물품 대금 차이와 배송비 차이
+    if (entry.kind === "adjust") {
+      const amount = entry.adjustAmount ?? entry.saleAmount - entry.returnAmount;
+      lines.push({
+        ...common,
+        id: `${entry.lineId}:${lines.length}`,
+        orderId: null,
+        orderNumber: "",
+        buyer: "-",
+        productCode: null,
+        unitPrice: null,
+        kind: "adjust",
+        date: entry.date,
+        orderDate: entry.date,
+        processedAt: null,
+        orderedQuantity: 0,
+        quantity: 0,
+        returnQuantity: 0,
+        amount,
+        shippingFee: entry.shippingFee,
+        total: amount + entry.shippingFee,
+        costMissing: false
+      });
+      continue;
+    }
     if (entry.kind === "legacy" && orderLines.has(`${entry.lineId}|${entry.date}`)) continue;
     const amount = -(wholesale ? entry.costReturnAmount : entry.returnAmount);
     lines.push({
