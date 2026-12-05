@@ -13,7 +13,7 @@ export default function Footer({ s }: { s: SiteSettings }) {
     <footer className="ftr">
       <div className="wrap">
         <div className="co">
-          <img src="/brand/logo.webp" alt="DOOGO MEDIA" width={130} height={22} style={{ height: 22, width: "auto", marginBottom: 12 }} />
+          <img src="/brand/logo.webp" alt="DOOGO MEDIA" width={72} height={28} style={{ height: 28, width: "auto", marginBottom: 12 }} />
           <div>{line1.join(" · ")}</div>
           {line2.length > 0 && <div>{line2.join(" · ")}</div>}
           <div>© {new Date().getFullYear()} {s.company_name_en || "DOOGO MEDIA"}. All rights reserved.</div>

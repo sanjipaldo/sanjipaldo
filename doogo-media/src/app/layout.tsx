@@ -20,7 +20,7 @@ export const metadata: Metadata = {
     siteName: "DOOGO MEDIA",
   },
   icons: {
-    icon: [{ url: "/brand/symbol.svg", type: "image/svg+xml" }, { url: "/brand/favicon-48.png", sizes: "48x48" }, { url: "/brand/icon-512.png", sizes: "512x512" }],
+    icon: [{ url: "/brand/favicon-48.png", sizes: "48x48" }, { url: "/brand/icon-512.png", sizes: "512x512" }],
     apple: "/brand/apple-icon.png",
   },
 };

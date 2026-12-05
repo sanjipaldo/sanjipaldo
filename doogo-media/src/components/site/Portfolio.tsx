@@ -32,7 +32,7 @@ function Tile({ item, onOpen, extra = "" }: { item: PortfolioItem; onOpen: () =>
           <span className="ph-t">{item.kind === "film" ? "VIDEO" : PHOTO_CAT_EN[item.category] || "PHOTO"} · 교체 예정</span>
           <span className="ph-s">{item.title}</span>
         </span>
-        {item.kind === "film" ? <PlayIcon /> : <img className="ph-mark" src="/brand/symbol-white.svg" alt="" />}
+        {item.kind === "film" ? <PlayIcon /> : <img className="ph-mark" src="/brand/logo-white.webp" alt="" />}
       </button>
     );
   }

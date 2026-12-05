@@ -10,9 +10,9 @@ export function siteUrl(): string {
 function brandMark(): string {
   const base = siteUrl();
   if (/^https:\/\//.test(base)) {
-    return `<img src="${base}/brand/logo.png" alt="DOOGO MEDIA" height="26" style="height:26px;width:auto;border:0;vertical-align:middle">`;
+    return `<img src="${base}/brand/logo.png" alt="DOOGO MEDIA" height="34" style="height:34px;width:auto;border:0;vertical-align:middle">`;
   }
-  return '<span style="font-size:20px;font-weight:900;letter-spacing:.02em;color:#141A24;vertical-align:middle">DOOGO <span style="color:#0078FF">MEDIA</span></span>';
+  return '<span style="font-size:20px;font-weight:900;letter-spacing:.02em;color:#111111;vertical-align:middle">DOOGO MEDIA</span>';
 }
 
 function esc(v: unknown): string {
@@ -79,7 +79,7 @@ export function buildMail(opts: { s: SiteSettings; heading: string; blocks: Bloc
           )
           .join("")}${
           b.total !== undefined
-            ? `<tr><td style="padding:12px 0;font-weight:700;color:#111">예상 견적 합계 (VAT 별도)</td><td style="padding:12px 0;text-align:right;font-weight:900;font-size:18px;color:#e5195e;white-space:nowrap">${won(
+            ? `<tr><td style="padding:12px 0;font-weight:700;color:#111">예상 견적 합계 (VAT 별도)</td><td style="padding:12px 0;text-align:right;font-weight:900;font-size:18px;color:#111111;white-space:nowrap">${won(
                 b.total,
               )}</td></tr>`
             : ""
@@ -90,7 +90,7 @@ export function buildMail(opts: { s: SiteSettings; heading: string; blocks: Bloc
       texts.push("");
     } else if (b.type === "button") {
       parts.push(
-        `<p style="margin:22px 0"><a href="${esc(b.url)}" style="display:inline-block;padding:14px 26px;border-radius:999px;background:#0078FF;color:#fff;font-weight:700;font-size:15px;text-decoration:none">${esc(
+        `<p style="margin:22px 0"><a href="${esc(b.url)}" style="display:inline-block;padding:14px 26px;border-radius:999px;background:#2B3BFF;color:#fff;font-weight:700;font-size:15px;text-decoration:none">${esc(
           b.label,
         )} →</a></p>`,
       );
@@ -105,8 +105,8 @@ export function buildMail(opts: { s: SiteSettings; heading: string; blocks: Bloc
   const html = `<!doctype html><html lang="ko"><body style="margin:0;padding:0;background:#f3f3f1">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f3f3f1;padding:28px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#fff;border-radius:16px;overflow:hidden;font-family:'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif">
-<tr><td style="height:6px;background:#0078FF"></td></tr>
-<tr><td style="padding:26px 32px 6px">${brandMark()}<span style="font-size:12px;color:#99A1B1;margin-left:8px;vertical-align:middle">${esc(
+<tr><td style="height:6px;background:#111111"></td></tr>
+<tr><td style="padding:26px 32px 6px">${brandMark()}<span style="font-size:12px;color:#8a8d94;margin-left:8px;vertical-align:middle">${esc(
     s.company_name,
   )}</span></td></tr>
 <tr><td style="padding:16px 32px 8px"><h1 style="margin:0 0 18px;font-size:22px;line-height:1.4;color:#111">${esc(opts.heading)}</h1>${parts.join("")}</td></tr>

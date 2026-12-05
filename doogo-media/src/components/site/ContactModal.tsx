@@ -134,7 +134,7 @@ export default function ContactModal({
             </div>
           ) : (
             <div className="done">
-              <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#0078FF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#2B3BFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="10" />
                 <path d="M8 12.5l2.5 2.5L16 9.5" />
               </svg>

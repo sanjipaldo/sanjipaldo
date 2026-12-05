@@ -32,7 +32,7 @@ export default async function PanelLayout({ children }: { children: React.ReactN
         </div>
       </aside>
       <div className="ad-top">
-        <img src="/brand/symbol.svg" alt="DOOGO MEDIA" />
+        <img src="/brand/logo-white.webp" alt="DOOGO MEDIA" />
         <AdminNav counts={counts} variant="top" />
         <form action={logoutAction}>
           <button type="submit">로그아웃</button>
