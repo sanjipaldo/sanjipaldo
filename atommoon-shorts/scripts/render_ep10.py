@@ -1,0 +1,683 @@
+"""EP10 '잠 안 자는 아기' Short -- 9:53 PM, bedtime: a laughing hook -> 'we definitely put him to bed...' ->
+a sneaky escape up the bed bumper (siren!) -> last week's new skill, standing, put to use -> squeals at Mom & Dad ->
+charging the camera -> party mode (battery 120%) -> 털썩 / 발라당 in slow motion: battery dead...? nope, still
+fully charged -> tonight's bedtime report card. EP01 look, night theme (아톰문 = moon), Korean + English captions.
+
+usage: render_ep10.py SCRATCH SRC.mp4 OUT.mp4|STILLS_DIR [--stills t1,t2,...]
+"""
+import math, random, subprocess, sys
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+S, SRC, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
+STILLS = None
+if "--stills" in sys.argv:
+    STILLS = [float(v) for v in sys.argv[sys.argv.index("--stills") + 1].split(",")]
+
+W, H, FPS = 1080, 1920, 30
+SW, SH = 1080, 1920
+FONT = "/usr/share/fonts/truetype/nanum/NanumSquareRoundEB.ttf"
+PEN = "/usr/share/fonts/truetype/nanum/NanumPen.ttf"
+EMOJI = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"
+NAVY = (20, 36, 96)
+YELLOW = (255, 216, 77)
+WHITE = (255, 255, 255)
+CORAL = (255, 77, 109)
+
+# edit decision list: (out_start, out_end, src_start, speed, kind, camera keys [(out_t, cx, cy, z)])
+EDL = [
+    (0.0, 2.4, 14.0, 1, "crop", [(0.0, 540, 820, 1.28), (2.4, 470, 790, 1.36)]),      # hook: the big laugh
+    (2.4, 4.7, 0.0, 2, "crop", [(2.4, 540, 960, 1.0), (4.7, 560, 940, 1.1)]),         # lying in bed
+    (4.7, 7.7, 4.7, 1, "crop", [(4.7, 600, 980, 1.12), (7.7, 470, 880, 1.2)]),        # grabs the bumper
+    (7.7, 10.1, 7.7, 1, "crop", [(7.7, 500, 820, 1.12), (10.1, 500, 830, 1.2)]),      # up! + squeal
+    (10.1, 13.1, 10.3, 1, "crop", [(10.1, 470, 900, 1.25), (13.1, 540, 880, 1.32)]),  # squeals at the camera
+    (13.1, 15.7, 16.8, 1, "crop", [(13.1, 420, 960, 1.12), (15.7, 360, 900, 1.08)]),  # leans over the edge
+    (15.7, 18.1, 19.4, 2, "crop", [(15.7, 420, 900, 1.15), (18.1, 460, 880, 1.2)]),   # thinking it over (2x)
+    (18.1, 21.5, 24.2, 1, "crop", [(18.1, 460, 900, 1.15), (19.4, 380, 860, 1.08), (21.5, 360, 820, 1.0)]),
+    (21.5, 25.5, 27.6, 1, "crop", [(21.5, 380, 820, 1.08), (23.0, 430, 790, 1.2), (25.5, 460, 800, 1.25)]),
+    (25.5, 27.5, 31.5, 0.5, "crop", [(25.5, 440, 900, 1.1), (27.5, 400, 960, 1.02)]),  # 털썩 + 발라당 (slow)
+    (27.5, 28.0, 32.5, 1, "crop", [(27.5, 400, 960, 1.02), (28.0, 400, 960, 1.05)]),
+    (28.0, 31.0, 30.4, 0, "card", None),
+]
+MAIN_T = 31.0
+OUTRO_T = MAIN_T
+TOTAL_N = int(round((MAIN_T + 2.8) * FPS))
+HOOK_END = 2.4
+MOVE_T = 4.75                           # '잠깐... 뭔가 움직인다'
+SIREN = (5.2, 6.7)
+SLOW = (25.5, 27.5)
+PLOP_T, ROLL_T = 25.8, 26.8             # sits down (src 31.65), rolls onto his back (src 32.15)
+LAUGHS = [22.0, 24.3]                   # big laughs (src 28.2, 30.4)
+HUD = (2.4, 28.0)
+
+BURSTS = [(5.2, "탈출 감지!", (330, 700)), (8.0, "영차!", (830, 1040)), (9.3, "꺄아!", (870, 1000)),
+          (18.2, "꺄!", (860, 1050)), (22.0, "깔깔!", (840, 760)),
+          (PLOP_T, "털썩!", (820, 1120)), (ROLL_T, "발라당!", (800, 830))]
+
+# (start, end, korean, english)
+CAPTIONS = [
+    (2.4, 4.7, "분명히 [재웠는데]… 😴", "We definitely put him to bed…"),
+    (4.7, 6.2, "잠깐… 뭔가 움직인다 👀", "Wait… something's moving 👀"),
+    (6.2, 7.7, "[슬금슬금] 탈출 시도 🧗", "A sneaky escape attempt 🧗"),
+    (7.7, 10.1, "지난주 배운 [잡고 서기] 실전 투입 💪", "Using last week's new skill: standing! 💪"),
+    (10.1, 11.6, "엄마 아빠 [발견]! 👀", "Mom & Dad spotted! 👀"),
+    (11.6, 13.1, "꺄아~ (번역: [안 잘 거예요]!)", "Baby talk for 'Not sleeping!'"),
+    (13.1, 15.7, "탈출구 [탐색] 중… 🔍", "Searching for an exit… 🔍"),
+    (15.7, 18.1, "다음 작전 구상 중 🤔", "Planning the next move 🤔"),
+    (18.1, 19.6, "엄마 아빠, [같이 놀아요]! 🙌", "Mom, Dad, let's play! 🙌"),
+    (19.6, 21.5, "카메라로 [돌진]~ 📸", "Charging at the camera~ 📸"),
+    (21.5, 23.3, "잠? 그게 뭐예요? 🤪", "Sleep? What's that? 🤪"),
+    (23.3, 25.5, "[텐션] 최고조 😂", "Party mode: MAX 😂"),
+    (25.5, 26.7, "체력 [방전]…? 🪫", "Battery dead…? 🪫"),
+    (26.7, 28.0, "아니요~ [아직 쌩쌩] 😂", "Nope, still fully charged 😂"),
+]
+
+
+# ---------------------------------------------------------------- helpers
+def clamp01(x):
+    return max(0.0, min(1.0, x))
+
+def ease_out_back(x, s=1.9):
+    x = clamp01(x) - 1
+    return 1 + (s + 1) * x ** 3 + s * x ** 2
+
+def smooth(x):
+    x = clamp01(x)
+    return x * x * (3 - 2 * x)
+
+def ease_out(x):
+    return 1 - (1 - clamp01(x)) ** 3
+
+def lerp(a, b, k):
+    return a + (b - a) * k
+
+def keyed(keys, t):
+    if t <= keys[0][0]: return keys[0][1:]
+    for (t0, *a), (t1, *b) in zip(keys, keys[1:]):
+        if t0 <= t <= t1:
+            k = smooth((t - t0) / (t1 - t0))
+            return [lerp(p, q, k) for p, q in zip(a, b)]
+    return keys[-1][1:]
+
+_font_cache = {}
+def font(size, path=FONT):
+    if (size, path) not in _font_cache:
+        _font_cache[(size, path)] = ImageFont.truetype(path, size)
+    return _font_cache[(size, path)]
+
+_emoji_font = ImageFont.truetype(EMOJI, 109)
+_emoji_cache = {}
+def emoji_img(ch, size):
+    key = (ch, size)
+    if key not in _emoji_cache:
+        im = Image.new("RGBA", (160, 160), (0, 0, 0, 0))
+        ImageDraw.Draw(im).text((10, 10), ch, font=_emoji_font, embedded_color=True)
+        im = im.crop(im.getbbox())
+        sc = size / max(im.size)
+        _emoji_cache[key] = im.resize((max(1, int(im.width * sc)), max(1, int(im.height * sc))), Image.LANCZOS)
+    return _emoji_cache[key]
+
+def is_emoji(ch):
+    o = ord(ch)
+    return o >= 0x1F000 or 0x2600 <= o <= 0x27BF or 0x2300 <= o <= 0x23FF or 0x2B00 <= o <= 0x2BFF
+
+def runs(text):
+    out, hl, buf = [], False, ""
+    def flush():
+        nonlocal buf
+        if buf:
+            out.append(("hl" if hl else "text", buf))
+            buf = ""
+    for ch in text:
+        if ch == "️":
+            continue
+        if ch in "[]":
+            flush(); hl = ch == "["
+        elif is_emoji(ch):
+            flush(); out.append(("emoji", ch))
+        else:
+            buf += ch
+    flush()
+    return out
+
+def with_shadow(im, dy, blur, alpha):
+    sh = Image.new("RGBA", (im.width + 4 * blur, im.height + 4 * blur + dy), (10, 16, 48, 0))
+    a = im.getchannel("A").point(lambda v: v * alpha // 255)
+    blk = Image.new("RGBA", im.size, (10, 16, 48, 255)); blk.putalpha(a)
+    sh.alpha_composite(blk, (2 * blur, 2 * blur + dy))
+    sh = sh.filter(ImageFilter.GaussianBlur(blur))
+    sh.alpha_composite(im, (2 * blur, 2 * blur))
+    return sh
+
+def text_line(text, size, fill=WHITE, hl=YELLOW, stroke=NAVY, sw=None, path=FONT, shadow=True):
+    sw = sw if sw is not None else max(4, size // 8)
+    f = font(size, path)
+    asc, desc = f.getmetrics()
+    pad = sw + 16
+    parts, x = [], 0
+    for kind, s in runs(text):
+        if kind == "emoji":
+            em = emoji_img(s, int(size * (0.85 if path == PEN else 1.08)))
+            parts.append((kind, em, x)); x += em.width + int(size * 0.08)
+        else:
+            parts.append((kind, s, x)); x += int(f.getlength(s))
+    im = Image.new("RGBA", (int(x) + 2 * pad, asc + desc + 2 * pad), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    base = pad + asc
+    for kind, s, px in parts:
+        if kind == "emoji":
+            mid = size * (0.36 if path == PEN else 0.42)
+            im.alpha_composite(s, (int(pad + px), int(base - mid - s.height / 2)))
+        else:
+            d.text((pad + px, base), s, font=f, fill=hl if kind == "hl" else fill, anchor="ls",
+                   stroke_width=sw, stroke_fill=stroke)
+    return with_shadow(im, 7, 8, 150) if shadow else im
+
+def stack(lines, gap=0):
+    w = max(l.width for l in lines); h = sum(l.height for l in lines) + gap * (len(lines) - 1)
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0)); y = 0
+    for l in lines:
+        im.alpha_composite(l, ((w - l.width) // 2, y)); y += l.height + gap
+    return im
+
+def scaled(im, s, alpha=1.0, rot=0.0):
+    if abs(s - 1) > 1e-3:
+        im = im.resize((max(1, int(im.width * s)), max(1, int(im.height * s))), Image.BICUBIC)
+    if rot:
+        im = im.rotate(rot, resample=Image.BICUBIC, expand=True)
+    if alpha < 0.999:
+        im = im.copy(); im.putalpha(im.getchannel("A").point(lambda v: int(v * alpha)))
+    return im
+
+def put(canvas, im, cx, cy):
+    canvas.paste(im, (int(cx - im.width / 2), int(cy - im.height / 2)), im)
+
+def pill(text, size, bg, fg, h):
+    t = text_line(text, size, fill=fg, stroke=bg[:3], sw=0, shadow=False)
+    im = Image.new("RGBA", (t.width + 30, h + 20), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    d.rounded_rectangle([10, 10, t.width + 20, h + 10], radius=h // 2, fill=bg)
+    im.alpha_composite(t, (15, (h + 20 - t.height) // 2 + 2))
+    return with_shadow(im, 6, 8, 120)
+
+
+
+
+
+
+# ---------------------------------------------------------------- sprites (EP01 look, night)
+HOOK = [text_line("밤 9시 53분 🌙", 100), text_line("잠 안 자고 [이러고 있음] 😂", 92)]
+HOOK_EN = text_line("9:53 PM… and he's NOT asleep 😂", 52, fill=(220, 230, 255), sw=6)
+HOOK_Y = (1360, 1500)
+
+def caption_img(ko, en, size=84, max_w=960):
+    im = text_line(ko, size)
+    while im.width > max_w and size > 64:
+        size -= 4; im = text_line(ko, size)
+    e = text_line(en, 48, fill=(220, 230, 255), sw=6)
+    while e.width > max_w:
+        e = text_line(en, int(48 * max_w / e.width), fill=(220, 230, 255), sw=6)
+    return stack([im, e], gap=-26)
+CAP_IMG = [caption_img(ko, en) for _, _, ko, en in CAPTIONS]
+CAP_Y = 1370
+
+def title_pill():
+    size = 62
+    while True:
+        t = text_line("자기 싫은 [8개월] 아기 🌙", size, fill=NAVY, hl=(232, 74, 95), stroke=WHITE, sw=0)
+        if t.width + 60 <= 1000 or size <= 44: break
+        size -= 2
+    w, h = t.width + 20, int(size * 2)
+    im = Image.new("RGBA", (w + 40, h + 40), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([20, 20, 20 + w, 20 + h], radius=h // 2, fill=(255, 255, 255, 240), outline=YELLOW, width=7)
+    im.alpha_composite(t, ((im.width - t.width) // 2, (im.height - t.height) // 2 + 2))
+    return with_shadow(im, 6, 8, 120), text_line("@아톰문 · 승유 성장일기", 38, sw=5)
+TITLE, TITLE_TAG = title_pill()
+SPEED = pill("⏩ 2배속", 40, (20, 36, 96, 220), WHITE, 72)
+SLOWMO = pill("🐢 슬로우 모션", 40, (255, 77, 109, 230), WHITE, 72)
+CLOCK = pill("🌙 PM 9:53", 44, (20, 36, 96, 215), YELLOW, 78)
+
+def burst(label):
+    R = 210
+    im = Image.new("RGBA", (2 * R + 40, 2 * R + 40), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im); c = R + 20
+    pts = []
+    for i in range(28):
+        r = R if i % 2 == 0 else R * 0.66
+        a = math.pi * 2 * i / 28 + 0.1
+        pts.append((c + r * math.cos(a), c + r * math.sin(a)))
+    d.polygon(pts, fill=YELLOW, outline=(255, 140, 40))
+    d.line(pts + [pts[0]], fill=(255, 140, 40), width=8, joint="curve")
+    n = len(label.replace(" ", ""))
+    size = 150 if n <= 2 else (120 if n <= 3 else 96)
+    t = text_line(label, size, fill=CORAL, stroke=WHITE, sw=14)
+    while t.width > 2 * R * 0.86:
+        size -= 6; t = text_line(label, size, fill=CORAL, stroke=WHITE, sw=14)
+    im.alpha_composite(t, (c - t.width // 2, c - t.height // 2 - 6))
+    return im
+BURST = {label: burst(label) for _, label, _ in BURSTS}
+
+# 승유 battery: full all night, 120% in party mode, drains on the 털썩 ... and recharges on the 발라당 laugh
+BAT_LABEL = text_line("승유 배터리", 30, sw=0, shadow=False)
+def battery_level(t):
+    if t < 21.5: return 100.0, False
+    if t < SLOW[0]: return 100 + 20 * smooth((t - 21.6) / 1.2), True
+    if t < ROLL_T: return 120 - 118 * smooth((t - (PLOP_T - 0.15)) / 0.8), False
+    return 2 + 98 * smooth((t - ROLL_T - 0.1) / 0.6), t > ROLL_T + 0.3
+
+_bat = {}
+def battery_img(level, bolt, blink):
+    key = (int(level), bolt, blink)
+    if key in _bat: return _bat[key]
+    w, h = 330, 136
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=30, fill=(20, 36, 96, 215))
+    im.alpha_composite(BAT_LABEL, ((w - BAT_LABEL.width) // 2, 2))
+    bx, by, bw, bh = 26, 56, 132, 58
+    col = (90, 225, 120) if level >= 50 else ((255, 200, 60) if level >= 20 else (255, 70, 80))
+    if bolt: col = (120, 255, 150)
+    d.rounded_rectangle([bx, by, bx + bw, by + bh], radius=12, outline=WHITE, width=6)
+    d.rounded_rectangle([bx + bw + 3, by + 17, bx + bw + 13, by + bh - 17], radius=3, fill=WHITE)
+    fw = int((bw - 16) * min(level, 100) / 100)
+    if fw > 0 and not blink:
+        d.rounded_rectangle([bx + 8, by + 8, bx + 8 + fw, by + bh - 8], radius=6, fill=col)
+    if bolt:
+        b = emoji_img("⚡", 50); im.alpha_composite(b, (bx + bw // 2 - b.width // 2, by + bh // 2 - b.height // 2))
+    tx = text_line(f"{int(round(level))}%", 50, fill=YELLOW if bolt else (WHITE if level >= 20 else (255, 120, 130)),
+                   sw=0, shadow=False)
+    im.alpha_composite(tx, (bx + bw + 22, by + bh // 2 - tx.height // 2 + 2))
+    _bat[key] = with_shadow(im, 6, 8, 120)
+    return _bat[key]
+
+rng = random.Random(23)
+AMBIENT = []
+_t = 0.3
+while _t < MAIN_T:
+    AMBIENT.append(dict(t0=_t, x=rng.uniform(70, 1010), v=rng.uniform(110, 200), s=rng.uniform(36, 58),
+                        wob=rng.uniform(12, 28), fq=rng.uniform(0.5, 1.2), ph=rng.uniform(0, 6.28), e=rng.choice("⭐✨🌙")))
+    _t += rng.uniform(0.6, 1.0)
+STARS = [(rng.uniform(40, 1040), rng.uniform(430, 1250), rng.uniform(0.6, 1.4), rng.uniform(0, 6.28)) for _ in range(14)]
+SPARK = emoji_img("✨", 46)
+ZZZ = emoji_img("💤", 90)
+BANG = emoji_img("❗", 170)
+SIREN_E = emoji_img("🚨", 120)
+LOL = [emoji_img(e, 86) for e in "😂🤣😆😂⭐"]
+DIZZY = emoji_img("💫", 70)
+BOLT = emoji_img("⚡", 64)
+
+# night look: navy edges (cozy dark room) and the red/blue siren glow for '탈출 감지!'
+def _edge_mask(power, peak):
+    m = Image.new("L", (W, H), 0); px = m.load()
+    small = Image.new("L", (108, 192), 0); sp = small.load()
+    for y in range(192):
+        for x in range(108):
+            dx = abs(x - 53.5) / 54; dy = abs(y - 95.5) / 96
+            r = max(0.0, (dx ** 2 * 0.9 + dy ** 2 * 0.6) ** 0.5 - 0.35) / 0.75
+            sp[x, y] = int(peak * min(1.0, r) ** power)
+    return small.resize((W, H), Image.BICUBIC)
+VIGNETTE = _edge_mask(1.6, 120)
+NIGHT = Image.new("RGB", (W, H), (12, 20, 60))
+def _side_mask(left):
+    small = Image.new("L", (108, 192), 0); sp = small.load()
+    for y in range(192):
+        for x in range(108):
+            d = x / 107 if left else 1 - x / 107
+            sp[x, y] = int(150 * max(0.0, 1 - d / 0.45) ** 1.8)
+    return small.resize((W, H), Image.BICUBIC)
+SIDE_L, SIDE_R = _side_mask(True), _side_mask(False)
+RED = Image.new("RGB", (W, H), (255, 40, 60)); BLUE = Image.new("RGB", (W, H), (40, 110, 255))
+
+def icon_badge(size=470):
+    ic = Image.open(f"{S}/icon/atommoon_icon_800.png").convert("RGBA").resize((size, size), Image.LANCZOS)
+    m = Image.new("L", (size, size), 0); ImageDraw.Draw(m).ellipse([0, 0, size - 1, size - 1], fill=255)
+    ic.putalpha(m)
+    ring = Image.new("RGBA", (size + 28, size + 28), (0, 0, 0, 0))
+    ImageDraw.Draw(ring).ellipse([0, 0, size + 27, size + 27], fill=WHITE)
+    ring.alpha_composite(ic, (14, 14))
+    return with_shadow(ring, 10, 14, 160)
+ICON = icon_badge()
+OUT_NAME = text_line("아톰문", 128, sw=14)
+OUT_SUB = text_line("헬멧 쓴 아기 [승유]의 성장 일기", 50, sw=7)
+
+def sub_button(on):
+    w, h = 400, 128
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=h // 2, fill=(229, 229, 229) if on else (255, 0, 51))
+    d.text((w / 2, h / 2 + 2), "구독중" if on else "구독", font=font(64), fill=(60, 60, 60) if on else WHITE, anchor="mm")
+    return with_shadow(im, 8, 10, 140)
+SUB_OFF, SUB_ON = sub_button(False), sub_button(True)
+POINTER = emoji_img("👆", 120)
+HEART = emoji_img("💛", 70)
+
+
+# bedtime report card pieces
+CARD_HEAD = text_line("🌙 오늘 밤 취침 보고서", 60, fill=WHITE, stroke=NAVY, sw=0, shadow=False)
+def _row(txt):
+    size = 54
+    im = text_line(txt, size, fill=NAVY, hl=(232, 74, 95), stroke=WHITE, sw=0, shadow=False)
+    while im.width > 820:
+        size -= 2; im = text_line(txt, size, fill=NAVY, hl=(232, 74, 95), stroke=WHITE, sw=0, shadow=False)
+    return im
+CARD_ROWS = [_row(c) for c in ["🧗 탈출 시도: [1회]", "💪 잡고 서기: [성공!]", "😆 함박웃음: [셀 수 없음]",
+                                "🛏️ 결과: [털썩! 발라당!] (아직 안 잠)"]]
+CARD_EN = text_line("Bedtime report: 1 escape attempt, countless smiles", 38, fill=(120, 130, 175), stroke=WHITE, sw=0,
+                    path=PEN, shadow=False)
+
+def seal():
+    """Round '잘 자요' moon stamp."""
+    R = 118
+    im = Image.new("RGBA", (2 * R + 20, 2 * R + 20), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    ink = (60, 80, 200)
+    d.ellipse([10, 10, 2 * R + 9, 2 * R + 9], outline=ink, width=12, fill=(255, 255, 255, 70))
+    d.ellipse([34, 34, 2 * R - 15, 2 * R - 15], outline=ink, width=4)
+    t = text_line("잘 자요", 58, fill=ink, stroke=WHITE, sw=0, shadow=False)
+    moon = emoji_img("🌙", 54)
+    im.alpha_composite(t, (R + 10 - t.width // 2, R - 6 - t.height // 2))
+    im.alpha_composite(moon, (R + 10 - moon.width // 2, R + 30))
+    return im
+SEAL = seal()
+
+
+# ---------------------------------------------------------------- views
+def crop_view(frame, cx, cy, z, out_w=W, out_h=H):
+    h = SH / z; w = h * out_w / out_h
+    if w > SW: w = SW; h = w * out_h / out_w
+    x0 = min(max(cx - w / 2, 0), SW - w); y0 = min(max(cy - h / 2, 0), SH - h)
+    im = frame.resize((out_w, out_h), Image.LANCZOS, box=(x0, y0, x0 + w, y0 + h))
+    return im.filter(ImageFilter.UnsharpMask(radius=2, percent=40, threshold=2))
+
+
+def burst_zoom(t):
+    z = 1.0
+    for tb, _, _ in BURSTS:
+        if tb - 0.08 <= t <= tb + 1.4:
+            k = ease_out((t - tb + 0.08) / 0.16) * (1 - smooth((t - tb - 0.8) / 0.6))
+            z = max(z, 1 + 0.12 * k)
+    return z
+
+def shake(t):
+    dx = dy = 0.0
+    for tb, _, _ in BURSTS:
+        dt = t - tb
+        if 0 <= dt <= 0.45:
+            amp = 12 * math.exp(-dt / 0.12)
+            dx += amp * math.sin(2 * math.pi * 17 * dt); dy += amp * math.cos(2 * math.pi * 13 * dt)
+    return dx, dy
+
+def in_slow(t):
+    return SLOW[0] <= t < SLOW[1]
+
+LAUGH_AT = {22.0: (400, 760), 24.3: (430, 640)}
+
+def overlays(img, t):
+    for b in AMBIENT:                                    # slow floating stars and moons
+        dt = t - b["t0"]
+        if dt < 0: continue
+        y = 1980 - b["v"] * dt
+        if y < 420: continue
+        x = b["x"] + b["wob"] * math.sin(b["fq"] * 2 * math.pi * dt + b["ph"])
+        a = min(1, dt / 0.6) * min(1, (y - 420) / 300) * 0.42
+        put(img, scaled(emoji_img(b["e"], int(b["s"])), 1, a), x, y)
+    if 2.4 <= t < MOVE_T:                                 # 'asleep': Zzz drifting up ... until he moves
+        for k in range(3):
+            zt = (t - 2.5 - 0.65 * k) % 1.95
+            if t - 2.5 - 0.65 * k < 0: continue
+            pop = 1 - clamp01((t - MOVE_T + 0.12) / 0.12)
+            put(img, scaled(ZZZ, (0.5 + 0.5 * ease_out(zt / 0.5)) * pop, (1 - clamp01((zt - 1.4) / 0.5)) * pop),
+                330 + 110 * zt + 20 * k, 840 - 210 * zt)
+        for x, y, f, ph in STARS:
+            a = 0.25 + 0.25 * math.sin(t * f * 4 + ph)
+            put(img, scaled(SPARK, 0.6 + 0.3 * math.sin(t * f * 3 + ph), a), x, y)
+    dt = t - MOVE_T                                       # '!' -- something's moving
+    if 0 <= dt <= 1.2:
+        s = ease_out_back(dt / 0.25) * (1 + 0.05 * math.sin(dt * 18) * math.exp(-dt * 3))
+        put(img, scaled(BANG, max(0.05, s), 1 - clamp01((dt - 0.95) / 0.25), rot=8 * math.sin(dt * 9)), 930, 720)
+    for tb, (fx, fy) in LAUGH_AT.items():                 # laugh emojis fly off his face
+        dt = t - tb
+        if 0 <= dt <= 1.3:
+            for k in range(5):
+                kt = dt - 0.06 * k
+                if kt < 0: continue
+                ang = -math.pi / 2 + (k - 2) * 0.72
+                r = 60 + 300 * ease_out(kt / 0.9)
+                put(img, scaled(LOL[k], 0.4 + 0.6 * ease_out_back(kt / 0.3), 1 - clamp01((kt - 0.9) / 0.35),
+                                rot=12 * math.sin(kt * 7 + k)), fx + r * math.cos(ang) * 1.4, fy + r * math.sin(ang) * 0.5)
+    dt = t - PLOP_T                                       # dizzy stars after the 털썩
+    if 0.1 <= dt <= 1.0:
+        a = clamp01((dt - 0.1) / 0.15) * (1 - clamp01((dt - 0.8) / 0.2))
+        for k in range(3):
+            ang = dt * 7 + k * 2.09
+            put(img, scaled(DIZZY, 0.8, a), 400 + 120 * math.cos(ang), 930 + 40 * math.sin(ang))
+    for tb, label, (bx, by) in BURSTS:
+        dt = t - tb
+        if -0.02 <= dt <= 0.95:
+            s = 0.25 + 0.75 * ease_out_back(dt / 0.22)
+            s *= 1 + 0.04 * math.sin(dt * 28) * math.exp(-dt * 4)
+            a = 1 - clamp01((dt - 0.75) / 0.2)
+            put(img, scaled(BURST[label], s * 0.72, a, rot=-8 + 6 * math.sin(dt * 9)), bx, by)
+    return img
+
+def chrome(img, t, seg, captions=True):
+    """Hook (KO + EN), title pill, night HUD (clock + 승유 battery), speed badges and bilingual captions."""
+    if t < 2.6:
+        out = clamp01((t - 2.15) / 0.2)
+        for k, (line, y) in enumerate(zip(HOOK, HOOK_Y)):
+            lt = t - 0.1 - 0.35 * k
+            if lt < 0: continue
+            s = (0.3 + 0.7 * ease_out_back(lt / 0.3)) * (1 + 0.03 * math.sin(lt * 6))
+            put(img, scaled(line, s * (1 - 0.3 * out), 1 - out), 540, y - 140 * out)
+        lt = t - 0.8
+        if lt > 0:
+            put(img, scaled(HOOK_EN, 1, clamp01(lt / 0.3) * (1 - out)), 540, 1630 - 140 * out)
+    if t >= 2.0:
+        k = ease_out_back((t - 2.0) / 0.45)
+        put(img, TITLE, 540, -120 + (250 + 120) * k)
+        put(img, scaled(TITLE_TAG, 1, clamp01((t - 2.3) / 0.3)), 540, 358)
+    if not captions:
+        return
+    if HUD[0] <= t < HUD[1]:
+        a = clamp01((t - HUD[0]) / 0.25) * clamp01((HUD[1] - t) / 0.15)
+        cs = ease_out_back((t - HUD[0]) / 0.35)
+        put(img, scaled(CLOCK, max(0.05, cs), a), 178, 480)
+        lvl, bolt = battery_level(t)
+        blink = lvl < 20 and int(t * 6) % 2 == 0
+        bump = 1 + 0.12 * math.exp(-((t - ROLL_T - 0.7) / 0.12) ** 2) + 0.1 * math.exp(-((t - 22.8) / 0.15) ** 2)
+        put(img, scaled(battery_img(lvl, bolt, blink), max(0.05, cs) * bump, a), 880, 480)
+        if bolt:
+            for k, (bx, by) in enumerate([(700, 440), (1040, 540), (1030, 410)]):
+                fl = 0.5 + 0.5 * math.sin(t * 13 + k * 2)
+                put(img, scaled(BOLT, 0.7 + 0.3 * fl, a * (0.4 + 0.6 * fl), rot=15 * math.sin(t * 5 + k)), bx, by)
+    if seg[3] == 2:
+        a = clamp01((t - seg[0]) / 0.2) * clamp01((seg[1] - t) / 0.15)
+        put(img, scaled(SPEED, 1, a), 905, 615)
+    if in_slow(t):
+        a = clamp01((t - SLOW[0]) / 0.2) * clamp01((SLOW[1] - t) / 0.15)
+        put(img, scaled(SLOWMO, 1, a), 860, 615)
+    for (a, b, ko, _), cap in zip(CAPTIONS, CAP_IMG):
+        if a <= t < b:
+            lt, rem = t - a, b - t
+            s = 0.6 + 0.4 * ease_out_back(lt / 0.28)
+            if "!" in ko:
+                s *= 1 + 0.05 * math.sin(lt * 20) * math.exp(-lt * 3)
+            al = clamp01(lt / 0.1)
+            if rem < 0.12:
+                al *= rem / 0.12
+            put(img, scaled(cap, s, al), 540, CAP_Y)
+
+def warm(img, glow=0.1):
+    """Cozy bedside look: a soft bloom and a touch of warmth on the baby."""
+    soft = img.filter(ImageFilter.GaussianBlur(14))
+    img = Image.blend(img, soft, glow)
+    r, g, b = img.split()
+    r = r.point(lambda v: min(255, int(v * 1.03 + 3)))
+    b = b.point(lambda v: int(v * 0.97))
+    return Image.merge("RGB", (r, g, b))
+
+def night(img, t):
+    img = Image.composite(NIGHT, img, VIGNETTE)
+    if SIREN[0] <= t < SIREN[1]:                          # police-light glow: red left / blue right, alternating
+        env = clamp01((t - SIREN[0]) / 0.08) * (1 - clamp01((t - SIREN[1] + 0.4) / 0.4))
+        ph = int((t - SIREN[0]) / 0.2) % 2
+        m = (SIDE_L if ph == 0 else SIDE_R).point(lambda v: int(v * env))
+        img = Image.composite(RED if ph == 0 else BLUE, img, m)
+    return img
+
+def draw_crop(frame, t, seg):
+    cx, cy, z = keyed(seg[5], t)
+    z *= burst_zoom(t)
+    lt = t - seg[0]
+    z *= 1 + 0.05 * (1 - ease_out(lt / 0.3)) if seg[0] > 0 else 1      # settle on every cut
+    dx, dy = shake(t)
+    img = warm(crop_view(frame, cx + dx, cy + dy, z), 0.14 if in_slow(t) else 0.08)
+    img = night(img, t)
+    overlays(img, t)
+    chrome(img, t, seg)
+    return img
+
+_card = {}
+def draw_card(frame, t, seg):
+    """Freeze on the laugh with tonight's bedtime report: rows pop in, then the '잘 자요' stamp lands."""
+    lt = t - seg[0]
+    if "bg" not in _card:
+        bg = crop_view(frame, 480, 900, 1.2).filter(ImageFilter.GaussianBlur(20))
+        _card["bg"] = Image.blend(bg, Image.new("RGB", (W, H), (14, 26, 70)), 0.5)
+        card = Image.new("RGBA", (940, 1040), (0, 0, 0, 0)); d = ImageDraw.Draw(card)
+        d.rounded_rectangle([0, 0, 939, 1039], radius=26, fill=(255, 250, 240, 255), outline=(160, 175, 255), width=8)
+        d.rounded_rectangle([0, 0, 939, 120], radius=26, fill=NAVY)
+        d.rectangle([0, 90, 939, 120], fill=NAVY)
+        card.alpha_composite(CARD_HEAD, ((940 - CARD_HEAD.width) // 2, (120 - CARD_HEAD.height) // 2 + 4))
+        photo = frame.resize((330, 400), Image.LANCZOS, box=(225, 160, 735, 778))
+        ph = Image.new("RGBA", (350, 420), WHITE); ph.paste(warm(photo, 0.06), (10, 10))
+        card.alpha_composite(with_shadow(ph.rotate(-3, resample=Image.BICUBIC, expand=True), 6, 8, 110), (240, 140))
+        for k in range(4):
+            y = 680 + 84 * k
+            d.line([(60, y), (880, y)], fill=(232, 228, 240), width=3)
+        card.alpha_composite(CARD_EN, (940 - CARD_EN.width - 40, 968))
+        _card["card"] = card
+    img = _card["bg"].copy()
+    for x, y, f, ph_ in STARS:
+        put(img, scaled(SPARK, 0.6 + 0.3 * math.sin(t * f * 3 + ph_), 0.3 + 0.3 * math.sin(t * f * 4 + ph_)), x, y - 300)
+    card = _card["card"].copy()
+    for k, row in enumerate(CARD_ROWS):
+        rt = lt - 0.35 - 0.3 * k
+        if rt > 0:
+            s = 0.4 + 0.6 * ease_out_back(rt / 0.25)
+            r = scaled(row, s, clamp01(rt / 0.1))
+            card.alpha_composite(r, (int(70 + row.width * (1 - s) / 2), int(640 + 84 * k - r.height / 2)))
+    st = lt - 1.75
+    if st > 0:
+        s = 2.0 - 1.0 * ease_out(st / 0.18)
+        sp = scaled(SEAL, s, clamp01(st / 0.1), rot=-12)
+        card.alpha_composite(sp, (int(762 - sp.width / 2), int(420 - sp.height / 2)))
+    cs = 1.15 - 0.15 * ease_out_back(lt / 0.4)
+    put(img, scaled(with_shadow(card, 16, 20, 170), cs, rot=-2 + 2 * (1 - smooth(lt / 0.5))), 540, 1020)
+    if lt < 0.3:
+        img = Image.blend(img, Image.new("RGB", (W, H), (230, 235, 255)), 0.6 * (1 - lt / 0.3))
+    chrome(img, t, seg, captions=False)
+    return img
+
+
+def draw_outro(last, t):
+    dt = t - OUTRO_T
+    base = last.filter(ImageFilter.GaussianBlur(18 * smooth(dt / 0.4))) if dt > 0 else last
+    k = smooth(dt / 0.4)
+    img = Image.blend(base, Image.new("RGB", (W, H), (14, 26, 70)), 0.58 * k)
+    for j in range(12):
+        y = (1900 - ((dt * 160 + j * 170) % 1700))
+        x = 90 + (j * 83) % 900 + 18 * math.sin(dt * 2 + j)
+        put(img, scaled(emoji_img("⭐" if j % 2 else "🌙", 40 + (j * 7) % 26), 1, 0.45 * k), x, y)
+    s = ease_out_back((dt - 0.12) / 0.45)
+    if s > 0:
+        put(img, scaled(ICON, max(0.05, s), rot=4 * math.sin(dt * 3)), 540, 690)
+    s = ease_out_back((dt - 0.35) / 0.35)
+    if s > 0:
+        put(img, scaled(OUT_NAME, max(0.05, s)), 540, 1030)
+    a = clamp01((dt - 0.5) / 0.3)
+    if a > 0:
+        put(img, scaled(OUT_SUB, 1, a), 540, 1140 + 20 * (1 - a))
+    s = ease_out_back((dt - 0.65) / 0.35)
+    tap = 1.4
+    if s > 0:
+        press = 1 - 0.12 * math.exp(-((dt - tap) / 0.07) ** 2)
+        put(img, scaled(SUB_ON if dt >= tap else SUB_OFF, max(0.05, s) * press), 540, 1290)
+    pa = clamp01((dt - 0.9) / 0.2) * (1 - clamp01((dt - tap - 0.5) / 0.3))
+    if pa > 0:
+        pk = smooth((dt - 0.95) / (tap - 0.95))
+        put(img, scaled(POINTER, 1, pa), lerp(800, 600, pk), lerp(1520, 1370, pk))
+    if dt >= tap:
+        ht = dt - tap
+        for j in range(6):
+            spread = [0.0, 0.12, 0.25][j % 3]
+            ang = math.pi + spread if j < 3 else -spread
+            r = 170 + 230 * ease_out(ht / 0.8)
+            put(img, scaled(HEART, 0.6 + 0.4 * ease_out(ht / 0.3), 1 - clamp01((ht - 0.7) / 0.4)),
+                540 + r * math.cos(ang), 1290 + r * math.sin(ang))
+    return img
+
+
+
+# ---------------------------------------------------------------- io
+def frames(start, dur, speed):
+    if speed > 1:
+        tf = "setpts=PTS/%d,fps=30," % speed
+    elif speed < 1:
+        tf = "setpts=%g*PTS,minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1," % (1 / speed)
+    else:
+        tf = "fps=30,"
+    vf = tf + "hqdn3d=2.5:2.5:4:4,eq=gamma=1.12:contrast=1.06:saturation=1.22"
+    cmd = ["ffmpeg", "-v", "fatal", "-ss", f"{start:.3f}", "-t", f"{dur * speed + 0.3:.3f}", "-i", SRC,
+           "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    n = SW * SH * 3
+    while True:
+        buf = p.stdout.read(n)
+        if len(buf) < n: break
+        yield Image.frombuffer("RGB", (SW, SH), buf, "raw", "RGB", 0, 1)
+    p.stdout.close(); p.wait()
+
+def main():
+    want = None if STILLS is None else {int(round(s * FPS)): s for s in STILLS}
+    enc = None
+    if want is None:
+        enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                                "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "16",
+                                "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
+                                "-color_trc", "bt709", "-movflags", "+faststart", OUT], stdin=subprocess.PIPE)
+    def emit(i, img):
+        if want is None:
+            enc.stdin.write(img.tobytes())
+        elif i in want:
+            img.save(f"{OUT}/still_{want[i]:05.2f}.jpg", quality=88)
+    def needed(i):
+        return want is None or i in want or i >= int(round(MAIN_T * FPS)) - 1
+    i = 0
+    last = None
+    for seg in EDL:
+        o0, o1, s0, speed, kind = seg[:5]
+        n = int(round((o1 - o0) * FPS))
+        if kind == "card":
+            fr = next(frames(s0, 0.1, 1))
+            for j in range(n):
+                if needed(i):
+                    last = draw_card(fr, i / FPS, seg); emit(i, last)
+                i += 1
+            continue
+        j = 0
+        for fr in frames(s0, o1 - o0, speed):
+            if j >= n: break
+            if needed(i):
+                img = draw_crop(fr, i / FPS, seg); last = img
+                emit(i, img)
+            i += 1; j += 1
+        while j < n:                       # pad if the decoder came up short
+            if last is not None: emit(i, last)
+            i += 1; j += 1
+    while i < TOTAL_N:
+        if needed(i):
+            emit(i, draw_outro(last, i / FPS))
+        i += 1
+    if enc:
+        enc.stdin.close(); enc.wait()
+    print("frames", i)
+
+main()
+
