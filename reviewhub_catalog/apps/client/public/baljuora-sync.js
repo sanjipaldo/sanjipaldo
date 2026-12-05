@@ -28,11 +28,17 @@
  * 14) (1.19.0) 주문 동기화·전체 동기화 때 발주오라 정산 > 매입처관리대장(GET merchant/settlements/ledger/supplier/:id)을 매입처마다 읽어
  *     DB센터로 보냅니다(2026-12-04 관리자 요청 "공급사 정산서를 발주오라 매입 정산 데이터와 똑같이"). 날짜·구분·매입·지급·잔액·회계 코드만 —
  *     매입처 연락처·주소·사업자번호·메모는 보내지 않고, 못 읽어도 주문 동기화는 그대로 끝납니다.
+ * 15) (1.20.0) 동기화가 끝없이 '기다리는 중'·'진행 중'으로 남지 않게(2026-12-05 관리자 신고 "동기화가 계속 돌아가는데 완료가 안 된다"):
+ *     ① 작업을 받으면(로그인 확인 전) DB센터에 '받았어요'를, 로그인 전이면 '로그인 필요'를, 앞 작업 중이면 '앞 작업 중'을 알립니다
+ *        (POST /runner/:code/hello — 작업을 차지하지 않음, DB센터가 더는 그 작업을 기다리지 않으면 로그인 기다리기를 그만둠)
+ *     ② 모든 요청(발주오라·DB센터·이미지)에 시간 제한(본문까지) · 읽기(GET)는 연결이 끊기면 두 번 다시 · 발주오라 로그인 잠금은 20초까지만 기다림
+ *     ③ 앞 작업이 3분 넘게 아무 요청도 하지 않으면 멈춘 것으로 보고 기다리는 새 작업을 시작(책갈피를 다시 눌러도 새로 시작)
+ *     ④ 휴대폰에서 이 창(탭)으로 돌아오면 새 작업·멈춘 작업·로그인 기다리던 작업을 바로 확인 · 작업을 받을 때 버전(?v=)을 보냄
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.19.0";
+  var VERSION = "1.20.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -78,6 +84,129 @@
     error.name = "SyncError";
     error.detail = detail;
     return error;
+  }
+
+  // ─── 요청 시간 제한 · 멈춘 작업 감시(1.20.0) ──────────────────────────────────────
+  // 2026-12-05 관리자 신고 "동기화가 계속 돌아가는데 완료가 안 된다": 응답이 끝내 오지 않는 요청 하나(휴대폰에서 발주오라 창이 뒤로 갔다 오며
+  // 끊긴 연결, 발주오라 화면의 로그인 잠금 등)가 작업을 붙잡으면 이 창은 '작업 중'으로 남아 DB센터가 보낸 다음 작업도 시작하지 못했습니다.
+  // 이제 모든 요청(발주오라·DB센터)에 본문을 다 받을 때까지의 시간 제한을 두고, 지나면 끊고 오류(일시 오류 — 다시 보내는 곳은 다시 보냄)로 끝냅니다.
+  var TIMEOUT_MS = { baljuora: 60000, login: 20000, file: 120000, doogoClaim: 30000, doogoSmall: 15000, doogoNext: 60000, doogoResults: 120000 };
+  // 앞 작업이 이만큼 아무 요청도 하지 않으면(요청마다 시간 제한이 있어 정상이면 길어도 2분) 멈춘 것으로 보고 기다리는 작업을 시작합니다.
+  var STUCK_AFTER_MS = 3 * 60000;
+  // 앞 작업 중에 받은 작업은 30초(2초 × 15)마다 DB센터에 '앞 작업 중'을 다시 알립니다(DB센터가 이 창이 살아 있는지 알 수 있게).
+  var HELLO_REPEAT_TICKS = 15;
+
+  function markActivity(win) {
+    try { win.__doogoSyncActivity = Date.now(); } catch { /* 무시 */ }
+  }
+
+  function timeoutError(ms, label) {
+    var error = SyncError((label || "응답") + "이 " + Math.round(ms / 1000) + "초 동안 오지 않아 요청을 끊었어요. 인터넷 연결을 확인해 주세요.");
+    error.status = 0;
+    error.timeout = true;
+    return error;
+  }
+
+  function abandonedError() {
+    var error = SyncError("멈춘 작업으로 보고 끝냈어요. 새 작업이 이어서 시작했어요.");
+    error.status = 409;
+    error.abandoned = true;
+    return error;
+  }
+
+  // fetchImpl(이 창의 fetch, 묶어 둔 것)을 감싸 요청마다 시간 제한(응답 머리 + 본문)을 두고, 요청할 때마다 이 창의 마지막 활동 시각을 적습니다.
+  // options: timeoutFor(url, init) → ms · label("발주오라 응답") · stopped() → true면(멈춘 작업으로 보고 끝냄) 새 요청을 보내지 않음 · track false면 활동으로 치지 않음.
+  function guardFetch(win, fetchImpl, options) {
+    var settings = options || {};
+    return function (url, init) {
+      if (settings.stopped && settings.stopped()) return Promise.reject(abandonedError());
+      var request = init || {};
+      var ms = settings.timeoutFor ? settings.timeoutFor(String(url), request) : TIMEOUT_MS.baljuora;
+      var Controller = typeof AbortController === "function" ? AbortController : null;
+      var controller = Controller ? new Controller() : null;
+      var sent = Object.assign({}, request);
+      if (controller && !sent.signal) sent.signal = controller.signal;
+      var deadline = Date.now() + ms;
+      var track = settings.track !== false;
+      if (track) markActivity(win);
+      var within = function (promise) {
+        return new Promise(function (resolve, reject) {
+          var timer = setTimeout(function () {
+            if (controller) { try { controller.abort(); } catch { /* 무시 */ } }
+            reject(timeoutError(ms, typeof settings.label === "function" ? settings.label(String(url)) : settings.label));
+          }, Math.max(0, deadline - Date.now()));
+          Promise.resolve(promise).then(function (value) {
+            clearTimeout(timer);
+            if (track) markActivity(win);
+            resolve(value);
+          }, function (error) {
+            clearTimeout(timer);
+            if (track) markActivity(win);
+            reject(error);
+          });
+        });
+      };
+      var started;
+      try { started = fetchImpl(url, sent); } catch (error) { return Promise.reject(error); }
+      return within(started).then(function (response) {
+        if (!response || typeof response !== "object") return response;
+        return {
+          ok: response.ok,
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+          url: response.url,
+          json: function () { return within(response.json()); },
+          text: function () { return within(response.text()); },
+          blob: function () { return within(response.blob()); },
+          arrayBuffer: function () { return within(response.arrayBuffer()); }
+        };
+      });
+    };
+  }
+
+  // 발주오라 창 안에서 보내는 요청의 시간 제한: 로그인 확인 20초 · 이미지 받기·올리기 2분 · 그 밖(발주오라 API·화면 코드) 1분
+  function baljuoraTimeoutFor(url, init) {
+    if (/\/api\/auth\/refresh(?:[?#]|$)/.test(url)) return TIMEOUT_MS.login;
+    if (/\/api\/baljuora\/runner\/[^/]+\/(?:image|bundle-image)\//.test(url)) return TIMEOUT_MS.file;
+    var method = String((init && init.method) || "GET").toUpperCase();
+    if (method === "PUT" && !/^https:\/\/api\.baljuora\.com\//.test(url)) return TIMEOUT_MS.file;
+    return TIMEOUT_MS.baljuora;
+  }
+
+  // DB센터(작업 코드 주소) 요청의 시간 제한: 작업 받기 30초 · 진행·상태 알림 15초 · 이어 가기(/next, 서버가 22초씩 반영) 1분 · 결과 2분
+  function doogoTimeoutFor(path) {
+    if (path === "") return TIMEOUT_MS.doogoClaim;
+    if (path === "/next") return TIMEOUT_MS.doogoNext;
+    if (path === "/results") return TIMEOUT_MS.doogoResults;
+    return TIMEOUT_MS.doogoSmall;
+  }
+
+  // 발주오라 창 상태 알림(1.20.0): 작업을 차지하지 않고 DB센터에 받음(seen)·로그인 필요(login)·앞 작업 중(queued)을 알립니다(실패해도 작업은 그대로).
+  // 돌려받는 것: { status } = 그 작업의 지금 상태 · { gone: true } = 없거나 만료된 코드 · null = 연결 실패
+  function sendHello(win, doogoOrigin, code, state) {
+    if (!doogoOrigin || !code || typeof win.fetch !== "function") return Promise.resolve(null);
+    var request = guardFetch(win, win.fetch.bind(win), { timeoutFor: function () { return TIMEOUT_MS.doogoSmall; }, label: "DB센터 응답", track: false });
+    return request(doogoOrigin + "/api/baljuora/runner/" + encodeURIComponent(code) + "/hello", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: state, version: VERSION }) })
+      .then(function (response) {
+        return response.json().catch(function () { return null; }).then(function (json) {
+          if (response.status === 404 || response.status === 409) return { gone: true, message: (json && json.error && json.error.message) || "" };
+          if (!response.ok || !json || json.ok === false) return null;
+          return { status: json.data && typeof json.data.status === "string" ? json.data.status : null };
+        });
+      })
+      .catch(function () { return null; });
+  }
+
+  // 로그인을 기다리려던 작업이 DB센터에서 더는 기다리지 않을 때(취소·끝남·다른 창에서 시작·만료)의 안내
+  function helloStopText(answer) {
+    if (!answer) return "";
+    if (answer.gone) return "이 작업 코드는 만료됐거나 없어요" + (answer.message ? "(" + answer.message + ")" : "") + ". DB센터에서 동기화를 다시 눌러 주세요.";
+    if (answer.status === "cancelled") return "DB센터에서 이 작업을 취소했어요. 동기화를 다시 하려면 DB센터에서 버튼을 눌러 주세요.";
+    if (answer.status === "running") return "이 작업은 다른 발주오라 창에서 이미 시작했어요. 그 창에서 끝날 때까지 기다려 주세요.";
+    if (answer.status === "done" || answer.status === "failed") return "이미 끝난 작업이에요. DB센터에서 결과를 확인해 주세요.";
+    if (answer.status === "expired") return "작업 코드가 만료됐어요. DB센터에서 동기화를 다시 눌러 주세요.";
+    return "";
   }
 
   function isObject(value) {
@@ -1073,8 +1202,10 @@
           objectUrl = win.URL.createObjectURL(blob);
           source = await new Promise(function (resolve, reject) {
             var image = new win.Image();
-            image.onload = function () { resolve(image); };
-            image.onerror = function () { reject(SyncError("DB센터 이미지를 열지 못했습니다. JPG·PNG 이미지로 다시 올려 주세요.")); };
+            // 1.20.0: 이미지가 끝내 열리지 않아도(onload·onerror 둘 다 안 옴) 작업이 멈추지 않게 30초까지만 기다립니다.
+            var timer = setTimeout(function () { reject(SyncError("DB센터 이미지를 30초 안에 열지 못했습니다. JPG·PNG 이미지로 다시 올려 주세요.")); }, 30000);
+            image.onload = function () { clearTimeout(timer); resolve(image); };
+            image.onerror = function () { clearTimeout(timer); reject(SyncError("DB센터 이미지를 열지 못했습니다. JPG·PNG 이미지로 다시 올려 주세요.")); };
             image.src = objectUrl;
           });
           width = source.naturalWidth || source.width;
@@ -1082,7 +1213,11 @@
         }
         if (!width || !height) throw SyncError("DB센터 이미지 크기를 읽지 못했습니다. 이미지를 다시 올려 주세요.");
         var toJpeg = function (canvas, quality) {
-          return new Promise(function (resolve) { canvas.toBlob(function (result) { resolve(result); }, "image/jpeg", quality); });
+          // 1.20.0: 브라우저가 결과를 끝내 주지 않으면 30초 뒤 '못 만듦'(null)으로 넘어갑니다.
+          return new Promise(function (resolve) {
+            var timer = setTimeout(function () { resolve(null); }, 30000);
+            canvas.toBlob(function (result) { clearTimeout(timer); resolve(result); }, "image/jpeg", quality);
+          });
         };
         var scale = Math.min(1, PRODUCT_IMAGE.maxSide / Math.max(width, height));
         for (var round = 0; round < 6; round += 1) {
@@ -1514,7 +1649,26 @@
         return token;
       };
       // 발주오라 화면과 같은 잠금 이름을 써서 화면의 토큰 갱신과 겹치지 않게 합니다.
-      if (env.locks && env.locks.request) return env.locks.request("baljuora-token-refresh", work);
+      // 1.20.0: 화면이 잠금을 오래 쥐고 있으면(화면의 토큰 갱신이 끝나지 않음) 20초만 기다리고 멈춥니다 — 예전에는 끝없이 기다려
+      // 이 창이 '작업 중'으로 남고 DB센터 작업은 '기다리는 중'으로 계속 돌았습니다. 잠금을 받은 뒤의 요청은 요청 시간 제한을 따릅니다.
+      if (env.locks && env.locks.request) {
+        var Controller = typeof AbortController === "function" ? AbortController : null;
+        if (!Controller) return env.locks.request("baljuora-token-refresh", work);
+        var controller = new Controller();
+        var waitMs = env.lockTimeoutMs || TIMEOUT_MS.login;
+        var timer = setTimeout(function () { try { controller.abort(); } catch { /* 무시 */ } }, waitMs);
+        try {
+          return await env.locks.request("baljuora-token-refresh", { signal: controller.signal }, function () {
+            clearTimeout(timer);
+            return work();
+          });
+        } catch (error) {
+          if (error && error.name === "AbortError") throw SyncError("발주오라 화면이 로그인 정보를 새로 받는 중이라 " + Math.round(waitMs / 1000) + "초를 기다렸는데 끝나지 않았어요. 발주오라 창을 새로 고친 뒤 동기화 버튼(또는 책갈피)을 다시 눌러 주세요.");
+          throw error;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       return work();
     }
 
@@ -1556,7 +1710,19 @@
         if (writeKey) state.writesById[writeKey] = (state.writesById[writeKey] || 0) + 1;
       }
       var sentAt = clock();
-      var response = await env.fetch(url.toString(), { method: method, headers: headers, body: payload });
+      var response;
+      try {
+        response = await env.fetch(url.toString(), { method: method, headers: headers, body: payload });
+      } catch (networkError) {
+        // 1.20.0: 연결이 끊기거나 응답이 시간 안에 오지 않으면 읽기(GET)만 2·5초 뒤 두 번까지 다시 보냅니다
+        // (저장 요청은 발주오라에 두 번 저장될 수 있어 다시 보내지 않고 그 상품만 실패로 알림).
+        var networkAttempt = opts.networkAttempt || 0;
+        if (method === "GET" && !(networkError && networkError.abandoned) && networkAttempt < 2) {
+          await sleep(networkAttempt === 0 ? 2000 : 5000);
+          return api(method, path, body, Object.assign({}, opts, { networkAttempt: networkAttempt + 1 }));
+        }
+        throw networkError;
+      }
       var tookMs = Math.max(0, clock() - sentAt);
       state.stats.requests += 1;
       state.stats.totalMs += tookMs;
@@ -3724,9 +3890,9 @@
       } catch { /* DB센터 창이 닫혔거나 다른 사이트로 바뀜 */ }
     }
 
-    function startCode(code) {
+    function startCode(code, options) {
       if (state.disposed) return;
-      void runSyncJob(win, doogoOrigin, code);
+      void runSyncJob(win, doogoOrigin, code, options);
     }
 
     // 1.12.2: 로그인 전이라 기다리는 작업 — 화면이 바뀌면(로그인 화면 → 대시보드)·30초마다·버튼을 누르면 다시 확인합니다(30분 = 작업 코드 만료까지).
@@ -3735,7 +3901,8 @@
       if (!force && state.loginTries >= 60) return;
       state.loginTries += 1;
       state.loginPath = whereNow().path;
-      startCode(state.loginCode);
+      // 1.20.0: 다시 확인할 때는 DB센터에 '받음'을 다시 보내지 않습니다('로그인 필요'가 그대로 보이게).
+      startCode(state.loginCode, { loginRetry: true });
     }
 
     // 주소 뒤 #doogo-sync=코드(DB센터가 같은 창으로 보낸 새 작업)를 봅니다.
@@ -3756,11 +3923,26 @@
           if (state.queued !== code) {
             state.queued = code;
             if (state.panel && !state.panel.closed) state.panel.log("DB센터에서 새 작업이 왔어요. 지금 작업이 끝나면 이어서 시작해요.");
+            // 1.20.0: DB센터에 '이 창이 앞 작업을 마치는 중'을 알립니다(운영 홈이 끝없이 '기다리는 중'으로만 보이지 않게).
+            void sendHello(win, doogoOrigin, code, "queued");
           }
           return;
         }
         startCode(code);
       }
+    }
+
+    // 1.20.0: 앞 작업이 3분 넘게 아무 요청도 하지 않으면(요청마다 시간 제한이 있어 정상이면 길어도 2분) 멈춘 것으로 보고 끝낸 뒤,
+    // DB센터에서 온 기다리는 작업을 시작합니다(예전에는 앞 작업이 멈추면 새 작업이 영영 시작되지 않아 DB센터가 계속 돌기만 했음).
+    function releaseStuck() {
+      if (state.disposed || !state.queued || !win.__doogoSyncRunning) return false;
+      var activity = win.__doogoSyncActivity;
+      if (typeof activity !== "number" || Date.now() - activity < STUCK_AFTER_MS) return false;
+      win.__doogoSyncRunning = false;
+      win.__doogoSyncRunId = 0;
+      if (state.panel && !state.panel.closed) state.panel.log("앞 작업이 3분 넘게 멈춰 있어 끝내고, DB센터에서 온 새 작업을 시작해요.", true);
+      resident.flushQueue();
+      return true;
     }
 
     // 발주오라 화면 오른쪽 아래에 고정된 다른 버튼(상담 버튼·아래 메뉴 등)이 있으면 그 위로 올려 가리지 않게 합니다.
@@ -3799,6 +3981,7 @@
       try { hash = String(win.location.hash || ""); } catch { hash = ""; }
       if (/doogo-sync=/.test(hash)) checkLocation();
       else if (state.job === "login" && (where.path !== state.loginPath || state.ticks % 15 === 0)) retryLogin(false);
+      if (state.queued && !releaseStuck() && state.ticks % HELLO_REPEAT_TICKS === 0) void sendHello(win, doogoOrigin, state.queued, "queued");
     }
 
     async function openMenu() {
@@ -3812,7 +3995,8 @@
     }
 
     var onLocation = function () { checkLocation(); };
-    var onVisible = function () { if (!doc.hidden) { checkLocation(); beat(); placeFab(); } };
+    // 휴대폰에서 이 창(탭)으로 돌아오면 바로 확인합니다: 새 작업 · 멈춘 앞 작업 · 로그인 기다리던 작업(그사이 로그인했을 수 있음).
+    var onVisible = function () { if (!doc.hidden) { checkLocation(); releaseStuck(); if (state.job === "login") retryLogin(false); beat(); placeFab(); } };
     var onShow = function () { checkLocation(); beat(); };
     var onHide = function () { beat("gone"); };
     var onResize = function () { placeFab(); };
@@ -3898,6 +4082,7 @@
         return false;
       },
       check: checkLocation,
+      tick: tick,
       state: function () { return { job: state.job, queued: state.queued, lastResult: state.lastResult, lastPath: state.lastPath, lift: state.lift, loginCode: state.loginCode, loginTries: state.loginTries }; },
       dispose: function () {
         if (state.disposed) return;
@@ -4018,10 +4203,17 @@
       return;
     }
     // 이 창에서 이미 작업 중이면(책갈피를 또 누름) 진행 패널만 다시 보여 줍니다.
+    // 1.20.0: 그 작업이 3분 넘게 아무 요청도 하지 않았으면(멈춤) 끝낸 것으로 보고 새로 시작합니다.
     if (win.__doogoSyncRunning) {
-      var current = win[RESIDENT_KEY];
-      if (current && typeof current.showPanel === "function") current.showPanel();
-      return;
+      var activity = win.__doogoSyncActivity;
+      if (typeof activity === "number" && Date.now() - activity >= STUCK_AFTER_MS) {
+        win.__doogoSyncRunning = false;
+        win.__doogoSyncRunId = 0;
+      } else {
+        var current = win[RESIDENT_KEY];
+        if (current && typeof current.showPanel === "function") current.showPanel();
+        return;
+      }
     }
     // 1.12.0: 이 창 오른쪽 아래에 동기화 버튼을 켜 둡니다(예전 버튼은 새 버전으로). 다음 작업은 DB센터가 이 창으로 보내면 바로 시작돼요.
     installResident(win, doogoOrigin);
@@ -4052,20 +4244,39 @@
   }
 
   // 작업 코드 하나를 실행합니다(책갈피를 누를 때 · 1.12.0부터는 이 창에 남은 버튼이 DB센터에서 온 코드를 받을 때도).
-  async function runSyncJob(win, doogoOrigin, code) {
+  async function runSyncJob(win, doogoOrigin, code, options) {
+    var opts = options || {};
     if (!doogoOrigin) {
       win.alert("DB센터 주소를 알 수 없습니다. DB센터 동기화 화면에서 책갈피를 다시 만들어 주세요.");
       return;
     }
+    // 1.20.0: 이 실행의 번호. 멈춘 작업으로 보고 끝냈으면(새 작업이 이 번호를 바꿈) 그 뒤 요청은 보내지 않고, 끝날 때 새 작업의 '작업 중' 표시를 지우지 않습니다.
+    var runId = (win.__doogoSyncRunSeq = (Number(win.__doogoSyncRunSeq) || 0) + 1);
+    var stopped = function () { return win.__doogoSyncRunId !== runId; };
     win.__doogoSyncRunning = true;
+    win.__doogoSyncRunId = runId;
+    markActivity(win);
     var resident = activeResident;
     var panel = createPanel(win.document, { minimize: true });
     if (resident) resident.jobStarted(code);
     var outcome = "error";
     panel.status("DB센터에서 작업을 받는 중…");
     var lastProgressAt = 0;
+    // DB센터에 '이 창이 작업을 받았어요'(로그인 확인 중)를 먼저 알립니다(작업을 차지하지 않음 — 로그인 전이면 작업은 DB센터에서 그대로 기다림).
+    // 로그인을 30초마다 다시 확인할 때(loginRetry)는 '로그인 필요'를 덮지 않게 보내지 않습니다.
+    var helloSeen = opts.loginRetry ? Promise.resolve(null) : sendHello(win, doogoOrigin, code, "seen");
+    var doogoFetch = guardFetch(win, win.fetch.bind(win), {
+      label: "DB센터 응답",
+      stopped: stopped,
+      timeoutFor: function (url) {
+        var match = /\/runner\/[^/?#]+(\/[a-z-]+)?/.exec(url);
+        return doogoTimeoutFor(match && match[1] ? match[1] : "");
+      }
+    });
     async function postJson(path, body) {
-      var response = await win.fetch(doogoOrigin + "/api/baljuora/runner/" + encodeURIComponent(code) + path, { method: body === undefined ? "GET" : "POST", headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      // 작업을 받을 때(GET)는 책갈피 버전을 함께 보냅니다(운영 기록 'runner start').
+      var url = doogoOrigin + "/api/baljuora/runner/" + encodeURIComponent(code) + path + (body === undefined && path === "" ? "?v=" + encodeURIComponent(VERSION) : "");
+      var response = await doogoFetch(url, { method: body === undefined ? "GET" : "POST", headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
       var json = await response.json().catch(function () { return null; });
       if (!response.ok || !json || json.ok === false) {
         // 응답 번호를 붙여 일시 오류(5xx)는 다시 보내고, 취소·만료(409)·없는 작업(404)은 바로 멈춥니다(결과 보내기).
@@ -4107,7 +4318,13 @@
       try { loadedScripts = Array.prototype.map.call(win.document.scripts, function (script) { return script.src; }).filter(Boolean); } catch { /* 무시 */ }
       // resourceEntries(1.11.0): 대시보드 화면이 이미 부른 발주오라 주소(쿼리 포함)를 같은 조건으로 다시 부르려고 읽습니다(값·토큰 없음).
       var resourceEntries = function () { try { return win.performance && win.performance.getEntriesByType ? win.performance.getEntriesByType("resource") : []; } catch { return []; } };
-      var runnerEnv = { fetch: win.fetch.bind(win), locks: win.navigator && win.navigator.locks, consoleOrigin: win.location.origin, pagePath: win.location.pathname, loadedScripts: loadedScripts, apiBase: win.__doogoSyncApiBase || API_BASE, doogoOrigin: doogoOrigin, convertImage: makeImageConverter(win), resourceEntries: resourceEntries };
+      // 1.20.0: 이 창의 모든 요청(발주오라 API·화면 코드·DB센터 이미지·저장소 올리기)에 시간 제한을 둡니다(guardFetch).
+      var pageFetch = guardFetch(win, win.fetch.bind(win), {
+        timeoutFor: baljuoraTimeoutFor,
+        label: function (url) { return String(url).indexOf(doogoOrigin) === 0 ? "DB센터 응답" : "발주오라 응답"; },
+        stopped: stopped
+      });
+      var runnerEnv = { fetch: pageFetch, locks: win.navigator && win.navigator.locks, consoleOrigin: win.location.origin, pagePath: win.location.pathname, loadedScripts: loadedScripts, apiBase: win.__doogoSyncApiBase || API_BASE, doogoOrigin: doogoOrigin, convertImage: makeImageConverter(win), resourceEntries: resourceEntries };
       runner = createRunner(runnerEnv);
       // 1.12.2: 작업을 받기 전에 발주오라 로그인부터 확인합니다. 로그인 전이면 작업을 쓰지 않고(DB센터에서 그대로 기다림) 이 창에서 기다렸다가
       // 로그인하면 저절로 시작합니다(예전에는 작업을 받은 뒤 로그인 오류로 작업이 끝나 DB센터에서 다시 눌러야 했음).
@@ -4115,6 +4332,17 @@
       try {
         runner.state.token = await runner.refreshToken();
       } catch (loginError) {
+        // 1.20.0: DB센터에 '로그인 필요'를 알립니다(운영 홈이 "발주오라 창에서 로그인하면 바로 시작돼요"로 안내). DB센터가 더는 이 작업을
+        // 기다리지 않으면(취소·다른 창에서 시작·끝남·만료) 로그인을 기다리지 않고 그만둡니다.
+        await helloSeen;
+        var answer = await sendHello(win, doogoOrigin, code, "login");
+        var stopText = answer && (answer.gone || (answer.status && answer.status !== "waiting")) ? helloStopText(answer) : "";
+        if (stopText) {
+          clearLoginWait(win);
+          panel.status(stopText);
+          panel.log(describeError(loginError));
+          return;
+        }
         outcome = "login";
         rememberLoginWait(win, code);
         panel.status("발주오라에 로그인되어 있지 않아요. 이 창에서 로그인하면 기다리는 작업이 저절로 시작돼요.");
@@ -4223,13 +4451,25 @@
         await postJson("/results", { final: true, error: message, diagnostics: runner ? runner.diagnostics({ fatal: true }) : { version: VERSION, fatal: true } });
       } catch { /* 작업이 이미 끝났거나 만료 */ }
     } finally {
-      win.__doogoSyncRunning = false;
-      if (resident) resident.jobEnded(outcome, panel, code);
+      // 1.20.0: 멈춘 작업으로 보고 끝낸 실행(다른 실행이 번호를 바꿈)은 새 작업의 '작업 중' 표시·버튼 상태를 건드리지 않습니다.
+      if (!stopped()) {
+        win.__doogoSyncRunning = false;
+        win.__doogoSyncRunId = 0;
+        if (resident) resident.jobEnded(outcome, panel, code);
+      } else if (panel && !panel.closed) {
+        panel.status("멈춘 작업으로 보고 끝냈어요. 새 작업이 이어서 시작했어요.");
+      }
     }
   }
 
   var internals = {
     VERSION: VERSION,
+    TIMEOUT_MS: TIMEOUT_MS,
+    STUCK_AFTER_MS: STUCK_AFTER_MS,
+    guardFetch: guardFetch,
+    sendHello: sendHello,
+    helloStopText: helloStopText,
+    baljuoraTimeoutFor: baljuoraTimeoutFor,
     toNumber: toNumber,
     unwrap: unwrap,
     pickArray: pickArray,

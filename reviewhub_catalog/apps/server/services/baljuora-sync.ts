@@ -44,6 +44,8 @@ import {
   toPrice,
   BALJUORA_PULL_ONLY_FIELDS,
   type BaljuoraBaseline,
+  type BaljuoraJobProgress,
+  type BaljuoraRunnerHelloState,
   type BaljuoraExtraField,
   type BaljuoraPushExtra,
   type BaljuoraSnapshotExtra,
@@ -503,7 +505,7 @@ function buildJobView(row: JobLight, meta: PlanMeta, details?: { results: string
     total: meta.total,
     daily: meta.daily,
     salesRange: meta.salesRange,
-    progress: parseJson<{ done: number; total: number; message: string } | null>(row.progress, null),
+    progress: parseJson<BaljuoraJobProgress | null>(row.progress, null),
     summary: parseJson<Record<string, unknown> | null>(row.summary, null),
     items: details ? (results?.items ?? []) : undefined,
     diagnostics: details ? parseJson<Record<string, unknown> | null>(details.diagnostics, null) : undefined
@@ -1157,18 +1159,51 @@ function assertRunnable(row: JobLight) {
   if (row.status === "done" || row.status === "failed") throw new DatabaseError("DATABASE_QUERY_FAILED", "이미 끝난 작업입니다. DB센터에서 결과를 확인해 주세요.", 409);
 }
 
-export async function startRunnerJob(code: string) {
+// 책갈피 버전(1.20.0부터 작업을 받을 때 ?v=로 보냄): 숫자와 점만, 20자까지
+export function cleanRunnerVersion(value: unknown): string | null {
+  return typeof value === "string" && /^[0-9][0-9.]{0,19}$/.test(value.trim()) ? value.trim() : null;
+}
+
+export async function startRunnerJob(code: string, options: { version?: string | null } = {}) {
   return guard(async () => {
     const row = await findJobByCode(code);
     assertRunnable(row);
     const plan = await jobPlan(row.id);
     if (!plan) throw new DatabaseError("DATABASE_QUERY_FAILED", "작업 내용을 읽지 못했습니다.", 500);
     if (row.status === "waiting") {
+      const progress: BaljuoraJobProgress = { done: 0, total: plan.type === "push" ? pushTotal(plan) : 0, message: "발주오라 창에서 시작했습니다.", at: nowIso() };
       await getDb().update(baljuoraSyncJobs)
-        .set({ status: "running", startedAt: nowIso(), progress: JSON.stringify({ done: 0, total: plan.type === "push" ? pushTotal(plan) : 0, message: "발주오라 창에서 시작했습니다." }) })
+        .set({ status: "running", startedAt: nowIso(), progress: JSON.stringify(progress) })
         .where(eq(baljuoraSyncJobs.id, row.id));
+      // 2026-12-05: 발주오라 창이 작업을 실제로 받았는지 운영 기록으로 알 수 있게 한 줄(예전에는 받기·진행 요청에 기록이 없어 '받지 않음'과 '받고 멈춤'을 가를 수 없었음)
+      console.info(`[baljuora-sync] runner start ${JSON.stringify({ job: row.id.slice(0, 8), type: row.type, ops: (plan as { ops?: string }).ops ?? null, version: cleanRunnerVersion(options.version), waitedSeconds: Math.max(0, Math.round((Date.now() - Date.parse(row.createdAt)) / 1000)) })}`);
     }
     return { jobId: row.id, type: row.type, expiresAt: row.expiresAt, plan };
+  });
+}
+
+// 발주오라 창(책갈피 1.20.0)이 작업을 차지하지 않고 알려 오는 상태: 받음(로그인 확인 중) · 로그인 기다림 · 앞 작업 중.
+// 기다리는 작업에만 적고(상태는 그대로 '기다림'), 이미 시작했거나 끝난 작업이면 그 상태만 돌려줍니다(책갈피는 끝난 작업이면 로그인 기다리기를 그만둠).
+const RUNNER_HELLO_MESSAGES: Record<BaljuoraRunnerHelloState, string> = {
+  seen: "발주오라 창이 작업을 받았어요. 발주오라 로그인을 확인하는 중이에요.",
+  login: "발주오라 창이 작업을 받았어요. 그 창에서 발주오라에 로그인하면 바로 시작돼요.",
+  queued: "발주오라 창이 앞 작업을 마치는 중이에요. 끝나면 이어서 시작돼요."
+};
+
+export async function recordRunnerHello(code: string, input: { state: BaljuoraRunnerHelloState; version?: string | null }) {
+  return guard(async () => {
+    const row = await findJobByCode(code);
+    if (row.status !== "waiting") return { ok: true, status: row.status };
+    const previous = parseJson<BaljuoraJobProgress | null>(row.progress, null);
+    const at = nowIso();
+    const version = cleanRunnerVersion(input.version);
+    const value: BaljuoraJobProgress = { done: 0, total: previous?.total ?? 0, message: RUNNER_HELLO_MESSAGES[input.state], at, runner: { state: input.state, version, at } };
+    await getDb().update(baljuoraSyncJobs)
+      .set({ progress: JSON.stringify(value) })
+      .where(and(eq(baljuoraSyncJobs.id, row.id), eq(baljuoraSyncJobs.status, "waiting")));
+    // 같은 상태를 30초마다 다시 알려 오므로 기록은 상태가 바뀔 때만 남깁니다.
+    if (previous?.runner?.state !== input.state) console.info(`[baljuora-sync] runner hello ${JSON.stringify({ job: row.id.slice(0, 8), type: row.type, state: input.state, version })}`);
+    return { ok: true, status: row.status };
   });
 }
 
@@ -1184,10 +1219,12 @@ export async function recordRunnerProgress(code: string, progress: { done: numbe
   return guard(async () => {
     const row = await findJobByCode(code);
     assertRunnable(row);
-    const value = {
+    const value: BaljuoraJobProgress = {
       done: Math.max(0, Math.floor(progress.done)),
       total: Math.max(0, Math.floor(progress.total)),
-      message: collapseName(progress.message).slice(0, 300)
+      message: collapseName(progress.message).slice(0, 300),
+      // 마지막 소식 시각: 운영 홈이 "발주오라 창에서 N분째 소식이 없어요"를 알릴 때 씀
+      at: nowIso()
     };
     // 늦게 도착한 진행 소식이 이미 끝난(완료·취소) 작업을 '진행 중'으로 되돌리지 않게 기다림·진행 중일 때만 적습니다.
     await getDb().update(baljuoraSyncJobs)

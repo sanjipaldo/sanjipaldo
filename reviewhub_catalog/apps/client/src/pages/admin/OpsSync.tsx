@@ -11,11 +11,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Clock3, ExternalLink, Loader2, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
-import { BALJUORA_FIELD_SHORT_LABELS, type BaljuoraSyncField } from "@repo/shared/baljuora-sync";
+import { BALJUORA_FIELD_SHORT_LABELS, BALJUORA_RUNNER_SILENT_MS, baljuoraWaitingStage, type BaljuoraJobProgress, type BaljuoraSyncField, type BaljuoraWaitingStage } from "@repo/shared/baljuora-sync";
 import { DEFAULT_FULL_SYNC_OPTIONS, FULL_SYNC_IMPORT_LABELS, FULL_SYNC_INITIAL_LABELS, type FullSyncApplyStep, type FullSyncApplyTotals, type FullSyncImportVisibility, type FullSyncInitialPolicy, type FullSyncOptions } from "@repo/shared/baljuora-full-sync";
 import { apiFetch } from "@/lib/api";
 import { clearJobCode, loadJobCode, saveJobCode } from "@/lib/baljuora-job-code";
-import { runnerOpenMessage, useBaljuoraRunner } from "@/lib/baljuora-window";
+import { forgetBaljuoraRunner, runnerOpenMessage, useBaljuoraOpenedAt, useBaljuoraRunner } from "@/lib/baljuora-window";
+import { detectInstallPlatform } from "@/lib/app-install";
 import { addDays, seoulDateKey } from "@repo/shared/supplier-portal";
 import { AdminSheetModal } from "./admin-sheet-modal";
 import { SalesOrdersModal, salesOrderTabFor, type SalesOrderTab } from "./sales-orders-modal";
@@ -34,7 +35,7 @@ export type OpsJobView = {
   finishedAt: string | null;
   expiresAt: string;
   total?: number | null;
-  progress: { done: number; total: number; message: string } | null;
+  progress: BaljuoraJobProgress | null;
   summary: Record<string, unknown> | null;
 };
 type SupplierResult = { read: number; added: number; names: string[]; fromLines: number; error: string | null };
@@ -525,13 +526,15 @@ const FULL_PHASE_TEXT: Partial<Record<FullPhase, string>> = {
 // 전체 동기화 🔄 · 주문 동기화 🧾 · 상품 동기화 📦 (운영 홈 칸과 같은 Fluent 3D, ops-sync.css). 도는 중에는 그림 대신 도는 표시.
 const SYNC_ICONS = { full: "arrows-cycle", orders: "receipt", products: "package" } as const satisfies Record<string, Icon3DName>;
 
-function SyncButtonIcon({ name, spinning }: { name: Icon3DName; spinning: boolean }) {
+// 2026-12-05: 발주오라 창에서 시작을 기다리는 동안에는 돌지 않고 모래시계(⌛)를 보여 줍니다 — 예전에는 기다리기만 해도 30분 동안 돌아
+// "동기화가 계속 돌아가는데 완료가 안 된다"로 보였습니다. 실제로 읽거나·반영하거나·보내는 동안만 돕니다.
+function SyncButtonIcon({ name, spinning, waiting = false }: { name: Icon3DName; spinning: boolean; waiting?: boolean }) {
   if (spinning) return <span className="osync-icon is-spinning" aria-hidden="true"><Loader2 className="osync-spin" size={20} /></span>;
-  return <span className="osync-icon" aria-hidden="true"><img src={icon3dSrc(name)} alt="" width="28" height="28" decoding="async" draggable={false} /></span>;
+  return <span className={`osync-icon${waiting ? " is-waiting" : ""}`} aria-hidden="true"><img src={icon3dSrc(waiting ? "hourglass" : name)} alt="" width="28" height="28" decoding="async" draggable={false} /></span>;
 }
 
-function SyncWhen({ active, activeText, lastAt, ready }: { active: boolean; activeText: string; lastAt: string | null; ready: boolean }) {
-  const warn = ready && !active && (!lastAt || !isTodaySeoul(lastAt));
+function SyncWhen({ active, activeText, lastAt, ready, attention = false }: { active: boolean; activeText: string; lastAt: string | null; ready: boolean; attention?: boolean }) {
+  const warn = (ready && !active && (!lastAt || !isTodaySeoul(lastAt))) || (active && attention);
   return (
     <p className={`osync-last${warn ? " is-warn" : ""}${active ? " is-active" : ""}`} aria-live="polite" title={!active && lastAt ? `마지막 동기화 ${formatSyncTime(lastAt)}` : undefined}>
       {active ? activeText : lastAt ? <><Clock3 size={12} aria-hidden="true" /> {shortSyncTime(lastAt)}<small> · {relativeTime(lastAt)}</small></> : ready ? "아직 동기화한 적 없어요" : "DB 업데이트 뒤에 쓸 수 있어요"}
@@ -553,11 +556,17 @@ export function OpsSyncButtons({ state }: { state: OpsSyncState }) {
   const productsLast = latestTime(status?.products.last?.finishedAt, fullLastAt);
   const pushProgress = status?.products.pushJob?.progress;
   const fullPushProgress = full.pushJob?.progress;
-  const runner = useBaljuoraRunner();
-  const waitingText = runner ? RUNNER_WAITING_TEXT : PRODUCT_PHASE_TEXT.waiting ?? "";
-  const ordersText = ordersJob?.status === "waiting" ? waitingText : ordersJob?.progress?.message || "주문을 읽는 중…";
-  const productsText = productPhase === "sending" && pushProgress && pushProgress.total > 0 ? `발주오라로 보내는 중 ${count(pushProgress.done)} / ${count(pushProgress.total)}` : productPhase === "waiting" ? waitingText : PRODUCT_PHASE_TEXT[productPhase] ?? "";
-  const fullText = full.phase === "waiting" ? waitingText
+  const runner = Boolean(useBaljuoraRunner());
+  // 발주오라 창에서 시작을 기다리는 작업: 받음 · 로그인 필요 · 앞 작업 중 · 받지 않음(2026-12-05)
+  const ordersWaiting = ordersJob?.status === "waiting";
+  const productsWaiting = productPhase === "waiting";
+  const fullWaiting = full.phase === "waiting";
+  const ordersWait = useWaitingStage(ordersWaiting ? ordersJob : null);
+  const productsWait = useWaitingStage(productsWaiting ? status?.products.compareJob ?? null : null);
+  const fullWait = useWaitingStage(fullWaiting ? full.compareJob : null);
+  const ordersText = ordersWaiting ? waitingLine(ordersWait, runner) : ordersJob?.progress?.message || "주문을 읽는 중…";
+  const productsText = productPhase === "sending" && pushProgress && pushProgress.total > 0 ? `발주오라로 보내는 중 ${count(pushProgress.done)} / ${count(pushProgress.total)}` : productsWaiting ? waitingLine(productsWait, runner) : PRODUCT_PHASE_TEXT[productPhase] ?? "";
+  const fullText = fullWaiting ? waitingLine(fullWait, runner)
     : full.phase === "applying" && full.apply && full.apply.total > 0 ? `DB센터에 반영 중 ${count(full.apply.done)} / ${count(full.apply.total)}`
       : full.phase === "sending" && fullPushProgress && fullPushProgress.total > 0 ? `발주오라로 보내는 중 ${count(fullPushProgress.done)} / ${count(fullPushProgress.total)}`
         : FULL_PHASE_TEXT[full.phase] ?? "";
@@ -565,25 +574,25 @@ export function OpsSyncButtons({ state }: { state: OpsSyncState }) {
   return (
     <div className="osync" role="group" aria-label="발주오라 동기화">
       <div className="osync-item is-full">
-        <button type="button" className={`osync-button is-full${fullActive ? " is-working" : ""}`} onClick={() => void state.openFull()} disabled={disabled || fullActive} title="발주오라와 DB센터를 양쪽으로 모두 맞춰요: 주문·매출처·매입처·상품·카테고리·배송 정책">
-          <SyncButtonIcon name={SYNC_ICONS.full} spinning={busy === "full-preview" || busy === "full" || fullActive} />
+        <button type="button" className={`osync-button is-full${fullActive ? " is-working" : ""}${fullActive && fullWaiting ? " is-waiting" : ""}`} onClick={() => void state.openFull()} disabled={disabled || fullActive} title="발주오라와 DB센터를 양쪽으로 모두 맞춰요: 주문·매출처·매입처·상품·카테고리·배송 정책">
+          <SyncButtonIcon name={SYNC_ICONS.full} spinning={busy === "full-preview" || busy === "full" || (fullActive && !fullWaiting)} waiting={fullActive && fullWaiting} />
           <span className="osync-label"><b>전체 동기화</b><small>DB센터 ↔ 발주오라</small></span>
         </button>
-        <SyncWhen active={fullActive} activeText={fullText} lastAt={fullLastAt} ready={ready} />
+        <SyncWhen active={fullActive} activeText={fullText} lastAt={fullLastAt} ready={ready} attention={fullWaiting && needsAttention(fullWait)} />
       </div>
       <div className="osync-item">
-        <button type="button" className={`osync-button is-orders${ordersActive ? " is-working" : ""}`} onClick={() => void state.startOrders()} disabled={disabled || ordersActive} title="발주오라의 주문·매출처·매입처를 DB센터에 맞춰요(통계·거래처·정산·주문 관리)">
-          <SyncButtonIcon name={SYNC_ICONS.orders} spinning={busy === "orders" || ordersActive} />
+        <button type="button" className={`osync-button is-orders${ordersActive ? " is-working" : ""}${ordersActive && ordersWaiting ? " is-waiting" : ""}`} onClick={() => void state.startOrders()} disabled={disabled || ordersActive} title="발주오라의 주문·매출처·매입처를 DB센터에 맞춰요(통계·거래처·정산·주문 관리)">
+          <SyncButtonIcon name={SYNC_ICONS.orders} spinning={busy === "orders" || (ordersActive && !ordersWaiting)} waiting={ordersActive && ordersWaiting} />
           <span className="osync-label"><b>주문 동기화</b><small>발주오라 → DB센터</small></span>
         </button>
-        <SyncWhen active={ordersActive} activeText={ordersText} lastAt={ordersLast} ready={ready} />
+        <SyncWhen active={ordersActive} activeText={ordersText} lastAt={ordersLast} ready={ready} attention={ordersWaiting && needsAttention(ordersWait)} />
       </div>
       <div className="osync-item">
-        <button type="button" className={`osync-button is-products${productsActive ? " is-working" : ""}`} onClick={() => void state.openProducts()} disabled={disabled || productsActive} title="DB센터에서 바꾼 상품(신규·가격·삭제·품절·미노출·카테고리·배송 정책)을 발주오라에 맞춰요">
-          <SyncButtonIcon name={SYNC_ICONS.products} spinning={busy === "preview" || busy === "products" || productsActive} />
+        <button type="button" className={`osync-button is-products${productsActive ? " is-working" : ""}${productsActive && productsWaiting ? " is-waiting" : ""}`} onClick={() => void state.openProducts()} disabled={disabled || productsActive} title="DB센터에서 바꾼 상품(신규·가격·삭제·품절·미노출·카테고리·배송 정책)을 발주오라에 맞춰요">
+          <SyncButtonIcon name={SYNC_ICONS.products} spinning={busy === "preview" || busy === "products" || (productsActive && !productsWaiting)} waiting={productsActive && productsWaiting} />
           <span className="osync-label"><b>상품 동기화</b><small>DB센터 → 발주오라</small></span>
         </button>
-        <SyncWhen active={productsActive} activeText={productsText} lastAt={productsLast} ready={ready} />
+        <SyncWhen active={productsActive} activeText={productsText} lastAt={productsLast} ready={ready} attention={productsWaiting && needsAttention(productsWait)} />
       </div>
       {state.openerSheet}
     </div>
@@ -596,39 +605,196 @@ function percentOf(job: OpsJobView | null | undefined, fallback: number) {
   return job?.status === "running" ? fallback : 4;
 }
 
-function WaitingBlock({ state, job, text }: { state: OpsSyncState; job: OpsJobView; text: React.ReactNode }) {
+// ─── 발주오라 창이 작업을 받았는지(2026-12-05 관리자 신고 "동기화가 계속 돌아가는데 완료가 안 된다") ───────────────────
+// 예전에는 발주오라 창이 작업을 받지 않아도(창이 없음 · 책갈피 스크립트가 없음 · 휴대폰에서 발주오라 탭이 뒤로 가 멈춤 · 로그인 풀림)
+// 30분 동안 버튼만 돌며 "기다리는 중"이었습니다. 이제 발주오라 창(책갈피 1.20.0)이 알려 오는 상태(받음 · 로그인 필요 · 앞 작업 중)를 보여 주고,
+// 보낸 지 15초가 지나도 아무 소식이 없으면 "발주오라 창이 작업을 받지 않았어요"와 할 일을 바로 보여 줍니다(버튼은 기다리는 동안 돌지 않음).
+
+function useNow(active: boolean, everyMs = 1000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), everyMs);
+    return () => window.clearInterval(timer);
+  }, [active, everyMs]);
+  return now;
+}
+
+// 받지 않은 작업마다 한 번만 '책갈피가 켜진 창' 기억을 지웁니다(그 창이 다시 알려 오면 다시 기억).
+const forgottenRunners = new Set<string>();
+
+export type WaitingInfo = { stage: BaljuoraWaitingStage | null; waitedMs: number };
+
+/** 기다리는 작업의 단계(보냄 · 받음 · 로그인 필요 · 앞 작업 중 · 받지 않음)와 보낸 뒤 지난 시간. 기다리는 작업이 아니면 stage null. */
+export function useWaitingStage(job: OpsJobView | null | undefined): WaitingInfo {
+  const waiting = Boolean(job && job.status === "waiting");
+  const openedAt = useBaljuoraOpenedAt();
+  const now = useNow(waiting);
+  const created = job ? parseTime(job.createdAt).getTime() : 0;
+  // 보낸 때 = 작업을 만든 때와 이 탭에서 발주오라 창을 마지막으로 연(다시 보낸) 때 중 늦은 쪽
+  const sentAt = Math.max(Number.isFinite(created) ? created : 0, openedAt);
+  const stage = waiting && job ? baljuoraWaitingStage(job.progress, sentAt, now) : null;
+  const jobId = job?.id ?? null;
+  useEffect(() => {
+    if (stage === "unanswered" && jobId && !forgottenRunners.has(jobId)) {
+      forgottenRunners.add(jobId);
+      forgetBaljuoraRunner();
+    }
+  }, [stage, jobId]);
+  return { stage, waitedMs: Math.max(0, now - sentAt) };
+}
+
+function clockText(ms: number) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function agoText(ms: number) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return seconds < 60 ? `${seconds}초` : `${Math.floor(seconds / 60)}분`;
+}
+
+function hourMinute(value: string) {
+  const date = parseTime(value);
+  return Number.isNaN(date.getTime()) ? "" : new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit" }).format(date);
+}
+
+// 칸 제목 · 버튼 밑 한 줄에 쓰는 기다림 문구
+function waitingTitle(stage: BaljuoraWaitingStage | null, runner: boolean) {
+  if (stage === "seen") return "발주오라 창이 작업을 받았어요";
+  if (stage === "login") return "발주오라 로그인이 필요해요";
+  if (stage === "queued") return "발주오라 창이 앞 작업을 마치는 중";
+  if (stage === "unanswered") return "발주오라 창이 작업을 받지 않았어요";
+  return runner ? RUNNER_WAITING_TEXT : "발주오라 창에서 책갈피를 눌러 주세요";
+}
+
+function waitingLine(wait: WaitingInfo, runner: boolean) {
+  if (wait.stage === "unanswered") return "발주오라 창이 작업을 받지 않았어요 · 아래 안내를 봐 주세요";
+  if (wait.stage === "seen") return "발주오라 창이 받았어요 · 로그인 확인 중";
+  if (wait.stage === "login" || wait.stage === "queued") return waitingTitle(wait.stage, runner);
+  return `${waitingTitle(wait.stage, runner)} · ${clockText(wait.waitedMs)}`;
+}
+
+const needsAttention = (wait: WaitingInfo) => wait.stage === "unanswered" || wait.stage === "login";
+
+function WaitingState({ wait, expiresAt, text }: { wait: WaitingInfo; expiresAt: string; text: React.ReactNode }) {
+  const platform = detectInstallPlatform();
+  const stage = wait.stage ?? "sent";
+  if (stage === "sent" || stage === "seen") {
+    return (
+      <>
+        <p className="osync-wait-line" role="status">
+          <Loader2 className="osync-spin" size={14} aria-hidden="true" />
+          <span>{stage === "seen" ? "발주오라 창이 작업을 받았어요 · 발주오라 로그인을 확인하는 중…" : "발주오라 창으로 작업을 보냈어요 · 시작을 기다리는 중"}</span>
+          <time>{clockText(wait.waitedMs)}</time>
+        </p>
+        <p>{text}</p>
+      </>
+    );
+  }
+  if (stage === "login") {
+    return (
+      <div className="osync-wait-card is-login" role="alert">
+        <Icon3D name="key" tone="amber" size="sm" className="osync-wait-icon" />
+        <div>
+          <b>발주오라에 로그인해 주세요</b>
+          <p>발주오라 창이 작업을 받았는데 발주오라 로그인이 풀려 있어요. 그 창에서 로그인하면 바로 시작돼요(30초마다 다시 확인해요).{platform.mobile ? " 휴대폰은 아래 '발주오라 창으로 가기'를 눌러 그 창(탭)에서 로그인해 주세요." : ""}</p>
+        </div>
+      </div>
+    );
+  }
+  if (stage === "queued") {
+    return (
+      <div className="osync-wait-card is-queued" role="status">
+        <Icon3D name="hourglass" tone="blue" size="sm" className="osync-wait-icon" />
+        <div>
+          <b>발주오라 창이 앞 작업을 마치는 중이에요</b>
+          <p>앞 작업이 끝나면 이 작업을 이어서 시작해요. 앞 작업이 3분 넘게 멈춰 있으면 저절로 끝내고 이 작업을 시작해요.</p>
+        </div>
+      </div>
+    );
+  }
+  const until = hourMinute(expiresAt);
+  return (
+    <div className="osync-wait-card is-unanswered" role="alert">
+      <Icon3D name="warning" tone="amber" size="sm" className="osync-wait-icon" />
+      <div>
+        <b>발주오라 창이 아직 작업을 받지 않았어요 <small>보낸 지 {agoText(wait.waitedMs)}</small></b>
+        <ol>
+          <li>{platform.mobile
+            ? <>휴대폰은 <b>발주오라 창(탭)이 화면에 떠 있어야</b> 시작돼요. 아래 <b>발주오라 창으로 가기</b>를 눌러 그 창으로 가 주세요.</>
+            : <>아래 <b>발주오라 창으로 가기</b>를 눌러 발주오라 창을 앞으로 가져와 주세요.</>}</li>
+          <li>그 창 오른쪽 아래에 <b>동기화</b> 버튼이 보이면 저절로 시작돼요. 버튼이 없으면 그 창에서 책갈피 <b>두고푸드 동기화</b>를 한 번 실행해 주세요{platform.mobile ? (platform.os === "ios" ? "(북마크 › 두고동기화)" : "(주소창에 두고동기화 → 별(★) 줄)") : ""}.</li>
+          <li>로그인 화면이 나오면 먼저 로그인해 주세요. 로그인하면 이어서 시작돼요.</li>
+          <li>그래도 시작되지 않으면 <b>취소</b>하고 동기화 버튼을 다시 눌러 주세요.{until ? ` 이 작업은 ${until}까지 기다려요.` : ""}</li>
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+function WaitingBlock({ state, job, wait, text }: { state: OpsSyncState; job: OpsJobView; wait: WaitingInfo; text: React.ReactNode }) {
   const saved = state.codes[job.id];
+  const go = needsAttention(wait);
   return (
     <>
-      <p>{text}</p>
+      <WaitingState wait={wait} expiresAt={job.expiresAt} text={text} />
       <BaljuoraJobCode jobId={job.id} code={saved?.code ?? null} expiresAt={job.expiresAt} onReissued={state.reissued} />
-      {saved?.consoleUrl && <BaljuoraWindowLink className="primary-action osync-open" href={saved.consoleUrl}><ExternalLink size={15} aria-hidden="true" /> 발주오라 관리자 창 다시 열기</BaljuoraWindowLink>}
-      <BaljuoraRunnerHint />
+      <div className="osync-wait-actions">
+        {saved?.consoleUrl && <BaljuoraWindowLink className="primary-action osync-open" href={saved.consoleUrl}><ExternalLink size={15} aria-hidden="true" /> {go ? "발주오라 창으로 가기" : "발주오라 관리자 창 다시 열기"}</BaljuoraWindowLink>}
+        <button type="button" className="osync-wait-cancel" onClick={() => void state.cancel(job.id)} disabled={state.busy === "cancel"}>취소</button>
+      </div>
+      {wait.stage !== "login" && wait.stage !== "queued" && <BaljuoraRunnerHint />}
     </>
+  );
+}
+
+// 진행 중인 작업에서 발주오라 창 소식이 4분 넘게 없을 때(휴대폰에서 발주오라 탭이 뒤로 가 멈춤 · 창을 닫음 · 연결 끊김)
+function SilentNotice({ state, job }: { state: OpsSyncState; job: OpsJobView | null | undefined }) {
+  const running = Boolean(job && job.status === "running");
+  const now = useNow(running, 5000);
+  if (!job || !running) return null;
+  const at = job.progress?.at ? parseTime(job.progress.at).getTime() : Number.NaN;
+  if (!Number.isFinite(at) || now - at < BALJUORA_RUNNER_SILENT_MS) return null;
+  const platform = detectInstallPlatform();
+  return (
+    <div className="osync-wait-card is-silent" role="alert">
+      <Icon3D name="warning" tone="amber" size="sm" className="osync-wait-icon" />
+      <div>
+        <b>발주오라 창에서 {Math.floor((now - at) / 60_000)}분째 새 소식이 없어요</b>
+        <p>{platform.mobile ? "휴대폰은 발주오라 창(탭)이 화면에 떠 있어야 진행돼요. 탭 목록에서 발주오라 창으로 가 주세요. " : "발주오라 창이 닫혔거나 연결이 끊겼을 수 있어요. 발주오라 창을 확인해 주세요. "}창을 닫았다면 취소한 뒤 다시 눌러 주세요(소식이 30분 동안 없으면 저절로 끝나요).</p>
+        <div className="osync-wait-actions">
+          <button type="button" className="osync-wait-cancel" onClick={() => void state.cancel(job.id)} disabled={state.busy === "cancel"}>취소</button>
+        </div>
+      </div>
+    </div>
   );
 }
 
 function OrdersPanel({ state }: { state: OpsSyncState }) {
   const { status, busy, finishedOrders, dismissed } = state;
-  const runner = useBaljuoraRunner();
+  const runner = Boolean(useBaljuoraRunner());
   // 최근 7일 주문 현황 칸을 누르면 그 상태의 주문 목록(2026-11-29)
   const [ordersTab, setOrdersTab] = useState<SalesOrderTab | null>(null);
   const closeOrders = useCallback(() => setOrdersTab(null), []);
   const job = status?.orders.job ?? null;
+  const wait = useWaitingStage(job);
   if (job && isActiveJob(job)) {
     return (
       <section className="admin-card osync-panel" aria-live="polite">
         <div className="osync-panel-head">
           <Icon3D name={SYNC_ICONS.orders} tone="blue" size="sm" className="osync-panel-icon" />
-          <h2>{job.status === "waiting" ? `주문 동기화 · ${runner ? RUNNER_WAITING_TEXT : "발주오라 창에서 책갈피를 눌러 주세요"}` : "주문 동기화 · 발주오라 주문을 읽는 중"}</h2>
+          <h2>{job.status === "waiting" ? `주문 동기화 · ${waitingTitle(wait.stage, runner)}` : "주문 동기화 · 발주오라 주문을 읽는 중"}</h2>
           <button type="button" className="osync-close" onClick={() => void state.cancel(job.id)} disabled={busy === "cancel"} aria-label="주문 동기화 취소" title="취소"><X size={17} /></button>
         </div>
         {job.status === "waiting" ? (
-          <WaitingBlock state={state} job={job} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 한 번 누르면 매출처·매입처·주문(상품 줄)·과세 여부를 읽어 DB센터에 맞춰요. 새 매입처는 공급사 관리에 등록해요.</>} />
+          <WaitingBlock state={state} job={job} wait={wait} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 한 번 누르면 매출처·매입처·주문(상품 줄)·과세 여부를 읽어 DB센터에 맞춰요. 새 매입처는 공급사 관리에 등록해요.</>} />
         ) : (
           <>
             <div className="osync-bar"><div style={{ width: `${percentOf(job, 15)}%` }} /></div>
             <p>{job.progress?.message || "발주오라 주문을 읽는 중…"}</p>
+            <SilentNotice state={state} job={job} />
           </>
         )}
       </section>
@@ -711,11 +877,12 @@ function leftoverText(leftovers: Leftovers | null) {
 
 function ProductsPanel({ state }: { state: OpsSyncState }) {
   const { status, busy, finishedProducts, dismissed, linkingExpired } = state;
-  const runner = useBaljuoraRunner();
+  const runner = Boolean(useBaljuoraRunner());
   const products = status?.products;
   const phase = products?.phase ?? "idle";
   const compareJob = products?.compareJob ?? null;
   const pushJob = products?.pushJob ?? null;
+  const wait = useWaitingStage(phase === "waiting" ? compareJob : null);
   if (products && ACTIVE_PHASES.includes(phase) && compareJob && !linkingExpired) {
     const activeJob = phase === "sending" ? pushJob : compareJob;
     const stalled = phase === "linking" && products.stalled;
@@ -723,12 +890,12 @@ function ProductsPanel({ state }: { state: OpsSyncState }) {
       <section className="admin-card osync-panel is-products" aria-live="polite">
         <div className="osync-panel-head">
           <Icon3D name={SYNC_ICONS.products} tone="green" size="sm" className="osync-panel-icon" />
-          <h2>{phase === "waiting" ? `상품 동기화 · ${runner ? RUNNER_WAITING_TEXT : "발주오라 창에서 책갈피를 눌러 주세요"}` : stalled ? "상품 동기화 · 발주오라 창이 보내기로 이어 가지 못했어요" : "상품 동기화 · DB센터 → 발주오라"}</h2>
+          <h2>{phase === "waiting" ? `상품 동기화 · ${waitingTitle(wait.stage, runner)}` : stalled ? "상품 동기화 · 발주오라 창이 보내기로 이어 가지 못했어요" : "상품 동기화 · DB센터 → 발주오라"}</h2>
           {activeJob && isActiveJob(activeJob) && <button type="button" className="osync-close" onClick={() => void state.cancel(activeJob.id)} disabled={busy === "cancel"} aria-label="상품 동기화 취소" title="취소"><X size={17} /></button>}
         </div>
         <ProductSteps phase={phase} />
         {phase === "waiting" ? (
-          <WaitingBlock state={state} job={compareJob} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 <b>한 번만</b> 누르면 발주오라 상품을 읽고, 같은 창에서 이어서 DB센터에서 바꾼 상품을 발주오라로 보내요.</>} />
+          <WaitingBlock state={state} job={compareJob} wait={wait} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 <b>한 번만</b> 누르면 발주오라 상품을 읽고, 같은 창에서 이어서 DB센터에서 바꾼 상품을 발주오라로 보내요.</>} />
         ) : stalled ? (
           <>
             <p>발주오라 상품은 다 읽었는데 보내기를 시작하지 못했어요(발주오라 창을 닫았거나 연결이 끊김). <b>이어서 보내기</b>를 누르면 발주오라 창으로 보내기 작업을 보내요. 오른쪽 아래 동기화 버튼이 켜진 창이면 바로, 새로 열린 창이면 책갈피를 한 번 더 누르면 보내요.</p>
@@ -739,6 +906,7 @@ function ProductsPanel({ state }: { state: OpsSyncState }) {
             <div className="osync-bar"><div style={{ width: `${phase === "linking" ? 50 : percentOf(activeJob, 12)}%` }} /></div>
             <p>{phase === "linking" ? "방금 읽은 발주오라 값으로 보낼 변경을 정하는 중이에요. 발주오라 창을 닫지 말아 주세요." : activeJob?.progress?.message || PRODUCT_PHASE_TEXT[phase]}</p>
             {phase === "sending" && products.planned && <p className="osync-sub">보내는 것: {plannedText(products.planned)}</p>}
+            {(phase === "reading" || phase === "sending") && <SilentNotice state={state} job={activeJob} />}
           </>
         )}
       </section>
@@ -930,11 +1098,12 @@ function fullLeftoverText(leftovers: FullLeftovers | null) {
 
 function FullSyncPanel({ state }: { state: OpsSyncState }) {
   const { status, busy, finishedFull, dismissed, fullExpired } = state;
-  const runner = useBaljuoraRunner();
+  const runner = Boolean(useBaljuoraRunner());
   const full = status?.full ?? EMPTY_FULL_STATUS;
   const phase = full.phase;
   const compareJob = full.compareJob;
   const pushJob = full.pushJob;
+  const wait = useWaitingStage(phase === "waiting" ? compareJob : null);
   if (FULL_ACTIVE_PHASES.includes(phase) && compareJob && !fullExpired) {
     const activeJob = phase === "sending" ? pushJob : compareJob;
     const stalled = full.stalled && (phase === "applying" || phase === "linking");
@@ -944,12 +1113,12 @@ function FullSyncPanel({ state }: { state: OpsSyncState }) {
       <section className="admin-card osync-panel is-full" aria-live="polite">
         <div className="osync-panel-head">
           <Icon3D name={SYNC_ICONS.full} tone="amber" size="sm" className="osync-panel-icon" />
-          <h2>{phase === "waiting" ? `전체 동기화 · ${runner ? RUNNER_WAITING_TEXT : "발주오라 창에서 책갈피를 눌러 주세요"}` : stalled ? "전체 동기화 · 발주오라 창이 이어 가지 못했어요" : "전체 동기화 · DB센터 ↔ 발주오라"}</h2>
+          <h2>{phase === "waiting" ? `전체 동기화 · ${waitingTitle(wait.stage, runner)}` : stalled ? "전체 동기화 · 발주오라 창이 이어 가지 못했어요" : "전체 동기화 · DB센터 ↔ 발주오라"}</h2>
           {activeJob && isActiveJob(activeJob) && <button type="button" className="osync-close" onClick={() => void state.cancel(activeJob.id)} disabled={busy === "cancel"} aria-label="전체 동기화 취소" title="취소"><X size={17} /></button>}
         </div>
         <FullSteps phase={phase} />
         {phase === "waiting" ? (
-          <WaitingBlock state={state} job={compareJob} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 <b>한 번만</b> 누르면 ① 주문·매출처·매입처·상품·카테고리·배송 정책을 읽고 ② 발주오라에서 바뀐 것을 DB센터에 반영한 뒤 ③ 같은 창에서 DB센터에서 바뀐 것을 발주오라로 보내요.</>} />
+          <WaitingBlock state={state} job={compareJob} wait={wait} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 <b>한 번만</b> 누르면 ① 주문·매출처·매입처·상품·카테고리·배송 정책을 읽고 ② 발주오라에서 바뀐 것을 DB센터에 반영한 뒤 ③ 같은 창에서 DB센터에서 바뀐 것을 발주오라로 보내요.</>} />
         ) : stalled ? (
           <>
             <p>발주오라 값은 다 읽었는데 발주오라 창이 이어 가지 못했어요(창을 닫았거나 연결이 끊김). <b>이어서 맞추기</b>를 누르면 이 화면에서 DB센터 반영을 마치고, 발주오라 창으로 보내기 작업을 보내요. 오른쪽 아래 동기화 버튼이 켜진 창이면 바로, 새로 열린 창이면 책갈피를 한 번 더 누르면 보내요.</p>
@@ -968,6 +1137,7 @@ function FullSyncPanel({ state }: { state: OpsSyncState }) {
               ].filter(Boolean).join(" · ")}</p>
             )}
             {phase === "sending" && full.planned && <p className="osync-sub">보내는 것: {plannedText(full.planned)}</p>}
+            {(phase === "reading" || phase === "sending") && <SilentNotice state={state} job={activeJob} />}
           </>
         )}
       </section>

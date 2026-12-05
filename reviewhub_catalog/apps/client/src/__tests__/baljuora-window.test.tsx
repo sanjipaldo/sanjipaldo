@@ -303,9 +303,9 @@ describe("삼성 인터넷이 받는 책갈피 주소 · DB센터 화면에서 �
       await Promise.resolve();
     });
     expect(alert).not.toHaveBeenCalled();
-    expect(tested).toHaveBeenCalledWith(expect.objectContaining({ version: expect.stringMatching(/^1\.1[2-9]\./) }));
+    expect(tested).toHaveBeenCalledWith(expect.objectContaining({ version: expect.stringMatching(/^1\.(?:1[2-9]|[2-9]\d)\./) }));
     expect(screen.getByRole("status").textContent).toContain("이 기기에서 책갈피가 잘 작동해요");
-    expect(bookmarkletCheck()).toMatchObject({ version: expect.stringMatching(/^1\.1[2-9]\./) });
+    expect(bookmarkletCheck()).toMatchObject({ version: expect.stringMatching(/^1\.(?:1[2-9]|[2-9]\d)\./) });
     expect(JSON.parse(window.localStorage.getItem("doogo:bookmarklet-ok") ?? "null")).toMatchObject({ at: expect.any(Number) });
     // 발주오라 작업은 시작하지 않음(동기화 버튼·패널 없음)
     expect(document.getElementById("doogo-sync-fab")).toBeNull();

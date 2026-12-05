@@ -145,6 +145,63 @@ describe("발주오라 동기화 API", () => {
     expect((await fetchWithAuth(app, admin, "/api/baljuora/admin/jobs/no-such-job?light=1")).status).toBe(404);
   });
 
+  it("발주오라 창 상태 알림(2026-12-05 '동기화가 계속 돌아가는데 완료가 안 된다'): 작업을 차지하지 않고 기다리는 작업에 받음·로그인 필요·앞 작업 중을 적고, 시작하면 운영 기록에 남깁니다", async () => {
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(" ")); });
+    try {
+      const admin = await adminToken();
+      const job = await startCompare(admin);
+      const lightJob = async () => (await json<{ job: { status: string; progress: { message: string; at?: string; runner?: { state: string; version: string | null; at: string } } | null } }>(await fetchWithAuth(app, admin, `/api/baljuora/admin/jobs/${job.job.id}?light=1`))).data.job;
+      // 받음(로그인 확인 중) → 작업은 그대로 '기다림'
+      const seen = await json<{ ok: boolean; status: string }>(await post(`/api/baljuora/runner/${job.code}/hello`, { state: "seen", version: "1.20.0" }));
+      expect(seen.data).toEqual({ ok: true, status: "waiting" });
+      let current = await lightJob();
+      expect(current.status).toBe("waiting");
+      expect(current.progress?.runner).toMatchObject({ state: "seen", version: "1.20.0" });
+      expect(current.progress?.message).toContain("발주오라 창이 작업을 받았어요");
+      // 로그인 필요 → 같은 상태를 다시 알려도(30초마다) 기록은 상태가 바뀔 때만
+      await post(`/api/baljuora/runner/${job.code}/hello`, { state: "login", version: "1.20.0" });
+      await post(`/api/baljuora/runner/${job.code}/hello`, { state: "login", version: "1.20.0" });
+      current = await lightJob();
+      expect(current.progress?.runner?.state).toBe("login");
+      expect(current.progress?.message).toContain("로그인하면 바로 시작돼요");
+      expect(logs.filter((line) => line.includes("[baljuora-sync] runner hello"))).toHaveLength(2);
+      expect(logs.find((line) => line.includes("runner hello") && line.includes("\"state\":\"login\""))).toContain(`"job":"${job.job.id.slice(0, 8)}"`);
+      // 작업을 받으면(시작) 진행 칸에서 창 상태는 빠지고 마지막 소식 시각이 붙고, 운영 기록에 한 줄(버전·기다린 시간)
+      const started = await app.fetch(new Request(`http://localhost/api/baljuora/runner/${job.code}?v=1.20.0`));
+      expect(started.status).toBe(200);
+      current = await lightJob();
+      expect(current.status).toBe("running");
+      expect(current.progress?.runner).toBeUndefined();
+      expect(Date.parse(String(current.progress?.at))).toBeGreaterThan(Date.now() - 60_000);
+      const startLine = logs.find((line) => line.includes("[baljuora-sync] runner start"));
+      expect(startLine).toContain("\"version\":\"1.20.0\"");
+      expect(startLine).toContain("\"type\":\"compare\"");
+      expect(startLine).toMatch(/"waitedSeconds":\d+/);
+      // 진행 소식에도 마지막 소식 시각
+      await post(`/api/baljuora/runner/${job.code}/progress`, { done: 3, total: 10, message: "상품 읽는 중" });
+      expect((await lightJob()).progress).toMatchObject({ done: 3, total: 10, message: "상품 읽는 중" });
+      // 이미 시작한 작업에 늦게 온 상태 알림은 아무것도 바꾸지 않고 상태만 돌려줌
+      const late = await json<{ ok: boolean; status: string }>(await post(`/api/baljuora/runner/${job.code}/hello`, { state: "queued" }));
+      expect(late.data.status).toBe("running");
+      expect((await lightJob()).progress?.runner).toBeUndefined();
+      // 버전은 숫자·점만 기록(이상한 값은 null)
+      const other = await startCompare(admin);
+      await post(`/api/baljuora/runner/${other.code}/hello`, { state: "queued", version: "<script>" });
+      expect((await json<{ job: { progress: { runner?: { state: string; version: string | null } } } }>(await fetchWithAuth(app, admin, `/api/baljuora/admin/jobs/${other.job.id}?light=1`))).data.job.progress.runner).toMatchObject({ state: "queued", version: null });
+      // DB센터에서 취소한 작업이면 상태만 돌려줌(책갈피는 로그인 기다리기를 그만둠) · 모르는 상태 400 · 없는 코드 404 · 만료 409
+      expect((await fetchWithAuth(app, admin, `/api/baljuora/admin/jobs/${other.job.id}/cancel`, { method: "POST" })).status).toBe(200);
+      expect((await json<{ status: string }>(await post(`/api/baljuora/runner/${other.code}/hello`, { state: "login" }))).data.status).toBe("cancelled");
+      expect((await post(`/api/baljuora/runner/${other.code}/hello`, { state: "sleeping" })).status).toBe(400);
+      expect((await post("/api/baljuora/runner/ABCDE23456/hello", { state: "seen" })).status).toBe(404);
+      const expiring = await startCompare(admin);
+      await executeSql("UPDATE baljuora_sync_jobs SET expiresAt = ? WHERE id = ?", ["2000-01-01T00:00:00.000Z", expiring.job.id]);
+      expect((await post(`/api/baljuora/runner/${expiring.code}/hello`, { state: "login" })).status).toBe(409);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("작업 코드 다시 받기(2026-11-25): 기다리는 작업에 새 코드를 주고 예전 코드는 막으며, 시작한 작업·로그인 없는 요청은 거절합니다", async () => {
     const admin = await adminToken();
     const job = await startCompare(admin);

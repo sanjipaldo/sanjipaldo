@@ -15,6 +15,37 @@ export const BALJUORA_JOB_TTL_MINUTES = 30;
 export const BALJUORA_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 export const BALJUORA_CODE_LENGTH = 10;
 
+// 발주오라 창(책갈피)이 작업을 차지하지 않고 DB센터에 알려 오는 상태(2026-12-05 관리자 신고 "동기화가 계속 돌아가는데 완료가 안 된다",
+// 책갈피 1.20.0): seen = 작업 코드를 받음(발주오라 로그인 확인 중) · login = 발주오라 로그인 전이라 기다림 · queued = 그 창이 앞 작업을 마치는 중.
+// 서버는 기다리는 작업의 진행 칸(progress.runner)에만 적고, 운영 홈은 "발주오라 창이 받았어요 · 로그인이 필요해요"처럼 알려 줍니다.
+export const BALJUORA_RUNNER_HELLO_STATES = ["seen", "login", "queued"] as const;
+export type BaljuoraRunnerHelloState = (typeof BALJUORA_RUNNER_HELLO_STATES)[number];
+export type BaljuoraRunnerHello = { state: BaljuoraRunnerHelloState; version: string | null; at: string };
+// 작업 진행 칸: at = 발주오라 창에서 마지막으로 소식(진행·상태 알림)이 온 때, runner = 기다리는 작업에 발주오라 창이 알려 온 상태
+export type BaljuoraJobProgress = { done: number; total: number; message: string; at?: string; runner?: BaljuoraRunnerHello };
+
+// 운영 홈이 기다리는 작업을 어떻게 보여 줄지(서버·화면 공용 규칙):
+// 작업을 보낸 뒤 이만큼 지나도 발주오라 창이 아무 소식(시작·상태 알림)이 없으면 "발주오라 창이 작업을 받지 않았어요"로 바꿉니다.
+export const BALJUORA_RUNNER_ANSWER_MS = 15_000;
+// 발주오라 창이 알려 온 상태(로그인 기다림·앞 작업 중)는 30초마다 다시 오므로, 이만큼 지나면 그 창이 멈춘(닫힘·휴대폰에서 뒤로 감) 것으로 봅니다.
+export const BALJUORA_RUNNER_HELLO_FRESH_MS = 90_000;
+// 진행 중인 작업에서 이만큼 새 소식이 없으면 "발주오라 창에서 소식이 끊겼어요"를 보여 줍니다(요청 하나는 길어도 2분 안에 끝남).
+export const BALJUORA_RUNNER_SILENT_MS = 4 * 60_000;
+
+export type BaljuoraWaitingStage = "sent" | "seen" | "login" | "queued" | "unanswered";
+
+/**
+ * 기다리는 작업의 단계: 발주오라 창이 알려 온 상태가 새것이면 그 상태, 아니면 보낸 지 15초 안이면 "sent"(시작을 기다림),
+ * 넘었으면 "unanswered"(발주오라 창이 받지 않음 — 창이 없거나·책갈피 스크립트가 없거나·휴대폰에서 창이 뒤로 가 멈춤).
+ * sentAt = 작업을 만들었거나 발주오라 창으로 다시 보낸 때(ms).
+ */
+export function baljuoraWaitingStage(progress: BaljuoraJobProgress | null | undefined, sentAt: number, now = Date.now()): BaljuoraWaitingStage {
+  const runner = progress?.runner;
+  const runnerAt = runner ? Date.parse(runner.at) : Number.NaN;
+  if (runner && Number.isFinite(runnerAt) && now - runnerAt <= BALJUORA_RUNNER_HELLO_FRESH_MS) return runner.state;
+  return now - sentAt < BALJUORA_RUNNER_ANSWER_MS ? "sent" : "unanswered";
+}
+
 export type BaljuoraCoreField = "name" | "supplyPrice" | "groupPrice" | "consumerPrice" | "purchaseCost" | "category" | "image" | "shippingPolicy";
 // 상품 정보 칸(2026-11-26 관리자 요청 "발주오라 상품관리자 페이지와 빠지는 거 없이 양방향으로"): 판매 상태(품절·도매몰 노출)와
 // 발주오라 상품 등록 화면의 칸. DB센터 값은 products 칸(품절·시즌종료·노출·원산지·택배사·배송유형)과 product_extras(migration 037)에 있습니다.

@@ -476,6 +476,53 @@ describe("보내기: 상품 카테고리(1.9.1)", () => {
   });
 });
 
+describe("요청 시간 제한·연결 끊김(1.20.0)", () => {
+  it("시간 제한은 응답 본문을 다 받을 때까지 지키고(끝나지 않는 본문 읽기도 끊음), 요청할 때마다 이 창의 마지막 활동 시각을 적습니다", async () => {
+    const win: any = {};
+    const guarded = internals.guardFetch(win, async () => ({ ok: true, status: 200, headers: new Headers(), json: () => new Promise(() => undefined), text: async () => "" }), { timeoutFor: () => 50, label: "발주오라 응답" });
+    const response = await guarded("https://api.baljuora.com/products", {});
+    expect(response.ok).toBe(true);
+    await expect(response.json()).rejects.toMatchObject({ timeout: true, status: 0, message: expect.stringContaining("발주오라 응답이") });
+    expect(typeof win.__doogoSyncActivity).toBe("number");
+    // 끝나지 않는 요청 자체도 끊음
+    const hanging = internals.guardFetch(win, () => new Promise(() => undefined), { timeoutFor: () => 30, label: "DB센터 응답" });
+    await expect(hanging("https://doogofood.test/api/baljuora/runner/ABCDE23456/next", { method: "POST" })).rejects.toMatchObject({ timeout: true });
+    // 멈춘 작업으로 보고 끝낸 실행은 새 요청을 보내지 않음
+    const sender = vi.fn(async () => jsonResponse(200, {}));
+    const stopped = internals.guardFetch(win, sender, { stopped: () => true });
+    await expect(stopped("https://api.baljuora.com/x", {})).rejects.toMatchObject({ abandoned: true });
+    expect(sender).not.toHaveBeenCalled();
+    // 시간 제한: 로그인 확인 20초 · DB센터 이미지·저장소 올리기 2분 · 발주오라 API 1분
+    expect(internals.baljuoraTimeoutFor("https://console.baljuora.com/api/auth/refresh", { method: "POST" })).toBe(internals.TIMEOUT_MS.login);
+    expect(internals.baljuoraTimeoutFor("https://doogofood.site/api/baljuora/runner/ABCDE23456/image/p1", {})).toBe(internals.TIMEOUT_MS.file);
+    expect(internals.baljuoraTimeoutFor("https://upload.example.com/put?sig=1", { method: "PUT" })).toBe(internals.TIMEOUT_MS.file);
+    expect(internals.baljuoraTimeoutFor("https://api.baljuora.com/products/x", { method: "PUT" })).toBe(internals.TIMEOUT_MS.baljuora);
+  });
+
+  it("발주오라 읽기(GET)는 연결이 끊기면 두 번까지 다시 보내고, 저장 요청(PUT)은 두 번 저장되지 않게 다시 보내지 않습니다", async () => {
+    let failures = 0;
+    const sent: string[] = [];
+    const runner = internals.createRunner({
+      fetch: async (input: string, init: RequestInit = {}) => {
+        const url = new URL(input);
+        const method = (init.method || "GET").toUpperCase();
+        sent.push(`${method} ${url.pathname}`);
+        if (url.pathname === "/api/auth/refresh") return jsonResponse(200, { accessToken: "t1" });
+        if (url.pathname === "/flaky" && failures < 2) { failures += 1; throw new TypeError("Failed to fetch"); }
+        if (method === "PUT") throw new TypeError("Failed to fetch");
+        return jsonResponse(200, { data: { ok: true } });
+      },
+      consoleOrigin: "https://console.baljuora.com",
+      apiBase: "https://api.baljuora.com/",
+      doogoOrigin: "https://doogofood.test"
+    });
+    expect(await runner.api("GET", "flaky")).toBeTruthy();
+    expect(sent.filter((line) => line === "GET /flaky")).toHaveLength(3);
+    await expect(runner.api("PUT", "products/x", { name: "a" })).rejects.toThrow("Failed to fetch");
+    expect(sent.filter((line) => line === "PUT /products/x")).toHaveLength(1);
+  });
+});
+
 describe("발주오라 요청 제한(429)·요청 간격(1.9.1)", () => {
   const throttleSeconds = (progress: string[]) => progress.map((text) => /(\d+)초 쉬었다가 이어서 보내요\((\d+)번째\)/.exec(text)).filter(Boolean).map((match) => Number(match![1]));
 
@@ -2343,7 +2390,7 @@ describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보�
     expect(panelText).toContain("발주오라에서 바뀐 상품 반영 25 / 60");
     expect(panelText).toContain("DB센터 반영을 마쳤습니다");
     expect(panelText).toContain("성공 1개");
-    expect(internals.VERSION).toBe("1.19.0");
+    expect(internals.VERSION).toBe("1.20.0");
   }, 10_000);
 
   it("보낼 변경이 없으면 보내지 않고 그 안내로 끝냅니다", async () => {
@@ -2713,6 +2760,186 @@ describe("발주오라 창에 남는 동기화 버튼(1.12.0)", () => {
     }
   });
 
+  // 1.20.0(2026-12-05 관리자 신고 "동기화가 계속 돌아가는데 완료가 안 된다"): DB센터 상태 알림·요청 시간 제한·멈춘 작업 풀기
+  function captureHellos(win: any) {
+    const hellos: Array<{ code: string; state: string; version: string }> = [];
+    const urls: string[] = [];
+    const real = win.fetch;
+    win.fetch = async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      urls.push(url.pathname + url.search);
+      const match = /^\/api\/baljuora\/runner\/([^/]+)\/hello$/.exec(url.pathname);
+      if (match) hellos.push({ code: match[1], ...JSON.parse(String(init.body)) });
+      return real(input, init);
+    };
+    return { hellos, urls };
+  }
+  const helloStates = (hellos: Array<{ code: string; state: string }>, code: string) => hellos.filter((hello) => hello.code === code).map((hello) => hello.state);
+
+  it("1.20.0: 작업을 받으면 DB센터에 '받았어요'를, 로그인 전이면 '로그인 필요'를 알리고(작업은 차지하지 않음), 로그인 뒤 작업을 받을 때 버전을 보냅니다", async () => {
+    const { win, posted, calls } = residentWindow({ hash: "#doogo-sync=HELLO23456" });
+    const loggedOut = { value: true };
+    const realFetch = win.fetch;
+    win.fetch = async (input: string, init: RequestInit = {}) => {
+      if (loggedOut.value && new URL(input).pathname === "/api/auth/refresh") return jsonResponse(401, { statusCode: 401, message: "Unauthorized" });
+      return realFetch(input, init);
+    };
+    const { hellos, urls } = captureHellos(win);
+    win.location.pathname = "/doogobiz24/login";
+    try {
+      await internals.main(win);
+      expect(helloStates(hellos, "HELLO23456")).toEqual(["seen", "login"]);
+      expect(hellos.every((hello) => hello.version === internals.VERSION)).toBe(true);
+      // 작업을 받지 않았고(GET 없음) 결과도 없음 → DB센터 작업은 '기다림'이지만 운영 홈은 '로그인 필요'로 안내
+      expect(calls.filter((call) => call.startsWith("GET"))).toEqual([]);
+      expect(posted.HELLO23456).toBeUndefined();
+      // 다시 확인할 때(버튼·30초마다)는 '받음'을 다시 보내지 않고 '로그인 필요'만
+      fabOf().click();
+      await vi.waitFor(() => expect(helloStates(hellos, "HELLO23456")).toEqual(["seen", "login", "login"]));
+      // 로그인하면 작업을 받으며 버전을 함께 보냅니다(서버 기록 'runner start')
+      loggedOut.value = false;
+      win.location.pathname = "/doogobiz24/dashboard";
+      fabOf().click();
+      await vi.waitFor(() => expect(finished(posted, "HELLO23456")).toBe(true), { timeout: 3000 });
+      expect(urls).toContain(`/api/baljuora/runner/HELLO23456?v=${internals.VERSION}`);
+      expect(helloStates(hellos, "HELLO23456")).toEqual(["seen", "login", "login"]);
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.20.0: DB센터가 더는 기다리지 않는 작업(취소·다른 창에서 시작·끝남·만료)이면 로그인을 기다리지 않고 그만둡니다", async () => {
+    const { win, calls } = residentWindow({ hash: "#doogo-sync=CANCEL2345" });
+    const realFetch = win.fetch;
+    win.fetch = async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      if (url.pathname === "/api/auth/refresh") return jsonResponse(401, { statusCode: 401, message: "Unauthorized" });
+      if (url.pathname.endsWith("/hello")) return jsonResponse(200, { ok: true, data: { ok: true, status: JSON.parse(String(init.body)).state === "login" ? "cancelled" : "waiting" } });
+      return realFetch(input, init);
+    };
+    try {
+      await internals.main(win);
+      const panel = document.getElementById("doogo-sync-panel") as HTMLElement;
+      expect(panel.textContent).toContain("DB센터에서 이 작업을 취소했어요");
+      expect(win.__doogoSyncResident.state()).toMatchObject({ job: "error", loginCode: null });
+      expect(win.__doogoSyncRunning).toBe(false);
+      expect(calls.filter((call) => call.startsWith("GET"))).toEqual([]);
+      expect(internals.helloStopText({ gone: true, message: "작업 코드가 만료되었습니다." })).toContain("만료됐거나 없어요");
+      expect(internals.helloStopText({ status: "running" })).toContain("다른 발주오라 창에서 이미 시작");
+      expect(internals.helloStopText({ status: "done" })).toContain("이미 끝난 작업");
+      expect(internals.helloStopText({ status: "waiting" })).toBe("");
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.20.0: 앞 작업 중에 온 작업은 DB센터에 '앞 작업 중'을 알리고 30초(2초 × 15)마다 다시 알리며, 이어서 시작할 때 '받음'을 보냅니다", async () => {
+    let release: () => void = () => undefined;
+    const hold = { BUSY234567: new Promise<void>((resolve) => { release = resolve; }) };
+    const { win, posted, calls } = residentWindow({ hash: "#doogo-sync=BUSY234567", hold });
+    const { hellos } = captureHellos(win);
+    try {
+      const running = internals.main(win);
+      await vi.waitFor(() => expect(calls).toContain("GET BUSY234567"));
+      win.location.hash = "#doogo-sync=NEXT234567";
+      win.dispatch("hashchange");
+      await vi.waitFor(() => expect(helloStates(hellos, "NEXT234567")).toEqual(["queued"]));
+      for (let tick = 0; tick < 15; tick += 1) win.__doogoSyncResident.tick();
+      await vi.waitFor(() => expect(helloStates(hellos, "NEXT234567")).toEqual(["queued", "queued"]));
+      release();
+      await running;
+      await vi.waitFor(() => expect(finished(posted, "NEXT234567")).toBe(true), { timeout: 3000 });
+      expect(helloStates(hellos, "NEXT234567")).toEqual(["queued", "queued", "seen"]);
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.20.0: 앞 작업이 3분 넘게 아무 요청도 하지 않으면 멈춘 것으로 보고 기다리는 작업을 시작하고, 멈췄던 작업이 나중에 풀려도 더 보내지 않고 새 작업 표시를 건드리지 않습니다", async () => {
+    let release: () => void = () => undefined;
+    const hold = { STUCK23456: new Promise<void>((resolve) => { release = resolve; }) };
+    const { win, posted, calls } = residentWindow({ hash: "#doogo-sync=STUCK23456", hold });
+    try {
+      const stuck = internals.main(win);
+      await vi.waitFor(() => expect(calls).toContain("GET STUCK23456"));
+      win.location.hash = "#doogo-sync=AFTER23456";
+      win.dispatch("hashchange");
+      expect(win.__doogoSyncResident.state().queued).toBe("AFTER23456");
+      // 3분이 안 됐으면 그대로 기다립니다.
+      win.__doogoSyncResident.tick();
+      expect(calls).not.toContain("GET AFTER23456");
+      win.__doogoSyncActivity = Date.now() - internals.STUCK_AFTER_MS - 1000;
+      win.__doogoSyncResident.tick();
+      await vi.waitFor(() => expect(finished(posted, "AFTER23456")).toBe(true), { timeout: 3000 });
+      await vi.waitFor(() => expect(win.__doogoSyncRunning).toBe(false));
+      expect(fabOf().getAttribute("data-state")).toBe("done");
+      release();
+      await stuck;
+      expect(posted.STUCK23456).toBeUndefined();
+      expect(calls.filter((call) => call.startsWith("POST STUCK23456/"))).toEqual(["POST STUCK23456/hello"]);
+      expect(win.__doogoSyncRunning).toBe(false);
+      expect(fabOf().getAttribute("data-state")).toBe("done");
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.20.0: 멈춘 작업이 남은 창에서 책갈피를 다시 누르면 진행 패널만 보여 주지 않고 새로 시작합니다(3분 안이면 예전처럼 패널만)", async () => {
+    const { win, posted, calls } = residentWindow({ hash: "#doogo-sync=AGAIN23456" });
+    try {
+      win.__doogoSyncRunning = true;
+      win.__doogoSyncActivity = Date.now() - 60_000;
+      await internals.main(win);
+      expect(calls).toEqual([]);
+      win.__doogoSyncActivity = Date.now() - internals.STUCK_AFTER_MS - 1000;
+      await internals.main(win);
+      expect(finished(posted, "AGAIN23456")).toBe(true);
+      expect(win.__doogoSyncRunning).toBe(false);
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.20.0: 응답이 오지 않는 DB센터 요청은 시간 제한으로 끊고 작업을 오류로 끝내(DB센터에 알림) 다음 작업을 받을 수 있게 합니다", async () => {
+    const saved = internals.TIMEOUT_MS.doogoClaim;
+    internals.TIMEOUT_MS.doogoClaim = 600;
+    const { win, posted } = residentWindow({ hash: "#doogo-sync=HANG234567", hold: { HANG234567: new Promise<void>(() => undefined) } });
+    try {
+      await internals.main(win);
+      expect(win.__doogoSyncRunning).toBe(false);
+      expect(document.getElementById("doogo-sync-panel")!.textContent).toContain("DB센터 응답이 1초 동안 오지 않아 요청을 끊었어요");
+      const final = (posted.HANG234567 ?? []).find((body) => body.final === true);
+      expect(final?.error).toContain("DB센터 응답이 1초 동안 오지 않아");
+      expect(fabOf().getAttribute("data-state")).toBe("error");
+      // 다음 작업은 바로 시작
+      win.location.hash = "#doogo-sync=NEXTA23456";
+      win.dispatch("hashchange");
+      await vi.waitFor(() => expect(finished(posted, "NEXTA23456")).toBe(true), { timeout: 3000 });
+    } finally {
+      internals.TIMEOUT_MS.doogoClaim = saved;
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.20.0: 발주오라 화면이 로그인 잠금을 오래 쥐고 있으면 끝없이 기다리지 않고 '로그인 필요'로 기다립니다(작업은 차지하지 않음)", async () => {
+    const saved = internals.TIMEOUT_MS.login;
+    internals.TIMEOUT_MS.login = 50;
+    const { win, calls } = residentWindow({ hash: "#doogo-sync=LOCK234567" });
+    const { hellos } = captureHellos(win);
+    win.navigator = { locks: { request: (_name: string, options: any) => new Promise((_resolve, reject) => { options.signal.addEventListener("abort", () => reject(new DOMException("잠금 기다리기 멈춤", "AbortError"))); }) } };
+    try {
+      await internals.main(win);
+      expect(document.getElementById("doogo-sync-panel")!.textContent).toContain("로그인 정보를 새로 받는 중이라");
+      expect(win.__doogoSyncRunning).toBe(false);
+      expect(win.__doogoSyncResident.state()).toMatchObject({ job: "login", loginCode: "LOCK234567" });
+      expect(helloStates(hellos, "LOCK234567")).toEqual(["seen", "login"]);
+      expect(calls.filter((call) => call.startsWith("GET"))).toEqual([]);
+    } finally {
+      internals.TIMEOUT_MS.login = saved;
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
   it("1.12.2: 로그인한 뒤 발주오라가 페이지를 새로 열어도(새로 고침) 기다리던 작업을 이 탭에서 이어서 한 번만 시작합니다", async () => {
     const store = new Map<string, string>();
     const tabStorage = {
@@ -2872,7 +3099,7 @@ describe("책갈피 시험(1.12.1)", () => {
     document.body.innerHTML = "";
     const { win, seen } = doogoWindow({ listen: true });
     await internals.main(win);
-    expect(seen).toEqual([{ version: expect.stringMatching(/^1\.1[2-9]\.\d+$/) }]);
+    expect(seen).toEqual([{ version: expect.stringMatching(/^1\.(?:1[2-9]|[2-9]\d)\.\d+$/) }]);
     expect(win.alert).not.toHaveBeenCalled();
     expect(document.getElementById("doogo-sync-fab")).toBeNull();
     expect(win.__doogoSyncResident).toBeUndefined();

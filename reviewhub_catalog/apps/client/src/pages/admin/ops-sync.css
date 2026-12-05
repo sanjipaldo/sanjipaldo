@@ -70,6 +70,33 @@
 .osync-bar { height: 8px; overflow: hidden; border-radius: 999px; background: #e3eaf3; }
 .osync-bar > div { height: 100%; border-radius: inherit; background: #4f9d2a; transition: width .4s ease; }
 .osync-open { justify-self: start; text-decoration: none; }
+/* 발주오라 창에서 시작을 기다리는 동안(2026-12-05 "동기화가 계속 돌아가는데 완료가 안 된다"): 버튼은 돌지 않고 모래시계,
+   칸에는 지금 단계(보냄·받음 한 줄 / 로그인 필요·앞 작업 중·받지 않음·소식 끊김 카드)와 '발주오라 창으로 가기'·'취소' */
+.osync-icon.is-waiting img { animation: osync-wait-tilt 2.4s ease-in-out infinite; }
+@keyframes osync-wait-tilt { 0%, 70%, 100% { transform: rotate(0deg); } 80% { transform: rotate(180deg); } }
+@media (prefers-reduced-motion: reduce) { .osync-icon.is-waiting img { animation: none; } }
+.osync-panel p.osync-wait-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #26302a; font-weight: 800; }
+.osync-wait-line svg { flex: 0 0 auto; color: #4f9d2a; }
+.osync-wait-line span { min-width: 0; }
+.osync-wait-line time { padding: 1px 8px; border-radius: 999px; color: #163300; background: #e6f4da; font-size: 12px; font-variant-numeric: tabular-nums; }
+.osync-wait-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 12px 14px; border: 1px solid #f0cf94; border-radius: 14px; background: #fff7e8; }
+.osync-wait-card.is-queued { border-color: #c7d9f2; background: #f2f7fe; }
+.osync-wait-card.is-unanswered, .osync-wait-card.is-silent { border-color: #f1c58a; background: #fff4e3; box-shadow: 0 6px 16px -12px rgba(180, 83, 9, .45); }
+.osync-wait-card > div { display: grid; gap: 6px; min-width: 0; }
+.osync-wait-card b { color: #7a3d00; font-size: 14px; font-weight: 850; line-height: 1.45; }
+.osync-wait-card.is-queued b { color: #12345e; }
+.osync-wait-card b small { margin-left: 4px; color: #8a5a1f; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.osync-panel .osync-wait-card p { color: #5b3a12; font-size: 13px; }
+.osync-panel .osync-wait-card.is-queued p { color: #33465f; }
+.osync-wait-card ol { display: grid; gap: 4px; margin: 0; padding-left: 20px; color: #5b3a12; font-size: 13px; font-weight: 600; line-height: 1.55; list-style: decimal; }
+.osync-wait-card ol li::marker { color: #b45309; font-weight: 850; }
+.osync-wait-card ol b { color: inherit; font-size: inherit; font-weight: 850; }
+.osync-wait-icon { margin-top: 1px; }
+.osync-wait-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.osync-wait-actions .osync-open { justify-self: auto; }
+.osync-wait-cancel { min-height: 40px; padding: 0 16px; border: 1px solid #d6dbd3; border-radius: 12px; color: #3a3f3b; background: #fff; font: inherit; font-size: 13.5px; font-weight: 800; cursor: pointer; }
+.osync-wait-cancel:hover:not(:disabled) { background: #f4f6f2; }
+.osync-wait-cancel:disabled { opacity: .6; cursor: default; }
 .osync-steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .osync-steps li { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px 5px 6px; border-radius: 999px; color: #6a6c6a; background: #eef2ec; font-size: 12.5px; font-weight: 800; }
 .osync-steps li span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; color: #fff; background: #aab3a6; font-size: 11px; }
@@ -168,6 +195,9 @@ button.osync-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2p
   .osync-last small { font-size: 11px; }
   .osync-panel { padding: 14px; }
   .osync-open { justify-self: stretch; justify-content: center; }
+  .osync-wait-card { padding: 12px; gap: 8px; }
+  .osync-wait-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .osync-wait-actions .osync-open, .osync-wait-cancel { width: 100%; justify-content: center; }
 }
 @media (max-width: 359px) {
   .osync-button { padding: 0 8px; }

@@ -15,6 +15,8 @@ vi.mock("@/lib/api", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args
 import { EMPTY_FULL_STATUS, OpsSyncButtons, OpsSyncPanel, formatSyncTime, relativeTime, shortSyncTime, useOpsSync, type FullPreview, type FullStatus, type FullSummary, type OpsJobView, type OpsStatus, type ProductPreview } from "@/pages/admin/OpsSync";
 import { BaljuoraStatModal, type StatChangeItem } from "@/pages/admin/BaljuoraStatModals";
 import { BaljuoraReconcileCard, type AlignView, type ReconcileView } from "@/pages/admin/BaljuoraReconcileCard";
+import { baljuoraRunner, handleRunnerMessage, resetBaljuoraRunnerForTest } from "@/lib/baljuora-window";
+import { saveJobCode } from "@/lib/baljuora-job-code";
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(status < 400 ? { ok: true, data } : { ok: false, error: { message: "실패" } }), { status, headers: { "Content-Type": "application/json" } });
@@ -28,6 +30,7 @@ afterEach(() => {
   toastMock.success.mockReset();
   toastMock.error.mockReset();
   window.localStorage.clear();
+  resetBaljuoraRunnerForTest();
 });
 
 const idle = (overrides: Partial<OpsStatus> = {}): OpsStatus => ({
@@ -357,6 +360,95 @@ describe("운영 홈 전체 동기화(노란 버튼)", () => {
     fireEvent.click(resume);
     await waitFor(() => expect(open).toHaveBeenCalledWith(expect.stringContaining("#doogo-sync=PUSHC12345"), "doogo-baljuora"), { timeout: 4000 });
     expect(calls).toBe(3);
+  });
+});
+
+// 2026-12-05 관리자 신고 "동기화가 계속 돌아가는데 완료가 안 된다": 발주오라 창이 작업을 받지 않으면 30분 동안 버튼만 돌던 것
+describe("발주오라 창이 작업을 받았는지(기다리는 동안)", () => {
+  const fullWaiting = (compareJob: OpsJobView): OpsStatus => idle({ full: { ...EMPTY_FULL_STATUS, phase: "waiting", compareJob } });
+  const waitingJob = (id: string, secondsAgo: number, progress: OpsJobView["progress"] = null): OpsJobView => ({ ...job(id, "waiting"), type: "compare", createdAt: new Date(Date.now() - secondsAgo * 1000).toISOString(), progress });
+
+  it("보낸 지 15초 안에는 '보냈어요 · 시작을 기다리는 중'과 지난 시간을 보여 주고, 버튼은 돌지 않고 모래시계예요", async () => {
+    apiFetch.mockImplementation(async () => json(fullWaiting(waitingJob("fw-sent", 2))));
+    render(<Home />);
+    expect(await screen.findByText("발주오라 창으로 작업을 보냈어요 · 시작을 기다리는 중")).toBeTruthy();
+    const fullButton = document.querySelector(".osync-button.is-full") as HTMLButtonElement;
+    expect(fullButton.className).toContain("is-waiting");
+    expect(fullButton.querySelector(".osync-icon.is-spinning")).toBeNull();
+    expect(fullButton.querySelector(".osync-icon.is-waiting img")?.getAttribute("src")).toContain("hourglass");
+    expect(document.querySelector(".osync-item.is-full .osync-last")?.textContent).toMatch(/^발주오라 창에서 책갈피를 눌러 주세요 · 0:0\d$/);
+    expect(document.querySelector(".osync-wait-line time")?.textContent).toMatch(/^0:0\d$/);
+    expect(document.querySelector(".osync-wait-card")).toBeNull();
+  });
+
+  it("15초가 지나도 발주오라 창 소식이 없으면 '받지 않았어요'와 할 일 · 발주오라 창으로 가기(다시 보내기) · 취소를 보여 주고, 기억한 책갈피 창은 잊어요", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    handleRunnerMessage({ origin: "https://console.baljuora.com", data: { type: "doogo-runner", version: "1.19.0", state: "ready", path: "/doogobiz24/dashboard", search: "" } });
+    expect(baljuoraRunner()).not.toBeNull();
+    saveJobCode({ id: "fw-none", type: "compare", code: "NONE234567", consoleUrl: "https://console.baljuora.com/doogobiz24/dashboard#doogo-sync=NONE234567", expiresAt: new Date(Date.now() + 1800_000).toISOString() });
+    apiFetch.mockImplementation(async (path: string) => path === "/baljuora/admin/ops-sync" ? json(fullWaiting(waitingJob("fw-none", 40))) : json({}));
+    render(<Home />);
+    const card = (await screen.findByText(/발주오라 창이 아직 작업을 받지 않았어요/)).closest(".osync-wait-card") as HTMLElement;
+    expect(card.className).toContain("is-unanswered");
+    expect(within(card).getByText(/보낸 지 4\d초/)).toBeTruthy();
+    expect(card.textContent).toContain("오른쪽 아래에 동기화 버튼이 보이면 저절로 시작돼요");
+    expect(card.textContent).toContain("로그인 화면이 나오면 먼저 로그인해 주세요");
+    expect(screen.getByRole("heading", { name: "전체 동기화 · 발주오라 창이 작업을 받지 않았어요" })).toBeTruthy();
+    const line = document.querySelector(".osync-item.is-full .osync-last") as HTMLElement;
+    expect(line.textContent).toBe("발주오라 창이 작업을 받지 않았어요 · 아래 안내를 봐 주세요");
+    expect(line.className).toContain("is-warn");
+    // 기억한 '책갈피가 켜진 창'이 받지 않았으니 잊습니다(그 창이 다시 알려 오면 다시 기억).
+    await waitFor(() => expect(baljuoraRunner()).toBeNull());
+    // 발주오라 창으로 가기 = 같은 작업 코드로 그 창에 다시 보냄 → 15초 동안은 다시 '보냈어요'
+    fireEvent.click(screen.getByRole("link", { name: /발주오라 창으로 가기/ }));
+    expect(open).toHaveBeenCalledWith(expect.stringContaining("#doogo-sync=NONE234567"), "doogo-baljuora");
+    expect(await screen.findByText("발주오라 창으로 작업을 보냈어요 · 시작을 기다리는 중")).toBeTruthy();
+    expect(document.querySelector(".osync-wait-card")).toBeNull();
+    // 취소
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/baljuora/admin/jobs/fw-none/cancel", expect.objectContaining({ method: "POST" })));
+  });
+
+  it("발주오라 창이 '로그인 필요'를 알려 오면 로그인 안내, '앞 작업 중'이면 앞 작업 안내를 보여 줍니다(주문·상품 동기화도 같음)", async () => {
+    const now = new Date().toISOString();
+    apiFetch.mockImplementation(async () => json(fullWaiting(waitingJob("fw-login", 50, { done: 0, total: 0, message: "발주오라 창이 작업을 받았어요.", at: now, runner: { state: "login", version: "1.20.0", at: now } }))));
+    render(<Home />);
+    const card = (await screen.findByText("발주오라에 로그인해 주세요")).closest(".osync-wait-card") as HTMLElement;
+    expect(card.className).toContain("is-login");
+    expect(card.textContent).toContain("그 창에서 로그인하면 바로 시작돼요");
+    expect(screen.getByRole("heading", { name: "전체 동기화 · 발주오라 로그인이 필요해요" })).toBeTruthy();
+    expect(document.querySelector(".osync-item.is-full .osync-last")?.textContent).toBe("발주오라 로그인이 필요해요");
+    cleanup();
+    apiFetch.mockImplementation(async () => json(idle({ orders: { job: { ...waitingJob("ow-queued", 70, { done: 0, total: 0, message: "", at: now, runner: { state: "queued", version: "1.20.0", at: now } }), type: "sales" }, last: null, recent: null } })));
+    render(<Home />);
+    const queued = (await screen.findByText("발주오라 창이 앞 작업을 마치는 중이에요")).closest(".osync-wait-card") as HTMLElement;
+    expect(queued.className).toContain("is-queued");
+    expect(queued.textContent).toContain("3분 넘게 멈춰 있으면 저절로 끝내고");
+    expect(screen.getByRole("heading", { name: "주문 동기화 · 발주오라 창이 앞 작업을 마치는 중" })).toBeTruthy();
+    // 90초 넘게 다시 알려 오지 않으면(창이 멈춤) '받지 않았어요'로
+    cleanup();
+    const old = new Date(Date.now() - 120_000).toISOString();
+    apiFetch.mockImplementation(async () => json(fullWaiting(waitingJob("fw-stale", 200, { done: 0, total: 0, message: "", at: old, runner: { state: "login", version: "1.20.0", at: old } }))));
+    render(<Home />);
+    expect(await screen.findByText(/발주오라 창이 아직 작업을 받지 않았어요/)).toBeTruthy();
+  });
+
+  it("진행 중인 작업에서 발주오라 창 소식이 4분 넘게 없으면 '소식이 없어요'와 취소를 보여 줍니다", async () => {
+    const quiet = { ...job("fr-quiet", "running"), type: "compare", progress: { done: 300, total: 2998, message: "발주오라 상품 목록 300 / 2998개 읽음", at: new Date(Date.now() - 5 * 60_000).toISOString() } };
+    apiFetch.mockImplementation(async () => json(idle({ full: { ...EMPTY_FULL_STATUS, phase: "reading", compareJob: quiet } })));
+    render(<Home />);
+    const notice = (await screen.findByText(/발주오라 창에서 5분째 새 소식이 없어요/)).closest(".osync-wait-card") as HTMLElement;
+    expect(notice.className).toContain("is-silent");
+    expect(within(notice).getByRole("button", { name: "취소" })).toBeTruthy();
+    // 버튼은 실제로 읽는 중이라 돕니다.
+    expect(document.querySelector(".osync-button.is-full .osync-icon.is-spinning")).toBeTruthy();
+    cleanup();
+    const fresh = { ...quiet, id: "fr-fresh", progress: { ...quiet.progress, at: new Date(Date.now() - 30_000).toISOString() } };
+    apiFetch.mockImplementation(async () => json(idle({ full: { ...EMPTY_FULL_STATUS, phase: "reading", compareJob: fresh } })));
+    render(<Home />);
+    expect(await screen.findByText("발주오라 상품 목록 300 / 2998개 읽음")).toBeTruthy();
+    expect(screen.queryByText(/새 소식이 없어요/)).toBeNull();
   });
 });
 

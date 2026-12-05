@@ -21,6 +21,7 @@ import {
   baljuoraRunner,
   bookmarkletHref,
   firefoxIntentUrl,
+  markBaljuoraOpened,
   openBaljuoraWindow,
   openGuideHidden,
   openInFirefoxPreferred,
@@ -79,7 +80,7 @@ export function useBaljuoraOpener() {
 // 파이어폭스에서 여는 링크: 진짜 링크(<a>)를 눌러야 휴대폰이 파이어폭스를 엽니다. 안내 창은 링크가 열린 다음에 닫습니다.
 function FirefoxOpenLink({ url, className, children, onOpened }: { url: string; className?: string; children: ReactNode; onOpened?: () => void }) {
   return (
-    <a className={className} href={firefoxIntentUrl(url)} onClick={() => { if (onOpened) window.setTimeout(onOpened, 0); }}>{children}</a>
+    <a className={className} href={firefoxIntentUrl(url)} onClick={() => { markBaljuoraOpened(); if (onOpened) window.setTimeout(onOpened, 0); }}>{children}</a>
   );
 }
 

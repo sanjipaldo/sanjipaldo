@@ -3,7 +3,7 @@
 // - /runner/* : 발주오라 관리자 창의 책갈피 스크립트 — 10글자 작업 코드로만 접근(30분 만료, 작업에 든 상품만)
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { BALJUORA_SYNC_FIELDS } from "@repo/shared/baljuora-sync";
+import { BALJUORA_RUNNER_HELLO_STATES, BALJUORA_SYNC_FIELDS } from "@repo/shared/baljuora-sync";
 import { apiFailure, apiSuccess } from "@repo/shared/http";
 import { DatabaseError } from "../_core/db";
 import { adminRoute, publicRoute } from "../_core/route-helpers";
@@ -27,6 +27,7 @@ import {
   listBaljuoraJobs,
   getBaljuoraProductOrder,
   pullFromBaljuora,
+  recordRunnerHello,
   recordRunnerProgress,
   saveBaljuoraSettings,
   startRunnerJob
@@ -883,7 +884,22 @@ baljuoraRouter.get("/runner/:code", publicRoute, async (c) => {
   const code = CodeSchema.safeParse(c.req.param("code"));
   if (!code.success) return c.json(apiFailure("INVALID_INPUT", "작업 코드를 확인해 주세요."), 400);
   try {
-    return c.json(apiSuccess(await startRunnerJob(code.data)));
+    // 책갈피 1.20.0부터 버전을 ?v=로 보냅니다(운영 기록 'runner start'에 남김, 숫자·점만).
+    return c.json(apiSuccess(await startRunnerJob(code.data, { version: c.req.query("v") ?? null })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 발주오라 창(책갈피 1.20.0)이 작업을 차지하지 않고 알려 오는 상태(2026-12-05 "동기화가 계속 돌아가는데 완료가 안 된다"):
+// seen = 작업 코드를 받음(로그인 확인 중) · login = 발주오라 로그인 전이라 기다림 · queued = 그 창이 앞 작업을 마치는 중.
+// 기다리는 작업에만 적고(작업은 그대로 '기다림'), 운영 홈이 그 상태로 안내합니다. 끝났거나 시작한 작업이면 상태만 돌려줍니다.
+baljuoraRouter.post("/runner/:code/hello", publicRoute, async (c) => {
+  const code = CodeSchema.safeParse(c.req.param("code"));
+  const parsed = z.object({ state: z.enum(BALJUORA_RUNNER_HELLO_STATES), version: z.string().max(20).nullable().optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!code.success || !parsed.success) return c.json(apiFailure("INVALID_INPUT", "발주오라 창 상태 형식이 올바르지 않습니다."), 400);
+  try {
+    return c.json(apiSuccess(await recordRunnerHello(code.data, { state: parsed.data.state, version: parsed.data.version ?? null })));
   } catch (error) {
     return errorResponse(c, error);
   }

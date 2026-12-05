@@ -155,9 +155,33 @@ export function baljuoraHomeUrl() {
   return `${BALJUORA_CONSOLE_ORIGIN}/${slug}/dashboard`;
 }
 
+// 발주오라 창으로 작업을 마지막으로 보낸(창을 열거나 다시 연) 때(2026-12-05 "동기화가 계속 돌아가는데 완료가 안 된다"):
+// 운영 홈이 "보낸 지 15초가 지나도 발주오라 창이 받지 않았어요"를 알릴 때 기준으로 씁니다(이 탭에서만, 저장 안 함).
+let openedAt = 0;
+
+export function baljuoraOpenedAt() {
+  return openedAt;
+}
+
+/** 발주오라 창으로 작업을 보냈다고 적습니다(창 열기·파이어폭스에서 열기 링크). */
+export function markBaljuoraOpened(at = Date.now()) {
+  openedAt = at;
+  subscribers.forEach((notify) => notify());
+}
+
+export function useBaljuoraOpenedAt() {
+  return useSyncExternalStore(subscribe, baljuoraOpenedAt, () => 0);
+}
+
+/** 책갈피가 켜진 창으로 기억한 정보를 지웁니다(그 창이 작업을 받지 않았을 때 — 다음 알림이 오면 다시 기억). */
+export function forgetBaljuoraRunner() {
+  if (baljuoraRunner()) setBeat(null);
+}
+
 export function openBaljuoraWindow(consoleUrl: string): Window | null {
   listenBaljuoraRunner();
   rememberBaljuoraSlug(consoleUrl);
+  markBaljuoraOpened();
   let opened: Window | null = null;
   try {
     opened = window.open(baljuoraWindowUrl(consoleUrl), BALJUORA_WINDOW_NAME);
@@ -430,6 +454,7 @@ export function useSyncDeviceReady() {
 // 테스트용: 기억한 창 정보·책갈피 시험 기록을 지웁니다.
 export function resetBaljuoraRunnerForTest() {
   current = undefined;
+  openedAt = 0;
   lastCheck = undefined;
   readyFlag = undefined;
   try {
