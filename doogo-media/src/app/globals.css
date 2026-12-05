@@ -463,7 +463,7 @@ input, textarea, select { font: inherit; color: inherit; }
   .mstats { display: flex; gap: 10px; padding: 18px; }
   .mstats div { flex: 1 1 0; min-width: 0; background: var(--soft); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 2px; }
   .mstats b { font-size: 17px; font-weight: 800; letter-spacing: -.03em; line-height: 1.3; overflow-wrap: anywhere; }
-  .mstats span { font-size: 12px; color: var(--sub); line-height: 1.4; }
+  .mstats span { font-size: 12px; color: var(--sub); line-height: 1.4; word-break: keep-all; }
 
   /* 고객사 로고 */
   .clients { padding: 18px 0 8px; border-bottom: 0; }
