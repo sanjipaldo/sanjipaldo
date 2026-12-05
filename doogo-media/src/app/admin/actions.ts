@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { assertAdmin, checkCredentials, createSession, destroySession } from "@/lib/auth";
-import { one, run } from "@/lib/db";
+import { one, run, runBatch } from "@/lib/db";
 import { deleteInquiryAttachments } from "@/lib/files";
 import { mailConfig, sendMail } from "@/lib/mail";
 import { getSettings, saveSettings, DEFAULT_SETTINGS } from "@/lib/settings";
@@ -236,16 +236,13 @@ export async function addScheduleBlock(_prev: ActionState, fd: FormData): Promis
       dates.push(cur);
     }
   }
-  for (const d of dates) {
-    await run("INSERT INTO schedule_blocks (date, kind, team, start_time, end_time, note) VALUES (?, ?, ?, ?, ?, ?)", [
-      d,
-      kind,
-      team,
-      start || null,
-      end || null,
-      clean(fd.get("note"), 200) || null,
-    ]);
-  }
+  const note = clean(fd.get("note"), 200) || null;
+  await runBatch(
+    dates.map((d) => ({
+      sql: "INSERT INTO schedule_blocks (date, kind, team, start_time, end_time, note) VALUES (?, ?, ?, ?, ?, ?)",
+      args: [d, kind, team, start || null, end || null, note],
+    })),
+  );
   revalidatePath("/admin/schedule");
   revalidatePath("/schedule");
   return { ok: true, message: `${dates.length}일 일정을 추가했어요` };

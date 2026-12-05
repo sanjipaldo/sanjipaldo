@@ -346,6 +346,14 @@ export async function run(sql: string, args: InArgs = []): Promise<number> {
   return r.lastInsertRowid !== undefined ? Number(r.lastInsertRowid) : 0;
 }
 
+/** 여러 쓰기를 한 번에 실행 (Blob 방식에서는 내려받기·올리기를 한 번만 해요) */
+export async function runBatch(stmts: Array<{ sql: string; args?: InArgs }>): Promise<void> {
+  if (stmts.length === 0) return;
+  const list = stmts.map((st) => ({ sql: st.sql, args: st.args ?? [] }));
+  if (blobMode()) await blobWrite((c) => c.batch(list, "write"));
+  else await (await db()).batch(list, "write");
+}
+
 function toPlain(row: Row): Record<string, unknown> {
   const o: Record<string, unknown> = {};
   for (const k of Object.keys(row)) {
