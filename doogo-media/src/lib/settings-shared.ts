@@ -12,12 +12,12 @@ export const DEFAULT_SETTINGS = {
   hero_note: "레퍼런스·예산 미정이어도 괜찮아요 · 1분이면 끝",
   hero_video_url: "",
   hero_poster_url: "",
-  stat1_value: "ONE-STOP",
-  stat1_label: "기획·촬영·편집 한 팀",
-  stat2_value: "사진+영상",
-  stat2_label: "동시 촬영 패키지",
-  stat3_value: "1분",
-  stat3_label: "견적표 바로 발송",
+  stat1_value: "300+",
+  stat1_label: "함께한 브랜드",
+  stat2_value: "50평",
+  stat2_label: "자체 스튜디오",
+  stat3_value: "2020~",
+  stat3_label: "광고 제작",
 
   // 고객사 로고 띠
   clients_title: "브랜드가 믿고 맡기는 프로덕션, 두고미디어",
@@ -46,11 +46,11 @@ export const DEFAULT_SETTINGS = {
   company_name_en: "DOOGO MEDIA",
   ceo: "",
   biz_no: "",
-  address: "",
+  address: "서울특별시 금천구 가산디지털2로 169-16 10층 1018, 1019호",
   contact_email: "",
   contact_phone: "",
-  instagram_url: "",
-  youtube_url: "",
+  instagram_url: "https://www.instagram.com/doogoboss/",
+  youtube_url: "https://www.youtube.com/channel/UCo1RxkVgrVSn0fZQqcWmn_Q",
 
   // 견적표 페이지
   price_tagline: "광고 사진 · 영상 · 숏폼 · 브랜드 필름",
