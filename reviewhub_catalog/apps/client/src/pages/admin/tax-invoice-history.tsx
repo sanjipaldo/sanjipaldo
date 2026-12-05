@@ -13,14 +13,16 @@ import {
   type TaxInvoiceMonthTotals,
   type TaxInvoiceRecordView,
   type TaxInvoiceSide,
-  type TaxInvoiceStatus
+  type TaxInvoiceStatus,
+  TAX_INVOICE_METHOD_LABELS,
+  taxInvoiceMethodOf
 } from "@repo/shared/tax-invoice-records";
 import { seoulDateKey } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
 import { Icon3D } from "@/components/icon3d/Icon3D";
 import { SheetPager } from "./admin-sheet-modal";
 import { jsonInit, readData, won } from "./sales-admin-shared";
-import { StatusChip } from "./tax-invoice-issue";
+import { StatusChip } from "./tax-invoice-chips";
 
 type MonthRow = { month: string; sales: { taxable: TaxInvoiceMonthTotals; exempt: TaxInvoiceMonthTotals }; purchase: { commission: TaxInvoiceMonthTotals } };
 type ListView = { ready: boolean; from: string; to: string; months: MonthRow[]; items: TaxInvoiceRecordView[]; total: number; page: number; size: number; totals: TaxInvoiceMonthTotals };
@@ -231,7 +233,7 @@ export function TaxInvoiceHistory({ side: tabSide, refreshKey = 0 }: { side: Tax
                       <td data-label="공급가액" className="is-num">{won(item.supplyAmount)}</td>
                       <td data-label="세액" className="is-num">{won(item.taxAmount)}</td>
                       <td data-label="합계" className="is-num"><b>{won(item.totalAmount)}</b></td>
-                      <td data-label="상태"><StatusChip status={item.status} issuedAt={item.issuedAt} /></td>
+                      <td data-label="상태"><span className="tix-status-cell"><StatusChip status={item.status} issuedAt={item.issuedAt} method={item.method} /><small className="tix-method">{TAX_INVOICE_METHOD_LABELS[taxInvoiceMethodOf(item.method)]}{item.approvalNumber ? ` · 승인 ${item.approvalNumber}` : ""}</small></span></td>
                     </tr>
                   ))}
                 </tbody>

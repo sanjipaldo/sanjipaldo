@@ -1403,11 +1403,14 @@ async function hometaxData(month: string) {
   const { start, end } = monthRange(month);
   const [lines, buyerRows, settings] = await Promise.all([
     db.select({
+      saleDate: baljuoraSalesLines.saleDate,
+      orderId: baljuoraSalesLines.orderId,
       sellerId: baljuoraSalesLines.sellerId,
       sellerName: baljuoraSalesLines.sellerName,
       productId: baljuoraSalesLines.productId,
       baljuoraProductId: baljuoraSalesLines.baljuoraProductId,
       productName: baljuoraSalesLines.productName,
+      quantity: baljuoraSalesLines.quantity,
       netQuantity: baljuoraSalesLines.netQuantity,
       unitPrice: baljuoraSalesLines.unitPrice,
       amount: baljuoraSalesLines.amount,
@@ -1442,7 +1445,9 @@ async function hometaxData(month: string) {
     };
   });
   const result = buildHometaxInvoices({ month, lines: saleLines, buyers, settings });
-  return { ...result, settings, lineCount: lines.length, taxSources };
+  // 세금계산서 메뉴 거래처 팝업(2026-12-05 두 번째 요청): 같은 줄을 날짜·주문과 함께(세금계산서 계산과 같은 줄·같은 매출처 열쇠)
+  const detailLines = saleLines.map((line, index) => ({ ...line, saleDate: lines[index]!.saleDate, orderId: lines[index]!.orderId, orderedQuantity: lines[index]!.quantity }));
+  return { ...result, settings, lineCount: lines.length, taxSources, buyers, detailLines };
 }
 
 function invoiceSummary(invoice: HometaxInvoice) {
@@ -1485,6 +1490,22 @@ export async function hometaxInvoicesFor(month: string) {
   return guarded(async () => {
     if (!isMonthKey(month)) throw new DatabaseError("DATABASE_QUERY_FAILED", "달을 YYYY-MM 형식으로 골라 주세요.", 400);
     return hometaxData(month);
+  });
+}
+
+/**
+ * 세금계산서 메뉴 거래처 팝업(2026-12-05 두 번째 요청 "티젠아이를 누르면 며칠에 어떤 상품을 사서 세금계산서가 얼마인지"):
+ * 그 달 그 매출처의 세금계산서·계산서(발행 칸과 같은 계산)와 그 계산에 들어간 판매 줄(주문일·주문·수량·금액·배송비).
+ */
+export async function hometaxPartnerDetail(month: string, buyerKey: string) {
+  return guarded(async () => {
+    if (!isMonthKey(month)) throw new DatabaseError("DATABASE_QUERY_FAILED", "달을 YYYY-MM 형식으로 골라 주세요.", 400);
+    const data = await hometaxData(month);
+    const invoices = [...data.taxable, ...data.exempt].filter((invoice) => invoice.buyerKey === buyerKey);
+    const skipped = data.skipped.filter((skip) => skip.buyerKey === buyerKey);
+    const lines = data.detailLines.filter((line) => line.buyerKey === buyerKey);
+    const buyer = data.buyers.get(buyerKey) ?? invoices[0]?.buyer ?? null;
+    return { writeDate: data.writeDate, settings: data.settings, buyer, invoices, skipped, lines };
   });
 }
 

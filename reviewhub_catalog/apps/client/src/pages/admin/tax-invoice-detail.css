@@ -1,0 +1,172 @@
+/* 세금계산서 거래처 팝업(.tid-*) · 세금계산서 양식 미리보기(.tif-*) · 클로브 발행 요청 창(.tic-*) — 2026-12-05 두 번째 요청. PC·휴대폰, 다크 모드는 postcss-doogo-dark가 바꿈. */
+
+/* 팝업은 화면 밖(body)에 그려져 페이지 버튼 모양을 못 받음 — 여기서 같은 모양으로 */
+.asm-dialog.tid-modal .outline-button, .asm-dialog.tic-modal .outline-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 16px; border: 1px solid var(--w-ink, #0e0f0c); border-radius: 999px; color: var(--w-ink, #0e0f0c); background: #fff; font-size: 13.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.asm-dialog.tid-modal .outline-button:hover:not(:disabled), .asm-dialog.tic-modal .outline-button:hover:not(:disabled) { background: var(--w-soft-2, #f2f4f1); }
+.asm-dialog.tid-modal .primary-action, .asm-dialog.tic-modal .primary-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 18px; border-radius: 999px; font-size: 14px; font-weight: 800; white-space: nowrap; }
+.asm-dialog.tid-modal button:disabled, .asm-dialog.tic-modal button:disabled { opacity: .45; cursor: default; }
+
+/* ── 거래처 팝업 ─────────────────────────────────────────── */
+.tid-modal .asm-body { background: #fbfcfa; }
+.tid-body { display: grid; gap: 14px; }
+.tid-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.tid-tabs button { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; min-height: 52px; padding: 8px 14px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 14px; background: #fff; color: var(--w-body, #454745); text-align: left; cursor: pointer; }
+.tid-tabs button strong { font-size: 14px; }
+.tid-tabs button b { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--w-ink, #0e0f0c); }
+.tid-tabs button.is-on { border-color: #163300; box-shadow: 0 0 0 2px rgba(22, 51, 0, .14), 0 6px 16px rgba(14, 15, 12, .06); color: var(--w-ink, #0e0f0c); }
+.tid-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; padding: 12px 14px; border-radius: 14px; background: #fff; border: 1px solid #e3e8df; font-size: 13.5px; color: var(--w-body, #454745); }
+.tid-summary b { font-size: 15.5px; color: var(--w-ink, #0e0f0c); font-variant-numeric: tabular-nums; }
+.tid-summary em { flex: 1 1 100%; color: #8a5a00; font-size: 12.5px; font-style: normal; }
+.tid-section { display: grid; gap: 10px; padding: 14px; border: 1px solid #e3e8df; border-radius: 16px; background: #fff; }
+.tid-section h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 15px; letter-spacing: -.01em; color: var(--w-ink, #0e0f0c); }
+.tid-section h3 svg { color: #3c7a17; }
+.tid-section h3 small { color: var(--w-mute, #868685); font-size: 12px; font-weight: 600; }
+.tid-note { margin: 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.6; }
+
+.tid-days { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.tid-day { border: 1px solid #edf0eb; border-radius: 12px; overflow: hidden; }
+.tid-day-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; padding: 8px 12px; background: #f4f7f1; font-size: 13px; }
+.tid-day-head strong { font-size: 13.5px; }
+.tid-day-head span { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--w-body, #454745); }
+.tid-day ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.tid-line { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 12px; border-top: 1px solid #f0f2ee; }
+.tid-line:first-child { border-top: 0; }
+.tid-line-main { display: grid; gap: 2px; min-width: 0; }
+.tid-line-main strong { font-size: 13.5px; overflow-wrap: anywhere; }
+.tid-line-main small { color: var(--w-mute, #868685); font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.tid-line-main small b { color: var(--w-ink, #0e0f0c); }
+.tid-line-side { display: grid; justify-items: end; gap: 2px; flex: 0 0 auto; text-align: right; }
+.tid-line-side b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.tid-line-side small { color: var(--w-mute, #868685); font-size: 11.5px; }
+.tid-line.is-minus .tid-line-side b { color: #b42318; }
+.tid-line-kind { display: inline-flex; margin-right: 6px; padding: 0 7px; border-radius: 999px; background: #eef4ea; color: #2f6a12; font-size: 11px; font-weight: 800; }
+.tid-line-kind.is-cancel, .tid-line-kind.is-return, .tid-line-kind.is-cs, .tid-line-kind.is-legacy { background: #fde8e7; color: #b42318; }
+.tid-order { color: #a0a39d; }
+
+.tid-calc { display: grid; gap: 0; margin: 0; border: 1px solid #edf0eb; border-radius: 12px; overflow: hidden; }
+.tid-calc > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 14px; border-top: 1px solid #f0f2ee; font-size: 13.5px; }
+.tid-calc > div:first-child { border-top: 0; }
+.tid-calc dt { color: var(--w-body, #454745); }
+.tid-calc dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; }
+.tid-calc .is-sub { background: #f7f9f5; }
+.tid-calc .is-sub dt, .tid-calc .is-sub dd { font-weight: 800; color: var(--w-ink, #0e0f0c); }
+.tid-calc .is-total { background: #163300; }
+.tid-calc .is-total dt, .tid-calc .is-total dd { color: #fff; font-weight: 800; font-size: 14.5px; }
+
+.tid-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; width: 100%; }
+.tid-foot-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-right: auto; }
+.tid-foot-state small { color: var(--w-mute, #868685); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tid-approval { display: grid; gap: 2px; font-size: 11.5px; font-weight: 700; color: var(--w-body, #454745); }
+.tid-approval input { width: 230px; max-width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 10px; font-size: 13px; background: #fff; }
+.tid-approval input[aria-invalid="true"] { border-color: #d92d20; }
+.tid-foot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tid-foot-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; }
+
+/* ── 세금계산서 양식 미리보기(과세 = 빨간 선 · 면세 = 파란 선) ─────────────── */
+.tif-form { --tif-line: #e8a2a8; --tif-ink: #b3262e; --tif-soft: #fff6f6; margin: 0; border: 2px solid var(--tif-line); border-radius: 6px; background: #fff; color: #1f2420; font-size: 12.5px; overflow: hidden; }
+.tif-form.is-exempt { --tif-line: #9fc0ea; --tif-ink: #1c5fb8; --tif-soft: #f4f8fe; }
+.tif-head { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 14px; border-bottom: 2px solid var(--tif-line); background: var(--tif-soft); }
+.tif-title { display: grid; gap: 1px; }
+.tif-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tif-title strong { color: var(--tif-ink); font-size: 19px; font-weight: 900; letter-spacing: .02em; }
+.tif-sub { color: #6b706a; font-size: 11.5px; font-weight: 700; }
+.tif-approval { display: flex; align-items: stretch; margin: 0; border: 1px solid var(--tif-line); border-radius: 4px; overflow: hidden; background: #fff; }
+.tif-approval dt { padding: 6px 10px; border-right: 1px solid var(--tif-line); background: var(--tif-soft); color: var(--tif-ink); font-weight: 800; white-space: nowrap; }
+.tif-approval dd { margin: 0; padding: 6px 10px; color: #6b706a; font-variant-numeric: tabular-nums; }
+.tif-badge { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; background: var(--tif-ink); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .04em; }
+.tif-parties { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 2px solid var(--tif-line); }
+.tif-party { display: grid; grid-template-columns: 30px minmax(0, 1fr); min-width: 0; }
+.tif-party + .tif-party { border-left: 2px solid var(--tif-line); }
+.tif-party-title { display: flex; align-items: center; justify-content: center; margin: 0; padding: 6px 0; border-right: 1px solid var(--tif-line); background: var(--tif-soft); color: var(--tif-ink); font-size: 12.5px; font-weight: 900; writing-mode: vertical-rl; letter-spacing: .3em; }
+.tif-party-grid { display: grid; grid-template-columns: 68px minmax(0, 1fr) 50px minmax(0, 1fr); margin: 0; }
+.tif-party-grid dt, .tif-party-grid dd { min-width: 0; margin: 0; padding: 6px 8px; border-bottom: 1px solid #f1d9db; overflow-wrap: anywhere; }
+.tif-form.is-exempt .tif-party-grid dt, .tif-form.is-exempt .tif-party-grid dd { border-bottom-color: #dbe7f6; }
+.tif-party-grid dt { background: var(--tif-soft); color: var(--tif-ink); font-weight: 800; font-size: 11.5px; text-align: center; white-space: nowrap; }
+.tif-party-grid dd:nth-of-type(1) { grid-column: span 3; }
+.tif-party-grid dd.tif-wide { grid-column: span 3; }
+.tif-strong { font-weight: 800; font-variant-numeric: tabular-nums; }
+.tif-empty { color: #b4b8b2; }
+.tif-sum { display: grid; grid-template-columns: 1fr 1fr 1fr 1.3fr; margin: 0; border-bottom: 2px solid var(--tif-line); }
+.tif-sum.is-exempt { grid-template-columns: 1fr 1fr 1.3fr; }
+.tif-sum > div { display: grid; min-width: 0; }
+.tif-sum > div + div { border-left: 1px solid var(--tif-line); }
+.tif-sum dt { padding: 5px 8px; background: var(--tif-soft); color: var(--tif-ink); font-weight: 800; font-size: 11.5px; text-align: center; border-bottom: 1px solid var(--tif-line); }
+.tif-sum dd { margin: 0; padding: 7px 8px; text-align: center; font-weight: 700; }
+.tif-num { font-variant-numeric: tabular-nums; text-align: right; }
+.tif-sum dd.tif-num { text-align: center; }
+.tif-items-wrap { width: 100%; }
+.tif-items { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.tif-items th { padding: 6px 6px; border-bottom: 1px solid var(--tif-line); background: var(--tif-soft); color: var(--tif-ink); font-size: 11.5px; font-weight: 800; text-align: center; }
+.tif-items td { padding: 7px 6px; border-bottom: 1px solid #f0e3e4; vertical-align: top; overflow-wrap: anywhere; }
+.tif-form.is-exempt .tif-items td { border-bottom-color: #e3ecf8; }
+.tif-items th + th, .tif-items td + td { border-left: 1px solid #f3dcde; }
+.tif-form.is-exempt .tif-items th + th, .tif-form.is-exempt .tif-items td + td { border-left-color: #dfe9f6; }
+.tif-col-date { width: 46px; text-align: center; }
+.tif-col-spec { width: 46px; }
+.tif-col-qty { width: 46px; }
+.tif-col-price { width: 74px; }
+.tif-col-supply { width: 90px; }
+.tif-col-tax { width: 76px; }
+.tif-col-note { width: 22%; color: #6b706a; font-size: 11.5px; }
+.tif-foot { display: flex; flex-wrap: wrap; align-items: stretch; border-top: 1px solid var(--tif-line); }
+.tif-foot dl { display: grid; grid-template-columns: 1.4fr repeat(4, 1fr); flex: 1 1 420px; margin: 0; }
+.tif-foot dl > div { display: grid; min-width: 0; }
+.tif-foot dl > div + div { border-left: 1px solid var(--tif-line); }
+.tif-foot dt { padding: 5px 6px; background: var(--tif-soft); color: var(--tif-ink); font-weight: 800; font-size: 11.5px; text-align: center; border-bottom: 1px solid var(--tif-line); }
+.tif-foot dd { min-height: 28px; margin: 0; padding: 6px 8px; font-weight: 700; }
+.tif-total dd { font-size: 14px; font-weight: 900; color: var(--w-ink, #0e0f0c); }
+.tif-receipt { display: flex; align-items: center; justify-content: center; flex: 0 0 auto; margin: 0; padding: 8px 16px; border-left: 1px solid var(--tif-line); background: var(--tif-soft); font-weight: 700; }
+.tif-receipt b { margin: 0 4px; color: var(--tif-ink); font-size: 15px; }
+
+/* ── 클로브 발행 요청 창 ─────────────────────────────────── */
+.tic-body { display: grid; gap: 14px; }
+.tic-steps { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; counter-reset: tic; }
+.tic-steps li { position: relative; display: grid; gap: 4px; padding: 12px 14px 12px 50px; border: 1px solid #e3e8df; border-radius: 14px; background: #fff; counter-increment: tic; }
+.tic-steps li::before { content: counter(tic); position: absolute; top: 12px; left: 14px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 999px; background: #163300; color: #fff; font-size: 13px; font-weight: 900; }
+.tic-steps b { font-size: 14.5px; color: var(--w-ink, #0e0f0c); }
+.tic-steps span { color: var(--w-body, #454745); font-size: 13px; line-height: 1.6; }
+.tic-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.tic-actions button { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; }
+.tic-text { display: grid; gap: 4px; font-size: 12.5px; font-weight: 700; color: var(--w-body, #454745); }
+.tic-text textarea { width: 100%; min-height: 150px; padding: 10px 12px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 12px; background: #f7f9f5; color: var(--w-ink, #0e0f0c); font-family: inherit; font-size: 13px; font-weight: 500; line-height: 1.6; resize: vertical; overflow-wrap: anywhere; word-break: break-all; }
+.tic-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.6; }
+.tic-note svg { flex: 0 0 auto; margin-top: 3px; color: #3c7a17; }
+.tic-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; width: 100%; }
+.tic-foot button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; }
+
+@media (max-width: 720px) {
+  .tid-tabs { grid-template-columns: 1fr 1fr; }
+  .tid-tabs button { grid-template-columns: 1fr; gap: 2px; min-height: 64px; padding: 8px 10px; }
+  .tid-tabs button .tix-kind { justify-self: start; }
+  .tid-section { padding: 12px; }
+  .tid-foot-state { flex: 1 1 100%; }
+  .tid-approval { flex: 1 1 100%; }
+  .tid-approval input { width: 100%; }
+  .tid-foot-actions { flex: 1 1 100%; }
+  .tid-foot-actions button { flex: 1 1 140px; }
+  .tif-form { font-size: 12px; }
+  .tif-head { padding: 10px 12px; }
+  .tif-title strong { font-size: 17px; }
+  .tif-approval { flex: 1 1 100%; }
+  .tif-badge { top: 10px; transform: none; }
+  .tif-parties { grid-template-columns: 1fr; }
+  .tif-party + .tif-party { border-left: 0; border-top: 2px solid var(--tif-line); }
+  .tif-party-grid { grid-template-columns: 64px minmax(0, 1fr); }
+  .tif-party-grid dd, .tif-party-grid dd.tif-wide, .tif-party-grid dd:nth-of-type(1) { grid-column: auto; }
+  .asm-dialog.tid-modal .outline-button, .asm-dialog.tic-modal .outline-button { white-space: normal; text-align: center; line-height: 1.3; padding: 8px 14px; }
+  .tif-sum { grid-template-columns: 1fr 1fr 1fr; }
+  .tif-sum.is-exempt { grid-template-columns: 1fr 1fr; }
+  .tif-sum .tif-sum-note { display: none; }
+  .tif-col-spec, .tif-col-price, .tif-col-note { display: none; }
+  .tif-col-date { width: 40px; }
+  .tif-col-qty { width: 36px; }
+  .tif-col-supply { width: 76px; }
+  .tif-col-tax { width: 62px; }
+  .tif-items th, .tif-items td { padding: 6px 4px; }
+  .tif-foot dl { grid-template-columns: 1.6fr 1fr 1fr; flex-basis: 100%; }
+  .tif-foot dl > div:nth-child(4), .tif-foot dl > div:nth-child(5) { display: none; }
+  .tif-receipt { flex: 1 1 100%; border-left: 0; border-top: 1px solid var(--tif-line); }
+  .tic-steps li { padding: 12px 12px 12px 46px; }
+  .tic-actions button { flex: 1 1 150px; justify-content: center; }
+  .tic-foot > * { flex: 1 1 140px; }
+}

@@ -38,14 +38,72 @@
 .tix-page .tix-batch .outline-button { min-height: 36px; padding: 0 12px; font-size: 12.5px; }
 .tix-batch-done { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; font-weight: 700; color: #163300; }
 
-.tix-items { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.tix-items li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--w-line, #e3e6e0); border-radius: 12px; background: #fff; }
-.tix-items li.is-issued { background: #f6faf2; border-color: #d8ebc9; }
-.tix-item-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 240px; }
-.tix-item-main strong { font-size: 14px; overflow-wrap: anywhere; }
-.tix-item-main small { color: var(--w-mute, #868685); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
-.tix-item-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
-.tix-item-side b { min-width: 92px; text-align: right; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+/* 거래처 묶음(2026-12-05 두 번째 요청): 왼쪽 거래처(누르면 팝업) · 오른쪽 세금계산서 줄 — 과세·면세를 다 산 거래처는 줄 2개 */
+.tix-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.tix-all { min-height: 40px; padding: 0 12px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 10px; background: #fff; font-size: 13.5px; font-weight: 700; color: var(--w-ink, #0e0f0c); }
+.tix-all small { color: var(--w-mute, #868685); font-weight: 600; }
+.tix-filter { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.tix-filter button { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 0 11px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; background: #fff; color: var(--w-body, #454745); font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.tix-filter button b { font-variant-numeric: tabular-nums; color: var(--w-mute, #868685); }
+.tix-filter button.is-on { color: #163300; background: #e8f6dc; border-color: #b9de9c; }
+.tix-filter button.is-on b { color: #2f6a12; }
+.tix-filter button:disabled { opacity: .45; cursor: default; }
+.tix-toolbar .tix-search { flex: 1 1 220px; }
+
+.tix-groups { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.tix-group { display: grid; grid-template-columns: minmax(190px, 260px) minmax(0, 1fr); border: 1px solid var(--w-line, #e3e6e0); border-radius: 14px; background: #fff; overflow: hidden; }
+.tix-group-partner { display: grid; align-content: center; gap: 3px; min-width: 0; padding: 12px 14px; border: 0; border-right: 1px solid #edf0eb; background: var(--w-soft-2, #f7f8f5); color: var(--w-ink, #0e0f0c); text-align: left; cursor: pointer; }
+.tix-group-partner:hover { background: #eef6e6; }
+.tix-group-partner:focus-visible { outline: 2px solid #4a8f1d; outline-offset: -2px; }
+.tix-group-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.tix-group-name strong { font-size: 14.5px; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.tix-group-name svg { flex: 0 0 auto; color: #4a8f1d; }
+.tix-group-partner small { color: var(--w-mute, #868685); font-size: 12px; overflow-wrap: anywhere; }
+.tix-group-sum { margin-top: 2px; color: var(--w-body, #454745); font-size: 12px; font-weight: 600; }
+.tix-group-sum b { color: var(--w-ink, #0e0f0c); font-variant-numeric: tabular-nums; }
+.tix-group-rows { display: grid; margin: 0; padding: 0; list-style: none; }
+.tix-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) 112px minmax(130px, 168px) 86px; align-items: center; gap: 4px 10px; min-height: 58px; padding: 8px 12px 8px 10px; border-top: 1px solid #edf0eb; }
+.tix-row:first-child { border-top: 0; }
+.tix-row.is-checked { background: #f3faec; }
+.tix-row.is-issued { background: #f9fcf6; }
+.tix-row-check { display: inline-flex; justify-content: center; }
+.tix-row-check input { width: 18px; height: 18px; accent-color: #163300; cursor: pointer; }
+.tix-row-check input:disabled { cursor: default; opacity: .4; }
+.tix-row-main { display: grid; gap: 3px; min-width: 0; padding: 4px 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.tix-row-main:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.tix-row-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.tix-row-title strong { font-size: 14px; }
+.tix-row-main small { color: var(--w-mute, #868685); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.tix-row-total { text-align: right; font-size: 15px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.tix-row-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.tix-approval-no, .tix-method { color: var(--w-mute, #868685); font-size: 11.5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tix-status-cell { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.tix-row-action { display: flex; justify-content: flex-end; }
+.tix-row-issue { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 70px; min-height: 34px; padding: 0 12px; border: 1px solid #163300; border-radius: 999px; background: #163300; color: #fff; font-size: 13px; font-weight: 800; cursor: pointer; }
+.tix-row-issue.is-again { background: #fff; color: #163300; }
+.tix-row-issue:disabled { opacity: .5; cursor: default; }
+.tix-row .tix-item-note { grid-column: 2 / -1; }
+
+/* 고른 세금계산서 막대(아래에 붙음 · 휴대폰은 아래 탭 위) */
+.tix-pick-bar { position: sticky; bottom: 12px; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 10px 10px 16px; border-radius: 16px; background: #163300; color: #fff; box-shadow: 0 12px 30px rgba(14, 15, 12, .28); font-size: 13.5px; }
+.tix-pick-bar > span { margin-right: auto; }
+.tix-pick-bar > span b { font-size: 15px; }
+.tix-page .tix-pick-bar .primary-action { min-height: 40px; padding: 0 16px; border-radius: 999px; background: #9fe870; color: #163300; font-weight: 800; }
+.tix-page .tix-pick-bar .outline-button { min-height: 40px; padding: 0 14px; border-color: rgba(255, 255, 255, .7); border-radius: 999px; background: transparent; color: #fff; }
+.tix-pick-clear { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .14); color: #fff; cursor: pointer; }
+
+/* 발행 방법(클로브 · 홈택스 엑셀) */
+.tix-channel { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tix-channel-label { margin-right: 2px; color: var(--w-body, #454745); font-size: 12.5px; font-weight: 800; }
+.tix-channel button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; background: #fff; color: var(--w-body, #454745); font-size: 13.5px; font-weight: 800; cursor: pointer; }
+.tix-channel button em { padding: 1px 7px; border-radius: 999px; background: #e7f1ff; color: #1d4f91; font-size: 11px; font-style: normal; }
+.tix-channel button.is-on { border-color: #163300; background: #163300; color: #fff; box-shadow: 0 4px 12px rgba(22, 51, 0, .18); }
+.tix-channel button.is-on em { background: #9fe870; color: #163300; }
+.tix-issue-actions .tix-channel-help { flex: 1 1 100%; }
+.tix-batch.is-clobe { border-color: #b9d4f5; background: #f6faff; }
+.tix-batch.is-clobe .tix-batch-files > svg { color: #1d4f91; }
+.tix-page .tix-batch .primary-action { min-height: 36px; padding: 0 12px; font-size: 12.5px; }
+.tix-chip.is-prepared.is-clobe { color: #1d4f91; background: #e2edfc; }
 .tix-item-note { flex: 1 1 100%; color: #8a5a00; font-size: 12px; }
 .tix-kind { display: inline-flex; align-items: center; min-height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 800; }
 .tix-kind.is-taxable { color: #1d4f91; background: #e8f0fc; }
@@ -130,9 +188,26 @@
   .tix-kpis > div { flex: 1 1 140px; min-width: 0; }
   .tix-issue-actions { padding: 12px; }
   .tix-page .tix-issue-button { width: 100%; min-height: 54px; font-size: 15.5px; white-space: normal; text-align: center; line-height: 1.3; }
-  .tix-items li { align-items: flex-start; }
-  .tix-item-side { width: 100%; justify-content: flex-start; }
-  .tix-item-side b { margin-left: auto; min-width: 0; }
+  .tix-channel { width: 100%; }
+  .tix-channel-label { flex: 1 1 100%; }
+  .tix-channel button { flex: 1 1 0; justify-content: center; min-width: 0; padding: 0 10px; }
+  .tix-toolbar { display: grid; grid-template-columns: 1fr; }
+  .tix-all { justify-self: start; }
+  .tix-filter { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -2px; padding: 0 2px; }
+  .tix-filter::-webkit-scrollbar { display: none; }
+  .tix-filter button { flex: 0 0 auto; }
+  .tix-group { grid-template-columns: 1fr; }
+  .tix-group-partner { border-right: 0; border-bottom: 1px solid #edf0eb; padding: 11px 12px; }
+  .tix-row { grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-areas: "check main total" "check state action"; gap: 6px 8px; padding: 10px 12px 10px 8px; }
+  .tix-row-check { grid-area: check; align-self: start; padding-top: 6px; }
+  .tix-row-main { grid-area: main; }
+  .tix-row-total { grid-area: total; align-self: start; padding-top: 4px; }
+  .tix-row-state { grid-area: state; }
+  .tix-row-action { grid-area: action; }
+  .tix-row .tix-item-note { grid-column: 2 / -1; }
+  .tix-pick-bar { bottom: calc(var(--app-tabbar-space, 0px) + 8px); padding: 10px; }
+  .tix-pick-bar > span { flex: 1 1 100%; }
+  .tix-page .tix-pick-bar .primary-action { flex: 1 1 auto; justify-content: center; }
   .tix-filters { display: grid; grid-template-columns: 1fr 1fr; }
   .tix-range { grid-column: 1 / -1; }
   .tix-range input { flex: 1 1 0; min-width: 0; }

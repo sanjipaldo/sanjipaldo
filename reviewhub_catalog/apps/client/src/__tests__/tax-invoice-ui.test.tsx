@@ -90,7 +90,7 @@ function standardApi(state: { sales: "fresh" | "prepared" | "issued" }) {
     if (url.pathname === "/api/baljuora/admin/tax-invoices/month") return json(url.searchParams.get("side") === "purchase" ? purchaseMonth : salesMonth(state.sales));
     if (url.pathname === "/api/baljuora/admin/tax-invoices/issue" && method === "POST") {
       state.sales = "prepared";
-      return json({ batch: { id: "11111111-2222-4333-8444-555555555555", side: (body as { side: string }).side, month: "2026-11", count: 2, kinds: { taxable: 1, exempt: 1, commission: 0 }, files: [{ kind: "taxable", part: 1, parts: 1, count: 1 }, { kind: "exempt", part: 1, parts: 1, count: 1 }] }, alreadyIssued: [], skipped: [] });
+      return json({ batch: { id: "11111111-2222-4333-8444-555555555555", side: (body as { side: string }).side, month: "2026-11", channel: "hometax", count: 2, kinds: { taxable: 1, exempt: 1, commission: 0 }, totals: { ...zero, count: 2, total: 123000 }, files: [{ kind: "taxable", part: 1, parts: 1, count: 1 }, { kind: "exempt", part: 1, parts: 1, count: 1 }] }, request: null, alreadyIssued: [], notFound: 0, skipped: [] });
     }
     if (url.pathname === "/api/baljuora/admin/tax-invoices/file") return new Response(new Blob(["xlsx"]), { status: 200, headers: { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`홈택스_${url.searchParams.get("kind")}.xlsx`)}` } });
     if (url.pathname === "/api/baljuora/admin/tax-invoices/status" && method === "POST") {
@@ -103,6 +103,7 @@ function standardApi(state: { sales: "fresh" | "prepared" | "issued" }) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-05T03:00:00.000Z")); // 한국 12월 5일 낮 12시 — 매월 초 지난달(11월)을 발행
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:test", revokeObjectURL: () => undefined }));
@@ -131,14 +132,19 @@ describe("세금계산서 메뉴", () => {
     const panel = await screen.findByRole("region", { name: "2026년 11월 매출처 세금계산서·계산서" });
     expect(within(panel).getByText("2026년 11월 · 작성일자 2026.11.30")).toBeTruthy();
     const list = within(panel).getByRole("list", { name: "거래처별 세금계산서" });
-    expect(within(list).getAllByRole("listitem").map((row) => row.querySelector("strong")?.textContent)).toEqual(["건강상회", "그린마켓"]);
+    // 거래처 묶음(합계 큰 순): 그린마켓 90,000 → 건강상회 33,000
+    expect([...list.querySelectorAll(".tix-group-name strong")].map((node) => node.textContent)).toEqual(["그린마켓", "건강상회"]);
     expect(within(list).getAllByText("아직 발행 전")).toHaveLength(2);
     expect(within(panel).getByText("정보가 모자라 뺀 거래처 1곳")).toBeTruthy();
     expect(within(panel).getByText("해변상점")).toBeTruthy();
 
-    fireEvent.click(within(panel).getByRole("button", { name: /2026년 11월 세금계산서 발행 \(2건\)/ }));
+    // 발행 방법: 기본은 클로브 → 홈택스 엑셀로 바꾸면 이 브라우저에 기억
+    expect(within(panel).getByRole("radio", { name: /클로브로 발행/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(panel).getByRole("radio", { name: /홈택스 엑셀/ }));
+    expect(window.localStorage.getItem("doogo:tax-invoice-channel")).toBe("hometax");
+    fireEvent.click(within(panel).getByRole("button", { name: /2026년 11월 발행 전 2건 모두 발행/ }));
     await waitFor(() => expect(within(panel).getByRole("button", { name: /발행 완료로 표시 \(2건\)/ })).toBeTruthy());
-    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11" });
+    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", channel: "hometax" });
     // 발행 칸은 다시 그리지 않고(깜빡임 없음) 한 번만 다시 읽고, 아래 발행 기록도 다시 읽음
     expect(callsTo("/baljuora/admin/tax-invoices/month")).toHaveLength(2);
     await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices")).toHaveLength(2));
@@ -237,11 +243,221 @@ describe("세금계산서 메뉴", () => {
     const panel = await screen.findByRole("region", { name: /매출처 세금계산서·계산서/ });
     expect(within(panel).getByText(/운영 배포 뒤/)).toBeTruthy();
     expect(within(panel).getByText(/공급자\(두고푸드\) 정보를 먼저 채워 주세요: 사업자등록번호, 대표자 성명/)).toBeTruthy();
-    expect((within(panel).getByRole("button", { name: /세금계산서 발행 \(2건\)/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(panel).getByRole("button", { name: /발행 전 2건 모두 발행/ }) as HTMLButtonElement).disabled).toBe(true);
     // 공급자 정보 칸은 처음부터 펼쳐짐
     expect(await screen.findByText("먼저 채워 주세요: 사업자등록번호, 대표자 성명")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: /사업자등록번호/ })).toBeTruthy();
     const history = screen.getByRole("region", { name: "세금계산서 발행 기록" });
     expect(await within(history).findByText("발행 기록은 운영 배포 뒤부터 쌓여요(새 표 migration 044).")).toBeTruthy();
+  });
+});
+
+// ─── 두 번째 요청(2026-12-05): 사업자 묶음(과세·면세 두 줄) · 체크·전체 선택 · 단건/일괄 · 거래처 팝업 · 클로브 발행 요청 ───
+import { countTaxFilters, filterTaxGroups, groupTaxItemsByPartner } from "@/lib/tax-invoice-groups";
+
+const CLOBE_BATCH = "22222222-3333-4444-8555-666666666666";
+
+function groupedMonth(state: { tzenExempt: "none" | "clobe" | "issued" }) {
+  const exemptStatus = state.tzenExempt === "none" ? null : state.tzenExempt === "clobe" ? "prepared" : "issued";
+  const items = [
+    item({ kind: "taxable", partnerKey: "s-tzen", partnerName: "티젠아이", businessNumber: "4567890123", ceoName: "정대표", email: "tzen@example.com", supply: 32727, tax: 3273, total: 36000, itemSummary: "홍삼정, 배송비" }),
+    item({ kind: "exempt", partnerKey: "s-tzen", partnerName: "티젠아이", businessNumber: "4567890123", ceoName: "정대표", email: "tzen@example.com", supply: 90000, total: 90000, itemSummary: "사과 5kg, 배 7kg", status: exemptStatus, method: exemptStatus ? "clobe" : null, recordId: exemptStatus ? "r-tzen-exempt" : null, issuedAt: state.tzenExempt === "issued" ? "2026-12-05" : null, approvalNumber: state.tzenExempt === "issued" ? "20261130-41000099-00000001" : null }),
+    item({ kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", supply: 26000, total: 26000, itemSummary: "사과 5kg" })
+  ];
+  return {
+    ready: true, side: "sales", month: "2026-11", writeDate: "20261130", supplierProblems: [], lineCount: 4, items, orphans: [], skipped: [],
+    totals: zero, byKind: { taxable: { ...zero, count: 1, total: 36000 }, exempt: { ...zero, count: 2, total: 116000 } }, pending: items.filter((row) => row.status !== "issued").length,
+    batches: [],
+    clobeBatches: state.tzenExempt === "clobe" ? [{ id: CLOBE_BATCH, createdAt: "2026-12-05T02:00:00.000Z", createdBy: "admin", count: 1, issued: 0, prepared: ["r-tzen-exempt"], total: 90000 }] : []
+  };
+}
+
+const PARTY = { businessNumber: "4567890123", companyName: "티젠아이", ceoName: "정대표", address: "경기도 성남시 1 2층", businessType: "도소매", businessItem: "식품", email: "tzen@example.com" };
+const DETAIL = {
+  side: "sales", month: "2026-11", writeDate: "20261130",
+  supplier: { businessNumber: "7268703167", companyName: "주식회사 두고홀딩스", ceoName: "두대표", address: "서울", businessType: "도소매", businessItem: "농산물", email: "tax@doogo.test" },
+  partner: { ...PARTY, key: "s-tzen", name: "티젠아이", problems: [] },
+  invoices: [
+    { kind: "taxable", supply: 32727, tax: 3273, total: 36000, productGross: 33000, shippingTotal: 3000, productCount: 1, receiptType: "01", status: null, method: null, recordId: null, issuedAt: null, approvalNumber: null, changed: false,
+      items: [{ day: "30", name: "홍삼정", spec: "", quantity: 1, unitPrice: 30000, supply: 30000, tax: 3000, note: "" }, { day: "30", name: "배송비", spec: "", quantity: null, unitPrice: null, supply: 2727, tax: 273, note: "" }] },
+    { kind: "exempt", supply: 90000, tax: 0, total: 90000, productGross: 90000, shippingTotal: 0, productCount: 2, receiptType: "01", status: null, method: null, recordId: null, issuedAt: null, approvalNumber: null, changed: false,
+      items: [{ day: "30", name: "사과 5kg", spec: "", quantity: 2, unitPrice: 26000, supply: 52000, tax: 0, note: "" }, { day: "30", name: "배 7kg", spec: "", quantity: 1, unitPrice: 38000, supply: 38000, tax: 0, note: "" }] }
+  ],
+  days: [
+    { date: "2026-11-03", amount: 90000, shippingFee: 0, lines: [
+      { kind: "exempt", name: "사과 5kg", orderNo: "100231", quantity: 2, netQuantity: 2, unitPrice: 26000, amount: 52000, shippingFee: 0 },
+      { kind: "exempt", name: "배 7kg", orderNo: "100231", quantity: 1, netQuantity: 1, unitPrice: 38000, amount: 38000, shippingFee: 0 }
+    ] },
+    { date: "2026-11-17", amount: 33000, shippingFee: 3000, lines: [{ kind: "taxable", name: "홍삼정", orderNo: "100877", quantity: 3, netQuantity: 1, unitPrice: 33000, amount: 33000, shippingFee: 3000 }] }
+  ],
+  truncated: false,
+  settings: { vatIncluded: true, includeShipping: true, commissionVatIncluded: true },
+  commission: null
+};
+
+function groupedApi(state: { tzenExempt: "none" | "clobe" | "issued" }) {
+  stubApi((url, method, body) => {
+    if (url.pathname === "/api/baljuora/admin/hometax/settings") return json({ settings: SETTINGS });
+    if (url.pathname === "/api/baljuora/admin/sales/summary") return json({ sync: null });
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/month") return json(groupedMonth(state));
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/detail") return json(DETAIL);
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/issue" && method === "POST") {
+      const targets = (body as { targets?: Array<{ kind: string; partnerKey: string }> }).targets ?? [];
+      if (targets.some((target) => target.kind === "exempt" && target.partnerKey === "s-tzen")) state.tzenExempt = "clobe";
+      const count = targets.length || 3;
+      return json({
+        batch: { id: CLOBE_BATCH, side: "sales", month: "2026-11", channel: (body as { channel: string }).channel, count, kinds: {}, totals: { ...zero, count, total: 90000 }, files: [] },
+        request: { url: "https://doogofood.site/api/tax-invoices/clobe?t=signed.token", text: "두고푸드 DB센터 세금계산서를 클로브로 발행해 줘.\n요청 주소: https://doogofood.site/api/tax-invoices/clobe?t=signed.token", expiresAt: "2026-12-08T03:00:00.000Z", reason: null },
+        alreadyIssued: [], notFound: 0, skipped: []
+      });
+    }
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/clobe-request" && method === "POST") {
+      return json({ batchId: CLOBE_BATCH, count: 1, pending: 1, request: { url: "https://doogofood.site/api/tax-invoices/clobe?t=again", text: "두고푸드 DB센터 세금계산서를 클로브로 발행해 줘.\n요청 주소: https://doogofood.site/api/tax-invoices/clobe?t=again", expiresAt: "2026-12-08T05:00:00.000Z" } });
+    }
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/status" && method === "POST") {
+      state.tzenExempt = "issued";
+      return json({ updated: (body as { ids: string[] }).ids.length, issuedAt: "2026-12-05", warnings: [] });
+    }
+    if (url.pathname === "/api/baljuora/admin/tax-invoices") return json({ ...historyList(url.searchParams), items: [], total: 0, totals: zero });
+    return undefined;
+  });
+}
+
+describe("세금계산서 — 사업자 묶음 · 체크 · 거래처 팝업 · 클로브", () => {
+  it("묶음 규칙: 같은 사업자의 과세·면세는 한 묶음(과세 → 면세) · 합계 큰 순 · 검색·상태 거르기", () => {
+    const rows = groupedMonth({ tzenExempt: "clobe" }).items as unknown as Array<Parameters<typeof groupTaxItemsByPartner>[0][number]>;
+    const groups = groupTaxItemsByPartner([...rows].reverse());
+    expect(groups.map((group) => [group.name, group.total, group.items.map((row) => row.kind)])).toEqual([["티젠아이", 126000, ["taxable", "exempt"]], ["그린마켓", 26000, ["exempt"]]]);
+    expect(filterTaxGroups(groups, "그린", "all").map((group) => group.name)).toEqual(["그린마켓"]);
+    expect(filterTaxGroups(groups, "890123", "all").map((group) => group.name)).toEqual(["티젠아이"]);
+    expect(filterTaxGroups(groups, "정대표", "all").map((group) => group.name)).toEqual(["티젠아이"]);
+    expect(filterTaxGroups(groups, "", "waiting").map((group) => [group.name, group.items.map((row) => row.kind)])).toEqual([["티젠아이", ["exempt"]]]);
+    expect(countTaxFilters(rows)).toEqual({ all: 3, todo: 2, waiting: 1, done: 0 });
+  });
+
+  it("과세·면세를 다 산 사업자는 줄 2개 · 전체 선택 → 고른 3건 클로브로 → 요청 문구 복사·Claude로 열기 → 발행 완료로 표시", async () => {
+    const state = { tzenExempt: "none" as "none" | "clobe" | "issued" };
+    groupedApi(state);
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: { writeText } });
+    const open = vi.fn(() => null);
+    vi.stubGlobal("open", open);
+    renderPage();
+
+    const panel = await screen.findByRole("region", { name: "2026년 11월 매출처 세금계산서·계산서" });
+    const list = within(panel).getByRole("list", { name: "거래처별 세금계산서" });
+    const groups = [...list.children] as HTMLElement[];
+    expect(groups.map((group) => group.querySelector(".tix-group-name strong")?.textContent)).toEqual(["티젠아이", "그린마켓"]);
+    // 티젠아이: 세금계산서(과세)·계산서(면세) 두 줄 + 합계
+    expect([...groups[0]!.querySelectorAll(".tix-row-title strong")].map((node) => node.textContent)).toEqual(["세금계산서", "계산서"]);
+    expect(within(groups[0]!).getByText(/과세 \+ 면세 2장/)).toBeTruthy();
+    expect(within(groups[0]!).getByText("126,000원")).toBeTruthy();
+    expect(within(groups[0]!).getByText(/공급가액 32,727원 · 세액 3,273원/)).toBeTruthy();
+    expect(within(groups[0]!).getByText(/공급가액 90,000원 · 세액 없음/)).toBeTruthy();
+    expect([...groups[1]!.querySelectorAll(".tix-row")]).toHaveLength(1);
+
+    // 전체 선택 → 3건 · 아래 막대
+    fireEvent.click(within(panel).getByRole("checkbox", { name: /전체 선택/ }));
+    const bar = within(panel).getByRole("toolbar", { name: "고른 세금계산서" });
+    expect(within(bar).getByText("3건")).toBeTruthy();
+    expect(within(bar).getByText(/152,000원/)).toBeTruthy();
+    // 하나 빼면 2건
+    fireEvent.click(within(panel).getByRole("checkbox", { name: "그린마켓 계산서(면세) 고르기" }));
+    expect(within(bar).getByText("2건")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("checkbox", { name: "그린마켓 계산서(면세) 고르기" }));
+
+    fireEvent.click(within(bar).getByRole("button", { name: /고른 3건 발행 · 클로브/ }));
+    const modal = await screen.findByRole("dialog", { name: "클로브로 발행 요청을 만들었어요" });
+    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({
+      side: "sales", month: "2026-11", channel: "clobe",
+      targets: [{ kind: "taxable", partnerKey: "s-tzen" }, { kind: "exempt", partnerKey: "s-tzen" }, { kind: "exempt", partnerKey: "s-green" }]
+    });
+    expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("'클로브 발행 대기'로 기록했어요"));
+    expect((within(modal).getByRole("textbox", { name: "Claude에게 보낼 문구" }) as HTMLTextAreaElement).value).toContain("https://doogofood.site/api/tax-invoices/clobe?t=signed.token");
+    fireEvent.click(within(modal).getByRole("button", { name: /문구 복사/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("클로브로 발행해 줘")));
+    fireEvent.click(within(modal).getByRole("button", { name: /Claude 새 대화로 열기/ }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/claude\.ai\/new\?q=/), "_blank", "noopener"));
+    // 다시 읽은 뒤: 티젠아이 면세는 '클로브 발행 대기' · 위 칸에 요청 묶음
+    await waitFor(() => expect(panel.querySelector(".tix-row .tix-chip.is-clobe")?.textContent).toBe("클로브 발행 대기"));
+    expect(within(panel).getByText(/클로브 발행 요청 · .* 1건\(대기 1\)/)).toBeTruthy();
+    // 창 안 '발행 완료로 표시' → 상태 바꾸기
+    fireEvent.click(within(modal).getByRole("button", { name: /발행 완료로 표시 \(1건\)/ }));
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/status", "POST")[0]!.body).toEqual({ ids: ["r-tzen-exempt"], status: "issued" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(within(panel).getByText("발행 완료 · 12.05")).toBeTruthy());
+    expect(within(panel).getByText("승인 20261130-41000099-00000001")).toBeTruthy();
+    // 발행 완료한 줄은 체크할 수 없음
+    expect((within(panel).getByRole("checkbox", { name: "티젠아이 계산서(면세) 고르기" }) as HTMLInputElement).disabled).toBe(true);
+    delete (window.navigator as unknown as Record<string, unknown>).clipboard;
+  });
+
+  it("줄마다 단건 발행 · 상태 거르기 · 검색 · 요청 문구 다시 보기", async () => {
+    const state = { tzenExempt: "clobe" as "none" | "clobe" | "issued" };
+    groupedApi(state);
+    renderPage();
+    const panel = await screen.findByRole("region", { name: /매출처 세금계산서·계산서/ });
+
+    // 거르기: 발행 대기 1 → 티젠아이 면세만
+    fireEvent.click(within(panel).getByRole("tab", { name: /발행 대기/ }));
+    const list = within(panel).getByRole("list", { name: "거래처별 세금계산서" });
+    expect([...list.querySelectorAll(".tix-row-title strong")].map((node) => node.textContent)).toEqual(["계산서"]);
+    fireEvent.click(within(panel).getByRole("tab", { name: /^전체/ }));
+    // 검색
+    fireEvent.change(within(panel).getByRole("searchbox", { name: "거래처 검색" }), { target: { value: "그린" } });
+    expect([...list.querySelectorAll(".tix-group-name strong")].map((node) => node.textContent)).toEqual(["그린마켓"]);
+    fireEvent.click(within(list).getByRole("button", { name: "발행" }));
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")).toHaveLength(1));
+    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", channel: "clobe", targets: [{ kind: "exempt", partnerKey: "s-green" }] });
+    fireEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "닫기" }).at(-1)!);
+
+    // 요청 묶음 → 요청 문구 다시 보기(새 72시간 주소)
+    fireEvent.click(within(panel).getByRole("button", { name: /요청 문구 다시 보기/ }));
+    const modal = await screen.findByRole("dialog", { name: "클로브로 발행 요청을 만들었어요" });
+    expect(callsTo("/baljuora/admin/tax-invoices/clobe-request", "POST")[0]!.body).toEqual({ batchId: CLOBE_BATCH });
+    expect((within(modal).getByRole("textbox") as HTMLTextAreaElement).value).toContain("t=again");
+  });
+
+  it("거래처를 누르면 팝업: 날짜별 구매 내역 · 이렇게 계산했어요 · 세금계산서 양식(과세 ↔ 면세 탭) · 이 건 발행", async () => {
+    groupedApi({ tzenExempt: "none" });
+    renderPage();
+    const panel = await screen.findByRole("region", { name: /매출처 세금계산서·계산서/ });
+    fireEvent.click(within(panel).getByRole("button", { name: "티젠아이 자세히 보기" }));
+    const dialog = await screen.findByRole("dialog", { name: "티젠아이" });
+    await within(dialog).findByText("날짜별 구매 내역");
+    expect(callsTo("/baljuora/admin/tax-invoices/detail")[0]!.url.searchParams.toString()).toBe("side=sales&month=2026-11&partner=s-tzen");
+    expect(within(dialog).getByText(/456-78-90123 · 대표 정대표 · tzen@example.com/)).toBeTruthy();
+
+    // 첫 탭 = 세금계산서(과세): 11월 17일 홍삼정(3개 중 2개 취소·반품) · 계산 · 전자세금계산서 양식
+    const tabs = within(dialog).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.querySelector("strong")?.textContent)).toEqual(["세금계산서(과세)", "계산서(면세)"]);
+    expect(within(dialog).getByText("11월 17일 (화)")).toBeTruthy();
+    expect(within(dialog).queryByText("11월 3일 (화)")).toBeNull();
+    expect(within(dialog).getByText(/취소·반품 2개/)).toBeTruthy();
+    const calc = within(dialog).getByRole("region", { name: "금액 계산" });
+    expect(within(calc).getByText("상품 합계 (1가지)")).toBeTruthy();
+    expect(within(calc).getByText("+ 배송비")).toBeTruthy();
+    expect(within(calc).getByText("세액(10%)")).toBeTruthy();
+    expect(within(calc).getByText("3,273원")).toBeTruthy();
+    const form = within(dialog).getByRole("figure", { name: "전자세금계산서 미리보기" });
+    expect(within(form).getByText("726-87-03167")).toBeTruthy();
+    expect(within(form).getByText("456-78-90123")).toBeTruthy();
+    expect(within(form).getByText("2026-11-30")).toBeTruthy();
+    expect(within(form).getByText("홍삼정")).toBeTruthy();
+    expect(within(form).getByText("영수")).toBeTruthy();
+    expect(within(dialog).getByText(/공급받는자 이메일\(tzen@example.com\)로 보내져요/)).toBeTruthy();
+
+    // 면세 탭 → 11월 3일 사과·배 · 세액 없음 · 전자계산서
+    fireEvent.click(tabs[1]!);
+    expect(within(dialog).getByText("11월 3일 (화)")).toBeTruthy();
+    expect(within(dialog).queryByText("11월 17일 (화)")).toBeNull();
+    expect(within(dialog).getByText("세액(면세)")).toBeTruthy();
+    expect(within(dialog).getByRole("figure", { name: "전자계산서 미리보기" })).toBeTruthy();
+
+    // 이 건 발행(클로브) → 팝업 닫히고 요청 창
+    fireEvent.click(within(dialog).getByRole("button", { name: /이 건 발행 · 클로브로 발행/ }));
+    await screen.findByRole("dialog", { name: "클로브로 발행 요청을 만들었어요" });
+    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", channel: "clobe", targets: [{ kind: "exempt", partnerKey: "s-tzen" }] });
+    expect(screen.queryByRole("dialog", { name: "티젠아이" })).toBeNull();
   });
 });

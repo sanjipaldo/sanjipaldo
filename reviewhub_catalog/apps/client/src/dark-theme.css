@@ -125,3 +125,6 @@ html[data-theme="dark"]:root [data-sonner-toast] {
   color: var(--dk-text) !important;
   background: var(--dk-raised) !important;
 }
+
+/* 세금계산서 양식 미리보기(2026-12-05): '미리보기' 꼬리표 바탕이 다크에서 밝아지므로 글자는 어둡게 */
+html[data-theme="dark"]:root .tif-badge { color: #0b111b; }

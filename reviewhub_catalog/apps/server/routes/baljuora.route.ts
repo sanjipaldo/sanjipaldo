@@ -66,7 +66,7 @@ import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
 import { continueAllFromAdmin, continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, startAllSync, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
 import { cancelOpsSync, cancelSyncFromRunner, continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
 import { runnerReport } from "../services/baljuora-sync-report";
-import { getTaxInvoiceMonth, issueTaxInvoiceMonth, listTaxInvoiceRecords, setTaxInvoiceStatus, taxInvoiceBatchFile } from "../services/tax-invoice-records";
+import { clobeRequestForBatch, getTaxInvoiceDetail, getTaxInvoiceMonth, issueTaxInvoiceMonth, listTaxInvoiceRecords, setTaxInvoiceStatus, taxInvoiceBatchFile } from "../services/tax-invoice-records";
 import { getBundleOverview } from "../services/baljuora-bundles";
 import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jobs";
 import { getBaljuoraSyncTimes, recordBaljuoraPull } from "../services/baljuora-sync-times";
@@ -724,12 +724,44 @@ baljuoraRouter.get("/admin/tax-invoices/month", adminRoute, async (c) => {
   }
 });
 
+// 2026-12-05 두 번째 요청: 고른 것만(targets — 체크·단건) · 발행 방법(channel clobe = 클로브 발행 요청 링크 / hometax = 홈택스 엑셀, 기본)
+// partnerKey는 다듬지 않음(기록·계산의 열쇠와 글자 그대로 맞춰야 함)
+const TaxTargetSchema = z.object({ kind: z.enum(["taxable", "exempt", "commission"]), partnerKey: z.string().min(1).max(200) });
 baljuoraRouter.post("/admin/tax-invoices/issue", adminRoute, async (c) => {
-  const parsed = z.object({ side: z.enum(["sales", "purchase"]), month: MonthSchema }).safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "매출처·매입처와 달을 골라 주세요."), 400);
+  const parsed = z.object({
+    side: z.enum(["sales", "purchase"]),
+    month: MonthSchema,
+    channel: z.enum(["clobe", "hometax"]).optional(),
+    targets: z.array(TaxTargetSchema).max(500).optional()
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "매출처·매입처와 달, 고른 세금계산서를 확인해 주세요."), 400);
   try {
     const user = c.var.currentUser;
-    return c.json(apiSuccess(await issueTaxInvoiceMonth(parsed.data.side, parsed.data.month, user?.username || user?.email || null)));
+    return c.json(apiSuccess(await issueTaxInvoiceMonth(parsed.data.side, parsed.data.month, user?.username || user?.email || null, {
+      channel: parsed.data.channel,
+      targets: parsed.data.targets ?? null,
+      origin: new URL(c.req.url).origin
+    })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 거래처 팝업: 날짜별 판매·금액 계산·세금계산서 양식 미리보기(?side&month&partner=거래처 열쇠)
+baljuoraRouter.get("/admin/tax-invoices/detail", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await getTaxInvoiceDetail(c.req.query("side"), c.req.query("month"), c.req.query("partner"))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 클로브 묶음의 요청 링크·문구 다시 만들기(새 72시간)
+baljuoraRouter.post("/admin/tax-invoices/clobe-request", adminRoute, async (c) => {
+  const parsed = z.object({ batchId: z.string().uuid() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "요청 묶음을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await clobeRequestForBatch(parsed.data.batchId, new URL(c.req.url).origin)));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -754,7 +786,8 @@ baljuoraRouter.post("/admin/tax-invoices/status", adminRoute, async (c) => {
   const parsed = z.object({
     ids: z.array(z.string().trim().min(1).max(80)).min(1).max(500),
     status: z.enum(["prepared", "issued", "cancelled"]),
-    issuedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+    issuedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    approvalNumber: z.string().trim().max(40).nullable().optional()
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "바꿀 세금계산서와 상태를 확인해 주세요."), 400);
   try {
