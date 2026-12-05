@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS = {
   hero_title: "브랜드의 사진과 영상,\n한 팀이 완성합니다",
   hero_sub:
     "제품 촬영, 숏폼, 브랜드 필름까지 사진 따로 영상 따로 외주 찾지 마세요. 모델 섭외부터 후반 작업까지 두고미디어에 한 번에 맡기세요.",
+  hero_sub_short: "제품 촬영, 숏폼, 브랜드 필름까지 한 번에.",
   hero_note: "레퍼런스·예산 미정이어도 괜찮아요 · 1분이면 끝",
   hero_video_url: "",
   hero_poster_url: "",
@@ -69,6 +70,7 @@ export const SETTING_FIELDS: Array<{
       { key: "hero_kicker", label: "작은 제목" },
       { key: "hero_title", label: "큰 제목", type: "textarea", help: "줄바꿈이 그대로 보여요" },
       { key: "hero_sub", label: "설명", type: "textarea" },
+      { key: "hero_sub_short", label: "설명 (모바일용 짧은 문구)", help: "휴대폰 화면에서는 이 문구가 대신 보여요" },
       { key: "hero_note", label: "버튼 위 안내 문구" },
       { key: "hero_video_url", label: "배경 영상 주소 (mp4 또는 유튜브)", type: "url", help: "비우면 브랜드 그라데이션 배경이 나와요" },
       { key: "hero_poster_url", label: "배경 영상 대표 이미지 주소", type: "url" },

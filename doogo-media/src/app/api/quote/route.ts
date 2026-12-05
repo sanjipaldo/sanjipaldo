@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { run } from "@/lib/db";
 import { EMAIL_RE, clean, json, limitOrError, looksLikeBot } from "@/lib/forms";
 import { notifyInquiry } from "@/lib/notify";
+import { saveAttachment } from "@/lib/files";
 
 const MAX_FILES = 3;
 const MAX_TOTAL = 4 * 1024 * 1024;
@@ -61,14 +62,12 @@ export async function POST(req: Request) {
     ],
   );
   for (const f of files) {
-    const buf = new Uint8Array(await f.arrayBuffer());
-    await run("INSERT INTO attachments (inquiry_id, filename, mime, size, data) VALUES (?, ?, ?, ?, ?)", [
-      id,
-      clean(f.name, 200) || "file",
-      clean(f.type, 100) || "application/octet-stream",
-      f.size,
-      buf,
-    ]);
+    await saveAttachment(id, {
+      name: clean(f.name, 200) || "file",
+      type: clean(f.type, 100) || "application/octet-stream",
+      size: f.size,
+      bytes: new Uint8Array(await f.arrayBuffer()),
+    });
   }
   after(() => notifyInquiry(id).catch((e) => console.error("[notify:quote]", e)));
   return json({ ok: true, id });

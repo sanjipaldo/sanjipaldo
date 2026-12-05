@@ -8,7 +8,7 @@ export const SESSION_COOKIE = "dm_admin";
 const SESSION_HOURS = 12;
 
 const DEV_USER = "admin";
-const DEV_PASS = "doogo1234";
+const DEV_PASS = "admin";
 
 const isProd = process.env.NODE_ENV === "production";
 

@@ -55,14 +55,14 @@ export function isPlaceholder(item: Pick<PortfolioItem, "media_url">): boolean {
 /** 자리 표시용 그라데이션 (아이템마다 조금씩 다른 톤) */
 export function placeholderGradient(seed: number): string {
   const palettes = [
-    ["#ff6a3d", "#ff2a55"],
-    ["#ff2a55", "#d4258f"],
-    ["#d4258f", "#6b2cf0"],
-    ["#6b2cf0", "#3b1fa8"],
-    ["#ff8a4c", "#d4258f"],
-    ["#ff2a55", "#6b2cf0"],
-    ["#2a2a33", "#4b2a7a"],
-    ["#f0a35e", "#ff2a55"],
+    ["#1a86ff", "#0052e0"],
+    ["#0033a9", "#0069ff"],
+    ["#262f3c", "#354153"],
+    ["#0069ff", "#4b68ff"],
+    ["#4a5667", "#262f3c"],
+    ["#00aeff", "#0069ff"],
+    ["#141a24", "#0033a9"],
+    ["#4b68ff", "#0033a9"],
   ];
   const [a, b] = palettes[Math.abs(seed) % palettes.length];
   const angle = 120 + ((seed * 37) % 90);

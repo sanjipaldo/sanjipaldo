@@ -1,5 +1,6 @@
 import "server-only";
 import { all, one, parseJSON } from "./db";
+import { loadInquiryAttachments } from "./files";
 import { mailConfig, sendMail } from "./mail";
 import { getSettings } from "./settings";
 import { buildMail, fmtDateKo, priceSummaryBlock, siteUrl } from "./templates";
@@ -144,10 +145,7 @@ export async function notifyInquiry(id: number) {
   });
 
   // ── 관리자에게 ──
-  const atts = await all<{ filename: string; mime: string; data: ArrayBuffer | Uint8Array }>(
-    "SELECT filename, mime, data FROM attachments WHERE inquiry_id = ?",
-    [inq.id],
-  );
+  const atts = await loadInquiryAttachments(inq.id);
   const label = INQUIRY_TYPE_LABEL[inq.type] || inq.type;
   const aSubject =
     inq.type === "price"
@@ -188,7 +186,7 @@ export async function notifyInquiry(id: number) {
     subject: aSubject,
     ...aMail,
     replyTo: inq.email,
-    attachments: atts.map((a) => ({ filename: a.filename, content: Buffer.from(a.data as ArrayBuffer), contentType: a.mime })),
+    attachments: atts.map((a) => ({ filename: a.filename, content: Buffer.from(a.bytes), contentType: a.mime })),
     log: { targetType: "inquiry", targetId: inq.id, kind: "admin_notify" },
   });
 }

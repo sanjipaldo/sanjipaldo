@@ -49,13 +49,13 @@ export default function ScheduleAdmin({
             <i style={{ background: "#fff" }} /> 비어 있음
           </span>
           <span>
-            <i style={{ background: "#f4f3ff", borderColor: "#d9d5ff" }} /> 한 팀만 가능
+            <i style={{ background: "#ebf5ff", borderColor: "#99ceff" }} /> 한 팀만 가능
           </span>
           <span>
             <i style={{ background: "var(--accent)", borderColor: "var(--accent)" }} /> 마감
           </span>
           <span>
-            <i style={{ background: "repeating-linear-gradient(135deg,#f6f4ff 0 3px,#fff 3px 6px)" }} /> 가부킹
+            <i style={{ background: "repeating-linear-gradient(135deg,#d6ebff 0 3px,#fff 3px 6px)" }} /> 가부킹
           </span>
           <span>
             <i style={{ background: "#fffbef", borderColor: "#f2e0a6" }} /> 미팅

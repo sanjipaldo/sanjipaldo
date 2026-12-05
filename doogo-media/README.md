@@ -3,7 +3,7 @@
 브랜드 광고 사진·영상 프로덕션 사이트입니다. 고객이 보는 홈페이지와, 예약·문의를 확인하는 관리자 화면이 함께 들어 있어요.
 
 - 기술: Next.js 16 (App Router) · React 19 · TypeScript
-- 데이터: libSQL (로컬은 파일 DB, 배포는 Turso)
+- 데이터: SQLite/libSQL (로컬은 파일 DB, Vercel은 Blob 저장소 또는 Turso)
 - 메일: SMTP (Gmail·구글 워크스페이스·네이버 웍스 등)
 
 ---
@@ -65,7 +65,7 @@ npm run dev                  # http://localhost:3000
 ```
 
 - 관리자: http://localhost:3000/admin
-- `.env.local`에 관리자 계정을 넣지 않으면 **개발용 기본 계정** `admin` / `doogo1234`로 들어갈 수 있어요. 배포 환경에서는 이 기본 계정이 자동으로 막혀요.
+- `.env.local`에 관리자 계정을 넣지 않으면 **개발용 기본 계정** `admin` / `admin`으로 들어갈 수 있어요. 배포 환경에서는 `ADMIN_USERNAME`·`ADMIN_PASSWORD`를 꼭 넣어야 로그인돼요.
 - 데이터는 `data/doogo.db` 파일에 저장돼요. 이 파일은 git에 올라가지 않아요. 지우면 처음 상태로 돌아가요.
 
 ---
@@ -77,8 +77,9 @@ npm run dev                  # http://localhost:3000
 | `SITE_URL` | 사이트 주소 (예: `https://doogomedia.com`). 메일 속 버튼 링크에 쓰여요 |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 관리자 로그인 아이디·비밀번호 |
 | `AUTH_SECRET` | 로그인 세션 서명용 랜덤 문자열, 32자 이상 (`openssl rand -base64 48`) |
-| `DATABASE_URL` | 로컬: `file:./data/doogo.db` / 배포: Turso 주소 `libsql://…` |
+| `DATABASE_URL` | 로컬: `file:./data/doogo.db` / Turso: `libsql://…` / Vercel Blob을 쓰면 비워 둠 |
 | `DATABASE_AUTH_TOKEN` | Turso 토큰 (로컬은 비워 둠) |
+| `BLOB_STORE_ID` 등 | Vercel에서 Blob 저장소를 프로젝트에 연결하면 자동으로 들어가요 |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | 메일 발송 서버 |
 | `MAIL_FROM` | 보내는 사람 표시. 예: `두고미디어 <hello@doogomedia.com>` |
 | `ADMIN_NOTIFY_EMAIL` | 문의·예약 알림 받을 주소 (여러 개면 쉼표로 구분) |
@@ -104,15 +105,12 @@ npm run dev                  # http://localhost:3000
 
 > 이 폴더는 저장소 안의 하위 폴더예요. 저장소 루트의 `vercel.json`은 두고마켓용이라 **새 Vercel 프로젝트**로 따로 배포해요.
 
-1. **Turso DB 만들기** (무료). Vercel의 서버는 파일을 저장할 수 없어서 외부 DB가 필요해요.
-   ```bash
-   turso db create doogo-media
-   turso db show doogo-media --url        # → DATABASE_URL
-   turso db tokens create doogo-media     # → DATABASE_AUTH_TOKEN
-   ```
+1. Vercel → Add New Project → 이 저장소 선택 → **Root Directory를 `doogo-media`로** 지정해요. Framework는 Next.js로 자동 인식돼요.
+2. **데이터 저장소**: Vercel의 서버는 파일을 계속 저장할 수 없어서 외부 저장소가 필요해요. 둘 중 하나를 골라요.
+   - **Vercel Blob (기본, 지금 배포에 쓰는 방식)**: 프로젝트 → Storage → Blob 저장소(Private)를 만들어 연결하면 끝. DB 파일 하나와 첨부파일을 비공개로 저장해요. 문의·예약이 하루 수십 건 정도인 회사 사이트에 맞아요.
+   - **Turso (문의가 많아지면)**: `turso db create doogo-media` → URL과 토큰을 `DATABASE_URL`·`DATABASE_AUTH_TOKEN`에 넣어요. 넣으면 Blob보다 우선해요. (기존 데이터는 옮겨지지 않아요)
    표는 첫 접속 때 자동으로 만들어져요.
-2. Vercel → Add New Project → 이 저장소 선택 → **Root Directory를 `doogo-media`로** 지정해요. Framework는 Next.js로 자동 인식돼요.
-3. Environment Variables에 4번의 값을 모두 넣어요. `ADMIN_*`, `AUTH_SECRET`, `DATABASE_*`, `SMTP_*`, `ADMIN_NOTIFY_EMAIL`, `SITE_URL`이 필요해요.
+3. Environment Variables에 4번의 값을 넣어요. `ADMIN_*`, `AUTH_SECRET`, `SITE_URL`은 필수, 메일을 보내려면 `SMTP_*`, `ADMIN_NOTIFY_EMAIL`도 넣어요.
 4. 배포한 뒤 `/admin`으로 로그인해서 사이트 설정과 포트폴리오를 채워요.
 
 ---

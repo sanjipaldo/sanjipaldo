@@ -51,6 +51,17 @@ export default function SiteUI({ children }: { children: React.ReactNode }) {
         </span>
         <span className="txt">1:1 문의</span>
       </button>
+      <div className="mbar">
+        <button type="button" className="chat" onClick={() => openContact()}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z" />
+          </svg>
+          1:1 문의
+        </button>
+        <button type="button" className="go" onClick={() => openQuote({ from: "mbar" })}>
+          1분 견적 받기
+        </button>
+      </div>
     </SiteCtx.Provider>
   );
 }

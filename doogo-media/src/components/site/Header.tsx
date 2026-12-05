@@ -30,8 +30,7 @@ export default function Header() {
       <header className="hdr">
         <div className="wrap">
           <Link href="/" className="logo" aria-label="DOOGO MEDIA 홈">
-            <img className="sym" src="/brand/symbol-color.webp" alt="" width={56} height={28} />
-            <img className="wm" src="/brand/wordmark-black.webp" alt="DOOGO MEDIA" width={140} height={15} />
+            <img src="/brand/logo.webp" alt="DOOGO MEDIA" width={200} height={34} />
           </Link>
           <nav className="gnb" aria-label="주 메뉴">
             {NAV.map((n) => (

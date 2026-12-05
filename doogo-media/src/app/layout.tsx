@@ -14,13 +14,13 @@ export const metadata: Metadata = {
   openGraph: {
     title: "DOOGO MEDIA | 브랜드 광고 사진과 영상, 한 팀이 완성합니다",
     description: "광고 사진, 숏폼, 브랜드 필름까지 한 번에. 1분이면 견적표를 받아볼 수 있어요.",
-    images: ["/brand/logo-color.png"],
+    images: [{ url: "/brand/og.png", width: 1200, height: 630 }],
     type: "website",
     locale: "ko_KR",
     siteName: "DOOGO MEDIA",
   },
   icons: {
-    icon: [{ url: "/brand/favicon-48.png", sizes: "48x48" }, { url: "/brand/icon-512.png", sizes: "512x512" }],
+    icon: [{ url: "/brand/symbol.svg", type: "image/svg+xml" }, { url: "/brand/favicon-48.png", sizes: "48x48" }, { url: "/brand/icon-512.png", sizes: "512x512" }],
     apple: "/brand/apple-icon.png",
   },
 };

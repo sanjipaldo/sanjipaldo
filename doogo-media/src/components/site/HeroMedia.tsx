@@ -31,7 +31,7 @@ export default function HeroMedia({ videoUrl, posterUrl }: { videoUrl: string; p
       {posterUrl ? (
         <img src={posterUrl} alt="" style={{ position: "absolute", inset: 0 }} />
       ) : (
-        <img className="hero-sym" src="/brand/symbol-white-lg.webp" alt="" />
+        <img className="hero-sym" src="/brand/symbol-white.svg" alt="" />
       )}
       <div className="hero-shade" />
     </div>

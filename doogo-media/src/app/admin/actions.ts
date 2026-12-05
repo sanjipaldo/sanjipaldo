@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { assertAdmin, checkCredentials, createSession, destroySession } from "@/lib/auth";
 import { one, run } from "@/lib/db";
+import { deleteInquiryAttachments } from "@/lib/files";
 import { mailConfig, sendMail } from "@/lib/mail";
 import { getSettings, saveSettings, DEFAULT_SETTINGS } from "@/lib/settings";
 import { buildMail, fmtDateKo, siteUrl } from "@/lib/templates";
@@ -165,7 +166,7 @@ export async function saveInquiryMemo(_prev: ActionState, fd: FormData): Promise
 export async function deleteInquiry(fd: FormData) {
   await assertAdmin();
   const id = Number(fd.get("id"));
-  await run("DELETE FROM attachments WHERE inquiry_id = ?", [id]);
+  await deleteInquiryAttachments(id);
   await run("DELETE FROM messages WHERE target_type = 'inquiry' AND target_id = ?", [id]);
   await run("DELETE FROM inquiries WHERE id = ?", [id]);
   revalidatePath("/admin", "layout");

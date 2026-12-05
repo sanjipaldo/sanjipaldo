@@ -1,15 +1,26 @@
 import "server-only";
 import { createClient, type Client, type InArgs, type Row } from "@libsql/client";
-import { mkdirSync } from "node:fs";
+import { BlobPreconditionFailedError, get as blobGet, put as blobPut } from "@vercel/blob";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 /**
- * DB 연결
- * - 로컬 개발: DATABASE_URL 미설정 시 ./data/doogo.db 파일 DB
- * - 배포: Turso(libSQL) 주소 + DATABASE_AUTH_TOKEN
+ * DB 연결 (세 가지 방식)
+ * 1) 로컬 개발: DATABASE_URL 미설정 시 ./data/doogo.db 파일 DB
+ * 2) Turso: DATABASE_URL=libsql://… + DATABASE_AUTH_TOKEN
+ * 3) Vercel Blob: Vercel 프로젝트에 Blob 저장소가 연결돼 있고(BLOB_STORE_ID 또는 BLOB_READ_WRITE_TOKEN)
+ *    DATABASE_URL이 없으면, DB 파일 하나를 비공개 Blob에 저장해요.
+ *    읽을 때는 바뀐 경우에만 내려받고, 쓸 때는 ETag 조건부 업로드로 동시 저장 충돌을 막아요.
+ *    문의·예약이 많지 않은 회사 사이트에 맞춘 방식이에요. 규모가 커지면 Turso로 옮기세요.
  */
 let client: Client | null = null;
 let ready: Promise<void> | null = null;
+
+export function blobMode(): boolean {
+  if (process.env.DATABASE_URL) return false;
+  return Boolean(process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN);
+}
 
 function getClient(): Client {
   if (client) return client;
@@ -73,6 +84,7 @@ const SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     inquiry_id INTEGER NOT NULL,
     filename TEXT, mime TEXT, size INTEGER, data BLOB,
+    blob_path TEXT,                  -- Blob 저장 방식일 때 파일 위치 (data는 비움)
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS portfolio_items (
@@ -111,8 +123,13 @@ const FILM_SEED: Array<[string, string, number]> = [
 
 const PHOTO_CATS = ["제품", "제품", "제품", "모델", "모델", "제품", "제품", "모델", "모델", "제품", "모델", "모델", "제품", "모델", "모델", "제품", "제품", "제품", "제품", "제품", "모델", "제품", "제품", "제품", "모델", "제품", "푸드·리빙", "푸드·리빙", "제품", "모델", "푸드·리빙", "제품"];
 
+/** 스키마가 바뀌면 올려요 (Blob 방식에서 다시 마이그레이션할지 판단) */
+const SCHEMA_VERSION = 2;
+
 async function migrate(c: Client) {
   for (const sql of SCHEMA) await c.execute(sql);
+  const cols = await c.execute("PRAGMA table_info(attachments)");
+  if (!cols.rows.some((r) => r.name === "blob_path")) await c.execute("ALTER TABLE attachments ADD COLUMN blob_path TEXT");
   const seeded = await c.execute("SELECT value FROM settings WHERE key = '__seeded'");
   if (seeded.rows.length === 0) {
     const stmts: Array<{ sql: string; args: InArgs }> = [];
@@ -147,10 +164,133 @@ export async function db(): Promise<Client> {
   return c;
 }
 
+/* ── Vercel Blob 저장 방식 ── */
+const BLOB_DB = "db/doogo.sqlite";
+const LOCAL_DB = path.join(os.tmpdir(), "doogo-blob.sqlite");
+const FRESH_MS = 1500; // 이 시간 안에는 다시 확인하지 않고 내 사본을 읽어요
+let etag: string | null = null;
+let checkedAt = 0;
+let queue: Promise<unknown> = Promise.resolve();
+
+/** 한 서버 안에서는 DB 작업을 한 줄로 세워요 (파일 교체 중 조회 방지) */
+function locked<T>(fn: () => Promise<T>): Promise<T> {
+  const p = queue.then(fn, fn);
+  queue = p.catch(() => undefined);
+  return p;
+}
+
+function closeLocal() {
+  if (client) {
+    try {
+      client.close();
+    } catch {}
+    client = null;
+  }
+}
+
+async function openLocal(): Promise<Client> {
+  closeLocal();
+  client = createClient({ url: `file:${LOCAL_DB}` });
+  // 쓰기 직후 파일 하나에 모든 내용이 들어가도록
+  await client.execute("PRAGMA journal_mode=DELETE");
+  return client;
+}
+
+async function push(create: boolean) {
+  const bytes = readFileSync(LOCAL_DB);
+  const res = await blobPut(BLOB_DB, bytes, {
+    access: "private",
+    addRandomSuffix: false,
+    contentType: "application/vnd.sqlite3",
+    ...(create || !etag ? { allowOverwrite: false } : { ifMatch: etag }),
+  });
+  etag = res.etag;
+  checkedAt = Date.now();
+}
+
+/** 최신 DB를 내 사본으로 가져와요. force=false면 잠깐 전에 확인했으면 건너뜀 */
+async function pull(force: boolean): Promise<Client> {
+  if (!force && client && Date.now() - checkedAt < FRESH_MS) return client;
+  const r = await blobGet(BLOB_DB, { access: "private", useCache: false, ifNoneMatch: client && etag ? etag : undefined });
+  checkedAt = Date.now();
+  if (r && r.statusCode === 304 && client) return client;
+  if (!r) {
+    // 처음 실행: 새 DB를 만들어 올려요. 다른 서버가 먼저 만들었으면 그걸 받아요.
+    closeLocal();
+    rmSync(LOCAL_DB, { force: true });
+    etag = null;
+    const c = await openLocal();
+    await migrate(c);
+    await c.execute(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    try {
+      await push(true);
+    } catch (e) {
+      closeLocal();
+      const again = await blobGet(BLOB_DB, { access: "private", useCache: false });
+      if (!again || again.statusCode !== 200) throw e;
+      await replaceLocal(again.stream, again.blob.etag);
+    }
+    return client!;
+  }
+  if (r.statusCode !== 200) throw new Error("DB를 불러오지 못했어요.");
+  await replaceLocal(r.stream, r.blob.etag);
+  return client!;
+}
+
+async function replaceLocal(stream: ReadableStream<Uint8Array>, tag: string) {
+  const buf = Buffer.from(await new Response(stream).arrayBuffer());
+  closeLocal();
+  rmSync(`${LOCAL_DB}-journal`, { force: true });
+  writeFileSync(LOCAL_DB, buf);
+  etag = tag;
+  const c = await openLocal();
+  const v = await c.execute("PRAGMA user_version");
+  if (Number(v.rows[0]?.user_version ?? 0) < SCHEMA_VERSION) {
+    await migrate(c);
+    await c.execute(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    await push(false);
+  }
+}
+
+async function blobRead<T>(fn: (c: Client) => Promise<T>): Promise<T> {
+  return locked(async () => fn(await pull(false)));
+}
+
+async function blobWrite<T>(fn: (c: Client) => Promise<T>): Promise<T> {
+  return locked(async () => {
+    for (let attempt = 0; ; attempt++) {
+      const c = await pull(true);
+      const result = await fn(c);
+      try {
+        await push(false);
+        return result;
+      } catch (e) {
+        // 그 사이 다른 서버가 저장했으면 최신본을 받아 다시 실행해요
+        if (e instanceof BlobPreconditionFailedError && attempt < 8) {
+          await new Promise((r) => setTimeout(r, 40 + Math.random() * 120 * (attempt + 1)));
+          continue;
+        }
+        closeLocal();
+        etag = null;
+        throw e;
+      }
+    }
+  });
+}
+
+const WRITE_SQL = /^\s*(insert|update|delete|replace|create|alter|drop)\b/i;
+
+async function exec(sql: string, args: InArgs) {
+  if (!blobMode()) {
+    const c = await db();
+    return c.execute({ sql, args });
+  }
+  return WRITE_SQL.test(sql) ? blobWrite((c) => c.execute({ sql, args })) : blobRead((c) => c.execute({ sql, args }));
+}
+
 /** 편의 함수: 여러 행 조회 */
 export async function all<T = Record<string, unknown>>(sql: string, args: InArgs = []): Promise<T[]> {
-  const c = await db();
-  const r = await c.execute({ sql, args });
+  const r = await exec(sql, args);
   return r.rows.map((row) => toPlain(row) as T);
 }
 
@@ -162,8 +302,7 @@ export async function one<T = Record<string, unknown>>(sql: string, args: InArgs
 
 /** 편의 함수: 실행 (INSERT/UPDATE/DELETE) → 마지막 id */
 export async function run(sql: string, args: InArgs = []): Promise<number> {
-  const c = await db();
-  const r = await c.execute({ sql, args });
+  const r = await (blobMode() ? blobWrite((c) => c.execute({ sql, args })) : exec(sql, args));
   return r.lastInsertRowid !== undefined ? Number(r.lastInsertRowid) : 0;
 }
 

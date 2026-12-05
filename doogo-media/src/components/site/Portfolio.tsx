@@ -21,23 +21,23 @@ function PlayIcon() {
   );
 }
 
-function Tile({ item, onOpen }: { item: PortfolioItem; onOpen: () => void }) {
+function Tile({ item, onOpen, extra = "" }: { item: PortfolioItem; onOpen: () => void; extra?: string }) {
   const ph = isPlaceholder(item);
   const thumb = thumbOf(item);
   const label = item.brand ? `${item.brand} · ${item.title}` : item.title;
   if (ph || !thumb) {
     return (
-      <button type="button" className="tile ph" style={{ background: placeholderGradient(item.id) }} onClick={onOpen} aria-label={`${label} (교체 예정)`}>
+      <button type="button" className={`tile ph${extra}`} style={{ background: placeholderGradient(item.id) }} onClick={onOpen} aria-label={`${label} (교체 예정)`}>
         <span className="ph-in">
           <span className="ph-t">{item.kind === "film" ? "VIDEO" : PHOTO_CAT_EN[item.category] || "PHOTO"} · 교체 예정</span>
           <span className="ph-s">{item.title}</span>
         </span>
-        {item.kind === "film" ? <PlayIcon /> : <img className="ph-mark" src="/brand/symbol-white.webp" alt="" />}
+        {item.kind === "film" ? <PlayIcon /> : <img className="ph-mark" src="/brand/symbol-white.svg" alt="" />}
       </button>
     );
   }
   return (
-    <button type="button" className="tile" onClick={onOpen} aria-label={label}>
+    <button type="button" className={`tile${extra}`} onClick={onOpen} aria-label={label}>
       <img src={thumb} alt={label} loading="lazy" />
       {item.kind === "film" ? <PlayIcon /> : <span className="badge">{PHOTO_CAT_EN[item.category] || "PHOTO"}</span>}
       <span className="cap">{label}</span>
@@ -146,14 +146,17 @@ export function FilmGrid({
   pageSize,
   ctaEvery,
   ctaText,
+  home,
 }: {
   items: PortfolioItem[];
   categories?: readonly string[];
   pageSize?: number;
   ctaEvery?: number;
   ctaText?: string;
+  /** 홈 화면: 휴대폰에서는 큰 칸 1개 + 작은 칸 4개만 보여요 */
+  home?: boolean;
 }) {
-  return <Grid kind="film" items={items} categories={categories} pageSize={pageSize} ctaEvery={ctaEvery} ctaText={ctaText} />;
+  return <Grid kind="film" items={items} categories={categories} pageSize={pageSize} ctaEvery={ctaEvery} ctaText={ctaText} home={home} />;
 }
 
 export function PhotoGrid({
@@ -181,6 +184,7 @@ function Grid({
   pageSize,
   ctaEvery,
   ctaText,
+  home,
 }: {
   kind: "film" | "photo";
   items: PortfolioItem[];
@@ -189,6 +193,7 @@ function Grid({
   ctaEvery?: number;
   ctaText?: string;
   tabsSlot?: "inline" | "header";
+  home?: boolean;
 }) {
   const { openQuote } = useSiteUI();
   const [cat, setCat] = useState("전체");
@@ -238,7 +243,7 @@ function Grid({
           </div>
         </div>
       )}
-      <div className={kind === "film" ? "film-grid" : "photo-grid"}>{nodes}</div>
+      <div className={`${kind === "film" ? "film-grid" : "photo-grid"}${home ? " home" : ""}`}>{nodes}</div>
       {filtered.length === 0 && <p style={{ textAlign: "center", color: "var(--muted)", padding: "40px 0" }}>등록된 작업이 없어요.</p>}
       {pageSize && limit < filtered.length && (
         <div className="pf-more">
@@ -273,7 +278,7 @@ export function HomePhotoSection({ items }: { items: PortfolioItem[] }) {
       </div>
       <div className="photo-grid">
         {filtered.map((item, i) => (
-          <Tile key={item.id} item={item} onOpen={() => setOpen(i)} />
+          <Tile key={item.id} item={item} onOpen={() => setOpen(i)} extra={i >= 6 ? " m-hide" : ""} />
         ))}
       </div>
       {open !== null && <Lightbox items={filtered} index={open} onClose={() => setOpen(null)} onIndex={setOpen} />}

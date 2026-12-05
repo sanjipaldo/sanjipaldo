@@ -4,7 +4,7 @@ import { listPortfolio } from "@/lib/portfolio";
 import { placeholderGradient } from "@/lib/portfolio-shared";
 import { faqItems, PROCESS_STEPS } from "@/lib/content";
 import HeroMedia from "@/components/site/HeroMedia";
-import { HeroButtons, ServiceCards } from "@/components/site/HomeBits";
+import { FaqList, HeroButtons, ServiceCards, ServiceList } from "@/components/site/HomeBits";
 import { FilmGrid, HomePhotoSection } from "@/components/site/Portfolio";
 import { QuoteButton } from "@/components/site/SiteUI";
 
@@ -37,7 +37,10 @@ export default async function HomePage() {
         <div className="wrap">
           <p className="kick">{s.hero_kicker}</p>
           <h1>{s.hero_title}</h1>
-          <p className="lead">{s.hero_sub}</p>
+          <p className="lead">
+            <span className="d-only">{s.hero_sub}</span>
+            <span className="m-only">{s.hero_sub_short || s.hero_sub}</span>
+          </p>
           {s.hero_note && <p className="note">{s.hero_note}</p>}
           <HeroButtons />
           {stats.length > 0 && (
@@ -52,6 +55,18 @@ export default async function HomePage() {
           )}
         </div>
       </section>
+
+      {/* 휴대폰: 히어로 아래 수치 카드 */}
+      {stats.length > 0 && (
+        <div className="mstats" aria-hidden="true">
+          {stats.map(([v, l]) => (
+            <div key={v}>
+              <b>{v}</b>
+              <span>{l}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* 고객사 로고 */}
       <section className="clients" aria-label="함께한 브랜드">
@@ -103,11 +118,11 @@ export default async function HomePage() {
                 영상 전체 보기 →
               </Link>
             </div>
-            <FilmGrid items={films} />
+            <FilmGrid items={films} home />
           </div>
           <div id="photo" style={{ marginTop: 80, scrollMarginTop: 90 }}>
             <HomePhotoSection items={photos} />
-            <div className="pf-more">
+            <div className="pf-more d-flex">
               <Link className="morelink" href="/portfolio/photo">
                 사진 전체 보기
               </Link>
@@ -129,6 +144,7 @@ export default async function HomePage() {
             </Link>
           </div>
           <ServiceCards />
+          <ServiceList />
         </div>
       </section>
 
@@ -201,12 +217,7 @@ export default async function HomePage() {
         <div className="wrap">
           <div className="faq">
             <h2 className="h2">자주 묻는 질문</h2>
-            {faqItems(s).map((f) => (
-              <details key={f.q}>
-                <summary>{f.q}</summary>
-                <div className="a">{f.a}</div>
-              </details>
-            ))}
+            <FaqList items={faqItems(s)} />
           </div>
         </div>
       </section>

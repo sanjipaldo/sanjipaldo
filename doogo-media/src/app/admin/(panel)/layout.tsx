@@ -13,8 +13,7 @@ export default async function PanelLayout({ children }: { children: React.ReactN
     <div className="ad">
       <aside className="ad-side">
         <Link href="/admin" className="ad-logo">
-          <img src="/brand/symbol-white.webp" alt="" />
-          <img src="/brand/wordmark-white.webp" alt="DOOGO MEDIA" style={{ height: 13 }} />
+          <img src="/brand/logo-white.webp" alt="DOOGO MEDIA" />
         </Link>
         <nav className="ad-nav" aria-label="관리자 메뉴">
           <AdminNav counts={counts} variant="side" />
@@ -33,7 +32,7 @@ export default async function PanelLayout({ children }: { children: React.ReactN
         </div>
       </aside>
       <div className="ad-top">
-        <img src="/brand/symbol-white.webp" alt="DOOGO MEDIA" />
+        <img src="/brand/symbol.svg" alt="DOOGO MEDIA" />
         <AdminNav counts={counts} variant="top" />
         <form action={logoutAction}>
           <button type="submit">로그아웃</button>
