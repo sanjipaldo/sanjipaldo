@@ -1109,6 +1109,27 @@ export async function getBaljuoraJob(id: string, options: { light?: boolean } = 
   });
 }
 
+/**
+ * 동기화 결과 칸(2026-12-05, 발주오라 창): 끝난 작업의 요약과 실패한 것(상품·카테고리·묶음상품 이름과 까닭)을 한 번에 읽습니다.
+ * 결과(results)가 커도(상품 2,000개) 이 작업 하나만 읽습니다.
+ */
+export async function jobReportData(id: string) {
+  return guard(async () => {
+    const rows = await getDb().select({ summary: baljuoraSyncJobs.summary, results: baljuoraSyncJobs.results, status: baljuoraSyncJobs.status }).from(baljuoraSyncJobs).where(eq(baljuoraSyncJobs.id, id)).limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    const summary = parseJson<Record<string, unknown> | null>(row.summary, null);
+    const results = parseJson<JobResults | null>(row.results, null);
+    const items = results?.items ?? [];
+    const failures = [
+      ...items.filter((item) => !item.ok).map((item) => ({ name: collapseName(String(item.name ?? item.code ?? item.productId)), error: String(item.error ?? "실패") })),
+      ...(results?.categoryTree?.skipped ?? []).map((entry) => ({ name: `카테고리 ${entry.name}`, error: entry.reason })),
+      ...(results?.bundleResults ?? []).filter((entry) => !entry.ok).map((entry) => ({ name: `묶음상품 ${entry.name}`, error: entry.error ?? "실패" }))
+    ];
+    return { status: row.status, summary, failures };
+  });
+}
+
 export async function listBaljuoraJobs(limit = 15) {
   return guard(async () => {
     await expireStaleJobs();
@@ -1796,7 +1817,8 @@ export async function ingestRunnerResults(code: string, input: RunnerResultInput
     if (final) {
       update.finishedAt = nowIso();
       // 발주오라 매입처관리대장(1.19.0)을 읽었으면 요약에 남김(saved·items·skipped·undated·complete — 금액·이름 없음)
-      const salesSummary = results.sales ? { lines: results.sales.lines, buyers: results.sales.buyers, complete: results.sales.complete, error: results.sales.error, ...(results.sales.supplierLedger ? { supplierLedger: results.sales.supplierLedger } : {}) } : null;
+      // dashboard: 발주오라 대시보드 숫자를 몇 가지 읽었는지(결과 칸 — 하나도 못 읽었으면 실패 한 줄, 2026-12-05)
+      const salesSummary = results.sales ? { lines: results.sales.lines, buyers: results.sales.buyers, complete: results.sales.complete, error: results.sales.error, ...(results.sales.supplierLedger ? { supplierLedger: results.sales.supplierLedger } : {}), ...(results.sales.dashboard ? { dashboard: results.sales.dashboard } : {}) } : null;
       const salesText = results.sales ? ` · 판매 ${results.sales.lines.toLocaleString("ko-KR")}줄 · 매출처 ${results.sales.buyers.toLocaleString("ko-KR")}곳${results.sales.complete ? "" : " (일부만)"}` : "";
       update.status = fatal && (plan.type === "compare" ? results.received === 0 : plan.type === "sales" ? !results.sales || (results.sales.lines === 0 && results.sales.buyers === 0) : results.items.length === 0 && !(results.categoryTree?.applied.length) && !(results.bundleResults?.length)) ? "failed" : "done";
       if (plan.type === "compare") {
@@ -3034,7 +3056,8 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
     const productById = new Map(catalog.products.map((product) => [product.id, product]));
     // restored: 발주오라에만 있던 상품 중 상품코드가 같은 DB센터 지운 상품을 되살려 가져온 수(created에도 들어감)
     // createdIds: 새로 만든 상품 id(되살린 상품 제외 — '발주오라와 똑같이 맞추기'가 신규상품 화면에서 뺄 때 씀)
-    const result = { updated: 0, created: 0, restored: 0, unchanged: 0, createdIds: [] as string[], failed: [] as Array<{ id: string; name: string; error: string }>, skipped: [] as Array<{ id: string; name: string; field: BaljuoraSyncField; reason: string }> };
+    // updatedNames·createdNames(2026-12-05): 바꾼·등록한 상품 이름 앞 20개 — 전체 동기화 결과 칸(발주오라 창)에 "샤인머스캣, 약과 외 10개"처럼
+    const result = { updated: 0, created: 0, restored: 0, unchanged: 0, createdIds: [] as string[], updatedNames: [] as string[], createdNames: [] as string[], failed: [] as Array<{ id: string; name: string; error: string }>, skipped: [] as Array<{ id: string; name: string; field: BaljuoraSyncField; reason: string }> };
     const now = nowIso();
     const policyContext: PolicyContext | null = fields.includes("shippingPolicy")
       ? { doogoPolicies: await loadDoogoShippingPolicies(), baljuoraPolicies: await readStore<BaljuoraShippingPolicy[]>(STORE_POLICIES, []), map: { ...settings.shippingPolicyMap }, changed: false }
@@ -3150,8 +3173,10 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
         const applied = [...wanted].filter((field) => !skippedFields.has(field));
         const baseline = carryBaseline(state.baseline, fresh, still.filter((field) => !applied.includes(field)));
         await getDb().update(externalProductLinks).set({ rawSnapshot: stateJson({ snapshot, baseline, ignored: state.ignored }), syncStatus: "imported", updatedAt: now }).where(eq(externalProductLinks.id, link.id));
-        if (applied.length > 0) result.updated += 1;
-        else result.unchanged += 1;
+        if (applied.length > 0) {
+          result.updated += 1;
+          if (result.updatedNames.length < 20) result.updatedNames.push(product.name);
+        } else result.unchanged += 1;
       } catch (error) {
         result.failed.push({ id: product.id, name: product.name, error: error instanceof Error ? error.message : "저장 실패" });
       }
@@ -3255,6 +3280,7 @@ export async function pullFromBaljuora(input: { productIds?: string[]; fields?: 
             await getDb().update(products).set({ displayOrder: Number(bottom[0]?.value ?? 0) + 10 }).where(eq(products.id, created.id));
           }
           result.created += 1;
+          if (result.createdNames.length < 20) result.createdNames.push(snapshot.name);
           if (deleted) result.restored += 1;
           else result.createdIds.push(created.id);
         } catch (error) {

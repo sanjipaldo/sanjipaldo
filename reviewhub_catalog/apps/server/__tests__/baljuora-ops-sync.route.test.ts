@@ -175,6 +175,34 @@ describe("발주오라에만 있음 · 상품 수 맞춰 보기", () => {
   });
 });
 
+describe("동기화 결과 칸(2026-12-05)", () => {
+  it("발주오라 대시보드 숫자를 하나도 못 읽으면 빨간 실패 한 줄(책갈피 기록의 빨간 줄과 같게) — 일부만 못 읽으면 실패로 세지 않음", async () => {
+    const { buildSyncReport, ordersReportRows } = await import("@repo/shared/baljuora-sync-report");
+    const base = { start: "2026-11-01", end: "2026-12-05", lines: 3, buyers: 2, complete: true, error: null };
+    const none = ordersReportRows({ ...base, dashboard: { read: 0, failed: 4 } });
+    expect(none.rows.at(-1)).toMatchObject({ tone: "fail", count: 1, text: "발주오라 대시보드 숫자를 읽지 못했어요(주문은 반영됨)" });
+    const report = buildSyncReport({ title: "주문 동기화 결과", groups: [{ label: "발주오라 → DB센터", rows: none.rows }], failures: none.failures });
+    expect(report).toMatchObject({ ok: 5, failed: 1 });
+    expect(report.failures[0]).toMatchObject({ name: "발주오라 대시보드 숫자" });
+    expect(ordersReportRows({ ...base, dashboard: { read: 3, failed: 1 } }).rows.some((row) => row.tone === "fail")).toBe(false);
+    expect(ordersReportRows({ ...base, dashboard: null }).rows.some((row) => row.tone === "fail")).toBe(false);
+  });
+
+  it("주문 동기화에서 발주오라 창이 대시보드 숫자를 하나도 못 읽으면 결과 칸에 실패 1건", async () => {
+    const admin = await adminToken();
+    const started = await api<{ code: string }>(admin, "/api/baljuora/admin/ops-sync/orders/start", "POST", {});
+    const code = started.data.code;
+    await runner(code);
+    const failed = (endpoint: string) => ({ endpoint, params: {}, fromPage: false, status: 404, error: "Not Found" });
+    expect((await runner(code, "/results", { final: false, dashboard: { at: new Date().toISOString(), page: "/doogofood/dashboard", responses: ["statistics/recent-orders", "statistics/summary-by-period", "statistics/top-sellers", "statistics/top-products"].map(failed) } })).status).toBe(200);
+    const done = await runner<{ report?: { failed: number; groups: Array<{ rows: Array<{ tone: string; text: string }> }>; failures: Array<{ name: string }> } }>(code, "/results", { final: true, salesDone: { complete: true } });
+    const report = done.data.report!;
+    expect(report.failed).toBe(1);
+    expect(report.groups[0]!.rows.find((row) => row.tone === "fail")!.text).toBe("발주오라 대시보드 숫자를 읽지 못했어요(주문은 반영됨)");
+    expect(report.failures.map((failure) => failure.name)).toEqual(["발주오라 대시보드 숫자"]);
+  });
+});
+
 describe("운영 홈 주문 동기화", () => {
   it("매출처·발주오라 매입처·주문 줄을 읽어 새 매입처는 공급사 관리에 등록하고, 새 매출처·새 주문·최근 7일 주문 현황을 남깁니다", async () => {
     const admin = await adminToken();
@@ -201,7 +229,20 @@ describe("운영 홈 주문 동기화", () => {
     const now = new Date().toISOString();
     const line = (id: string, status: string, supplierName: string, quantity = 1, netQuantity = quantity) => ({ id, orderId: `order-${id}`, orderedAt: now, status, productId: null, productCode: null, productName: `상품 ${id}`, supplierId: null, supplierName, sellerId: "seller-1", sellerName: "하루마켓", quantity, netQuantity, supplyPrice: 10000, purchaseCost: 8000, salesShippingFee: 0, purchaseShippingFee: 0 });
     expect((await runner(code, "/results", { final: false, salesLines: [line("a", "accepted", "봄날농원"), line("b", "shipping", "새매입처2"), line("c", "delivered", "봄날농원"), line("d", "cancelled", "봄날농원"), line("e", "delivered", "봄날농원", 2, 0)] })).status).toBe(200);
-    expect((await runner(code, "/results", { final: true, salesDone: { complete: true } })).status).toBe(200);
+    const finalOrders = await runner<{ report?: { title: string; ok: number; failed: number; groups: Array<{ label: string; rows: Array<{ tone: string; text: string; count: number }> }> } }>(code, "/results", { final: true, salesDone: { complete: true } });
+    expect(finalOrders.status).toBe(200);
+    // 발주오라 창 결과 칸(2026-12-05): 주문 5줄 · 매출처 2곳 · 새 매입처 = 성공 건수, 실패 0
+    const ordersReport = finalOrders.data.report!;
+    expect(ordersReport).toMatchObject({ title: "주문 동기화 결과", failed: 0 });
+    expect(ordersReport.groups[0]!.label).toBe("발주오라 → DB센터");
+    const ordersRows = ordersReport.groups[0]!.rows;
+    expect(ordersRows[0]).toMatchObject({ tone: "ok", count: 5 });
+    expect(ordersRows[0]!.text).toContain("주문 5줄 DB센터에 반영");
+    expect(ordersRows[0]!.text).toContain("새로 들어온 주문 5건");
+    expect(ordersRows.find((row) => row.text.startsWith("매출처 2곳"))).toMatchObject({ tone: "ok", count: 2 });
+    const supplierRow = ordersRows.find((row) => row.text.startsWith("새 매입처"))!;
+    expect(supplierRow.tone).toBe("ok");
+    expect(ordersReport.ok).toBe(5 + 2 + supplierRow.count);
 
     const status = await api<OpsStatus>(admin, "/api/baljuora/admin/ops-sync");
     expect(status.data.ready).toBe(true);
@@ -312,10 +353,13 @@ describe("운영 홈 상품 동기화", () => {
     const started = await api<{ code: string }>(admin, "/api/baljuora/admin/ops-sync/products/start", "POST", { options: { updates: true, creates: false, hides: true, categories: false } });
     await runner(started.data.code);
     await runner(started.data.code, "/results", { final: true, categories: CATEGORY_TREE, snapshots: [snapshot({ id: "bj-same", code: "OP-SAME", name: "[본] 같은 상품" })] });
-    const next = await runner<{ next: null; message: string }>(started.data.code, "/next", {});
+    const next = await runner<{ next: null; message: string; report?: { title: string; ok: number; failed: number; groups: Array<{ rows: Array<{ text: string }> }> } }>(started.data.code, "/next", {});
     expect(next.status).toBe(200);
     expect(next.data.next).toBeNull();
     expect(next.data.message).toContain("보낼 변경이 없어요");
+    // 발주오라 창 결과 칸: 보낼 것이 없음(성공 0 · 실패 0, 파란 알림 줄)
+    expect(next.data.report).toMatchObject({ title: "상품 동기화 결과", ok: 0, failed: 0 });
+    expect(next.data.report!.groups[0]!.rows.map((row) => row.text)).toContain("발주오라로 보낼 변경이 없어요(DB센터 상품과 발주오라 상품이 같아요)");
     const status = await api<OpsStatus>(admin, "/api/baljuora/admin/ops-sync");
     expect(status.data.products.phase).toBe("done");
     expect(status.data.products.last).toMatchObject({ nothing: true });

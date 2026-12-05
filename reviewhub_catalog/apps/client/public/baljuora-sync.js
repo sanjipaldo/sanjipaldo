@@ -42,7 +42,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "1.21.0";
+  var VERSION = "1.22.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -3698,6 +3698,108 @@
   // 패널을 접거나 닫으면 버튼을 다시 보여 줍니다(작업 중이면 버튼에 진행률).
   var activeResident = null;
 
+  // ─── 결과 칸(1.22.0, 2026-12-05 관리자 요청 "성공은 파란색, 실패는 빨간색 '실패', 성공 몇 건 실패 몇 건") ──────────
+  // DB센터가 만든 결과(report: {title, ok, failed, groups[{label, rows[{tone, text, count}]}], failures[{name, error}], moreFailures, note})를
+  // 그대로 그립니다. 글자는 모두 textContent(받은 글자를 HTML로 해석하지 않음).
+  var REPORT_BLUE = "#175cd3";
+  var REPORT_RED = "#b42318";
+  function reportNumber(value) {
+    var number = Math.max(0, Math.round(Number(value) || 0));
+    try { return number.toLocaleString("ko-KR"); } catch { return String(number); }
+  }
+  function reportElement(doc, tag, css, text) {
+    var element = doc.createElement(tag);
+    if (css) element.style.cssText = css;
+    if (text !== undefined && text !== null) element.textContent = String(text);
+    return element;
+  }
+  function reportPill(doc, text, tone) {
+    var css = tone === "ok" ? "background:#eff4ff;color:" + REPORT_BLUE + ";border:1px solid #b2ccff"
+      : tone === "fail" ? "background:#fef3f2;color:" + REPORT_RED + ";border:1px solid #fda29b"
+        : "background:#f4f5f3;color:#5c605b;border:1px solid #dfe3dc";
+    return reportElement(doc, "span", "display:inline-flex;align-items:center;min-height:26px;padding:0 10px;border-radius:999px;font-weight:800;font-size:13px;white-space:nowrap;" + css, text);
+  }
+  function reportLine(doc, tone, text) {
+    var ok = tone !== "fail";
+    var line = reportElement(doc, "div", "display:flex;align-items:flex-start;gap:6px;padding:6px 8px;border-radius:8px;font-size:12.5px;line-height:1.45;word-break:keep-all;overflow-wrap:anywhere;" + (ok ? "background:#f5f8ff;color:" + REPORT_BLUE : "background:#fff5f4;color:" + REPORT_RED));
+    line.setAttribute("data-tone", ok ? "ok" : "fail");
+    line.appendChild(ok
+      ? reportElement(doc, "span", "flex:0 0 auto;font-weight:900", "✓")
+      : reportElement(doc, "span", "flex:0 0 auto;padding:0 6px;border-radius:6px;background:" + REPORT_RED + ";color:#fff;font-weight:800;font-size:11.5px;line-height:18px", "실패"));
+    line.appendChild(reportElement(doc, "span", "flex:1 1 auto;min-width:0", text));
+    return line;
+  }
+  function renderReport(doc, box, data) {
+    if (!box) return;
+    box.textContent = "";
+    if (!data || !Array.isArray(data.groups)) {
+      box.style.display = "none";
+      return;
+    }
+    box.style.display = "flex";
+    var head = reportElement(doc, "div", "display:flex;flex-wrap:wrap;align-items:center;gap:6px");
+    head.appendChild(reportElement(doc, "strong", "font-size:14px;margin-right:2px", data.title || "동기화 결과"));
+    head.appendChild(reportPill(doc, "성공 " + reportNumber(data.ok) + "건", "ok"));
+    head.appendChild(reportPill(doc, "실패 " + reportNumber(data.failed) + "건", Number(data.failed) > 0 ? "fail" : "none"));
+    box.appendChild(head);
+    data.groups.forEach(function (group) {
+      if (!group || !Array.isArray(group.rows) || group.rows.length === 0) return;
+      var section = reportElement(doc, "div", "display:flex;flex-direction:column;gap:4px");
+      section.setAttribute("data-group", "");
+      section.appendChild(reportElement(doc, "b", "font-size:12px;color:#454745", group.label || ""));
+      group.rows.forEach(function (row) {
+        if (row && row.text) section.appendChild(reportLine(doc, row.tone, row.text));
+      });
+      box.appendChild(section);
+    });
+    var failures = Array.isArray(data.failures) ? data.failures : [];
+    if (failures.length > 0) {
+      var list = reportElement(doc, "div", "display:flex;flex-direction:column;gap:4px");
+      list.setAttribute("data-failures", "");
+      list.appendChild(reportElement(doc, "b", "font-size:12px;color:" + REPORT_RED, "실패한 것과 까닭"));
+      failures.forEach(function (failure) {
+        if (!failure) return;
+        list.appendChild(reportLine(doc, "fail", String(failure.name || "") + " — " + String(failure.error || "실패")));
+      });
+      if (Number(data.moreFailures) > 0) list.appendChild(reportElement(doc, "small", "color:" + REPORT_RED + ";font-size:12px", "외 " + reportNumber(data.moreFailures) + "건은 DB센터 운영 홈·발주오라 동기화 화면에서 볼 수 있어요."));
+      box.appendChild(list);
+    }
+    if (data.note) box.appendChild(reportElement(doc, "small", "color:#6b6e6a;font-size:12px;line-height:1.5", data.note));
+  }
+
+  function renderKeep(doc, box, keepState, keeper) {
+    if (!box) return;
+    box.textContent = "";
+    if (!keepState || !keepState.running) {
+      box.style.display = "none";
+      return;
+    }
+    box.style.display = "flex";
+    var on = keepState.playing;
+    var off = !keepState.wanted;
+    box.style.background = on ? "#eef8e6" : off ? "#f4f5f3" : "#fff8e6";
+    box.style.color = on ? "#1f4d00" : off ? "#454745" : "#6a4b00";
+    box.setAttribute("data-state", on ? "on" : off ? "off" : "blocked");
+    var label = on
+      ? "다른 창을 봐도 계속돼요. 알림창에 '두고푸드 동기화 중'이 보여요(소리는 나지 않아요)." + (keepState.apple ? " 아이폰은 다른 앱으로 가면 잠시 멈출 수 있어요." : "")
+      : off ? "백그라운드 유지가 꺼져 있어요. 다른 창을 보면 휴대폰이 이 창을 멈출 수 있어요."
+        : "다른 창을 봐도 계속되게 하려면 아래를 한 번 눌러 주세요(이 창을 한 번도 누르지 않으면 브라우저가 막아요).";
+    box.appendChild(reportElement(doc, "span", "flex:1 1 200px;min-width:0", label));
+    var button = doc.createElement("button");
+    button.type = "button";
+    button.setAttribute("data-keep-action", on ? "off" : "on");
+    button.textContent = on ? "끄기" : off ? "켜기" : "다른 창 봐도 계속하기";
+    button.style.cssText = on
+      ? "flex:0 0 auto;border:1px solid #c5d9b5;background:#fff;color:#1f4d00;border-radius:8px;padding:4px 10px;font-size:12.5px;font-weight:700;cursor:pointer"
+      : "flex:0 0 auto;border:0;background:#163300;color:#9fe870;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:800;cursor:pointer";
+    button.addEventListener("click", function () {
+      if (!keeper) return;
+      if (on) keeper.turnOff(false);
+      else void keeper.turnOn();
+    });
+    box.appendChild(button);
+  }
+
   function createPanel(doc, options) {
     var settings = options || {};
     var old = doc.getElementById("doogo-sync-panel");
@@ -3711,10 +3813,11 @@
     panel.style.cssText = "box-sizing:border-box;position:fixed;right:18px;bottom:18px;z-index:2147483647;width:min(420px,calc(100vw - 36px));max-height:70vh;display:flex;flex-direction:column;gap:10px;padding:16px 16px 14px;border:2px solid #163300;border-radius:16px;background:#fff;color:#0e0f0c;box-shadow:0 18px 50px rgba(0,0,0,.25);font:14px/1.5 -apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;";
     // 1.21.0: 작업 패널 머리에 '동기화 취소'(누르면 확인 뒤 이 창의 요청을 끊고 DB센터에 취소를 알림)
     var cancelButton = typeof settings.onCancel === "function" ? '<button type="button" data-cancel aria-label="동기화 취소" style="border:1px solid #f1c6c2;background:#fff7f6;color:#b42318;border-radius:8px;padding:4px 10px;font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap">동기화 취소</button>' : "";
-    panel.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><strong data-title style="font-size:15px"></strong><span style="display:inline-flex;flex:0 0 auto;gap:6px">' + cancelButton + '<button type="button" data-close aria-label="' + closeLabel + '" style="border:0;background:#f1f3ef;border-radius:8px;padding:4px 10px;font-size:13px;cursor:pointer">' + closeLabel + '</button></span></div><p data-status style="margin:0;font-weight:700"></p><div style="height:8px;border-radius:99px;background:#e8ebe6;overflow:hidden"><div data-bar style="height:100%;width:0;background:#9fe870;transition:width .3s"></div></div><ol data-log style="margin:0;padding:0 0 0 18px;overflow:auto;max-height:36vh;font-size:12.5px;color:#454745"></ol><div data-actions style="display:none;flex-wrap:wrap;gap:8px"></div><small data-note style="color:#6b6e6a"></small>';
-    panel.querySelector("[data-title]").textContent = settings.title || "두고푸드 DB센터 → 발주오라 동기화";
+    panel.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><strong data-title style="font-size:15px"></strong><span style="display:inline-flex;flex:0 0 auto;gap:6px">' + cancelButton + '<button type="button" data-close aria-label="' + closeLabel + '" style="border:0;background:#f1f3ef;border-radius:8px;padding:4px 10px;font-size:13px;cursor:pointer">' + closeLabel + '</button></span></div><p data-status style="margin:0;font-weight:700"></p><div style="height:8px;border-radius:99px;background:#e8ebe6;overflow:hidden"><div data-bar style="height:100%;width:0;background:#9fe870;transition:width .3s"></div></div><div data-result style="display:none;flex-direction:column;gap:8px;overflow:auto;max-height:40vh;padding:2px 2px 4px"></div><ol data-log style="margin:0;padding:0 0 0 18px;overflow:auto;max-height:36vh;font-size:12.5px;color:#454745"></ol><div data-actions style="display:none;flex-wrap:wrap;gap:8px"></div><div data-keep style="display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 9px;border-radius:10px;font-size:12.5px;line-height:1.45"></div><small data-note style="color:#6b6e6a"></small>';
+    // 주문 동기화(발주오라 → DB센터)·상품 동기화(DB센터 → 발주오라)·전체 동기화가 같은 패널이라 방향 없는 이름(방향은 결과 칸의 묶음 이름에, 1.22.0)
+    panel.querySelector("[data-title]").textContent = settings.title || "두고푸드 DB센터 ↔ 발주오라 동기화";
     panel.querySelector("[data-note]").textContent = settings.note || (minimizable
-      ? "끝날 때까지 이 창을 닫지 마세요. '접기'를 누르면 오른쪽 아래 동기화 버튼으로 줄어들고 작업은 계속돼요. 결과는 DB센터 화면에도 그대로 보입니다."
+      ? "이 창(탭)을 닫지만 않으면 다른 창을 봐도 계속돼요. '접기'를 누르면 오른쪽 아래 동기화 버튼으로 줄어들고 작업은 계속돼요. 결과는 DB센터 화면에도 그대로 보입니다."
       : "이 창을 닫지 말고 끝날 때까지 기다려 주세요. 결과는 DB센터 동기화 화면에도 그대로 보입니다.");
     doc.body.appendChild(panel);
     var pending = null;
@@ -3733,6 +3836,23 @@
       // 1.21.0: 패널 아래 안내 글(취소로 끝나면 "작업은 계속돼요" 대신 바꿈)
       note: function (text) {
         panel.querySelector("[data-note]").textContent = String(text || "");
+      },
+      // 1.22.0: 다른 창을 봐도 계속(백그라운드 유지) 표시 — 켜짐 · 한 번 눌러야 켜짐 · 꺼짐(켜기)
+      keep: function (keepState, keeper) {
+        renderKeep(doc, panel.querySelector("[data-keep]"), keepState, keeper);
+      },
+      // 1.22.0: 끝난 뒤 결과 칸(DB센터가 만든 결과 — 성공 N건 · 실패 N건, 파란 줄 = 성공, 빨간 '실패' 줄 = 하지 못한 것과 까닭)
+      failedCount: 0,
+      okCount: 0,
+      report: function (data) {
+        var box = panel.querySelector("[data-result]");
+        renderReport(doc, box, data);
+        var shown = Boolean(data && Array.isArray(data.groups));
+        api.failedCount = shown ? Math.max(0, Number(data.failed) || 0) : 0;
+        api.okCount = shown ? Math.max(0, Number(data.ok) || 0) : 0;
+        // 결과가 보이면 진행 기록은 작게(스크롤로 볼 수 있음)
+        panel.querySelector("[data-log]").style.maxHeight = shown ? "14vh" : "36vh";
+        changed();
       },
       status: function (text) {
         api.statusText = String(text || "");
@@ -3833,7 +3953,7 @@
     + "#doogo-sync-fab span{all:unset;white-space:nowrap}"
     + "#doogo-sync-fab[data-state=running] svg{animation:doogo-sync-spin 1.1s linear infinite}"
     + "#doogo-sync-fab[data-state=done]{background:#9fe870;color:#163300;border-color:#163300}"
-    + "#doogo-sync-fab[data-state=error]{background:#fff;color:#c2343f;border-color:#c2343f}"
+    + "#doogo-sync-fab[data-state=error],#doogo-sync-fab[data-state=partial]{background:#fff;color:#c2343f;border-color:#c2343f}"
     + "#doogo-sync-fab[data-state=login]{background:#fff8e6;color:#6a4b00;border-color:#e0a100}"
     + "#doogo-sync-fab[data-state=cancelled]{background:#f4f5f3;color:#454745;border-color:#9aa19a}"
     // 1.21.0: 동기화 버튼 바로 위 '동기화 취소'(작업 중·로그인 기다리는 중에만)
@@ -3906,6 +4026,8 @@
       var percent = state.panel && typeof state.panel.percent === "number" ? state.panel.percent : null;
       var text = state.job === "running" ? (percent === null ? "동기화 중" : "동기화 " + percent + "%")
         : state.job === "done" ? "동기화 완료"
+          // 1.22.0: 끝났지만 실패한 것이 있으면 "실패 N건 확인"(누르면 결과 칸)
+          : state.job === "partial" ? "실패 " + (state.failed || 0) + "건 확인"
           : state.job === "error" ? "동기화 확인"
             : state.job === "login" ? "로그인하면 시작"
               : state.job === "cancelled" ? "동기화 취소됨"
@@ -4042,7 +4164,7 @@
     }
 
     async function openMenu() {
-      if (state.job === "done" || state.job === "error" || state.job === "cancelled") { state.job = "idle"; render(); }
+      if (state.job === "done" || state.job === "error" || state.job === "partial" || state.job === "cancelled") { state.job = "idle"; render(); }
       win.__doogoSyncChoosing = true;
       var picked;
       try { picked = await chooseMode(win, { fromFab: true, last: state.lastResult }); } finally { win.__doogoSyncChoosing = false; }
@@ -4064,6 +4186,13 @@
         return;
       }
       if (state.job === "login" && state.loginCode) { retryLogin(true); return; }
+      // 1.22.0: '실패 N건 확인'을 누르면 끝난 작업의 결과 칸을 다시 보여 줍니다(한 번 — 다음에 누르면 할 일 고르기).
+      if (state.job === "partial" && state.panel && !state.panel.closed) {
+        state.job = "idle";
+        state.panel.show();
+        render();
+        return;
+      }
       void openMenu();
     });
     cancelFab.addEventListener("click", function () {
@@ -4124,7 +4253,8 @@
         }
         state.loginCode = null;
         state.loginTries = 0;
-        state.job = outcome === "done" ? "done" : "error";
+        state.failed = outcome === "done" && panel ? Math.max(0, Number(panel.failedCount) || 0) : 0;
+        state.job = outcome === "done" ? (state.failed > 0 ? "partial" : "done") : "error";
         state.lastResult = (panel && panel.statusText) || "";
         render();
         beat(state.job);
@@ -4412,6 +4542,287 @@
   }
 
   // 작업 코드 하나를 실행합니다(책갈피를 누를 때 · 1.12.0부터는 이 창에 남은 버튼이 DB센터에서 온 코드를 받을 때도).
+  // ─── 다른 창을 봐도 동기화 계속(1.22.0, 2026-12-05 관리자 요청 "인터넷 창을 다른 걸 보고 있어도 동기화가 계속 작동") ─────────
+  // 브라우저는 뒤에 있는 탭을 아끼려고 PC에서는 타이머를 1초(오래되면 1분)에 한 번만 깨우고, 휴대폰에서는 탭의 스크립트를 아예 멈춥니다.
+  //  ① 요청 사이 기다림을 Worker 타이머로(뒤 탭에서도 제때) — 화면 타이머도 함께 걸어 빠른 쪽으로(Worker를 못 쓰면 예전처럼 화면 타이머)
+  //  ② 동기화하는 동안 '들리지 않는 소리'(20Hz · -48dBFS — 사람 귀·휴대폰 스피커로는 들리지 않음)를 반복 재생해 브라우저가 이 탭을
+  //     '소리 나는 탭'으로 보고 멈추지 않게 하고, 알림창(휴대폰)·미디어 표시에 '두고푸드 동기화 37%'를 보여 줍니다(미디어 세션).
+  //     패널에서 끌 수 있고(이 브라우저에 기억), 재생이 막히면(이 창을 한 번도 누르지 않음) 패널 버튼이나 화면 아무 곳을 한 번 누르면 켜집니다.
+  //  ③ 동기화하는 동안 Web Lock(doogo-sync-active)을 쥡니다(크롬은 잠금을 쥔 탭을 얼리지 않음).
+  // 아이폰은 다른 앱으로 넘어가면 멈출 수 있어요(돌아오면 이어서 함). 발주오라 아이디·비밀번호·토큰과는 관계없습니다.
+  var KEEPALIVE_KEY = "doogo-sync-keepalive";
+  var KEEPALIVE_TONE = { rate: 8000, seconds: 1, hz: 20, amplitude: 0.004 };
+  var TIMER_WORKER_SOURCE = "var t={};onmessage=function(e){var d=e.data||{};if(d.c==='s'){t[d.i]=setTimeout(function(){delete t[d.i];postMessage(d.i);},d.ms);}else if(d.c==='x'){clearTimeout(t[d.i]);delete t[d.i];}};";
+
+  function keepAliveWanted(win) {
+    try { return win.localStorage.getItem(KEEPALIVE_KEY) !== "off"; } catch { return true; }
+  }
+
+  function setKeepAliveWanted(win, on) {
+    try {
+      if (on) win.localStorage.removeItem(KEEPALIVE_KEY);
+      else win.localStorage.setItem(KEEPALIVE_KEY, "off");
+    } catch { /* 저장이 막혀도 이번 동기화에는 그대로 */ }
+  }
+
+  // 1초짜리 WAV(8kHz · 16비트 · 모노): 20Hz 사인파 20번 = 이어 붙여도 끊김 없음
+  function keepAliveWav() {
+    var samples = KEEPALIVE_TONE.rate * KEEPALIVE_TONE.seconds;
+    var buffer = new ArrayBuffer(44 + samples * 2);
+    var view = new DataView(buffer);
+    function text(offset, value) { for (var index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index)); }
+    text(0, "RIFF");
+    view.setUint32(4, 36 + samples * 2, true);
+    text(8, "WAVE");
+    text(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, KEEPALIVE_TONE.rate, true);
+    view.setUint32(28, KEEPALIVE_TONE.rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    text(36, "data");
+    view.setUint32(40, samples * 2, true);
+    for (var sample = 0; sample < samples; sample += 1) {
+      view.setInt16(44 + sample * 2, Math.round(Math.sin((2 * Math.PI * KEEPALIVE_TONE.hz * sample) / KEEPALIVE_TONE.rate) * KEEPALIVE_TONE.amplitude * 32767), true);
+    }
+    return buffer;
+  }
+
+  function isAppleMobile(win) {
+    var agent = String((win.navigator && win.navigator.userAgent) || "");
+    return /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && win.navigator && win.navigator.maxTouchPoints > 1);
+  }
+
+  function createBackgroundKeeper(win, doogoOrigin) {
+    var hooks = scope.__DOOGO_SYNC_TEST__ || null;
+    var worker = null;
+    var nextId = 1;
+    var waiting = {};
+    var audio = null;
+    var running = false;
+    var playing = false;
+    var blocked = false;
+    var retryArmed = false;
+    var releaseLock = null;
+    var panel = null;
+    var lastMetaAt = 0;
+    var lastText = "";
+    var ended = false;
+
+    function ensureWorker() {
+      if (ended) return false;
+      if (worker !== null) return worker;
+      worker = false;
+      try {
+        if (typeof win.Worker !== "function" || typeof win.Blob !== "function" || !win.URL || typeof win.URL.createObjectURL !== "function") return worker;
+        var created = new win.Worker(win.URL.createObjectURL(new win.Blob([TIMER_WORKER_SOURCE], { type: "text/javascript" })));
+        created.onmessage = function (event) {
+          var done = waiting[event.data];
+          delete waiting[event.data];
+          if (done) done();
+        };
+        created.onerror = function () { worker = false; };
+        worker = created;
+      } catch { worker = false; }
+      return worker;
+    }
+
+    // ① 뒤 탭에서도 제때 깨는 기다림(테스트는 가짜 시계)
+    function sleep(ms) {
+      if (hooks && hooks.sleep) return hooks.sleep(ms);
+      return new Promise(function (resolve) {
+        var id = nextId;
+        nextId += 1;
+        var finished = false;
+        var timer = null;
+        var active = ensureWorker();
+        function done() {
+          if (finished) return;
+          finished = true;
+          delete waiting[id];
+          if (timer !== null) win.clearTimeout(timer);
+          if (active) { try { active.postMessage({ c: "x", i: id }); } catch { /* 무시 */ } }
+          resolve();
+        }
+        if (active) {
+          waiting[id] = done;
+          try { active.postMessage({ c: "s", i: id, ms: ms }); } catch { delete waiting[id]; }
+        }
+        timer = win.setTimeout(done, ms);
+      });
+    }
+
+    function state() {
+      return { running: running, playing: playing, blocked: blocked && !playing, wanted: keepAliveWanted(win), apple: isAppleMobile(win) };
+    }
+
+    function changed() {
+      if (panel && !panel.closed && typeof panel.keep === "function") panel.keep(state(), api);
+    }
+
+    function session() {
+      return win.navigator && win.navigator.mediaSession ? win.navigator.mediaSession : null;
+    }
+
+    function setSession(text) {
+      var media = session();
+      if (!media) return;
+      try {
+        if (typeof win.MediaMetadata === "function") {
+          media.metadata = new win.MediaMetadata({
+            title: "두고푸드 동기화 중" + (panel && typeof panel.percent === "number" ? " " + panel.percent + "%" : ""),
+            artist: text || "DB센터 ↔ 발주오라",
+            album: "두고푸드 DB센터",
+            artwork: doogoOrigin ? [{ src: doogoOrigin + "/icon-192.png", sizes: "192x192", type: "image/png" }, { src: doogoOrigin + "/icon-512.png", sizes: "512x512", type: "image/png" }] : []
+          });
+        }
+        media.playbackState = "playing";
+      } catch { /* 미디어 표시를 못 해도 동기화는 그대로 */ }
+    }
+
+    function clearSession() {
+      var media = session();
+      if (!media) return;
+      try {
+        media.metadata = null;
+        media.playbackState = "none";
+        ["play", "pause", "stop"].forEach(function (action) { try { media.setActionHandler(action, null); } catch { /* 무시 */ } });
+      } catch { /* 무시 */ }
+    }
+
+    function ensureAudio() {
+      if (audio) return audio;
+      var element = win.document.createElement("audio");
+      element.src = win.URL.createObjectURL(new win.Blob([keepAliveWav()], { type: "audio/wav" }));
+      element.loop = true;
+      element.preload = "auto";
+      element.setAttribute("playsinline", "");
+      element.setAttribute("aria-hidden", "true");
+      element.addEventListener("pause", function () {
+        // 알림창의 일시정지·브라우저가 멈춤 → 꺼진 것으로 보여 줌(다시 켜기 버튼)
+        if (!running || !playing) return;
+        playing = false;
+        changed();
+      });
+      audio = element;
+      return element;
+    }
+
+    function startAudio() {
+      if (!running || !keepAliveWanted(win)) return Promise.resolve(false);
+      var element;
+      try { element = ensureAudio(); } catch { blocked = true; changed(); return Promise.resolve(false); }
+      var played;
+      try { played = element.play(); } catch (error) { played = Promise.reject(error); }
+      return Promise.resolve(played).then(function () {
+        if (!running) { try { element.pause(); } catch { /* 무시 */ } return false; }
+        playing = true;
+        blocked = false;
+        setSession(lastText);
+        var media = session();
+        if (media) {
+          try { media.setActionHandler("pause", function () { api.turnOff(true); }); } catch { /* 무시 */ }
+          try { media.setActionHandler("stop", function () { api.turnOff(true); }); } catch { /* 무시 */ }
+          try { media.setActionHandler("play", function () { api.turnOn(); }); } catch { /* 무시 */ }
+        }
+        changed();
+        return true;
+      }, function () {
+        // 이 창을 아직 한 번도 누르지 않아 소리를 켤 수 없음(브라우저 규칙) → 패널 버튼 또는 화면 아무 곳을 한 번 누르면 켬
+        blocked = true;
+        armRetry();
+        changed();
+        return false;
+      });
+    }
+
+    function armRetry() {
+      if (retryArmed || !win.document || typeof win.document.addEventListener !== "function") return;
+      retryArmed = true;
+      var kinds = ["pointerdown", "keydown", "touchend"];
+      var handler = function () {
+        retryArmed = false;
+        kinds.forEach(function (kind) { win.document.removeEventListener(kind, handler, true); });
+        if (running && !playing && keepAliveWanted(win)) void startAudio();
+      };
+      kinds.forEach(function (kind) { win.document.addEventListener(kind, handler, true); });
+    }
+
+    function holdLock() {
+      var locks = win.navigator && win.navigator.locks;
+      if (!locks || typeof locks.request !== "function" || releaseLock) return;
+      try {
+        locks.request("doogo-sync-active", function () {
+          return new Promise(function (resolve) { releaseLock = resolve; });
+        }).catch(function () { /* 잠금을 못 쥐어도 동기화는 그대로 */ });
+      } catch { /* 무시 */ }
+    }
+
+    function onVisible() {
+      // 돌아오면(휴대폰) 브라우저가 멈춘 소리를 다시 켬
+      if (running && !playing && keepAliveWanted(win) && win.document.visibilityState === "visible") void startAudio();
+    }
+
+    var api = {
+      sleep: sleep,
+      attach: function (target) {
+        panel = target;
+        changed();
+      },
+      start: function () {
+        if (running) return Promise.resolve(playing);
+        running = true;
+        holdLock();
+        if (win.document && typeof win.document.addEventListener === "function") win.document.addEventListener("visibilitychange", onVisible);
+        changed();
+        return startAudio();
+      },
+      progress: function (text) {
+        lastText = String(text || "").slice(0, 80);
+        var now = Date.now();
+        if (!playing || now - lastMetaAt < 4000) return;
+        lastMetaAt = now;
+        setSession(lastText);
+      },
+      // 패널 '켜기'(사람이 누름 — 소리를 켤 수 있음)
+      turnOn: function () {
+        setKeepAliveWanted(win, true);
+        return startAudio();
+      },
+      // 패널 '끄기'(이 브라우저에 기억) · 알림창 일시정지(이번 동기화만)
+      turnOff: function (onlyNow) {
+        if (!onlyNow) setKeepAliveWanted(win, false);
+        playing = false;
+        if (audio) { try { audio.pause(); } catch { /* 무시 */ } }
+        clearSession();
+        changed();
+      },
+      state: state,
+      stop: function () {
+        ended = true;
+        if (!running) return;
+        running = false;
+        playing = false;
+        blocked = false;
+        if (audio) {
+          try { audio.pause(); } catch { /* 무시 */ }
+          try { win.URL.revokeObjectURL(audio.src); } catch { /* 무시 */ }
+          audio = null;
+        }
+        clearSession();
+        if (releaseLock) { releaseLock(); releaseLock = null; }
+        if (win.document && typeof win.document.removeEventListener === "function") win.document.removeEventListener("visibilitychange", onVisible);
+        if (worker) { try { worker.terminate(); } catch { /* 무시 */ } }
+        worker = null;
+        waiting = {};
+        changed();
+      }
+    };
+    return api;
+  }
+
   async function runSyncJob(win, doogoOrigin, code, options) {
     var opts = options || {};
     if (!doogoOrigin) {
@@ -4429,6 +4840,9 @@
     // 1.21.0: 동기화 취소가 이 실행을 찾고(지금 작업 코드 — 이어 가면 바뀜) 진행 중인 요청을 끊을 수 있게
     var current = { runId: runId, code: code, panel: panel, controllers: new Set(), cancelled: null };
     win.__doogoSyncCurrent = current;
+    // 1.22.0: 다른 창을 봐도 계속(뒤 탭 타이머 · 백그라운드 유지 소리 · Web Lock) — 작업을 받으면 켜고 끝나면 끔
+    var keeper = createBackgroundKeeper(win, doogoOrigin);
+    keeper.attach(panel);
     if (resident) resident.jobStarted(code);
     var outcome = "error";
     panel.status("DB센터에서 작업을 받는 중…");
@@ -4462,6 +4876,7 @@
       progress: function (done, total, message) {
         panel.status(message);
         panel.progress(done, total);
+        keeper.progress(message);
         var now = Date.now();
         if (now - lastProgressAt > 1500) {
           lastProgressAt = now;
@@ -4472,8 +4887,26 @@
         }
       },
       log: function (text, isError) { panel.log(text, isError); },
-      results: function (body) { return postJson("/results", body); }
+      // 1.22.0: 마지막 결과의 응답에 DB센터가 만든 결과 칸(report)이 오면 기억했다가 끝에 그립니다.
+      results: function (body) {
+        return postJson("/results", body).then(function (data) {
+          if (body && body.final && data && data.report) finalReport = data.report;
+          return data;
+        });
+      }
     };
+    var finalReport = null;
+    // 끝난 뒤 결과 칸: DB센터가 만든 결과가 있으면 "완료 · 성공 N건 · 실패 N건" + 파란·빨간 줄, 없으면(예전 서버) fallback 문구 그대로
+    function showReport(data, fallback) {
+      if (data && Array.isArray(data.groups)) {
+        panel.report(data);
+        var failed = Math.max(0, Number(data.failed) || 0);
+        panel.status("완료 · 성공 " + reportNumber(data.ok) + "건 · 실패 " + reportNumber(failed) + "건" + (failed > 0 ? " — 빨간 '실패' 줄을 확인해 주세요." : ""));
+      } else if (fallback) {
+        panel.status(fallback);
+      }
+      panel.progress(1, 1);
+    }
     // DB센터 일시 오류(연결 끊김·5xx)면 1·3초 뒤 두 번 더 묻습니다(운영 홈 상품 동기화의 이어 가기).
     async function postJsonRetry(path, body) {
       var waits = [1000, 3000];
@@ -4483,7 +4916,7 @@
         } catch (error) {
           var transient = !error || !error.status || error.status >= 500;
           if (!transient || attempt >= waits.length) throw error;
-          await new Promise(function (resolve) { setTimeout(resolve, waits[attempt]); });
+          await keeper.sleep(waits[attempt]);
         }
       }
     }
@@ -4500,7 +4933,7 @@
         stopped: stopped,
         registry: current.controllers
       });
-      var runnerEnv = { fetch: pageFetch, locks: win.navigator && win.navigator.locks, consoleOrigin: win.location.origin, pagePath: win.location.pathname, loadedScripts: loadedScripts, apiBase: win.__doogoSyncApiBase || API_BASE, doogoOrigin: doogoOrigin, convertImage: makeImageConverter(win), resourceEntries: resourceEntries };
+      var runnerEnv = { sleep: keeper.sleep, fetch: pageFetch, locks: win.navigator && win.navigator.locks, consoleOrigin: win.location.origin, pagePath: win.location.pathname, loadedScripts: loadedScripts, apiBase: win.__doogoSyncApiBase || API_BASE, doogoOrigin: doogoOrigin, convertImage: makeImageConverter(win), resourceEntries: resourceEntries };
       runner = createRunner(runnerEnv);
       // 1.12.2: 작업을 받기 전에 발주오라 로그인부터 확인합니다. 로그인 전이면 작업을 쓰지 않고(DB센터에서 그대로 기다림) 이 창에서 기다렸다가
       // 로그인하면 저절로 시작합니다(예전에는 작업을 받은 뒤 로그인 오류로 작업이 끝나 DB센터에서 다시 눌러야 했음).
@@ -4530,6 +4963,8 @@
       // 작업을 받기 직전에 기다리는 표시를 지웁니다(작업 중에 페이지가 새로 열려도 같은 작업을 두 번 시작하지 않게).
       clearLoginWait(win);
       var job = await postJson("");
+      // 작업을 받았으면 백그라운드 유지를 켭니다(소리를 못 켜면 패널에 '다른 창 봐도 계속하기' 버튼).
+      void keeper.start();
       var jobLabel = job.type === "compare"
         ? (job.plan.ops === "full" ? "전체 동기화(발주오라 ↔ DB센터: 주문·매출처·매입처·상품·카테고리·배송 정책·묶음상품)" : job.plan.ops === "products" ? "상품 동기화(발주오라 상품 읽기 → DB센터 변경 보내기)" : "발주오라 상품 불러오기(비교)" + (job.plan.bundles ? " + 묶음상품" : "") + (job.plan.sales ? " + 판매·매출처" : ""))
         : job.type === "sales"
@@ -4547,7 +4982,8 @@
       // 전체 동기화(1.15.0, fullSync): DB센터가 먼저 발주오라 변경을 반영하고(그동안 /next가 wait — 0.8초 뒤 다시 물음), 다 반영하면 보낼 것을 줍니다.
       var runProductSync = async function (compared, fullSync) {
         if (fullSync) {
-          panel.log("발주오라 상품 " + compared.received + "개" + (compared.sales ? " · 주문 " + compared.sales.lines + "줄 · 매출처 " + compared.sales.buyers + "곳" + (compared.sales.suppliers ? " · 매입처 " + compared.sales.suppliers + "곳" : "") : "") + "을 읽었습니다. DB센터에 발주오라 변경을 반영하는 중…");
+          // 1.22.0: 기록 줄은 끝난 일만(예전 "…반영하는 중…"이 끝난 뒤에도 마지막 줄로 남던 것) — 진행은 위 상태 줄에
+          panel.log("✓ 발주오라 상품 " + compared.received + "개" + (compared.sales ? " · 주문 " + compared.sales.lines + "줄 · 매출처 " + compared.sales.buyers + "곳" + (compared.sales.suppliers ? " · 매입처 " + compared.sales.suppliers + "곳" : "") : "") + "을 읽었습니다.");
           panel.status("DB센터에 발주오라 변경을 반영하는 중… 창을 닫지 말아 주세요.");
         } else {
           panel.log("발주오라 상품 " + compared.received + "개를 읽었습니다. DB센터에서 보낼 변경을 정하는 중…");
@@ -4562,30 +4998,31 @@
           if (next.total > 0) panel.progress(next.done, next.total);
           if (next.step && next.step !== lastWaitLog) {
             lastWaitLog = next.step;
-            panel.log(next.message || "DB센터에 반영 중");
+            // 1.22.0: 단계 이름만(예: "· DB센터 반영: 발주오라에서 바뀐 상품 반영 60개") — 끝난 뒤 결과 칸에 건수가 나옴
+            panel.log("· DB센터 반영: " + (next.stepLabel || next.message || "반영 중") + (next.total > 0 ? " " + next.total + "개" : ""));
           }
-          await new Promise(function (resolve) { setTimeout(resolve, 800); });
+          await keeper.sleep(800);
           next = await postJsonRetry("/next", {});
         }
         if (!next || !next.next) {
-          panel.status("완료: " + ((next && next.message) || "보낼 변경이 없어요.") + " DB센터 운영 홈에서 확인하세요.");
-          panel.progress(1, 1);
+          if (fullSync) panel.log("✓ DB센터 반영을 마쳤습니다. 발주오라로 보낼 변경은 없어요.");
+          showReport(next && next.report, "완료: " + ((next && next.message) || "보낼 변경이 없어요.") + " DB센터 운영 홈에서 확인하세요.");
           return;
         }
         code = next.next.code;
         current.code = code;
         var pushJob = await postJson("");
         panel.log((fullSync ? "DB센터 반영을 마쳤습니다. 이어서 보내기: DB센터 변경 " : "이어서 보내기: DB센터 변경 ") + pushJob.plan.items.length + "개" + (pushJob.plan.categoryTree ? " + 카테고리 맞추기" : "") + ((pushJob.plan.bundleItems || []).length ? " + 묶음상품 " + pushJob.plan.bundleItems.length + "개" : ""));
+        finalReport = null;
         var chained = await nextRunner().runPush(pushJob.plan, report, code);
-        panel.status("완료: 성공 " + chained.ok + "개 · 실패 " + chained.failed + "개" + ((pushJob.plan.bundleItems || []).length ? " · 묶음상품 " + (chained.bundlesOk || 0) + "개" : "") + ". DB센터 운영 홈에서 결과를 확인하세요.");
+        showReport(finalReport, "완료: 성공 " + chained.ok + "개 · 실패 " + chained.failed + "개" + ((pushJob.plan.bundleItems || []).length ? " · 묶음상품 " + (chained.bundlesOk || 0) + "개" : "") + ". DB센터 운영 홈에서 결과를 확인하세요.");
       };
       if (job.type === "compare") {
         var compared = await runner.runCompare(job.plan, report);
         if (job.plan.ops === "products" || job.plan.ops === "full") {
           await runProductSync(compared, job.plan.ops === "full");
         } else {
-          panel.status("완료: 발주오라 상품 " + compared.received + "개" + (compared.bundles !== null && compared.bundles !== undefined ? " · 묶음상품 " + compared.bundles + "개" : "") + (compared.sales ? " · 판매 " + compared.sales.lines + "줄 · 매출처 " + compared.sales.buyers + "곳" : "") + "을 읽었습니다. DB센터 화면에서 확인하세요.");
-          panel.progress(1, 1);
+          showReport(finalReport, "완료: 발주오라 상품 " + compared.received + "개" + (compared.bundles !== null && compared.bundles !== undefined ? " · 묶음상품 " + compared.bundles + "개" : "") + (compared.sales ? " · 판매 " + compared.sales.lines + "줄 · 매출처 " + compared.sales.buyers + "곳" : "") + "을 읽었습니다. DB센터 화면에서 확인하세요.");
         }
       } else if (job.type === "sales") {
         var sold = await runner.runSales(job.plan, report, { final: true });
@@ -4614,12 +5051,11 @@
             await runProductSync(comparedAll);
           }
         } else {
-          panel.status("완료: " + soldText + (job.plan.ops === "orders" ? " DB센터 운영 홈에서 확인하세요." : " DB센터 판매 현황에서 확인하세요."));
-          panel.progress(1, 1);
+          showReport(finalReport, "완료: " + soldText + (job.plan.ops === "orders" ? " DB센터 운영 홈에서 확인하세요." : " DB센터 판매 현황에서 확인하세요."));
         }
       } else {
         var pushed = await runner.runPush(job.plan, report, code);
-        panel.status("완료: " + (job.plan.bundlesOnly ? "묶음상품 성공 " + (pushed.bundlesOk || 0) + "개 · 실패 " + (pushed.bundlesFailed || 0) + "개" : "성공 " + pushed.ok + "개 · 실패 " + pushed.failed + "개" + ((job.plan.bundleItems || []).length ? " · 묶음상품 " + (pushed.bundlesOk || 0) + "개" : "")) + ". DB센터 화면에서 결과를 확인하세요.");
+        showReport(finalReport, "완료: " + (job.plan.bundlesOnly ? "묶음상품 성공 " + (pushed.bundlesOk || 0) + "개 · 실패 " + (pushed.bundlesFailed || 0) + "개" : "성공 " + pushed.ok + "개 · 실패 " + pushed.failed + "개" + ((job.plan.bundleItems || []).length ? " · 묶음상품 " + (pushed.bundlesOk || 0) + "개" : "")) + ". DB센터 화면에서 결과를 확인하세요.");
       }
       try { win.sessionStorage.removeItem("doogo-sync-code"); } catch { /* 무시 */ }
       outcome = "done";
@@ -4635,6 +5071,7 @@
         } catch { /* 작업이 이미 끝났거나 만료 */ }
       }
     } finally {
+      keeper.stop();
       if (win.__doogoSyncCurrent === current) win.__doogoSyncCurrent = null;
       if (outcome !== "login") panel.cancellable(false);
       if (current.cancelled) {
@@ -4722,6 +5159,10 @@
     codeFromLocation: codeFromLocation,
     loginWaitCode: loginWaitCode,
     createPanel: createPanel,
+    renderReport: renderReport,
+    createBackgroundKeeper: createBackgroundKeeper,
+    keepAliveWav: keepAliveWav,
+    KEEPALIVE_KEY: KEEPALIVE_KEY,
     installResident: installResident,
     bookmarkletTest: bookmarkletTest,
     scriptHandoff: scriptHandoff,

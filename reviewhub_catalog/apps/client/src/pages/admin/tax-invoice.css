@@ -1,0 +1,159 @@
+/* 세금계산서 메뉴(2026-12-05): 매출처·매입처 탭 · 원클릭 발행 칸 · 발행 기록(기간·검색) — PC·휴대폰. 다크 모드는 postcss-doogo-dark가 바꿈. */
+.tix-page { gap: 14px; }
+
+/* 위 탭: 매출처 / 매입처 */
+.tix-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 6px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 18px; background: var(--w-soft-2, #f2f4f1); }
+.tix-tabs button { display: grid; gap: 2px; min-height: 58px; padding: 9px 16px; border: 0; border-radius: 13px; color: var(--w-body, #454745); background: transparent; text-align: left; cursor: pointer; }
+.tix-tabs button strong { font-size: 16px; letter-spacing: -.02em; }
+.tix-tabs button small { font-size: 12.5px; color: var(--w-mute, #868685); }
+.tix-tabs button.is-on { color: var(--w-ink, #0e0f0c); background: #fff; box-shadow: 0 1px 0 rgba(14, 15, 12, .06), 0 6px 16px rgba(14, 15, 12, .08); }
+.tix-tabs button.is-on strong { color: #163300; }
+.tix-tabs button.is-on small { color: #3c6b1c; }
+
+/* 이번 달 발행 칸 */
+.tix-issue { display: grid; gap: 14px; }
+.tix-issue-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.tix-issue-head > div:first-child { min-width: 0; flex: 1 1 320px; }
+.tix-issue-head p { margin: 4px 0 0; color: var(--w-body, #454745); font-size: 13px; line-height: 1.55; }
+.tix-eyebrow { display: inline-block; margin-bottom: 4px; color: #2f6fb8; font-size: 12px; font-weight: 800; }
+.tix-issue.is-purchase .tix-eyebrow { color: #7a4fc4; }
+.tix-kpis { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.tix-kpis > div { display: grid; gap: 2px; min-width: 170px; padding: 10px 14px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 14px; background: #fff; }
+.tix-kpis dt { color: var(--w-mute, #868685); font-size: 12px; font-weight: 700; }
+.tix-kpis dd { margin: 0; font-size: 15.5px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.tix-kpis small { color: var(--w-mute, #868685); font-size: 12px; }
+
+.tix-issue-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px; border-radius: 16px; background: linear-gradient(135deg, #f1fae9, #fff 70%); border: 1px solid #cfe8bd; }
+.tix-issue.is-purchase .tix-issue-actions { background: linear-gradient(135deg, #f5f0fd, #fff 70%); border-color: #ddd0f5; }
+.tix-issue-actions small { flex: 1 1 260px; min-width: 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.55; }
+.tix-page .tix-issue-button { min-height: 52px; padding: 0 22px; border-radius: 999px; font-size: 16px; font-weight: 800; box-shadow: 0 8px 20px rgba(22, 51, 0, .18); }
+.tix-spin { animation: tix-spin 1s linear infinite; }
+@keyframes tix-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tix-spin { animation: none; } }
+
+.tix-batch { display: grid; gap: 10px; padding: 12px 14px; border: 1px dashed var(--w-line, #d8dcd5); border-radius: 14px; }
+.tix-batch-files { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--w-body, #454745); }
+.tix-batch-files > svg { color: #2f6fb8; }
+.tix-batch-files > span { margin-right: 4px; }
+.tix-page .tix-batch .outline-button { min-height: 36px; padding: 0 12px; font-size: 12.5px; }
+.tix-batch-done { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; font-weight: 700; color: #163300; }
+
+.tix-items { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.tix-items li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--w-line, #e3e6e0); border-radius: 12px; background: #fff; }
+.tix-items li.is-issued { background: #f6faf2; border-color: #d8ebc9; }
+.tix-item-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 240px; }
+.tix-item-main strong { font-size: 14px; overflow-wrap: anywhere; }
+.tix-item-main small { color: var(--w-mute, #868685); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.tix-item-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.tix-item-side b { min-width: 92px; text-align: right; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.tix-item-note { flex: 1 1 100%; color: #8a5a00; font-size: 12px; }
+.tix-kind { display: inline-flex; align-items: center; min-height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 800; }
+.tix-kind.is-taxable { color: #1d4f91; background: #e8f0fc; }
+.tix-kind.is-exempt { color: #2f6a12; background: #e8f5dd; }
+.tix-kind.is-commission { color: #5b34a6; background: #efe8fb; }
+.tix-chip { display: inline-flex; align-items: center; min-height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.tix-chip.is-none { color: #5c605b; background: #f0f1ee; }
+.tix-chip.is-prepared { color: #8a5a00; background: #fff3d6; }
+.tix-chip.is-issued { color: #175c1a; background: #dff3d4; }
+.tix-chip.is-cancelled { color: #8f1f24; background: #fde3e3; }
+.tix-chip.is-paid { color: #175c1a; background: #eef8e6; }
+.tix-chip.is-unpaid { color: #6a4b00; background: #fff8e6; }
+.tix-empty { margin: 0; padding: 14px; border-radius: 12px; color: var(--w-body, #454745); background: var(--w-soft-2, #f2f4f1); font-size: 13px; line-height: 1.55; }
+
+.tix-skipped { display: grid; gap: 6px; padding: 12px 14px; border-radius: 14px; background: #fff6f5; border: 1px solid #f6d0cd; }
+.tix-skipped strong { display: flex; align-items: center; gap: 6px; color: #a72027; font-size: 13.5px; }
+.tix-skipped p { margin: 0; font-size: 12.5px; color: var(--w-body, #454745); }
+.tix-skipped ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.tix-skipped li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; font-size: 12.5px; }
+.tix-skipped li small { color: var(--w-mute, #868685); }
+
+.tix-auto { padding: 10px 14px; border-radius: 12px; background: var(--w-soft-2, #f2f4f1); font-size: 12.5px; }
+.tix-auto summary { cursor: pointer; font-weight: 700; color: var(--w-body, #454745); }
+.tix-auto p { margin: 8px 0 0; line-height: 1.6; color: var(--w-body, #454745); }
+
+/* 발행 기록 */
+.tix-history { display: grid; gap: 12px; }
+.tix-history .card-heading p { margin: 2px 0 0; }
+.tix-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tix-range { display: inline-flex; align-items: center; gap: 6px; }
+.tix-range input, .tix-filters select { min-height: 40px; padding: 0 10px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 10px; background: #fff; font-size: 13.5px; color: var(--w-ink, #0e0f0c); }
+.tix-presets { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.tix-presets button { min-height: 34px; padding: 0 12px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; background: #fff; font-size: 12.5px; font-weight: 700; color: var(--w-body, #454745); cursor: pointer; }
+.tix-presets button.is-on { color: #163300; background: #e8f6dc; border-color: #b9de9c; }
+.tix-search { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 200px; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 10px; background: #fff; }
+.tix-search svg { color: var(--w-mute, #868685); flex: 0 0 auto; }
+.tix-search input { flex: 1 1 auto; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 13.5px; }
+.tix-total { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--w-soft-2, #f2f4f1); font-size: 13px; color: var(--w-body, #454745); font-variant-numeric: tabular-nums; }
+.tix-total b { color: var(--w-ink, #0e0f0c); }
+.tix-total .is-total { font-weight: 800; color: var(--w-ink, #0e0f0c); }
+
+.tix-months { display: grid; border: 1px solid var(--w-line, #e3e6e0); border-radius: 14px; overflow: hidden; }
+.tix-months-row { display: grid; grid-template-columns: 120px repeat(3, minmax(0, 1fr)); gap: 10px; align-items: center; padding: 9px 14px; border-top: 1px solid #edf0eb; font-size: 13px; }
+.tix-months-row:first-child { border-top: 0; }
+.tix-months-row.is-head { color: var(--w-mute, #868685); background: var(--w-soft-2, #f2f4f1); font-size: 12px; font-weight: 700; }
+.tix-month-label { font-weight: 800; }
+.tix-month-cell { display: grid; gap: 1px; }
+.tix-month-cell b { font-variant-numeric: tabular-nums; font-size: 13px; }
+.tix-month-cell small { color: #8a5a00; font-size: 11.5px; }
+.tix-month-cell small.is-done { color: #2f6a12; }
+.tix-month-none { color: #b5b8b2; }
+.tix-months-row.is-empty { padding-block: 7px; }
+.tix-month-empty { grid-column: 2 / -1; color: #a4a7a1; font-size: 12.5px; }
+.tix-months-note { margin: 6px 2px 0; color: var(--w-mute, #868685); font-size: 12.5px; }
+
+.tix-select-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: #163300; color: #fff; font-size: 13px; font-weight: 700; }
+.tix-select-bar span { margin-right: auto; }
+.tix-page .tix-select-bar .primary-action { min-height: 36px; padding: 0 14px; background: #9fe870; color: #163300; border-radius: 999px; }
+.tix-page .tix-select-bar .outline-button { min-height: 36px; padding: 0 14px; border-color: #fff; color: #fff; background: transparent; }
+.tix-page .tix-select-bar .outline-button.is-danger { border-color: #ffb3b5; color: #ffd1d2; }
+
+.tix-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tix-table th { padding: 9px 10px; border-bottom: 1px solid var(--w-line, #e3e6e0); color: var(--w-mute, #868685); font-size: 12px; font-weight: 700; text-align: left; white-space: nowrap; }
+.tix-table td { padding: 10px; border-bottom: 1px solid #edf0eb; vertical-align: middle; }
+.tix-table .is-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tix-table tr.is-cancelled td { color: var(--w-mute, #868685); text-decoration: line-through; text-decoration-color: rgba(0, 0, 0, .25); }
+.tix-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.tix-check input { width: 17px; height: 17px; flex: 0 0 auto; accent-color: #163300; }
+.tix-partner .tix-check { align-items: flex-start; }
+.tix-partner .tix-check input { margin-top: 2px; }
+.tix-partner strong { display: block; font-size: 13.5px; overflow-wrap: anywhere; }
+.tix-partner small { display: block; margin-top: 2px; color: var(--w-mute, #868685); font-size: 12px; overflow-wrap: anywhere; }
+.tix-side { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 800; }
+.tix-side.is-sales { color: #1d4f91; background: #e8f0fc; }
+.tix-side.is-purchase { color: #5b34a6; background: #efe8fb; }
+
+@media (max-width: 720px) {
+  .tix-tabs button { min-height: 54px; padding: 8px 12px; }
+  .tix-tabs button strong { font-size: 15px; }
+  .tix-tabs button small { font-size: 11.5px; line-height: 1.35; }
+  .tix-kpis { width: 100%; }
+  .tix-kpis > div { flex: 1 1 140px; min-width: 0; }
+  .tix-issue-actions { padding: 12px; }
+  .tix-page .tix-issue-button { width: 100%; min-height: 54px; font-size: 15.5px; white-space: normal; text-align: center; line-height: 1.3; }
+  .tix-items li { align-items: flex-start; }
+  .tix-item-side { width: 100%; justify-content: flex-start; }
+  .tix-item-side b { margin-left: auto; min-width: 0; }
+  .tix-filters { display: grid; grid-template-columns: 1fr 1fr; }
+  .tix-range { grid-column: 1 / -1; }
+  .tix-range input { flex: 1 1 0; min-width: 0; }
+  .tix-presets { grid-column: 1 / -1; }
+  .tix-search { grid-column: 1 / -1; }
+  .tix-filters select { width: 100%; min-width: 0; }
+  .tix-months { border: 0; gap: 8px; overflow: visible; }
+  .tix-months-row.is-head { display: none; }
+  .tix-months-row { grid-template-columns: 1fr; gap: 6px; padding: 10px 12px; border: 1px solid var(--w-line, #e3e6e0); border-radius: 12px; }
+  .tix-months-row > span[data-label] { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .tix-months-row > span[data-label]::before { content: attr(data-label); color: var(--w-mute, #868685); font-size: 12px; font-weight: 700; }
+  .tix-months-row .tix-month-cell { text-align: right; }
+  .tix-months-row.is-empty { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; }
+  .tix-select-bar span { flex: 1 1 100%; }
+  .tix-table tbody td.tix-partner { grid-column: 1 / -1; }
+  /* 휴대폰 기록 카드: 3칸(거래 월 · 구분·종류 / 공급가액 · 세액 · 합계 / 상태 한 줄)으로 낮게 */
+  .tix-table.stackable-table tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tix-table.stackable-table tbody td { gap: 2px; padding: 9px 12px !important; font-size: 14px !important; }
+  .tix-table.stackable-table tbody td.tix-partner { padding: 10px 12px !important; }
+  .tix-table.stackable-table tbody td:nth-child(3) { grid-column: span 2; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 6px; }
+  .tix-table.stackable-table tbody td:nth-child(3)::before { flex: 0 0 100%; }
+  .tix-table.stackable-table tbody td.is-num { align-items: flex-start; text-align: left; }
+  .tix-table.stackable-table tbody td:last-child { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
+}

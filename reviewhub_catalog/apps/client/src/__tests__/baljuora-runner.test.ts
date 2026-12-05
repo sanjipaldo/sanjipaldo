@@ -2390,7 +2390,7 @@ describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보�
     expect(panelText).toContain("발주오라에서 바뀐 상품 반영 25 / 60");
     expect(panelText).toContain("DB센터 반영을 마쳤습니다");
     expect(panelText).toContain("성공 1개");
-    expect(internals.VERSION).toBe("1.21.0");
+    expect(internals.VERSION).toBe("1.22.0");
   }, 10_000);
 
   it("보낼 변경이 없으면 보내지 않고 그 안내로 끝냅니다", async () => {
@@ -3639,5 +3639,267 @@ describe("발주오라 묶음상품(1.16.0)", () => {
     await runnerFor(fake).runPush(bundlePlan([bundleItem({ products: [{ productId: "p-x", baljuoraId: null, name: "등록 안 된 상품" }] })]), report, "ABCDE23456");
     expect(fake.calls.some((call) => call.method === "POST" && call.url.endsWith("/merchant/bundle-products"))).toBe(false);
     expect(report.posted.flatMap((body: any) => body.bundleResults ?? [])[0].error).toContain("아직 발주오라에 없어");
+  });
+});
+
+// ─── 1.22.0(2026-12-05 관리자 요청): 끝나면 성공(파랑)·실패(빨강) 결과 칸 · 다른 창을 봐도 동기화 계속 ───────────────────
+describe("1.22.0 결과 칸 · 다른 창을 봐도 계속", () => {
+  const REPORT = {
+    title: "전체 동기화 결과",
+    ok: 15,
+    failed: 2,
+    groups: [
+      { label: "발주오라 → DB센터", rows: [
+        { tone: "ok", text: "주문 12줄 DB센터에 반영", count: 12 },
+        { tone: "ok", text: "발주오라에서 바뀐 상품 3개 DB센터에 반영: 샤인머스캣", count: 3 },
+        { tone: "fail", text: "반영하지 못한 칸 1개(이유는 아래)", count: 1 }
+      ] },
+      { label: "DB센터 → 발주오라", rows: [
+        { tone: "ok", text: "발주오라로 보낼 변경이 없어요(이미 같아요)", count: 0 },
+        { tone: "fail", text: "발주오라 보내기 실패 1개", count: 1 }
+      ] }
+    ],
+    failures: [{ name: "약과", error: "택배사: 배송 정책의 택배사를 따라요" }, { name: "<b>절임배추</b>", error: "발주오라 응답 400" }],
+    moreFailures: 3,
+    note: "저절로 바꾸지 않은 것(실패 아님): 이름 같은 상품 1개"
+  };
+
+  function jobWindow(options: { plan: Record<string, unknown>; nextSeq?: unknown[]; reports?: Record<string, unknown>; resident?: boolean }) {
+    document.body.innerHTML = "";
+    const fake = createFake();
+    const calls: string[] = [];
+    let nextIndex = 0;
+    const target = new EventTarget();
+    const win: any = {
+      location: { hostname: "console.baljuora.com", origin: "https://console.baljuora.com", pathname: "/doogofood/dashboard", search: "", hash: "#doogo-sync=JOBCODE001" },
+      document,
+      navigator: {},
+      sessionStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+      history: { state: null, replaceState: () => { win.location.hash = ""; } },
+      alert: vi.fn(),
+      fetch: async (input: string, init: RequestInit = {}) => {
+        const url = new URL(input);
+        if (url.origin === "https://doogofood.test" && url.pathname.startsWith("/api/baljuora/runner/")) {
+          const [code, action] = url.pathname.slice("/api/baljuora/runner/".length).split("/");
+          calls.push(`${(init.method || "GET").toUpperCase()} ${code}${action ? `/${action}` : ""}`);
+          if (!action) return jsonResponse(200, { ok: true, data: { jobId: `job-${code}`, type: options.plan.type, plan: options.plan } });
+          if (action === "results") {
+            const body = JSON.parse(String(init.body));
+            const report = body.final ? options.reports?.[code] : undefined;
+            return jsonResponse(200, { ok: true, data: { ok: true, ...(report ? { report } : {}) } });
+          }
+          if (action === "next") {
+            const seq = options.nextSeq ?? [{ next: null, message: "끝" }];
+            const value = seq[Math.min(nextIndex, seq.length - 1)];
+            nextIndex += 1;
+            return jsonResponse(200, { ok: true, data: value });
+          }
+          return jsonResponse(200, { ok: true, data: { ok: true } });
+        }
+        return fake.fetch(input, init);
+      },
+      __doogoSyncOrigin: "https://doogofood.test",
+      __doogoSyncApiBase: "https://api.baljuora.com/"
+    };
+    if (options.resident) {
+      Object.assign(win, {
+        opener: { postMessage: vi.fn() },
+        innerWidth: 390,
+        innerHeight: 760,
+        prompt: vi.fn(() => null),
+        setInterval: () => 0,
+        clearInterval: () => undefined,
+        addEventListener: target.addEventListener.bind(target),
+        removeEventListener: target.removeEventListener.bind(target)
+      });
+    }
+    return { win, calls, fake };
+  }
+
+  const panelOf = () => document.getElementById("doogo-sync-panel") as HTMLElement;
+
+  it("전체 동기화: 반영이 끝나 보낼 것이 없으면 DB센터가 준 결과 칸을 그대로(성공 N건 · 실패 N건, 파란 줄 · 빨간 '실패' 줄, 글자는 HTML로 안 바꿈)", async () => {
+    const { win, calls } = jobWindow({
+      plan: { type: "compare", groupKeyword: "황금농부", detailIds: [], sales: null, ops: "full" },
+      nextSeq: [
+        { next: null, wait: true, step: "products", stepLabel: "발주오라에서 바뀐 상품 반영", done: 0, total: 3, message: "DB센터에 발주오라 변경 반영 중 · 발주오라에서 바뀐 상품 반영 0 / 3" },
+        { next: null, message: "DB센터에 발주오라 변경을 반영했어요. 발주오라로 보낼 변경은 없어요.", report: REPORT }
+      ]
+    });
+    await internals.main(win);
+    expect(calls.filter((call) => call === "POST JOBCODE001/next")).toHaveLength(2);
+    const panel = panelOf();
+    const result = panel.querySelector("[data-result]") as HTMLElement;
+    expect(result.style.display).toBe("flex");
+    expect(result.textContent).toContain("전체 동기화 결과");
+    expect(result.textContent).toContain("성공 15건");
+    expect(result.textContent).toContain("실패 2건");
+    // 파란 줄(성공) 3개 · 빨간 줄(실패) = 실패 줄 2개 + 실패한 것 2개
+    expect(result.querySelectorAll('[data-tone="ok"]')).toHaveLength(3);
+    const fails = Array.from(result.querySelectorAll('[data-tone="fail"]'));
+    expect(fails).toHaveLength(4);
+    fails.forEach((line) => expect(line.textContent).toContain("실패"));
+    expect((result.querySelector('[data-tone="ok"]') as HTMLElement).style.color).toMatch(/#175cd3|rgb\(23, 92, 211\)/i);
+    expect((fails[0] as HTMLElement).style.color).toMatch(/#b42318|rgb\(180, 35, 24\)/i);
+    expect(result.textContent).toContain("<b>절임배추</b> — 발주오라 응답 400");
+    expect(result.querySelector("b b")).toBeNull();
+    expect(result.textContent).toContain("외 3건은");
+    expect(result.textContent).toContain("저절로 바꾸지 않은 것(실패 아님)");
+    expect(panel.querySelector("[data-status]")?.textContent).toBe("완료 · 성공 15건 · 실패 2건 — 빨간 '실패' 줄을 확인해 주세요.");
+    // 기록 줄: 끝난 일만(예전 '…반영하는 중…'이 마지막 줄로 남지 않음) + 반영 단계 이름
+    const log = Array.from(panel.querySelectorAll("[data-log] li")).map((line) => line.textContent ?? "");
+    expect(log.some((line) => line.includes("반영하는 중"))).toBe(false);
+    expect(log).toContain("· DB센터 반영: 발주오라에서 바뀐 상품 반영 3개");
+    expect(log[log.length - 1]).toBe("✓ DB센터 반영을 마쳤습니다. 발주오라로 보낼 변경은 없어요.");
+  });
+
+  it("보내기 작업: 마지막 결과의 응답에 결과 칸이 오면 그리고, 실패가 있으면 오른쪽 아래 버튼이 '실패 N건 확인' → 누르면 결과 칸을 다시 보여 줘요", async () => {
+    const pushReport = { title: "발주오라 보내기 결과", ok: 1, failed: 2, groups: [{ label: "DB센터 → 발주오라", rows: [{ tone: "ok", text: "상품 수정 1개", count: 1 }, { tone: "fail", text: "발주오라 보내기 실패 2개", count: 2 }] }], failures: [{ name: "약과", error: "400" }], moreFailures: 1, note: null };
+    const { win } = jobWindow({
+      plan: { type: "push", groupKeyword: "황금농부", groupId: "grp-1", items: [pushItem({ productId: "p-1", fields: ["supplyPrice"] })] },
+      reports: { JOBCODE001: pushReport },
+      resident: true
+    });
+    await internals.main(win);
+    const panel = panelOf();
+    expect(panel.querySelector("[data-result]")?.textContent).toContain("성공 1건");
+    expect(panel.querySelector("[data-status]")?.textContent).toContain("완료 · 성공 1건 · 실패 2건");
+    (panel.querySelector("[data-close]") as HTMLButtonElement).click();
+    const fab = document.getElementById("doogo-sync-fab") as HTMLButtonElement;
+    expect(fab.getAttribute("data-state")).toBe("partial");
+    expect(fab.textContent).toContain("실패 2건 확인");
+    fab.click();
+    expect(panel.style.display).toBe("flex");
+    expect(fab.getAttribute("data-state")).toBe("idle");
+    win.__doogoSyncResident?.dispose?.();
+  });
+
+  it("DB센터가 결과 칸을 주지 않으면(예전 서버) 예전 완료 문구 그대로", async () => {
+    const { win } = jobWindow({ plan: { type: "push", groupKeyword: "황금농부", groupId: "grp-1", items: [pushItem({ productId: "p-1", fields: ["supplyPrice"] })] } });
+    await internals.main(win);
+    const panel = panelOf();
+    expect((panel.querySelector("[data-result]") as HTMLElement).style.display).toBe("none");
+    expect(panel.querySelector("[data-status]")?.textContent).toContain("완료: 성공 1개 · 실패 0개");
+  });
+
+  it("뒤 탭 기다림: Worker가 있으면 Worker 타이머로 깨고(화면 타이머가 멈춰도), 없으면 화면 타이머", async () => {
+    const hooks = (window as any).__DOOGO_SYNC_TEST__;
+    const savedSleep = hooks.sleep;
+    delete hooks.sleep;
+    try {
+      const sent: any[] = [];
+      class FakeWorker {
+        onmessage: ((event: { data: unknown }) => void) | null = null;
+        onerror: (() => void) | null = null;
+        postMessage(data: any) {
+          sent.push(data);
+          if (data.c === "s") queueMicrotask(() => this.onmessage?.({ data: data.i }));
+        }
+        terminate() { /* 없음 */ }
+      }
+      const frozen = { setTimeout: vi.fn(() => 7), clearTimeout: vi.fn() };
+      const keeper = internals.createBackgroundKeeper({ ...frozen, Worker: FakeWorker, Blob, URL: { createObjectURL: () => "blob:timer", revokeObjectURL: () => undefined }, document, navigator: {} }, "https://doogofood.test");
+      await keeper.sleep(5000);
+      expect(sent[0]).toMatchObject({ c: "s", ms: 5000 });
+      expect(frozen.clearTimeout).toHaveBeenCalledWith(7);
+      keeper.stop();
+      const plain = { setTimeout: vi.fn((fn: () => void) => { fn(); return 1; }), clearTimeout: vi.fn() };
+      const fallback = internals.createBackgroundKeeper({ ...plain, document, navigator: {} }, "https://doogofood.test");
+      await fallback.sleep(150);
+      expect(plain.setTimeout).toHaveBeenCalledWith(expect.any(Function), 150);
+    } finally {
+      hooks.sleep = savedSleep;
+    }
+  });
+
+  it("백그라운드 유지: 들리지 않는 소리(20Hz · 아주 작게) 반복 · 알림창 '두고푸드 동기화 중 37%' · Web Lock, 끄기는 기억하고 다시 켤 수 있어요", async () => {
+    const wav = new DataView(internals.keepAliveWav());
+    expect(wav.byteLength).toBe(44 + 8000 * 2);
+    expect(String.fromCharCode(wav.getUint8(0), wav.getUint8(1), wav.getUint8(2), wav.getUint8(3))).toBe("RIFF");
+    let peak = 0;
+    for (let offset = 44; offset < wav.byteLength; offset += 2) peak = Math.max(peak, Math.abs(wav.getInt16(offset, true)));
+    expect(peak).toBeGreaterThan(60);
+    expect(peak).toBeLessThan(200);
+
+    const play = vi.spyOn(window.HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pause = vi.spyOn(window.HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    const store: Record<string, string> = {};
+    let held: Promise<unknown> | null = null;
+    const media = { metadata: null as any, playbackState: "none", setActionHandler: vi.fn() };
+    const win: any = {
+      document,
+      Blob,
+      URL: { createObjectURL: () => "blob:tone", revokeObjectURL: vi.fn() },
+      setTimeout,
+      clearTimeout,
+      localStorage: { getItem: (key: string) => store[key] ?? null, setItem: (key: string, value: string) => { store[key] = value; }, removeItem: (key: string) => { delete store[key]; } },
+      MediaMetadata: class { constructor(init: Record<string, unknown>) { Object.assign(this, init); } },
+      navigator: { mediaSession: media, locks: { request: vi.fn((_name: string, callback: () => Promise<unknown>) => { held = callback(); return held; }) } }
+    };
+    const panel = { closed: false, percent: 37, keep: vi.fn() };
+    try {
+      const keeper = internals.createBackgroundKeeper(win, "https://doogofood.test");
+      keeper.attach(panel);
+      expect(await keeper.start()).toBe(true);
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(win.navigator.locks.request).toHaveBeenCalledWith("doogo-sync-active", expect.any(Function));
+      expect(media.metadata.title).toBe("두고푸드 동기화 중 37%");
+      expect(media.metadata.artwork[0].src).toBe("https://doogofood.test/icon-192.png");
+      expect(media.playbackState).toBe("playing");
+      expect(panel.keep).toHaveBeenLastCalledWith(expect.objectContaining({ running: true, playing: true, wanted: true }), keeper);
+      keeper.turnOff(false);
+      expect(store[internals.KEEPALIVE_KEY]).toBe("off");
+      expect(pause).toHaveBeenCalled();
+      expect(panel.keep).toHaveBeenLastCalledWith(expect.objectContaining({ playing: false, wanted: false }), keeper);
+      expect(await keeper.turnOn()).toBe(true);
+      expect(store[internals.KEEPALIVE_KEY]).toBeUndefined();
+      let released = false;
+      void held!.then(() => { released = true; });
+      keeper.stop();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(released).toBe(true);
+      expect(media.metadata).toBeNull();
+      expect(panel.keep).toHaveBeenLastCalledWith(expect.objectContaining({ running: false }), keeper);
+    } finally {
+      play.mockRestore();
+      pause.mockRestore();
+    }
+  });
+
+  it("소리를 켤 수 없는 창(한 번도 누르지 않음)이면 '다른 창 봐도 계속하기' 버튼 — 화면 아무 곳을 누르거나 버튼을 누르면 켜져요, 꺼 둔 브라우저는 켜지 않아요", async () => {
+    const play = vi.spyOn(window.HTMLMediaElement.prototype, "play").mockRejectedValueOnce(Object.assign(new Error("NotAllowed"), { name: "NotAllowedError" })).mockResolvedValue(undefined);
+    const pause = vi.spyOn(window.HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    const store: Record<string, string> = {};
+    const win: any = { document, Blob, URL: { createObjectURL: () => "blob:tone", revokeObjectURL: () => undefined }, setTimeout, clearTimeout, localStorage: { getItem: (key: string) => store[key] ?? null, setItem: (key: string, value: string) => { store[key] = value; }, removeItem: (key: string) => { delete store[key]; } }, navigator: {} };
+    try {
+      document.body.innerHTML = "";
+      const panel = internals.createPanel(document, {});
+      const keeper = internals.createBackgroundKeeper(win, "https://doogofood.test");
+      keeper.attach(panel);
+      expect(await keeper.start()).toBe(false);
+      const row = panel.element.querySelector("[data-keep]") as HTMLElement;
+      expect(row.getAttribute("data-state")).toBe("blocked");
+      expect(row.querySelector("button")?.textContent).toBe("다른 창 봐도 계속하기");
+      document.dispatchEvent(new Event("pointerdown"));
+      await vi.waitFor(() => expect(row.getAttribute("data-state")).toBe("on"));
+      expect(row.textContent).toContain("다른 창을 봐도 계속돼요");
+      (row.querySelector("button") as HTMLButtonElement).click();
+      expect(row.getAttribute("data-state")).toBe("off");
+      expect(store[internals.KEEPALIVE_KEY]).toBe("off");
+      keeper.stop();
+      expect(row.style.display).toBe("none");
+      // 꺼 둔 브라우저: 다음 동기화는 소리를 켜지 않고 '켜기'만
+      const next = internals.createBackgroundKeeper(win, "https://doogofood.test");
+      next.attach(panel);
+      const calls = play.mock.calls.length;
+      expect(await next.start()).toBe(false);
+      expect(play.mock.calls.length).toBe(calls);
+      expect(row.querySelector("button")?.textContent).toBe("켜기");
+      next.stop();
+    } finally {
+      play.mockRestore();
+      pause.mockRestore();
+    }
   });
 });

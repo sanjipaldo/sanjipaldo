@@ -99,7 +99,8 @@ export type FullStatus = {
   compareJob: OpsJobView | null;
   pushJob: OpsJobView | null;
   options: FullSyncOptions | null;
-  apply: { step: FullSyncApplyStep; stepLabel: string; done: number; total: number; totals: FullSyncApplyTotals; startedAt: string | null; finishedAt: string | null; busy: boolean } | null;
+  // idleMs(2026-12-05): 반영을 아무도 부르지 않은 지 몇 ms(잠금 중이면 null) — 발주오라 창이 멈추면 운영 홈이 대신 이어 감
+  apply: { step: FullSyncApplyStep; stepLabel: string; done: number; total: number; totals: FullSyncApplyTotals; startedAt: string | null; finishedAt: string | null; busy: boolean; idleMs?: number | null } | null;
   planned: Counts | null;
   stalled: boolean;
   error: string | null;
@@ -129,6 +130,9 @@ export type FullPreview = {
   initial: { products: number; fields: FieldCount[]; categories: number; samples: string[] };
   leftovers: { sameName: number; newSupplier: number; shippingUnlinked: number; deletedLinked: number; categoryDeletedInDoogo: number; categoryDeletedInBaljuora: number };
 };
+// 발주오라 창이 DB센터 반영을 이 시간 넘게 부르지 않으면 운영 홈이 이어서 반영(책갈피는 0.8초마다 부름)
+export const AUTO_APPLY_IDLE_MS = 15_000;
+
 export const EMPTY_FULL_STATUS: FullStatus = { phase: "idle", compareJob: null, pushJob: null, options: null, apply: null, planned: null, stalled: false, error: null, cancelled: null, last: null };
 export type OpsStatus = {
   ready: boolean;
@@ -336,6 +340,36 @@ export function useOpsSync(onFinished?: () => void) {
     return () => window.clearInterval(timer);
   }, [ordersActive, productsActive, fullActive, slow, load]);
 
+  // 다른 창을 봐도 동기화가 계속(2026-12-05 관리자 요청): 전체 동기화의 'DB센터 반영'은 서버 일이라 발주오라 창이 멈춰도(휴대폰에서 다른 탭·앱으로
+  // 가면 브라우저가 그 창을 멈춤) 이 화면이 15초 넘게 소식이 없으면 대신 이어 합니다(40초씩, 반영만 — 보내기는 발주오라 창이 돌아와 이어 받음).
+  // 발주오라 창이 돌아와 반영을 다시 부르면(busy) 넘겨줍니다. 이 화면이 뒤에 있으면 하지 않습니다(그때는 이 화면도 브라우저가 멈춤).
+  const [autoApplying, setAutoApplying] = useState(false);
+  const autoApplyRef = useRef(false);
+  const fullIdle = full.phase === "applying" && !fullExpired && Boolean(full.apply) && !full.apply?.busy && (full.apply?.idleMs ?? 0) >= AUTO_APPLY_IDLE_MS;
+  useEffect(() => {
+    if (!fullIdle || autoApplyRef.current || busy) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    autoApplyRef.current = true;
+    setAutoApplying(true);
+    void (async () => {
+      try {
+        type ApplyResult = { status: "applying"; busy: boolean } | { status: "applied" };
+        for (let round = 0; round < 90; round += 1) {
+          const result = await readData<ApplyResult>(await apiFetch("/baljuora/admin/ops-sync/full/continue", { ...jsonInit("POST", { applyOnly: true }), silent: true }));
+          await load().catch(() => undefined);
+          if (result.status !== "applying" || result.busy) break;
+          if (typeof document !== "undefined" && document.visibilityState === "hidden") break;
+          await new Promise((resolve) => window.setTimeout(resolve, 400));
+        }
+      } catch {
+        // 다음 확인(2초) 때 다시 봄 — 취소·만료면 상태가 바뀌어 다시 하지 않음
+      } finally {
+        autoApplyRef.current = false;
+        setAutoApplying(false);
+      }
+    })();
+  }, [fullIdle, busy, load]);
+
   // 1.12.0: 늘 같은 발주오라 창으로(책갈피를 한 번 누른 창이면 오른쪽 아래 동기화 버튼이 받아 바로 시작).
   // 휴대폰이고 버튼이 켜진 창이 없으면 '발주오라 창에서 할 일' 창을 먼저 보여 주고 그 창의 버튼으로 엽니다(2026-11-28, 삼성 인터넷).
   const opener = useBaljuoraOpener();
@@ -520,6 +554,7 @@ export function useOpsSync(onFinished?: () => void) {
     refreshFullPreview,
     startFull,
     continueFull,
+    autoApplying,
     cancelSync,
     reissued,
     // 휴대폰 '발주오라 창에서 할 일' 창(필요할 때만, 운영 홈 버튼 옆에 그림)
@@ -1216,6 +1251,7 @@ function FullSyncPanel({ state }: { state: OpsSyncState }) {
           <>
             <div className="osync-bar"><div style={{ width: `${phase === "applying" ? applyPercent : phase === "linking" ? 60 : percentOf(activeJob, 12)}%` }} /></div>
             <p>{phase === "applying" ? `DB센터에 발주오라 변경을 반영하는 중 · ${apply?.stepLabel ?? ""}${apply && apply.total > 0 ? ` ${count(apply.done)} / ${count(apply.total)}` : ""}. 발주오라 창을 닫지 말아 주세요.` : phase === "linking" ? "DB센터 반영을 마치고 발주오라로 보낼 변경을 정하는 중이에요. 발주오라 창을 닫지 말아 주세요." : activeJob?.progress?.message || FULL_PHASE_TEXT[phase]}</p>
+            {phase === "applying" && state.autoApplying && <p className="osync-sub osync-auto-apply" role="status">발주오라 창이 멈춰 있어(휴대폰에서 다른 탭·앱을 보는 중) <b>이 화면이 DB센터 반영을 이어서 하고 있어요</b>. 반영이 끝나면 발주오라로 보내기는 발주오라 창으로 돌아가면 이어져요.</p>}
             {phase === "applying" && apply && (apply.totals.productsUpdated + apply.totals.imported + apply.totals.linked + apply.totals.categoriesCreated + apply.totals.categoriesRenamed) > 0 && (
               <p className="osync-sub">지금까지: {[
                 apply.totals.linked ? `이름 같은 상품 연결 ${count(apply.totals.linked)}` : "",

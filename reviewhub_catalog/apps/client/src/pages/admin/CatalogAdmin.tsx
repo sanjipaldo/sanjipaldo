@@ -661,11 +661,13 @@ const adminNav: Array<{ section: AdminSection; label: string; group?: AdminNavGr
   { section: "sync", label: "발주오라 동기화", group: "baljuora" },
   { section: "sales", label: "판매 현황", group: "baljuora" },
   { section: "buyers", label: "매출처(셀러)", group: "baljuora" },
-  { section: "taxInvoices", label: "세금계산서 신고", group: "baljuora" },
   { section: "suppliers", label: "공급사 관리", group: "supplier" },
   { section: "settlements", label: "공급사 정산", group: "supplier" },
   // 정산서 발송내역(2026-12-01): 정산일 자동 메일로 보낸 정산서·판매 수수료 청구서 기록(날짜·검색, 누르면 보낸 메일 그대로)
   { section: "settlementMails", label: "정산서 발송내역", group: "supplier" },
+  // 세금계산서(2026-12-05 관리자 요청 "정산 메뉴 밑에 세금계산서 — 위에 매출처·매입처, 버튼 한 번으로 발행, 기록·몇 월~몇 월 검색"):
+  // 예전 발주오라 도매몰 묶음의 '세금계산서 신고'(매출처 홈택스 엑셀)를 이 메뉴 매출처 탭으로 옮김(주소 /admin/taxInvoices 그대로)
+  { section: "taxInvoices", label: "세금계산서", group: "supplier" },
   { section: "supplierRequests", label: "변경 요청", group: "supplier" },
   { section: "sourcing", label: "입점·소싱 요청", group: "supplier" },
   { section: "notices", label: "공지·필독", group: "operations" },

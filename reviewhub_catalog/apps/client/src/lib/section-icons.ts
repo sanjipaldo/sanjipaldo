@@ -17,10 +17,11 @@ export const ADMIN_SECTION_ICONS = {
   sync: { name: "arrows-cycle", tone: "blue" },
   sales: { name: "chart-increasing", tone: "blue" },
   buyers: { name: "convenience-store", tone: "blue" },
-  taxInvoices: { name: "receipt", tone: "blue" },
   suppliers: { name: "farmer", tone: "violet" },
   settlements: { name: "money-bag", tone: "violet" },
   settlementMails: { name: "e-mail", tone: "violet" },
+  // 세금계산서(2026-12-05): 공급사·입점 묶음(정산 밑)으로 옮겨 보라
+  taxInvoices: { name: "receipt", tone: "violet" },
   supplierRequests: { name: "clipboard", tone: "violet" },
   sourcing: { name: "inbox-tray", tone: "violet" },
   notices: { name: "loudspeaker", tone: "teal" },

@@ -13,7 +13,8 @@
 // 새 매입처 상품 · 연결 안 된 배송 정책 · DB센터에서 지운 상품과 이어진 발주오라 상품(상품코드가 다르면 가져오지도 숨기지도 않음).
 // 상태는 baljuora_sync_store `ops_full_sync` = { run: 지금 회차, last: 마지막으로 끝난 회차 요약 }.
 import { isNull } from "drizzle-orm";
-import { BALJUORA_EXTRA_FIELDS, canPullDiff, canPushDiff, isExtraField, type BaljuoraFieldDiff, type BaljuoraSyncField } from "@repo/shared/baljuora-sync";
+import { BALJUORA_EXTRA_FIELDS, BALJUORA_FIELD_LABELS, canPullDiff, canPushDiff, isExtraField, type BaljuoraFieldDiff, type BaljuoraSyncField } from "@repo/shared/baljuora-sync";
+import { applyReportRows, buildSyncReport, ordersReportRows, pushReportRows, SYNC_REPORT_BALJUORA_SIDE, SYNC_REPORT_DOOGO_SIDE, type SyncReport, type SyncReportFailure } from "@repo/shared/baljuora-sync-report";
 import {
   FULL_SYNC_APPLY_STEP_LABELS,
   categoryNameGoes,
@@ -30,6 +31,7 @@ import {
   createBaljuoraJob,
   getBaljuoraAlignState,
   getBaljuoraJob,
+  jobReportData,
   getBaljuoraSettings,
   linkSameNameProducts,
   listBaljuoraChanges,
@@ -104,7 +106,14 @@ type FullApply = {
   categories: { created: number; renamed: number; moved: number; reordered: number; names: number; deletedInDoogo: number } | null;
   // DB센터 값을 바꾼 것이 있는지(끝나면 공개 단가표 바뀜 표시)
   changed: boolean;
+  // 결과 칸(2026-12-05, 발주오라 창): 단계마다 바꾼 상품 이름 앞 몇 개 · 반영하지 못한 칸(상품 이름 · 칸 · 까닭) 앞 몇 개(예전 회차에는 없음)
+  samples?: ApplySamples;
+  skips?: Array<{ name: string; error: string }>;
 };
+
+type ApplySamples = { linked: string[]; products: string[]; initial: string[]; imports: string[] };
+const SAMPLE_LIMIT = 8;
+const SKIP_LIMIT = 12;
 
 type FullRun = {
   compareJobId: string;
@@ -198,6 +207,20 @@ async function writeFull(store: FullStore) {
 
 function lockActive(apply: FullApply | null | undefined) {
   return Boolean(apply?.lockUntil && Date.parse(apply.lockUntil) > Date.now());
+}
+
+function addSamples(apply: FullApply, key: keyof ApplySamples, names: string[]) {
+  const samples = apply.samples ?? (apply.samples = { linked: [], products: [], initial: [], imports: [] });
+  for (const name of names) if (samples[key].length < SAMPLE_LIMIT && name) samples[key].push(name.slice(0, 80));
+}
+
+// 반영하지 못한 칸(상품 이름 · 칸 이름 · 까닭): 결과 칸의 빨간 '실패' 줄
+function addSkips(apply: FullApply, skipped: Array<{ name: string; field: BaljuoraSyncField; reason: string }>) {
+  const skips = apply.skips ?? (apply.skips = []);
+  for (const entry of skipped) {
+    if (skips.length >= SKIP_LIMIT) break;
+    skips.push({ name: entry.name.slice(0, 120), error: `${BALJUORA_FIELD_LABELS[entry.field] ?? entry.field}: ${entry.reason}`.slice(0, 300) });
+  }
 }
 
 function pushFailure(apply: FullApply, failure: { name: string; error: string }) {
@@ -428,6 +451,7 @@ async function runChunk(run: FullRun, chunk: string[], by: string) {
     const result = await linkSameNameProducts(chunk);
     apply.totals.linked += result.linked;
     if (result.linked > 0) apply.changed = true;
+    addSamples(apply, "linked", result.items.map((item) => item.name));
     for (const failure of result.failed) pushFailure(apply, { name: failure.name, error: failure.error });
     return;
   }
@@ -439,7 +463,9 @@ async function runChunk(run: FullRun, chunk: string[], by: string) {
       apply.totals.productsUpdated += result.updated;
       apply.totals.productsUnchanged += result.unchanged;
     } else apply.totals.initialUpdated += result.updated;
+    addSamples(apply, apply.step === "products" ? "products" : "initial", result.updatedNames);
     apply.totals.skippedFields += result.skipped.length;
+    addSkips(apply, result.skipped);
     if (result.updated > 0) apply.changed = true;
     for (const failure of result.failed) pushFailure(apply, { name: failure.name, error: failure.error });
     return;
@@ -447,6 +473,7 @@ async function runChunk(run: FullRun, chunk: string[], by: string) {
   if (apply.step === "imports") {
     const result = await pullFromBaljuora({ baljuoraIds: chunk, visibility: run.options.importVisibility }, by);
     apply.totals.imported += result.created;
+    addSamples(apply, "imports", result.createdNames);
     if (result.created > 0) apply.changed = true;
     for (const failure of result.failed) pushFailure(apply, { name: failure.name, error: failure.error });
   }
@@ -530,6 +557,8 @@ async function applyFor(store: FullStore, budgetMs: number, by: string): Promise
     }
   } finally {
     apply.lockUntil = null;
+    // 반영을 마치고 놓은 때(2026-12-05): 운영 홈이 "발주오라 창이 N초째 이어 부르지 않음"을 알아 반영을 대신 이어 갑니다(idleMs).
+    apply.touchedAt = nowIso();
     if (finished() && !apply.finishedAt) {
       apply.finishedAt = nowIso();
       if (apply.changed) await bumpCatalogRevision();
@@ -671,19 +700,31 @@ export async function runnerNext(code: string) {
   const store = await readFull();
   await assertContinuable(store, row);
   const result = await advanceFullSync(store, FULL_APPLY_BUDGET_MS);
-  if (result.kind === "wait") return { next: null, wait: true as const, step: result.step, done: result.done, total: result.total, message: waitMessage(result) };
+  if (result.kind === "wait") return { next: null, wait: true as const, step: result.step, stepLabel: FULL_SYNC_APPLY_STEP_LABELS[result.step], done: result.done, total: result.total, message: waitMessage(result) };
   if (result.kind === "nothing") return { next: null, planned: result.planned, message: "DB센터에 발주오라 변경을 반영했어요. 발주오라로 보낼 변경은 없어요." };
   return { next: { code: result.code, type: "push" as const, total: result.job.total ?? 0 }, planned: result.planned, message: null };
 }
 
-/** 운영 홈 '이어서 맞추기': 책갈피가 이어 가지 못했을 때 반영을 이어 하고(끝날 때까지 화면이 되풀이), 끝나면 보내기 작업을 만들어 발주오라 창을 엽니다. */
-export async function continueFullSyncFromAdmin() {
+/**
+ * 운영 홈 '이어서 맞추기': 책갈피가 이어 가지 못했을 때 반영을 이어 하고(끝날 때까지 화면이 되풀이), 끝나면 보내기 작업을 만들어 발주오라 창을 엽니다.
+ * applyOnly(2026-12-05 관리자 요청 "다른 창을 보고 있어도 동기화가 계속"): 발주오라 창이 멈췄을 때(휴대폰에서 다른 탭·앱으로 가면 브라우저가 멈춤)
+ * 운영 홈이 DB센터 반영만 저절로 이어 하고(40초씩), 다 반영하면 "applied" — 보내기 작업은 만들지 않습니다(발주오라 창이 돌아와 /next로 이어서
+ * 받음 — 운영 홈이 코드를 새로 만들면 그 창이 가진 코드가 막혀서).
+ */
+export async function continueFullSyncFromAdmin(options: { applyOnly?: boolean } = {}) {
   const store = await readFull();
   const run = store.run;
   if (!run) throw new DatabaseError("DATABASE_QUERY_FAILED", "이어서 맞출 전체 동기화가 없어요. 전체 동기화를 눌러 주세요.", 409);
   const compareJob = await lightJob(run.compareJobId);
   if (!compareJob) throw new DatabaseError("DATABASE_QUERY_FAILED", "전체 동기화 작업을 찾지 못했어요. 전체 동기화를 다시 눌러 주세요.", 409);
   await assertContinuable(store, compareJob);
+  if (options.applyOnly) {
+    if (run.apply.step === "done") return { status: "applied" as const };
+    const state = await applyFor(store, 40_000, run.createdBy || "전체 동기화");
+    if (state === "cancelled") throw cancelledError("full", (await cancelMarkFor("full", run.compareJobId)) ?? { from: "admin" });
+    if (state !== "done") return { status: "applying" as const, busy: state === "busy", step: run.apply.step, done: run.apply.done, total: run.apply.total };
+    return { status: "applied" as const };
+  }
   const result = await advanceFullSync(store, 40_000);
   if (result.kind === "wait") return { status: "applying" as const, busy: result.busy, step: result.step, done: result.done, total: result.total };
   if (result.kind === "nothing") return { status: "nothing" as const, planned: result.planned };
@@ -710,7 +751,8 @@ function fullBasePhase(run: FullRun, compareJob: JobView, pushJob: JobView | nul
   return pushJob.status === "done" ? "done" : "failed";
 }
 
-async function summaryFrom(run: FullRun, compareJob: JobView, pushJob: JobView | null): Promise<FullSyncSummary> {
+// 비교 작업(ops full)이 읽은 주문·매출처·매입처 요약 + 이번에 처음 들어온 주문·매출처(운영 홈 완료 요약·발주오라 창 결과 칸)
+async function ordersOf(compareJob: JobView): Promise<FullSyncOrders | null> {
   const compare = (compareJob.summary ?? {}) as Record<string, unknown>;
   const sales = compare.sales && typeof compare.sales === "object" ? compare.sales as Record<string, unknown> : null;
   const suppliers = compare.suppliers && typeof compare.suppliers === "object" ? compare.suppliers as SupplierSyncResult : null;
@@ -733,6 +775,12 @@ async function summaryFrom(run: FullRun, compareJob: JobView, pushJob: JobView |
       suppliers: suppliers ? { read: number(suppliers.read), added: number(suppliers.added), names: Array.isArray(suppliers.names) ? suppliers.names.filter((name): name is string => typeof name === "string").slice(0, 30) : [], fromLines: number(suppliers.fromLines), error: typeof suppliers.error === "string" ? suppliers.error : null } : null
     };
   }
+  return orders;
+}
+
+async function summaryFrom(run: FullRun, compareJob: JobView, pushJob: JobView | null): Promise<FullSyncSummary> {
+  const compare = (compareJob.summary ?? {}) as Record<string, unknown>;
+  const orders = await ordersOf(compareJob);
   const push = (pushJob?.summary ?? null) as Record<string, unknown> | null;
   const tree = push?.categoryTree && typeof push.categoryTree === "object" ? push.categoryTree as Record<string, unknown> : null;
   let failures = [...run.apply.failures];
@@ -794,7 +842,9 @@ export async function getFullSyncStatus() {
       totals: apply.totals,
       startedAt: apply.startedAt,
       finishedAt: apply.finishedAt,
-      busy: lockActive(apply)
+      busy: lockActive(apply),
+      // 반영을 아무도 부르지 않은 지 몇 ms(잠금 중이면 null, 아직 안 불렀으면 읽기가 끝난 때부터) — 운영 홈이 15초 넘으면 반영을 대신 이어 감
+      idleMs: !lockActive(apply) && touched ? Math.max(0, Date.now() - Date.parse(touched)) : null
     } : null,
     planned: run?.planned ?? null,
     stalled,
@@ -803,6 +853,79 @@ export async function getFullSyncStatus() {
     cancelled: phase === "cancelled" ? (mark ?? cancelledJobInfo([compareJob, pushJob])) : null,
     last: store.last
   };
+}
+
+// ─── 발주오라 창 결과 칸(2026-12-05 관리자 요청 "성공은 파란색, 실패는 빨간색 '실패', 성공 몇 건 실패 몇 건") ─────────
+
+const count = (value: number) => value.toLocaleString("ko-KR");
+
+// 저절로 바꾸지 않은 것(실패가 아니라 직접 고를 것) — 결과 칸 아래 회색 안내
+function leftoverNote(left: FullSyncLeftovers | null): string | null {
+  if (!left) return null;
+  const deletedCategories = left.categoryDeletedInDoogo + left.categoryDeletedInBaljuora;
+  const parts = [
+    left.initial ? `처음부터 다른 칸이 있는 상품 ${count(left.initial)}개` : "",
+    left.categoryNames ? `처음부터 다른 카테고리 이름 ${count(left.categoryNames)}개` : "",
+    deletedCategories ? `한쪽에서 지운 카테고리 ${count(deletedCategories)}개` : "",
+    left.sameName ? `이름 같은 상품 ${count(left.sameName)}개` : "",
+    left.newSupplier ? `새 매입처 상품 ${count(left.newSupplier)}개` : "",
+    left.shippingUnlinked ? `배송비 정책 연결이 필요한 상품 ${count(left.shippingUnlinked)}개` : "",
+    left.deletedLinked ? `DB센터에서 지운 상품과 이어진 발주오라 상품 ${count(left.deletedLinked)}개` : ""
+  ].filter(Boolean);
+  return parts.length > 0 ? `저절로 바꾸지 않은 것(실패 아님): ${parts.join(" · ")} — DB센터 발주오라 동기화 화면에서 골라 맞춰요.` : null;
+}
+
+/**
+ * 전체 동기화 한 회차의 결과(발주오라 창 패널): 발주오라 → DB센터(주문·매출처·매입처 · 이름 같은 상품 · 카테고리 · 바뀐 상품 · 새 상품) +
+ * DB센터 → 발주오라(신규 등록 · 수정 · 지운 상품 숨기기 · 카테고리 · 묶음상품). 반영이 끝나 보낼 것이 없을 때(/next) 또는 보내기 작업의
+ * 마지막 결과를 받은 뒤 부릅니다. 이 회차가 아니면 null.
+ */
+export async function fullSyncRunnerReport(compareJobId: string): Promise<SyncReport | null> {
+  const run = (await readFull()).run;
+  if (!run || run.compareJobId !== compareJobId) return null;
+  const compareJob = await lightJob(run.compareJobId);
+  if (!compareJob) return null;
+  const compare = (compareJob.summary ?? {}) as Record<string, unknown>;
+  const orders = await ordersOf(compareJob);
+  const salesSummary = compare.sales && typeof compare.sales === "object" ? compare.sales as Record<string, unknown> : null;
+  const dashboard = salesSummary?.dashboard && typeof salesSummary.dashboard === "object" ? salesSummary.dashboard as Record<string, unknown> : null;
+  const ordersPart = orders ? ordersReportRows({ ...orders, dashboard: dashboard ? { read: number(dashboard.read), failed: number(dashboard.failed) } : null }) : { rows: [], failures: [] };
+  const totals = run.apply.totals;
+  const applyRows = applyReportRows({ received: number(compare.received) || null, ...totals, importVisibility: run.options.importVisibility, samples: run.apply.samples ?? null });
+  const push = run.pushJobId ? await jobReportData(run.pushJobId) : null;
+  const summary = push?.summary ?? null;
+  const tree = summary?.categoryTree && typeof summary.categoryTree === "object" ? summary.categoryTree as Record<string, unknown> : null;
+  const bundles = summary?.bundles && typeof summary.bundles === "object" ? summary.bundles as Record<string, unknown> : null;
+  const pushRows = pushReportRows(run.nothing || !summary ? { nothing: true, succeeded: 0, failed: 0, created: 0, updated: 0, hidden: 0, categoryApplied: 0, categorySkipped: 0 } : {
+    succeeded: number(summary.succeeded),
+    failed: number(summary.failed),
+    created: number(summary.created),
+    updated: number(summary.updated),
+    hidden: number(summary.hidden),
+    categoryApplied: tree ? number(tree.applied) : 0,
+    categorySkipped: tree ? number(tree.skipped) : 0,
+    bundleCreated: bundles ? number(bundles.created) : 0,
+    bundleUpdated: bundles ? number(bundles.updated) : 0,
+    bundleFailed: bundles ? number(bundles.failed) : 0
+  });
+  const failures: SyncReportFailure[] = [...ordersPart.failures, ...run.apply.failures, ...(run.apply.skips ?? []), ...(push?.failures ?? [])];
+  let failureTotal = ordersPart.failures.length + Math.max(totals.failed, run.apply.failures.length) + Math.max(totals.skippedFields, run.apply.skips?.length ?? 0) + (push?.failures.length ?? 0);
+  const pushError = typeof summary?.error === "string" && summary.error ? summary.error : null;
+  if (pushError) {
+    pushRows.push({ tone: "fail", text: "발주오라로 보내기가 중간에 멈췄어요", count: 1 });
+    failures.push({ name: "발주오라 보내기", error: pushError });
+    failureTotal += 1;
+  }
+  return buildSyncReport({
+    title: "전체 동기화 결과",
+    groups: [
+      { label: SYNC_REPORT_DOOGO_SIDE, rows: [...ordersPart.rows, ...applyRows] },
+      { label: SYNC_REPORT_BALJUORA_SIDE, rows: pushRows }
+    ],
+    failures,
+    failureTotal,
+    note: leftoverNote(run.leftovers)
+  });
 }
 
 function cancelledJobInfo(jobs: Array<JobView | null>): SyncCancelMark | null {

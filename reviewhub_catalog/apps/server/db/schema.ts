@@ -905,6 +905,48 @@ export const settlementMailHistory = sqliteTable(
 
 export type SettlementMailHistoryRow = typeof settlementMailHistory.$inferSelect;
 
+// 세금계산서 발행 기록(migration 044, 2026-12-05): 매출처(셀러) 세금계산서·계산서와 매입처(공급사) 판매 수수료 세금계산서를
+// 거래처 한 곳 · 한 달 · 한 종류마다 1행(services/tax-invoice-records.ts, 관리자 메뉴 공급사·입점 > 세금계산서).
+export const taxInvoiceRecords = sqliteTable(
+  "tax_invoice_records",
+  {
+    id: text("id").primaryKey(),
+    batchId: text("batchId").notNull(),
+    side: text("side").notNull(),
+    kind: text("kind").notNull(),
+    month: text("month").notNull(),
+    partnerKey: text("partnerKey").notNull(),
+    partnerName: text("partnerName").notNull(),
+    businessNumber: text("businessNumber"),
+    ceoName: text("ceoName"),
+    email: text("email"),
+    writeDate: text("writeDate"),
+    receiptType: text("receiptType"),
+    supplyAmount: integer("supplyAmount").notNull().default(0),
+    taxAmount: integer("taxAmount").notNull().default(0),
+    totalAmount: integer("totalAmount").notNull().default(0),
+    itemSummary: text("itemSummary"),
+    status: text("status").notNull(),
+    method: text("method").notNull().default("hometax_file"),
+    fileName: text("fileName"),
+    payload: text("payload"),
+    issuedAt: text("issuedAt"),
+    approvalNumber: text("approvalNumber"),
+    note: text("note"),
+    createdAt: text("createdAt").notNull(),
+    createdBy: text("createdBy"),
+    updatedAt: text("updatedAt").notNull(),
+    updatedBy: text("updatedBy")
+  },
+  (table) => [
+    index("idx_tax_invoice_records_month").on(table.month, table.side, table.kind),
+    index("idx_tax_invoice_records_partner").on(table.side, table.kind, table.month, table.partnerKey),
+    index("idx_tax_invoice_records_batch").on(table.batchId)
+  ]
+);
+
+export type TaxInvoiceRecordRow = typeof taxInvoiceRecords.$inferSelect;
+
 // 발주오라 매입처관리대장(migration 043, 2026-12-04): 책갈피가 읽은 발주오라 '매입정산 > 매입처관리대장' 줄 그대로.
 // 공급사 정산서를 발주오라 매입 금액과 같게 맞출 때 씁니다(services/baljuora-supplier-ledger.ts).
 export const baljuoraSupplierLedger = sqliteTable(

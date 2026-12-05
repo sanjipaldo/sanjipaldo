@@ -65,6 +65,8 @@ import { listSalesOrders, parseSalesOrderQuery } from "../services/sales-orders"
 import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
 import { continueAllFromAdmin, continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, startAllSync, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
 import { cancelOpsSync, cancelSyncFromRunner, continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
+import { runnerReport } from "../services/baljuora-sync-report";
+import { getTaxInvoiceMonth, issueTaxInvoiceMonth, listTaxInvoiceRecords, setTaxInvoiceStatus, taxInvoiceBatchFile } from "../services/tax-invoice-records";
 import { getBundleOverview } from "../services/baljuora-bundles";
 import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jobs";
 import { getBaljuoraSyncTimes, recordBaljuoraPull } from "../services/baljuora-sync-times";
@@ -358,8 +360,10 @@ baljuoraRouter.post("/admin/ops-sync/full/start", adminRoute, async (c) => {
 });
 
 baljuoraRouter.post("/admin/ops-sync/full/continue", adminRoute, async (c) => {
+  // applyOnly(2026-12-05): 발주오라 창이 멈췄을 때 운영 홈이 DB센터 반영만 저절로 이어 함(보내기 작업은 만들지 않음)
+  const body = await c.req.json().catch(() => null) as { applyOnly?: unknown } | null;
   try {
-    return c.json(apiSuccess(await continueFullSyncFromAdmin()));
+    return c.json(apiSuccess(await continueFullSyncFromAdmin({ applyOnly: body?.applyOnly === true })));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -709,6 +713,75 @@ baljuoraRouter.post("/admin/settlements/fee-invoices", adminRoute, async (c) => 
   }
 });
 
+// ─── 세금계산서 메뉴(2026-12-05, 공급사·입점 > 세금계산서 — 위에 매출처·매입처, 원클릭 발행, 기록, 몇 월부터 몇 월까지) ─────────
+// 매출처 = 셀러에게 보내는 세금계산서(과세)·계산서(면세), 매입처 = 공급사에게 보내는 판매 수수료 세금계산서. 발행 = 기록(migration 044) +
+// 홈택스 일괄발급 엑셀(국세청 자동 발행은 전자세금계산서 대행사 연결 뒤). 공개 단가표 바뀜 표시는 올리지 않습니다(catalog-version).
+baljuoraRouter.get("/admin/tax-invoices/month", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await getTaxInvoiceMonth(c.req.query("side"), c.req.query("month"))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/issue", adminRoute, async (c) => {
+  const parsed = z.object({ side: z.enum(["sales", "purchase"]), month: MonthSchema }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "매출처·매입처와 달을 골라 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await issueTaxInvoiceMonth(parsed.data.side, parsed.data.month, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.get("/admin/tax-invoices/file", adminRoute, async (c) => {
+  const batch = z.string().uuid().safeParse(c.req.query("batch"));
+  if (!batch.success) return c.json(apiFailure("INVALID_INPUT", "엑셀 묶음을 확인해 주세요."), 400);
+  try {
+    const file = await taxInvoiceBatchFile(batch.data, c.req.query("kind"), Number(c.req.query("part") ?? 1));
+    return c.body(file.bytes, 200, {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+      "Cache-Control": "no-store"
+    });
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/status", adminRoute, async (c) => {
+  const parsed = z.object({
+    ids: z.array(z.string().trim().min(1).max(80)).min(1).max(500),
+    status: z.enum(["prepared", "issued", "cancelled"]),
+    issuedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "바꿀 세금계산서와 상태를 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await setTaxInvoiceStatus(parsed.data, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.get("/admin/tax-invoices", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await listTaxInvoiceRecords({
+      from: c.req.query("from"),
+      to: c.req.query("to"),
+      side: c.req.query("side"),
+      kind: c.req.query("kind"),
+      status: c.req.query("status"),
+      q: c.req.query("q"),
+      page: c.req.query("page"),
+      size: c.req.query("size")
+    })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
 // 공급사 거래명세서(정산 인보이스): 지급 탭(주·월·매일 정산)의 공급사 한 곳 — 판매 줄별 단가·수량·배송비와 합계, From(두고홀딩스)·To(공급사·입금 계좌).
 const InvoiceQuerySchema = z.object({
   kind: z.enum(["weekly", "monthly", "daily"]),
@@ -934,7 +1007,7 @@ baljuoraRouter.post("/runner/:code/results", publicRoute, async (c) => {
   const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
   if (!code.success || !body || typeof body !== "object") return c.json(apiFailure("INVALID_INPUT", "결과 형식이 올바르지 않습니다."), 400);
   try {
-    return c.json(apiSuccess(await ingestRunnerResults(code.data, {
+    const saved = await ingestRunnerResults(code.data, {
       final: Boolean(body.final),
       error: typeof body.error === "string" ? body.error : null,
       diagnostics: body.diagnostics && typeof body.diagnostics === "object" ? body.diagnostics as Record<string, unknown> : null,
@@ -965,7 +1038,13 @@ baljuoraRouter.post("/runner/:code/results", publicRoute, async (c) => {
       bundles: Array.isArray(body.bundles) ? body.bundles : undefined,
       bundlesDone: body.bundlesDone && typeof body.bundlesDone === "object" && !Array.isArray(body.bundlesDone) ? body.bundlesDone as { complete?: unknown; error?: unknown; shape?: unknown } : undefined,
       bundleResults: Array.isArray(body.bundleResults) ? body.bundleResults : undefined
-    })));
+    });
+    // 동기화 결과 칸(2026-12-05): 마지막 결과면 발주오라 창 패널에 그릴 결과(성공·실패 건수와 줄)를 함께 돌려줍니다(못 만들면 없이).
+    const report = body.final ? await runnerReport(code.data, "results").catch((error) => {
+      console.warn(`[baljuora-sync] report failed ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }) : null;
+    return c.json(apiSuccess(report ? { ...saved, report } : saved));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -978,7 +1057,14 @@ baljuoraRouter.post("/runner/:code/next", publicRoute, async (c) => {
   const code = CodeSchema.safeParse(c.req.param("code"));
   if (!code.success) return c.json(apiFailure("INVALID_INPUT", "작업 코드를 확인해 주세요."), 400);
   try {
-    return c.json(apiSuccess(await runnerNext(code.data)));
+    const result = await runnerNext(code.data);
+    // 더 이어 갈 작업도 기다릴 반영도 없으면(전체 동기화 반영만 · 상품 동기화 보낼 것 없음) 발주오라 창에 그릴 결과를 함께 줍니다(2026-12-05).
+    const done = !result.next && !("wait" in result && result.wait);
+    const report = done ? await runnerReport(code.data, "next").catch((error) => {
+      console.warn(`[baljuora-sync] report failed ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }) : null;
+    return c.json(apiSuccess(report ? { ...result, report } : result));
   } catch (error) {
     return errorResponse(c, error);
   }

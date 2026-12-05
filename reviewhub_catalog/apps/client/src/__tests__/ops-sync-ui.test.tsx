@@ -362,6 +362,51 @@ describe("운영 홈 전체 동기화(노란 버튼)", () => {
     await waitFor(() => expect(open).toHaveBeenCalledWith(expect.stringContaining("#doogo-sync=PUSHC12345"), "doogo-baljuora"), { timeout: 4000 });
     expect(calls).toBe(3);
   });
+
+  it("다른 창을 봐도 계속(2026-12-05): 발주오라 창이 15초 넘게 반영을 부르지 않으면 이 화면이 DB센터 반영만 이어 하고(applyOnly), 창이 돌아와 반영하면(busy) 넘겨줘요", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    const compareJob: OpsJobView = { ...job("fc-2", "done"), type: "compare" };
+    const totals = { linked: 0, categoriesCreated: 0, categoriesRenamed: 0, categoriesMoved: 0, categoriesReordered: 0, productsUpdated: 0, productsUnchanged: 0, initialUpdated: 0, imported: 0, failed: 0, skippedFields: 0 };
+    const bodies: unknown[] = [];
+    let idleMs = 3000;
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/baljuora/admin/ops-sync/full/continue") {
+        bodies.push(JSON.parse(String(init?.body ?? "{}")));
+        // 첫 번째는 반영 중(이 화면이 이어 함), 두 번째는 발주오라 창이 돌아와 반영하는 중(busy) → 넘겨줌
+        return json(bodies.length < 2 ? { status: "applying", busy: false, step: "products", done: 25, total: 60 } : { status: "applying", busy: true, step: "products", done: 40, total: 60 });
+      }
+      return json(fullStatus({ phase: "applying", compareJob, stalled: false, apply: { step: "products", stepLabel: "발주오라에서 바뀐 상품 반영", done: 10, total: 60, totals, startedAt: new Date().toISOString(), finishedAt: null, busy: false, idleMs } }));
+    });
+    render(<Home />);
+    await screen.findByRole("heading", { name: /전체 동기화 · DB센터 ↔ 발주오라/ });
+    // 발주오라 창이 방금 불렀으면(3초) 이어 하지 않음
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(bodies).toHaveLength(0);
+    // 15초 넘게 소식 없음 → 다음 확인(2초) 때 이 화면이 반영만 이어 함
+    idleMs = 16_000;
+    await waitFor(() => expect(bodies.length).toBeGreaterThanOrEqual(1), { timeout: 4000 });
+    expect(bodies[0]).toEqual({ applyOnly: true });
+    await waitFor(() => expect(bodies).toHaveLength(2), { timeout: 4000 });
+    // 보내기 작업은 이 화면이 만들지 않음(발주오라 창을 새로 열지 않음)
+    expect(open).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it("이 화면이 이어서 반영하는 동안에는 그 안내를 보여 줘요", async () => {
+    const compareJob: OpsJobView = { ...job("fc-3", "done"), type: "compare" };
+    const totals = { linked: 0, categoriesCreated: 0, categoriesRenamed: 0, categoriesMoved: 0, categoriesReordered: 0, productsUpdated: 2, productsUnchanged: 0, initialUpdated: 0, imported: 0, failed: 0, skippedFields: 0 };
+    let release: (() => void) | null = null;
+    apiFetch.mockImplementation(async (path: string) => {
+      if (path === "/baljuora/admin/ops-sync/full/continue") {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return json({ status: "applied" });
+      }
+      return json(fullStatus({ phase: "applying", compareJob, stalled: false, apply: { step: "products", stepLabel: "발주오라에서 바뀐 상품 반영", done: 30, total: 60, totals, startedAt: new Date().toISOString(), finishedAt: null, busy: false, idleMs: 20_000 } }));
+    });
+    render(<Home />);
+    expect(await screen.findByText(/이 화면이 DB센터 반영을 이어서 하고 있어요/)).toBeTruthy();
+    await act(async () => { release?.(); });
+  });
 });
 
 // 2026-12-05 관리자 신고 "동기화가 계속 돌아가는데 완료가 안 된다": 발주오라 창이 작업을 받지 않으면 30분 동안 버튼만 돌던 것

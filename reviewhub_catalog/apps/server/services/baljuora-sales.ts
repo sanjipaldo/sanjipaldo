@@ -1480,6 +1480,14 @@ export async function getHometaxPreview(month: string) {
   });
 }
 
+/** 세금계산서 메뉴(2026-12-05, services/tax-invoice-records.ts): 그 달 매출처별 세금계산서(과세)·계산서(면세) — 품목까지 그대로(기록·엑셀용). */
+export async function hometaxInvoicesFor(month: string) {
+  return guarded(async () => {
+    if (!isMonthKey(month)) throw new DatabaseError("DATABASE_QUERY_FAILED", "달을 YYYY-MM 형식으로 골라 주세요.", 400);
+    return hometaxData(month);
+  });
+}
+
 const HEADER_FILL: Record<"required" | "optional", string> = { required: "FFFFCC99", optional: "FFCCFFCC" };
 
 /** 홈택스 일괄발급 양식(엑셀업로드양식 시트)과 같은 모양의 xlsx. 모든 값은 글자(텍스트)로 넣습니다. */
@@ -2438,7 +2446,7 @@ export async function updateSupplierSettlementsBulk(
 // (전자세금계산서-일반 59칸, 과세)에 넣습니다. 작성일자 = 그 달 말일(월 합계), 입금 확인한 공급사는 영수(01)·아니면 청구(02).
 // 공급자 = 두고푸드(세금계산서 신고 화면의 공급자 정보), 공급받는자 = 공급사 관리의 매입처명·사업자등록번호·대표자·주소·이메일.
 // 홈택스에 올려 발행한 뒤 "발행 완료로 표시"하면 "inv:YYYY-MM" 기록(status done)이 남고 공급사 센터에도 보입니다.
-function commissionInvoiceFor(month: string, row: { supplierName: string; commission: number; commissionRate: number; netAmount: number }, profile: SupplierTaxProfile, vatIncluded: boolean): HometaxInvoice {
+export function commissionInvoiceFor(month: string, row: { supplierName: string; commission: number; commissionRate: number; netAmount: number }, profile: SupplierTaxProfile, vatIncluded: boolean): HometaxInvoice {
   const { supply, tax } = commissionInvoiceAmounts(row.commission, vatIncluded);
   const day = String(lastDayOfMonth(month)).padStart(2, "0");
   const monthNumber = Number(month.slice(5));

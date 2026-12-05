@@ -200,6 +200,8 @@ describe("운영 홈 전체 동기화", () => {
 
     const next = await nextUntilDone(code);
     expect(next.next).toMatchObject({ type: "push", total: 4 });
+    // 이어서 보낼 것이 있으면 결과 칸은 보내기가 끝난 뒤에(2026-12-05)
+    expect((next as { report?: unknown }).report).toBeUndefined();
     expect(next.planned).toMatchObject({ updates: 2, creates: 1, hides: 1, categories: 2 });
 
     // 발주오라 → DB센터 반영 결과
@@ -245,6 +247,28 @@ describe("운영 홈 전체 동기화", () => {
       ]
     });
     expect(pushed.status).toBe(200);
+    // 발주오라 창 결과 칸(2026-12-05 관리자 요청 "성공은 파란색, 실패는 빨간색 '실패', 성공 몇 건 실패 몇 건"):
+    // 발주오라 → DB센터(주문·매출처·새 매입처·카테고리·바뀐 상품·새 상품) + DB센터 → 발주오라(신규·수정·숨김·카테고리)
+    const report = (pushed.data as { report?: { title: string; ok: number; failed: number; groups: Array<{ label: string; rows: Array<{ tone: string; text: string; count: number }> }>; failures: unknown[]; note: string | null } }).report!;
+    expect(report).toMatchObject({ title: "전체 동기화 결과", failed: 0, failures: [] });
+    expect(report.groups.map((group) => group.label)).toEqual(["발주오라 → DB센터", "DB센터 → 발주오라"]);
+    const reportRows = report.groups.flatMap((group) => group.rows);
+    const texts = reportRows.map((row) => row.text);
+    expect(texts).toEqual(expect.arrayContaining([
+      expect.stringContaining("주문 2줄 DB센터에 반영"),
+      expect.stringContaining("새 매입처 2곳 공급사 관리에 등록(새매입처1, 청도농원)"),
+      "발주오라 상품 6개를 읽어 DB센터와 비교했어요",
+      "발주오라에서 바뀐 상품 1개 DB센터에 반영: [본] 감귤 5kg",
+      "발주오라에만 있던 상품 2개 DB센터에 등록(발주오라 노출·품절 그대로): [본] 한라봉 3kg, [본] 단종 레몬",
+      "신규 등록 1개",
+      "상품 수정 2개",
+      "DB센터에서 지운 상품 1개 발주오라 미노출·품절",
+      "카테고리 2건 맞춤"
+    ]));
+    expect(texts.some((text) => text.startsWith("카테고리") && text.includes("발주오라대로 맞춤(새로 만들기 1 · 이름 1"))).toBe(true);
+    expect(reportRows.every((row) => row.tone === "ok")).toBe(true);
+    expect(report.ok).toBe(reportRows.reduce((sum, row) => sum + row.count, 0));
+    expect(report.note).toContain("처음부터 다른 카테고리 이름 1개");
 
     const status = await api<{ full: FullStatus }>(admin, "/api/baljuora/admin/ops-sync");
     const full = status.data.full;
@@ -303,6 +327,53 @@ describe("운영 홈 전체 동기화", () => {
     // 다음 비교에서 단호박 원산지는 더 다르지 않습니다(맞춘 칸은 기준도 새로 적음).
     const again = await api<{ items: Array<{ productId: string }> }>(admin, "/api/baljuora/admin/changes");
     expect(again.data.items.find((item) => item.productId === "fs-origin")).toBeUndefined();
+  });
+
+  it("다른 창을 봐도 계속(2026-12-05): 발주오라 창이 멈추면 운영 홈이 DB센터 반영만 이어 하고(보내기 작업은 안 만듦), 돌아온 창의 /next가 결과 칸을 받습니다", async () => {
+    const admin = await adminToken();
+    await insert("fs-keep", "FS-KEEP", "[본] 무화과 1kg");
+    await compare(admin, [snapshot({ id: "bj-keep", code: "FS-KEEP", name: "[본] 무화과 1kg" })]);
+    const started = await api<{ code: string }>(admin, "/api/baljuora/admin/ops-sync/full/start", "POST", { options: { initial: "keep", importVisibility: "baljuora" } });
+    const code = started.data.code;
+    await runner(code);
+    await runner(code, "/results", { final: false, categories: tree(), snapshots: [
+      snapshot({ id: "bj-keep", code: "FS-KEEP", name: "[본] 무화과 1kg", supplyPrice: 12500 }),
+      snapshot({ id: "bj-fresh", code: "FS-FRESH", name: "[본] 햇배 7.5kg" })
+    ] });
+    await runner(code, "/results", { final: true, salesDone: { complete: true } });
+    type Status = { full: { phase: string; pushJob: unknown; apply: { idleMs?: number | null; busy: boolean } | null } };
+    // 책갈피가 /next를 부르지 않음(휴대폰에서 발주오라 탭이 멈춤) → 운영 홈이 소식 없는 시간(idleMs)을 보고 반영만 이어 함
+    const idle = await api<Status>(admin, "/api/baljuora/admin/ops-sync");
+    expect(idle.data.full.phase).toBe("applying");
+    expect(typeof idle.data.full.apply?.idleMs).toBe("number");
+    let result: { status: string } = { status: "applying" };
+    for (let round = 0; round < 20 && result.status === "applying"; round += 1) {
+      const res = await api<{ status: string }>(admin, "/api/baljuora/admin/ops-sync/full/continue", "POST", { applyOnly: true });
+      expect(res.status).toBe(200);
+      result = res.data;
+    }
+    expect(result.status).toBe("applied");
+    const rows = Object.fromEntries(((await executeSql("SELECT productCode, generalPrice FROM products WHERE productCode LIKE 'FS-%'")).rows as Array<Record<string, unknown>>).map((row) => [row.productCode, row]));
+    expect(Number(rows["FS-KEEP"]!.generalPrice)).toBe(12500);
+    expect(rows["FS-FRESH"]).toBeTruthy();
+    // 보내기 작업은 만들지 않음(발주오라 창이 가진 코드를 막지 않게) — 다시 불러도 applied
+    const linking = await api<Status>(admin, "/api/baljuora/admin/ops-sync");
+    expect(linking.data.full.phase).toBe("linking");
+    expect(linking.data.full.pushJob).toBeNull();
+    expect(typeof linking.data.full.apply?.idleMs).toBe("number");
+    expect((await api<{ status: string }>(admin, "/api/baljuora/admin/ops-sync/full/continue", "POST", { applyOnly: true })).data.status).toBe("applied");
+    // 돌아온 발주오라 창: /next → 보낼 것 없음 + 결과 칸(반영한 것 파란 줄, 보낼 것 없음)
+    const back = await runner<{ next: null; message: string; report?: { title: string; ok: number; failed: number; groups: Array<{ label: string; rows: Array<{ tone: string; text: string; count: number }> }> } }>(code, "/next", {});
+    expect(back.status).toBe(200);
+    expect(back.data.next).toBeNull();
+    expect(back.data.report).toMatchObject({ title: "전체 동기화 결과", failed: 0 });
+    const groups = back.data.report!.groups;
+    expect(groups[0]!.rows.map((row) => row.text)).toEqual(expect.arrayContaining(["발주오라에서 바뀐 상품 1개 DB센터에 반영: [본] 무화과 1kg", expect.stringContaining("발주오라에만 있던 상품 1개 DB센터에 등록")]));
+    expect(groups[1]).toEqual({ label: "DB센터 → 발주오라", rows: [{ tone: "ok", text: "발주오라로 보낼 변경이 없어요(이미 같아요)", count: 0 }] });
+    // 바뀐 상품 1 + 새 상품 1 + 발주오라에만 있던 2차 카테고리 1 = 성공 3건(주문이 없는 기간은 건수 없는 알림 줄)
+    expect(groups[0]!.rows[0]).toEqual({ tone: "ok", text: expect.stringContaining("이 기간에 주문이 없어요"), count: 0 });
+    expect(back.data.report!.ok).toBe(3);
+    expect((await api<Status>(admin, "/api/baljuora/admin/ops-sync")).data.full.phase).toBe("done");
   });
 
   it("마지막 회차가 아닌 작업 코드·오래된 읽기는 이어 가지 않고, 관리자 로그인 없이는 쓸 수 없습니다", async () => {
