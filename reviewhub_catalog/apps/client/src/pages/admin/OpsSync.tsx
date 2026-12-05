@@ -70,9 +70,13 @@ export type ProductsSummary = {
   nothing: boolean;
   error: string | null;
 };
-export type ProductPhase = "idle" | "waiting" | "reading" | "linking" | "sending" | "done" | "failed";
+// cancelled(2026-12-05) = 운영 홈·발주오라 창에서 '동기화 취소'
+export type ProductPhase = "idle" | "waiting" | "reading" | "linking" | "sending" | "done" | "failed" | "cancelled";
 // 전체 동기화(2026-11-30)
-export type FullPhase = "idle" | "waiting" | "reading" | "applying" | "linking" | "sending" | "done" | "failed";
+export type FullPhase = "idle" | "waiting" | "reading" | "applying" | "linking" | "sending" | "done" | "failed" | "cancelled";
+// 동기화 취소(2026-12-05): 언제 · 어디서(운영 홈 admin · 발주오라 창 runner) · 어느 단계에서 눌렀는지
+export type SyncCancelInfo = { at: string; from: "admin" | "runner"; phase: string };
+export type SyncKind = "orders" | "products" | "full";
 type FullLeftovers = { initial: number; categoryNames: number; categoryDeletedInDoogo: number; categoryDeletedInBaljuora: number; sameName: number; newSupplier: number; shippingUnlinked: number; deletedLinked: number; pullSkipped: number };
 type FullCategoryResult = { created: number; renamed: number; moved: number; reordered: number; names: number; deletedInDoogo: number } | null;
 export type FullSummary = {
@@ -99,6 +103,7 @@ export type FullStatus = {
   planned: Counts | null;
   stalled: boolean;
   error: string | null;
+  cancelled?: SyncCancelInfo | null;
   last: FullSummary | null;
 };
 type FieldCount = { field: BaljuoraSyncField; count: number };
@@ -124,12 +129,12 @@ export type FullPreview = {
   initial: { products: number; fields: FieldCount[]; categories: number; samples: string[] };
   leftovers: { sameName: number; newSupplier: number; shippingUnlinked: number; deletedLinked: number; categoryDeletedInDoogo: number; categoryDeletedInBaljuora: number };
 };
-export const EMPTY_FULL_STATUS: FullStatus = { phase: "idle", compareJob: null, pushJob: null, options: null, apply: null, planned: null, stalled: false, error: null, last: null };
+export const EMPTY_FULL_STATUS: FullStatus = { phase: "idle", compareJob: null, pushJob: null, options: null, apply: null, planned: null, stalled: false, error: null, cancelled: null, last: null };
 export type OpsStatus = {
   ready: boolean;
   // official = 발주오라 대시보드 '최근 7일간 주문 현황'(주문 동기화 때 책갈피 1.11.0이 읽은 숫자 그대로, 2026-11-27)
-  orders: { job: OpsJobView | null; last: OrdersSummary | null; recent: RecentOrders | null; official?: { at: string; jobId: string | null; items: Array<{ key: string; label: string; count: number }> } | null };
-  products: { phase: ProductPhase; compareJob: OpsJobView | null; pushJob: OpsJobView | null; options: ProductOptions | null; planned: Counts | null; stalled: boolean; error: string | null; last: ProductsSummary | null };
+  orders: { job: OpsJobView | null; last: OrdersSummary | null; recent: RecentOrders | null; official?: { at: string; jobId: string | null; items: Array<{ key: string; label: string; count: number }> } | null; cancelled?: SyncCancelInfo | null };
+  products: { phase: ProductPhase; compareJob: OpsJobView | null; pushJob: OpsJobView | null; options: ProductOptions | null; planned: Counts | null; stalled: boolean; error: string | null; cancelled?: SyncCancelInfo | null; last: ProductsSummary | null };
   // 예전 서버 응답에는 없음(배포가 섞인 때) — 없으면 빈 상태
   full?: FullStatus;
 };
@@ -222,6 +227,17 @@ function names(list: string[], limit = 4) {
   return list.length > limit ? `${list.slice(0, limit).join(", ")} 외 ${list.length - limit}곳` : list.join(", ");
 }
 
+export const SYNC_KIND_LABELS: Record<SyncKind, string> = { orders: "주문 동기화", products: "상품 동기화", full: "전체 동기화" };
+
+function cancelToastText(kind: SyncKind, result: { already: boolean; phase: string }) {
+  const label = SYNC_KIND_LABELS[kind];
+  if (result.already) return `${label}는 이미 취소했어요.`;
+  if (result.phase === "applying") return `${label}를 취소했어요. DB센터에 반영하던 묶음까지만 반영하고 멈춰요.`;
+  if (result.phase === "linking") return `${label}를 취소했어요. 발주오라로 보내지 않아요.`;
+  if (result.phase === "reading" || result.phase === "sending") return `${label}를 취소했어요. 발주오라 창도 곧 멈춰요.`;
+  return `${label}를 취소했어요.`;
+}
+
 export function useOpsSync(onFinished?: () => void) {
   const [status, setStatus] = useState<OpsStatus | null>(null);
   const [codes, setCodes] = useState<Record<string, { code: string | null; consoleUrl: string | null }>>({});
@@ -234,6 +250,8 @@ export function useOpsSync(onFinished?: () => void) {
   const [finishedFull, setFinishedFull] = useState<FullSummary | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const previous = useRef<OpsStatus | null>(null);
+  // 이 화면에서 취소한 회차(작업 id) — 발주오라 창에서 취소했을 때만 따로 알림
+  const cancelledHere = useRef<Set<string>>(new Set());
   const onFinishedRef = useRef(onFinished);
   onFinishedRef.current = onFinished;
 
@@ -283,6 +301,15 @@ export function useOpsSync(onFinished?: () => void) {
         toast.success(`전체 동기화를 마쳤어요 · ${formatSyncTime(nextFull.last.finishedAt)}`);
         onFinishedRef.current?.();
       }
+      // 발주오라 창 오른쪽 아래에서 취소했으면(2026-12-05) 알리고 그 회차 작업 코드를 지웁니다(이 화면에서 누른 취소는 누를 때 알림).
+      const runnerCancelled = (kind: SyncKind, wasActive: boolean, cancelled: SyncCancelInfo | null | undefined, ids: Array<string | null | undefined>) => {
+        if (!wasActive || !cancelled || ids.some((id) => id && cancelledHere.current.has(id))) return;
+        ids.forEach((id) => { if (id) { clearJobCode(id); cancelledHere.current.add(id); } });
+        if (cancelled.from === "runner") toast.info(`발주오라 창에서 ${SYNC_KIND_LABELS[kind]}를 취소했어요.`);
+      };
+      runnerCancelled("full", FULL_ACTIVE_PHASES.includes(beforeFull.phase), nextFull.phase === "cancelled" ? nextFull.cancelled : null, [fullCompareId, beforeFull.pushJob?.id, nextFull.pushJob?.id]);
+      runnerCancelled("products", ACTIVE_PHASES.includes(before.products.phase), next.products.phase === "cancelled" ? next.products.cancelled : null, [compareId, before.products.pushJob?.id, next.products.pushJob?.id]);
+      runnerCancelled("orders", Boolean(ordersJobId), ordersJobId && next.orders.job?.id === ordersJobId ? next.orders.cancelled : null, [ordersJobId]);
     }
     return next;
   }, []);
@@ -445,15 +472,20 @@ export function useOpsSync(onFinished?: () => void) {
     }
   }, [load, remember]);
 
-  const cancel = useCallback(async (jobId: string) => {
+  // 동기화 취소(2026-12-05 관리자 요청 "동기화 도중에 동기화 취소 버튼"): 어느 단계든(기다림·읽기·DB센터 반영·이어 가기·보내기) 서버가 멈춥니다.
+  const cancelSync = useCallback(async (kind: SyncKind) => {
     setBusy("cancel");
     try {
-      await readData(await apiFetch(`/baljuora/admin/jobs/${jobId}/cancel`, { method: "POST" }));
-      clearJobCode(jobId);
-      setDismissed((current) => new Set(current).add(jobId));
+      const result = await readData<{ cancelled: boolean; already: boolean; phase: string }>(await apiFetch("/baljuora/admin/ops-sync/cancel", jsonInit("POST", { kind })));
+      const current = previous.current;
+      const currentFull = current?.full ?? EMPTY_FULL_STATUS;
+      const ids = kind === "orders" ? [current?.orders.job?.id] : kind === "products" ? [current?.products.compareJob?.id, current?.products.pushJob?.id] : [currentFull.compareJob?.id, currentFull.pushJob?.id];
+      ids.forEach((id) => { if (id) { clearJobCode(id); cancelledHere.current.add(id); } });
+      toast.success(cancelToastText(kind, result));
       await load();
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : "취소하지 못했어요.");
+      await load().catch(() => undefined);
     } finally {
       setBusy("");
     }
@@ -488,7 +520,7 @@ export function useOpsSync(onFinished?: () => void) {
     refreshFullPreview,
     startFull,
     continueFull,
-    cancel,
+    cancelSync,
     reissued,
     // 휴대폰 '발주오라 창에서 할 일' 창(필요할 때만, 운영 홈 버튼 옆에 그림)
     openerSheet: opener.sheet,
@@ -542,7 +574,34 @@ function SyncWhen({ active, activeText, lastAt, ready, attention = false }: { ac
   );
 }
 
-// 운영 홈 머리 오른쪽: 버튼 3개(전체 동기화 노란색 · 주문 동기화 · 상품 동기화) + 버튼마다 밑에 마지막 동기화
+// 동기화 취소 버튼(2026-12-05 관리자 요청 "동기화가 작동이 안 되면 동기화 취소, 동기화 도중에도 동기화 취소 버튼"):
+// 한 번 누르면 "정말 취소할까요?"(8초 안에 다시 확인), 아직 시작 전(기다림)이면 바로 취소 — 시작 전에는 바뀐 것이 없어서.
+export function CancelSyncButton({ state, kind, confirm = true, compact = false }: { state: OpsSyncState; kind: SyncKind; confirm?: boolean; compact?: boolean }) {
+  const [asking, setAsking] = useState(false);
+  const busy = state.busy === "cancel";
+  useEffect(() => {
+    if (!asking) return;
+    const timer = window.setTimeout(() => setAsking(false), 8000);
+    return () => window.clearTimeout(timer);
+  }, [asking]);
+  const label = SYNC_KIND_LABELS[kind];
+  if (!asking) {
+    return (
+      <button type="button" className={`osync-cancel${compact ? " is-compact" : ""}`} onClick={() => (confirm ? setAsking(true) : void state.cancelSync(kind))} disabled={busy} aria-label={`${label} 취소`}>
+        {busy ? <Loader2 className="osync-spin" size={13} aria-hidden="true" /> : <X size={13} aria-hidden="true" />} 동기화 취소
+      </button>
+    );
+  }
+  return (
+    <span className={`osync-cancel-ask${compact ? " is-compact" : ""}`} role="group" aria-label={`${label} 취소 확인`}>
+      <span>정말 취소할까요?</span>
+      <button type="button" className="osync-cancel-yes" onClick={() => { setAsking(false); void state.cancelSync(kind); }} disabled={busy}>취소하기</button>
+      <button type="button" className="osync-cancel-no" onClick={() => setAsking(false)}>계속하기</button>
+    </span>
+  );
+}
+
+// 운영 홈 머리 오른쪽: 버튼 3개(전체 동기화 노란색 · 주문 동기화 · 상품 동기화) + 버튼마다 밑에 마지막 동기화(동기화 중이면 할 일 + '동기화 취소')
 export function OpsSyncButtons({ state }: { state: OpsSyncState }) {
   const { status, busy, ordersActive, productsActive, fullActive } = state;
   const ready = Boolean(status?.ready);
@@ -579,6 +638,7 @@ export function OpsSyncButtons({ state }: { state: OpsSyncState }) {
           <span className="osync-label"><b>전체 동기화</b><small>DB센터 ↔ 발주오라</small></span>
         </button>
         <SyncWhen active={fullActive} activeText={fullText} lastAt={fullLastAt} ready={ready} attention={fullWaiting && needsAttention(fullWait)} />
+        {fullActive && <CancelSyncButton state={state} kind="full" confirm={!fullWaiting} compact />}
       </div>
       <div className="osync-item">
         <button type="button" className={`osync-button is-orders${ordersActive ? " is-working" : ""}${ordersActive && ordersWaiting ? " is-waiting" : ""}`} onClick={() => void state.startOrders()} disabled={disabled || ordersActive} title="발주오라의 주문·매출처·매입처를 DB센터에 맞춰요(통계·거래처·정산·주문 관리)">
@@ -586,6 +646,7 @@ export function OpsSyncButtons({ state }: { state: OpsSyncState }) {
           <span className="osync-label"><b>주문 동기화</b><small>발주오라 → DB센터</small></span>
         </button>
         <SyncWhen active={ordersActive} activeText={ordersText} lastAt={ordersLast} ready={ready} attention={ordersWaiting && needsAttention(ordersWait)} />
+        {ordersActive && <CancelSyncButton state={state} kind="orders" confirm={!ordersWaiting} compact />}
       </div>
       <div className="osync-item">
         <button type="button" className={`osync-button is-products${productsActive ? " is-working" : ""}${productsActive && productsWaiting ? " is-waiting" : ""}`} onClick={() => void state.openProducts()} disabled={disabled || productsActive} title="DB센터에서 바꾼 상품(신규·가격·삭제·품절·미노출·카테고리·배송 정책)을 발주오라에 맞춰요">
@@ -593,6 +654,7 @@ export function OpsSyncButtons({ state }: { state: OpsSyncState }) {
           <span className="osync-label"><b>상품 동기화</b><small>DB센터 → 발주오라</small></span>
         </button>
         <SyncWhen active={productsActive} activeText={productsText} lastAt={productsLast} ready={ready} attention={productsWaiting && needsAttention(productsWait)} />
+        {productsActive && <CancelSyncButton state={state} kind="products" confirm={!productsWaiting} compact />}
       </div>
       {state.openerSheet}
     </div>
@@ -727,14 +789,14 @@ function WaitingState({ wait, expiresAt, text }: { wait: WaitingInfo; expiresAt:
             : <>아래 <b>발주오라 창으로 가기</b>를 눌러 발주오라 창을 앞으로 가져와 주세요.</>}</li>
           <li>그 창 오른쪽 아래에 <b>동기화</b> 버튼이 보이면 저절로 시작돼요. 버튼이 없으면 그 창에서 책갈피 <b>두고푸드 동기화</b>를 한 번 실행해 주세요{platform.mobile ? (platform.os === "ios" ? "(북마크 › 두고동기화)" : "(주소창에 두고동기화 → 별(★) 줄)") : ""}.</li>
           <li>로그인 화면이 나오면 먼저 로그인해 주세요. 로그인하면 이어서 시작돼요.</li>
-          <li>그래도 시작되지 않으면 <b>취소</b>하고 동기화 버튼을 다시 눌러 주세요.{until ? ` 이 작업은 ${until}까지 기다려요.` : ""}</li>
+          <li>그래도 시작되지 않으면 <b>동기화 취소</b>를 누르고 동기화 버튼을 다시 눌러 주세요.{until ? ` 이 작업은 ${until}까지 기다려요.` : ""}</li>
         </ol>
       </div>
     </div>
   );
 }
 
-function WaitingBlock({ state, job, wait, text }: { state: OpsSyncState; job: OpsJobView; wait: WaitingInfo; text: React.ReactNode }) {
+function WaitingBlock({ state, kind, job, wait, text }: { state: OpsSyncState; kind: SyncKind; job: OpsJobView; wait: WaitingInfo; text: React.ReactNode }) {
   const saved = state.codes[job.id];
   const go = needsAttention(wait);
   return (
@@ -743,7 +805,7 @@ function WaitingBlock({ state, job, wait, text }: { state: OpsSyncState; job: Op
       <BaljuoraJobCode jobId={job.id} code={saved?.code ?? null} expiresAt={job.expiresAt} onReissued={state.reissued} />
       <div className="osync-wait-actions">
         {saved?.consoleUrl && <BaljuoraWindowLink className="primary-action osync-open" href={saved.consoleUrl}><ExternalLink size={15} aria-hidden="true" /> {go ? "발주오라 창으로 가기" : "발주오라 관리자 창 다시 열기"}</BaljuoraWindowLink>}
-        <button type="button" className="osync-wait-cancel" onClick={() => void state.cancel(job.id)} disabled={state.busy === "cancel"}>취소</button>
+        <CancelSyncButton state={state} kind={kind} confirm={false} />
       </div>
       {wait.stage !== "login" && wait.stage !== "queued" && <BaljuoraRunnerHint />}
     </>
@@ -751,7 +813,7 @@ function WaitingBlock({ state, job, wait, text }: { state: OpsSyncState; job: Op
 }
 
 // 진행 중인 작업에서 발주오라 창 소식이 4분 넘게 없을 때(휴대폰에서 발주오라 탭이 뒤로 가 멈춤 · 창을 닫음 · 연결 끊김)
-function SilentNotice({ state, job }: { state: OpsSyncState; job: OpsJobView | null | undefined }) {
+function SilentNotice({ state, kind, job }: { state: OpsSyncState; kind: SyncKind; job: OpsJobView | null | undefined }) {
   const running = Boolean(job && job.status === "running");
   const now = useNow(running, 5000);
   if (!job || !running) return null;
@@ -763,17 +825,44 @@ function SilentNotice({ state, job }: { state: OpsSyncState; job: OpsJobView | n
       <Icon3D name="warning" tone="amber" size="sm" className="osync-wait-icon" />
       <div>
         <b>발주오라 창에서 {Math.floor((now - at) / 60_000)}분째 새 소식이 없어요</b>
-        <p>{platform.mobile ? "휴대폰은 발주오라 창(탭)이 화면에 떠 있어야 진행돼요. 탭 목록에서 발주오라 창으로 가 주세요. " : "발주오라 창이 닫혔거나 연결이 끊겼을 수 있어요. 발주오라 창을 확인해 주세요. "}창을 닫았다면 취소한 뒤 다시 눌러 주세요(소식이 30분 동안 없으면 저절로 끝나요).</p>
+        <p>{platform.mobile ? "휴대폰은 발주오라 창(탭)이 화면에 떠 있어야 진행돼요. 탭 목록에서 발주오라 창으로 가 주세요. " : "발주오라 창이 닫혔거나 연결이 끊겼을 수 있어요. 발주오라 창을 확인해 주세요. "}창을 닫았다면 동기화 취소를 누른 뒤 다시 눌러 주세요(소식이 30분 동안 없으면 저절로 끝나요).</p>
         <div className="osync-wait-actions">
-          <button type="button" className="osync-wait-cancel" onClick={() => void state.cancel(job.id)} disabled={state.busy === "cancel"}>취소</button>
+          <CancelSyncButton state={state} kind={kind} />
         </div>
       </div>
     </div>
   );
 }
 
+// 취소 전에 DB센터에 반영한 것(전체 동기화를 반영 중에 취소했을 때 — 되돌리지 않음)
+function appliedText(totals: FullSyncApplyTotals | null | undefined) {
+  if (!totals) return "";
+  const categories = totals.categoriesCreated + totals.categoriesRenamed + totals.categoriesMoved + totals.categoriesReordered;
+  return [
+    totals.linked ? `이름 같은 상품 연결 ${count(totals.linked)}개` : "",
+    categories ? `카테고리 ${count(categories)}건` : "",
+    totals.productsUpdated + totals.initialUpdated ? `바뀐 상품 ${count(totals.productsUpdated + totals.initialUpdated)}개` : "",
+    totals.imported ? `새 상품 ${count(totals.imported)}개` : ""
+  ].filter(Boolean).join(" · ");
+}
+
+// 취소한 뒤 한 줄(2026-12-05): 발주오라 창 오른쪽 아래에서 취소했거나, 반영 중에 취소해 일부가 DB센터에 반영됐을 때만(운영 홈에서 누른 취소는 알림으로 충분) · 2시간 동안
+function CancelledPanel({ state, kind, runId, info, applied = null }: { state: OpsSyncState; kind: SyncKind; runId: string; info: SyncCancelInfo | null; applied?: FullSyncApplyTotals | null }) {
+  const key = `cancel:${runId}`;
+  const partial = appliedText(applied);
+  if (!info || state.dismissed.has(key) || Date.now() - parseTime(info.at).getTime() > 2 * 3600_000) return null;
+  if (info.from !== "runner" && !partial) return null;
+  return (
+    <section className="admin-card osync-panel is-cancelled" role="status">
+      <div className="osync-panel-head"><Icon3D name="cross-mark" tone="slate" size="sm" className="osync-panel-icon" /><h2>{SYNC_KIND_LABELS[kind]}를 취소했어요 · {hourMinute(info.at)}</h2><button type="button" className="osync-close" onClick={() => state.dismiss(key)} aria-label="닫기"><X size={17} /></button></div>
+      <p>{info.from === "runner" ? "발주오라 창 오른쪽 아래에서 취소했어요." : "운영 홈에서 취소했어요."} 남은 일은 하지 않았어요. 다시 하려면 동기화 버튼을 눌러 주세요.</p>
+      {partial && <p className="osync-sub">취소 전에 DB센터에 반영한 것(그대로 둬요): {partial}</p>}
+    </section>
+  );
+}
+
 function OrdersPanel({ state }: { state: OpsSyncState }) {
-  const { status, busy, finishedOrders, dismissed } = state;
+  const { status, finishedOrders, dismissed } = state;
   const runner = Boolean(useBaljuoraRunner());
   // 최근 7일 주문 현황 칸을 누르면 그 상태의 주문 목록(2026-11-29)
   const [ordersTab, setOrdersTab] = useState<SalesOrderTab | null>(null);
@@ -786,20 +875,20 @@ function OrdersPanel({ state }: { state: OpsSyncState }) {
         <div className="osync-panel-head">
           <Icon3D name={SYNC_ICONS.orders} tone="blue" size="sm" className="osync-panel-icon" />
           <h2>{job.status === "waiting" ? `주문 동기화 · ${waitingTitle(wait.stage, runner)}` : "주문 동기화 · 발주오라 주문을 읽는 중"}</h2>
-          <button type="button" className="osync-close" onClick={() => void state.cancel(job.id)} disabled={busy === "cancel"} aria-label="주문 동기화 취소" title="취소"><X size={17} /></button>
         </div>
         {job.status === "waiting" ? (
-          <WaitingBlock state={state} job={job} wait={wait} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 한 번 누르면 매출처·매입처·주문(상품 줄)·과세 여부를 읽어 DB센터에 맞춰요. 새 매입처는 공급사 관리에 등록해요.</>} />
+          <WaitingBlock state={state} kind="orders" job={job} wait={wait} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 한 번 누르면 매출처·매입처·주문(상품 줄)·과세 여부를 읽어 DB센터에 맞춰요. 새 매입처는 공급사 관리에 등록해요.</>} />
         ) : (
           <>
             <div className="osync-bar"><div style={{ width: `${percentOf(job, 15)}%` }} /></div>
             <p>{job.progress?.message || "발주오라 주문을 읽는 중…"}</p>
-            <SilentNotice state={state} job={job} />
+            <SilentNotice state={state} kind="orders" job={job} />
           </>
         )}
       </section>
     );
   }
+  if (job && job.status === "cancelled") return <CancelledPanel state={state} kind="orders" runId={job.id} info={status?.orders.cancelled ?? null} />;
   if (job && (job.status === "failed" || job.status === "expired") && !dismissed.has(job.id) && Date.now() - parseTime(job.createdAt).getTime() < 12 * 3600_000) {
     return (
       <section className="admin-card osync-panel is-error" role="status">
@@ -891,11 +980,10 @@ function ProductsPanel({ state }: { state: OpsSyncState }) {
         <div className="osync-panel-head">
           <Icon3D name={SYNC_ICONS.products} tone="green" size="sm" className="osync-panel-icon" />
           <h2>{phase === "waiting" ? `상품 동기화 · ${waitingTitle(wait.stage, runner)}` : stalled ? "상품 동기화 · 발주오라 창이 보내기로 이어 가지 못했어요" : "상품 동기화 · DB센터 → 발주오라"}</h2>
-          {activeJob && isActiveJob(activeJob) && <button type="button" className="osync-close" onClick={() => void state.cancel(activeJob.id)} disabled={busy === "cancel"} aria-label="상품 동기화 취소" title="취소"><X size={17} /></button>}
         </div>
         <ProductSteps phase={phase} />
         {phase === "waiting" ? (
-          <WaitingBlock state={state} job={compareJob} wait={wait} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 <b>한 번만</b> 누르면 발주오라 상품을 읽고, 같은 창에서 이어서 DB센터에서 바꾼 상품을 발주오라로 보내요.</>} />
+          <WaitingBlock state={state} kind="products" job={compareJob} wait={wait} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 <b>한 번만</b> 누르면 발주오라 상품을 읽고, 같은 창에서 이어서 DB센터에서 바꾼 상품을 발주오라로 보내요.</>} />
         ) : stalled ? (
           <>
             <p>발주오라 상품은 다 읽었는데 보내기를 시작하지 못했어요(발주오라 창을 닫았거나 연결이 끊김). <b>이어서 보내기</b>를 누르면 발주오라 창으로 보내기 작업을 보내요. 오른쪽 아래 동기화 버튼이 켜진 창이면 바로, 새로 열린 창이면 책갈피를 한 번 더 누르면 보내요.</p>
@@ -906,12 +994,13 @@ function ProductsPanel({ state }: { state: OpsSyncState }) {
             <div className="osync-bar"><div style={{ width: `${phase === "linking" ? 50 : percentOf(activeJob, 12)}%` }} /></div>
             <p>{phase === "linking" ? "방금 읽은 발주오라 값으로 보낼 변경을 정하는 중이에요. 발주오라 창을 닫지 말아 주세요." : activeJob?.progress?.message || PRODUCT_PHASE_TEXT[phase]}</p>
             {phase === "sending" && products.planned && <p className="osync-sub">보내는 것: {plannedText(products.planned)}</p>}
-            {(phase === "reading" || phase === "sending") && <SilentNotice state={state} job={activeJob} />}
+            {(phase === "reading" || phase === "sending") && <SilentNotice state={state} kind="products" job={activeJob} />}
           </>
         )}
       </section>
     );
   }
+  if (products && phase === "cancelled" && compareJob) return <CancelledPanel state={state} kind="products" runId={compareJob.id} info={products.cancelled ?? null} />;
   const failedJob = phase === "failed" ? (pushJob && !["done", "waiting", "running"].includes(pushJob.status) ? pushJob : compareJob) : null;
   if (products && failedJob && failedJob.status !== "cancelled" && !dismissed.has(failedJob.id) && Date.now() - parseTime(failedJob.createdAt).getTime() < 12 * 3600_000) {
     return (
@@ -1114,11 +1203,10 @@ function FullSyncPanel({ state }: { state: OpsSyncState }) {
         <div className="osync-panel-head">
           <Icon3D name={SYNC_ICONS.full} tone="amber" size="sm" className="osync-panel-icon" />
           <h2>{phase === "waiting" ? `전체 동기화 · ${waitingTitle(wait.stage, runner)}` : stalled ? "전체 동기화 · 발주오라 창이 이어 가지 못했어요" : "전체 동기화 · DB센터 ↔ 발주오라"}</h2>
-          {activeJob && isActiveJob(activeJob) && <button type="button" className="osync-close" onClick={() => void state.cancel(activeJob.id)} disabled={busy === "cancel"} aria-label="전체 동기화 취소" title="취소"><X size={17} /></button>}
         </div>
         <FullSteps phase={phase} />
         {phase === "waiting" ? (
-          <WaitingBlock state={state} job={compareJob} wait={wait} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 <b>한 번만</b> 누르면 ① 주문·매출처·매입처·상품·카테고리·배송 정책을 읽고 ② 발주오라에서 바뀐 것을 DB센터에 반영한 뒤 ③ 같은 창에서 DB센터에서 바뀐 것을 발주오라로 보내요.</>} />
+          <WaitingBlock state={state} kind="full" job={compareJob} wait={wait} text={<>열린 <b>발주오라 관리자 창</b>에서 즐겨찾기의 <b>두고푸드 동기화</b>를 <b>한 번만</b> 누르면 ① 주문·매출처·매입처·상품·카테고리·배송 정책을 읽고 ② 발주오라에서 바뀐 것을 DB센터에 반영한 뒤 ③ 같은 창에서 DB센터에서 바뀐 것을 발주오라로 보내요.</>} />
         ) : stalled ? (
           <>
             <p>발주오라 값은 다 읽었는데 발주오라 창이 이어 가지 못했어요(창을 닫았거나 연결이 끊김). <b>이어서 맞추기</b>를 누르면 이 화면에서 DB센터 반영을 마치고, 발주오라 창으로 보내기 작업을 보내요. 오른쪽 아래 동기화 버튼이 켜진 창이면 바로, 새로 열린 창이면 책갈피를 한 번 더 누르면 보내요.</p>
@@ -1137,12 +1225,13 @@ function FullSyncPanel({ state }: { state: OpsSyncState }) {
               ].filter(Boolean).join(" · ")}</p>
             )}
             {phase === "sending" && full.planned && <p className="osync-sub">보내는 것: {plannedText(full.planned)}</p>}
-            {(phase === "reading" || phase === "sending") && <SilentNotice state={state} job={activeJob} />}
+            {(phase === "reading" || phase === "sending") && <SilentNotice state={state} kind="full" job={activeJob} />}
           </>
         )}
       </section>
     );
   }
+  if (phase === "cancelled" && compareJob) return <CancelledPanel state={state} kind="full" runId={compareJob.id} info={full.cancelled ?? null} applied={full.apply?.startedAt ? full.apply.totals : null} />;
   const failedJob = phase === "failed" ? (pushJob && !["done", "waiting", "running"].includes(pushJob.status) ? pushJob : compareJob) : null;
   if (failedJob && failedJob.status !== "cancelled" && !dismissed.has(failedJob.id) && Date.now() - parseTime(failedJob.createdAt).getTime() < 12 * 3600_000) {
     return (

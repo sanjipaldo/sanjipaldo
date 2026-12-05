@@ -59,6 +59,7 @@ import { isSupplierAccount } from "@/components/auth/AdminGuard";
 import { AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 import { Icon3D, icon3dSrc, pageIconProps } from "@/components/icon3d/Icon3D";
+import { useHeadingNotes } from "@/lib/heading-notes";
 import { ADMIN_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { SupplierProfileAlert, SupplierProfileChangeLog } from "./supplier-profile-alerts";
@@ -778,6 +779,8 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
   const [openNavGroups, setOpenNavGroups] = useState<Record<AdminNavGroup, boolean>>(readAdminNavGroups);
   // 메뉴 목록은 왼쪽 칸 안에서 따로 스크롤됩니다. 위·아래에 메뉴가 더 있으면 그쪽을 흐리게 보여 줍니다.
   const navRef = useRef<HTMLElement>(null);
+  // 휴대폰 페이지 제목 설명 글: 두 줄까지만 · 누르면 펼치기(2026-12-05 콤팩트)
+  const headingNotes = useHeadingNotes(section);
   const [navScroll, setNavScroll] = useState({ up: false, down: false });
   const updateNavScroll = useCallback(() => {
     const nav = navRef.current;
@@ -980,7 +983,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
           <Link to="/admin/settings" className="topbar-tool is-account" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><img className="topbar-tool-3d" src={icon3dSrc("shield")} alt="" width="22" height="22" decoding="async" draggable={false} /><span className="topbar-tool-text">{adminName}</span></Link>
           <ThemeToggle look="3d" />
         </div></header>
-        <div className="admin-content" {...pageIconProps(ADMIN_ICONS[section].name, ADMIN_ICONS[section].tone)}>
+        <div className="admin-content" {...pageIconProps(ADMIN_ICONS[section].name, ADMIN_ICONS[section].tone)} ref={headingNotes.ref} onClick={headingNotes.onClick} onKeyDown={headingNotes.onKeyDown}>
           {loading ? <div className="admin-loading inline"><div className="spinner" /><span>데이터 불러오는 중…</span></div> : (
             <>
               {section === "home" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>운영 홈을 불러오는 중…</span></div>}><AdminHomeBoard overview={homeData} onRefresh={() => void refresh(true)} /></Suspense>}
@@ -1873,7 +1876,13 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
         <div className="excel-sync-panel">
           <div>
             <span className="excel-icon"><FileSpreadsheet size={21} /></span>
-            <div><strong>발주오라형 엑셀 상품 관리</strong><small>발주오라 상품리스트 엑셀을 그대로 올리면 가격·품절·노출이 반영되고 신규 상품이 등록됩니다. 가격 변경은 가격변동 이력에 자동 기록됩니다. "일괄변경 양식"은 받은 파일에서 원가(매입원가)·수강생 단가·기본가(일반공급가) 칸을 고쳐 올리면 고친 칸만 한 번에 바뀝니다(상품을 체크하면 아래 선택 막대 "엑셀로 가격 바꾸기"로 체크한 상품만 받을 수 있어요). 단가관리(danga-admin) "엑셀 일괄변경" 파일도 그대로 올리면 매입원가·수강생 단가(단가관리의 황금농부 수강생 그룹 공급가)·공급가를 골라 한 번에 바꿉니다. 공급사 "단가표" 엑셀은 "엑셀 대량 업로드"로 올리면 공급가(A급단가가 있으면 A급단가)를 원가로 넣고, 미리보기에서 입력한 마진(기본 수강생 단가 10%·일반공급가 20%) 이상으로 끝자리 00원에 맞춰 계산하며 없는 상품은 신규 등록합니다.</small></div>
+            <div><strong>발주오라형 엑셀 상품 관리</strong><small>발주오라 상품리스트 엑셀을 올리면 가격·품절·노출이 반영되고 새 상품은 등록돼요(가격 변경은 가격변동 이력에 기록).</small>
+              {/* 콤팩트(2026-12-05): 긴 설명은 접어 두고 엑셀 종류별로 나눠 보여 줌(내용은 그대로) */}
+              <details className="excel-sync-more"><summary>엑셀 종류별 쓰는 법</summary><ul>
+                <li><b>일괄변경 양식</b> — 받은 파일에서 원가(매입원가)·수강생 단가·기본가(일반공급가) 칸을 고쳐 올리면 고친 칸만 한 번에 바뀌어요. 상품을 체크하면 아래 선택 막대 "엑셀로 가격 바꾸기"로 체크한 상품만 받을 수 있어요.</li>
+                <li><b>단가관리(danga-admin) "엑셀 일괄변경" 파일</b> — 그대로 올리면 매입원가·수강생 단가(단가관리의 황금농부 수강생 그룹 공급가)·공급가를 골라 한 번에 바꿔요.</li>
+                <li><b>공급사 "단가표" 엑셀</b> — "엑셀 대량 업로드"로 올리면 공급가(A급단가가 있으면 A급단가)를 원가로 넣고, 미리보기에서 입력한 마진(기본 수강생 단가 10%·일반공급가 20%) 이상으로 끝자리 00원에 맞춰 계산해요. 없는 상품은 새로 등록해요.</li>
+              </ul></details></div>
           </div>
           <div className="excel-actions">
             <button type="button" className="selected-excel-action" title="체크한 상품을 발주오라 대량상품등록 양식으로 받습니다" onClick={() => void downloadSelectedWorkbook()} disabled={excelBusy || selectedProductIds.size === 0}><Download size={15} /> 선택 상품 {selectedProductIds.size > 0 ? `(${selectedProductIds.size})` : ""} 다운로드</button>
@@ -1882,7 +1891,6 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
             <button className="excel-upload-action" onClick={() => fileInputRef.current?.click()} disabled={excelBusy}><Upload size={15} /> 엑셀 업로드</button>
             <input ref={fileInputRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) { setNewCodes({}); void previewWorkbook(file, priceFields, contractOptions, {}); } }} />
           </div>
-          <div className="sync-status"><span /> 발주오라 API 자동연동 준비 · 보안 인증 연결 대기</div>
         </div>
         <div className="admin-toolbar product-filter-toolbar">
           <div className="search-field"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="상품명·상품코드 검색" /></div>

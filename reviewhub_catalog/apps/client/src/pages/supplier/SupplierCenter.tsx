@@ -43,6 +43,7 @@ import { AppInstallCard, AppInstallChip } from "@/components/app-install/AppInst
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { Icon3D, icon3dSrc, pageIconProps } from "@/components/icon3d/Icon3D";
+import { useHeadingNotes } from "@/lib/heading-notes";
 import { SUPPLIER_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
 import "@/components/navigation/topbar-tools.css";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
@@ -304,6 +305,8 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
   const [createOpen, setCreateOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
+  // 휴대폰 페이지 제목 설명 글: 두 줄까지만 · 누르면 펼치기(2026-12-05 콤팩트)
+  const headingNotes = useHeadingNotes(section);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -375,7 +378,7 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
             <ThemeToggle look="3d" />
           </div>
         </header>
-        <div className="admin-content" {...pageIconProps(SUPPLIER_ICONS[section].name, SUPPLIER_ICONS[section].tone)}>
+        <div className="admin-content" {...pageIconProps(SUPPLIER_ICONS[section].name, SUPPLIER_ICONS[section].tone)} ref={headingNotes.ref} onClick={headingNotes.onClick} onKeyDown={headingNotes.onKeyDown}>
           {section === "home" && <SupplierHome profile={profile} reloadKey={reloadKey} onCreate={openCreate} />}
           {section === "products" && <SupplierProducts reloadKey={reloadKey} onCreate={openCreate} onChanged={changed} />}
           {section === "requests" && <SupplierRequests reloadKey={reloadKey} onChanged={changed} />}

@@ -194,6 +194,10 @@ describe("공급사 대시보드: 판매 현황 · 자동 계산 정산 금액",
     expect(container.querySelectorAll(".sup-mini-cell.is-fee")).toHaveLength(3);
     expect(within(settle).getByText(/제품 파손·변질은 공급사가 100% 책임지고 보상/)).toBeTruthy();
     expect(screen.getByText("2026년 11월 판매 금액")).toBeTruthy();
+    // 큰 숫자는 '원'까지 한 줄(2026-12-05 "172,200 / 원이 두 줄로"): 글자 폭(em)을 넘겨 카드보다 넓으면 CSS가 카드 폭에 맞춰 글자를 줄임
+    const amounts = [...container.querySelectorAll<HTMLElement>(".admin-home-stat-grid strong.stat-fit")];
+    expect(amounts.length).toBeGreaterThanOrEqual(3);
+    for (const amount of amounts) expect(Number(amount.style.getPropertyValue("--stat-fit"))).toBeGreaterThan(1);
   });
 
   it("매일 정산: '오늘 판매분은 오늘 입금', 입금을 확인한 뒤 출고 안내", async () => {

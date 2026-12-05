@@ -34,11 +34,15 @@
  *     ② 모든 요청(발주오라·DB센터·이미지)에 시간 제한(본문까지) · 읽기(GET)는 연결이 끊기면 두 번 다시 · 발주오라 로그인 잠금은 20초까지만 기다림
  *     ③ 앞 작업이 3분 넘게 아무 요청도 하지 않으면 멈춘 것으로 보고 기다리는 새 작업을 시작(책갈피를 다시 눌러도 새로 시작)
  *     ④ 휴대폰에서 이 창(탭)으로 돌아오면 새 작업·멈춘 작업·로그인 기다리던 작업을 바로 확인 · 작업을 받을 때 버전(?v=)을 보냄
+ * 16) (1.21.0) 동기화 취소(2026-12-05 관리자 요청 "발주오라에서 책갈피가 돌면 오른쪽 아래에 뜨는 데서도 쉽게 동기화 취소"):
+ *     오른쪽 아래 동기화 버튼 위 '동기화 취소'(작업 중·로그인 기다리는 중) · 진행 패널 '동기화 취소' → 확인 → 이 창의 요청을 바로 끊고
+ *     DB센터에 POST /runner/:code/cancel(지금 작업·이어 가는 작업·로그인 기다리던 작업·앞 작업 뒤에 기다리던 작업) → 버튼 '동기화 취소됨'.
+ *     DB센터 운영 홈에서 취소하면 진행 알림의 409를 보고 바로 멈추고, 오류(빨강)가 아니라 '동기화 취소됨'으로 끝납니다.
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.20.0";
+  var VERSION = "1.21.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -126,6 +130,10 @@
       var controller = Controller ? new Controller() : null;
       var sent = Object.assign({}, request);
       if (controller && !sent.signal) sent.signal = controller.signal;
+      // 1.21.0: 동기화 취소 때 이 실행의 진행 중인 요청을 바로 끊으려고 모아 둡니다(settings.registry = Set).
+      var registry = settings.registry && controller ? settings.registry : null;
+      if (registry) registry.add(controller);
+      var forget = function () { if (registry) registry.delete(controller); };
       var deadline = Date.now() + ms;
       var track = settings.track !== false;
       if (track) markActivity(win);
@@ -141,6 +149,7 @@
             resolve(value);
           }, function (error) {
             clearTimeout(timer);
+            forget();
             if (track) markActivity(win);
             reject(error);
           });
@@ -156,10 +165,10 @@
           statusText: response.statusText,
           headers: response.headers,
           url: response.url,
-          json: function () { return within(response.json()); },
-          text: function () { return within(response.text()); },
-          blob: function () { return within(response.blob()); },
-          arrayBuffer: function () { return within(response.arrayBuffer()); }
+          json: function () { return within(response.json()).finally(forget); },
+          text: function () { return within(response.text()).finally(forget); },
+          blob: function () { return within(response.blob()).finally(forget); },
+          arrayBuffer: function () { return within(response.arrayBuffer()).finally(forget); }
         };
       });
     };
@@ -3700,7 +3709,9 @@
     panel.id = "doogo-sync-panel";
     panel.setAttribute("role", "status");
     panel.style.cssText = "box-sizing:border-box;position:fixed;right:18px;bottom:18px;z-index:2147483647;width:min(420px,calc(100vw - 36px));max-height:70vh;display:flex;flex-direction:column;gap:10px;padding:16px 16px 14px;border:2px solid #163300;border-radius:16px;background:#fff;color:#0e0f0c;box-shadow:0 18px 50px rgba(0,0,0,.25);font:14px/1.5 -apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;";
-    panel.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><strong data-title style="font-size:15px"></strong><button type="button" data-close aria-label="' + closeLabel + '" style="border:0;background:#f1f3ef;border-radius:8px;padding:4px 10px;font-size:13px;cursor:pointer">' + closeLabel + '</button></div><p data-status style="margin:0;font-weight:700"></p><div style="height:8px;border-radius:99px;background:#e8ebe6;overflow:hidden"><div data-bar style="height:100%;width:0;background:#9fe870;transition:width .3s"></div></div><ol data-log style="margin:0;padding:0 0 0 18px;overflow:auto;max-height:36vh;font-size:12.5px;color:#454745"></ol><div data-actions style="display:none;flex-wrap:wrap;gap:8px"></div><small data-note style="color:#6b6e6a"></small>';
+    // 1.21.0: 작업 패널 머리에 '동기화 취소'(누르면 확인 뒤 이 창의 요청을 끊고 DB센터에 취소를 알림)
+    var cancelButton = typeof settings.onCancel === "function" ? '<button type="button" data-cancel aria-label="동기화 취소" style="border:1px solid #f1c6c2;background:#fff7f6;color:#b42318;border-radius:8px;padding:4px 10px;font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap">동기화 취소</button>' : "";
+    panel.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><strong data-title style="font-size:15px"></strong><span style="display:inline-flex;flex:0 0 auto;gap:6px">' + cancelButton + '<button type="button" data-close aria-label="' + closeLabel + '" style="border:0;background:#f1f3ef;border-radius:8px;padding:4px 10px;font-size:13px;cursor:pointer">' + closeLabel + '</button></span></div><p data-status style="margin:0;font-weight:700"></p><div style="height:8px;border-radius:99px;background:#e8ebe6;overflow:hidden"><div data-bar style="height:100%;width:0;background:#9fe870;transition:width .3s"></div></div><ol data-log style="margin:0;padding:0 0 0 18px;overflow:auto;max-height:36vh;font-size:12.5px;color:#454745"></ol><div data-actions style="display:none;flex-wrap:wrap;gap:8px"></div><small data-note style="color:#6b6e6a"></small>';
     panel.querySelector("[data-title]").textContent = settings.title || "두고푸드 DB센터 → 발주오라 동기화";
     panel.querySelector("[data-note]").textContent = settings.note || (minimizable
       ? "끝날 때까지 이 창을 닫지 마세요. '접기'를 누르면 오른쪽 아래 동기화 버튼으로 줄어들고 작업은 계속돼요. 결과는 DB센터 화면에도 그대로 보입니다."
@@ -3714,6 +3725,15 @@
       percent: null,
       statusText: "",
       element: panel,
+      // 1.21.0: '동기화 취소' 단추 보이기·숨기기(작업이 끝나면 숨김)
+      cancellable: function (on) {
+        var button = panel.querySelector("[data-cancel]");
+        if (button) button.style.display = on ? "" : "none";
+      },
+      // 1.21.0: 패널 아래 안내 글(취소로 끝나면 "작업은 계속돼요" 대신 바꿈)
+      note: function (text) {
+        panel.querySelector("[data-note]").textContent = String(text || "");
+      },
       status: function (text) {
         api.statusText = String(text || "");
         panel.querySelector("[data-status]").textContent = text;
@@ -3786,6 +3806,8 @@
       if (minimizable && !pending) api.hide();
       else api.close();
     });
+    var cancelElement = panel.querySelector("[data-cancel]");
+    if (cancelElement) cancelElement.addEventListener("click", function () { settings.onCancel(api); });
     if (activeResident) activeResident.panelShown(api);
     return api;
   }
@@ -3803,6 +3825,7 @@
   var RESIDENT_KEY = "__doogoSyncResident";
   var FAB_ID = "doogo-sync-fab";
   var RUNNER_MESSAGE = "doogo-runner";
+  var CANCEL_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>';
   var FAB_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/></svg>';
   var FAB_CSS = "#doogo-sync-fab{all:initial;box-sizing:border-box;position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom, 0px));z-index:2147483646;display:inline-flex;align-items:center;gap:8px;min-height:52px;padding:0 18px 0 15px;border:2px solid #9fe870;border-radius:999px;background:#163300;color:#9fe870;font:800 15px/1.2 -apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;letter-spacing:-.01em;box-shadow:0 10px 28px rgba(0,0,0,.28);cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}"
     + "#doogo-sync-fab[hidden]{display:none}"
@@ -3812,6 +3835,14 @@
     + "#doogo-sync-fab[data-state=done]{background:#9fe870;color:#163300;border-color:#163300}"
     + "#doogo-sync-fab[data-state=error]{background:#fff;color:#c2343f;border-color:#c2343f}"
     + "#doogo-sync-fab[data-state=login]{background:#fff8e6;color:#6a4b00;border-color:#e0a100}"
+    + "#doogo-sync-fab[data-state=cancelled]{background:#f4f5f3;color:#454745;border-color:#9aa19a}"
+    // 1.21.0: 동기화 버튼 바로 위 '동기화 취소'(작업 중·로그인 기다리는 중에만)
+    + "#doogo-sync-fab-cancel{all:initial;box-sizing:border-box;position:fixed;right:16px;bottom:calc(78px + env(safe-area-inset-bottom, 0px));z-index:2147483646;display:inline-flex;align-items:center;gap:6px;min-height:42px;padding:0 15px 0 12px;border:2px solid #c2343f;border-radius:999px;background:#fff;color:#c2343f;font:800 14px/1.2 -apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;box-shadow:0 8px 22px rgba(0,0,0,.22);cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}"
+    + "#doogo-sync-fab-cancel[hidden]{display:none}"
+    + "#doogo-sync-fab-cancel[disabled]{opacity:.6;cursor:default}"
+    + "#doogo-sync-fab-cancel svg{flex:0 0 auto;display:block}"
+    + "#doogo-sync-fab-cancel span{all:unset;white-space:nowrap}"
+    + "#doogo-sync-fab-cancel:focus-visible{outline:3px solid #2a78d6;outline-offset:3px}"
     + "#doogo-sync-fab:focus-visible{outline:3px solid #2a78d6;outline-offset:3px}"
     + "@keyframes doogo-sync-spin{to{transform:rotate(360deg)}}"
     + "@media (prefers-reduced-motion:reduce){#doogo-sync-fab[data-state=running] svg{animation:none}}";
@@ -3843,13 +3874,24 @@
     style.textContent = FAB_CSS;
     var stale = doc.getElementById(FAB_ID);
     if (stale) stale.remove();
+    var staleCancel = doc.getElementById(FAB_ID + "-cancel");
+    if (staleCancel) staleCancel.remove();
     var fab = doc.createElement("button");
     fab.type = "button";
     fab.id = FAB_ID;
     fab.innerHTML = FAB_ICON + "<span data-fab-text>동기화</span>";
     doc.body.appendChild(fab);
+    // 1.21.0: 동기화 버튼 바로 위 '동기화 취소'(작업 중·로그인 기다리는 중·다음 작업이 기다릴 때만 보임)
+    var cancelFab = doc.createElement("button");
+    cancelFab.type = "button";
+    cancelFab.id = FAB_ID + "-cancel";
+    cancelFab.innerHTML = CANCEL_ICON + "<span>동기화 취소</span>";
+    cancelFab.setAttribute("aria-label", "두고푸드 동기화 취소");
+    cancelFab.title = "두고푸드 동기화 취소 · 지금까지 바뀐 것은 그대로 두고 남은 일은 하지 않아요";
+    cancelFab.hidden = true;
+    doc.body.appendChild(cancelFab);
 
-    var state = { disposed: false, job: "idle", panel: null, queued: null, started: {}, lastResult: "", lastPath: null, ticks: 0, doneTimer: 0, lift: 0, loginCode: null, loginPath: null, loginTries: 0 };
+    var state = { disposed: false, job: "idle", panel: null, queued: null, started: {}, lastResult: "", lastPath: null, ticks: 0, doneTimer: 0, lift: 0, loginCode: null, loginPath: null, loginTries: 0, cancelling: false };
     var resident = null;
 
     function panelVisible() {
@@ -3866,11 +3908,16 @@
         : state.job === "done" ? "동기화 완료"
           : state.job === "error" ? "동기화 확인"
             : state.job === "login" ? "로그인하면 시작"
-              : "동기화";
+              : state.job === "cancelled" ? "동기화 취소됨"
+                : "동기화";
       fab.querySelector("[data-fab-text]").textContent = text;
       var label = "두고푸드 " + text + (state.job === "running" ? " · 눌러서 진행 보기" : state.job === "login" ? " · 발주오라에 로그인하면 기다리는 작업이 시작돼요(누르면 다시 확인)" : " · 눌러서 할 일 고르기");
       fab.setAttribute("aria-label", label);
       fab.title = label;
+      // 1.21.0: '동기화 취소'는 작업 중·로그인 기다리는 중·다음 작업이 기다릴 때만(진행 패널이 보이면 패널의 '동기화 취소'를 씀)
+      var cancellable = state.job === "running" || state.job === "login" || Boolean(state.queued);
+      cancelFab.hidden = fab.hidden || !cancellable;
+      cancelFab.disabled = state.cancelling;
     }
 
     // DB센터 창(이 창을 연 창)에만 "켜져 있음 · 지금 경로 · 상태"를 알립니다. DB센터 주소가 아니면 브라우저가 버립니다.
@@ -3967,6 +4014,7 @@
         if (lift !== state.lift) {
           state.lift = lift;
           fab.style.bottom = lift ? lift + "px" : "";
+          cancelFab.style.bottom = lift ? lift + 62 + "px" : "";
         }
       } catch { /* 자리를 못 재면 기본 자리 */ }
     }
@@ -3981,11 +4029,20 @@
       try { hash = String(win.location.hash || ""); } catch { hash = ""; }
       if (/doogo-sync=/.test(hash)) checkLocation();
       else if (state.job === "login" && (where.path !== state.loginPath || state.ticks % 15 === 0)) retryLogin(false);
-      if (state.queued && !releaseStuck() && state.ticks % HELLO_REPEAT_TICKS === 0) void sendHello(win, doogoOrigin, state.queued, "queued");
+      if (state.queued && !releaseStuck() && state.ticks % HELLO_REPEAT_TICKS === 0) {
+        var queuedCode = state.queued;
+        void sendHello(win, doogoOrigin, queuedCode, "queued").then(function (answer) {
+          // 1.21.0: DB센터에서 기다리던 다음 작업을 취소했으면(또는 없어짐) 줄에서 뺍니다(앞 작업이 끝난 뒤 취소된 작업을 시작하지 않게).
+          if (state.disposed || state.queued !== queuedCode || !answer || !(answer.gone || answer.status === "cancelled")) return;
+          state.queued = null;
+          if (state.panel && !state.panel.closed) state.panel.log("DB센터에서 기다리던 다음 작업을 취소했어요.");
+          render();
+        });
+      }
     }
 
     async function openMenu() {
-      if (state.job === "done" || state.job === "error") { state.job = "idle"; render(); }
+      if (state.job === "done" || state.job === "error" || state.job === "cancelled") { state.job = "idle"; render(); }
       win.__doogoSyncChoosing = true;
       var picked;
       try { picked = await chooseMode(win, { fromFab: true, last: state.lastResult }); } finally { win.__doogoSyncChoosing = false; }
@@ -4008,6 +4065,10 @@
       }
       if (state.job === "login" && state.loginCode) { retryLogin(true); return; }
       void openMenu();
+    });
+    cancelFab.addEventListener("click", function () {
+      if (state.disposed || state.cancelling) return;
+      void cancelSync(win, doogoOrigin);
     });
     win.addEventListener("hashchange", onLocation);
     win.addEventListener("focus", onLocation);
@@ -4056,6 +4117,11 @@
           beat("ready");
           return;
         }
+        if (outcome === "cancelled") {
+          // 1.21.0: 이 창·DB센터에서 취소 — 오류(빨강)가 아니라 '동기화 취소됨'(2분 뒤 '동기화'), 기다리던 작업도 지움
+          resident.cancelled(panel, (panel && panel.statusText) || "동기화를 취소했어요.");
+          return;
+        }
         state.loginCode = null;
         state.loginTries = 0;
         state.job = outcome === "done" ? "done" : "error";
@@ -4081,6 +4147,30 @@
         if (state.panel && !state.panel.closed) { state.panel.show(); return true; }
         return false;
       },
+      // 1.21.0 동기화 취소: 지금 패널 · 기다리던 작업(앞 작업 뒤·로그인)을 지움(busy = 취소를 DB센터에 알리는 중) · 끝난 뒤 '동기화 취소됨'
+      panel: function () { return state.panel; },
+      clearPending: function (busy) {
+        if (state.disposed) return;
+        state.queued = null;
+        state.loginCode = null;
+        state.loginTries = 0;
+        state.cancelling = Boolean(busy);
+        render();
+      },
+      cancelled: function (panel, text) {
+        if (state.disposed) return;
+        state.cancelling = false;
+        state.queued = null;
+        state.loginCode = null;
+        state.loginTries = 0;
+        state.job = "cancelled";
+        state.lastResult = text || "동기화를 취소했어요.";
+        if (state.doneTimer) clearTimeout(state.doneTimer);
+        // DB센터에는 '켜져 있음'(다음 작업을 받을 수 있음)으로 알립니다.
+        render();
+        beat("ready");
+        state.doneTimer = setTimeout(function () { if (state.job === "cancelled") { state.job = "idle"; render(); } }, 120000);
+      },
       check: checkLocation,
       tick: tick,
       state: function () { return { job: state.job, queued: state.queued, lastResult: state.lastResult, lastPath: state.lastPath, lift: state.lift, loginCode: state.loginCode, loginTries: state.loginTries }; },
@@ -4096,6 +4186,7 @@
         win.removeEventListener("resize", onResize);
         if (typeof doc.removeEventListener === "function") doc.removeEventListener("visibilitychange", onVisible);
         if (fab.parentNode) fab.remove();
+        if (cancelFab.parentNode) cancelFab.remove();
         if (activeResident === resident) activeResident = null;
         if (win[RESIDENT_KEY] === resident) win[RESIDENT_KEY] = null;
       }
@@ -4243,6 +4334,83 @@
     return runSyncJob(win, doogoOrigin, code);
   }
 
+  // ─── 동기화 취소(1.21.0) ─────────────────────────────────────────────────────
+  // 2026-12-05 관리자 요청 "발주오라에서 책갈피가 돌면 오른쪽 아래에 뜨는 데서도 쉽게 동기화 취소":
+  // 오른쪽 아래 '동기화 취소'·진행 패널 '동기화 취소' → 확인 → 이 창의 요청을 바로 끊고(새 요청도 보내지 않음) DB센터에 취소를 알립니다
+  // (지금 작업 · 이어 가는 작업 · 로그인 기다리던 작업 · 앞 작업 뒤에 기다리던 작업). 지금까지 바뀐 것은 되돌리지 않습니다(남은 일만 하지 않음).
+  // 이 실행 멈추기: 실행 번호를 바꿔(guardFetch가 새 요청을 막음) 진행 중인 요청을 끊습니다. by = runner(이 창) · doogo(DB센터에서 취소).
+  function stopRun(win, current, by) {
+    if (!current || current.cancelled) return;
+    current.cancelled = by;
+    if (win.__doogoSyncRunId === current.runId) {
+      win.__doogoSyncRunId = 0;
+      win.__doogoSyncRunning = false;
+    }
+    current.controllers.forEach(function (controller) { try { controller.abort(); } catch { /* 무시 */ } });
+    current.controllers.clear();
+  }
+
+  // DB센터에 취소 알리기(작업 코드로만 — 다른 작업은 건드리지 못함). 돌려받는 것: { ok, data | message }
+  function postCancel(win, doogoOrigin, code) {
+    var request = guardFetch(win, win.fetch.bind(win), { timeoutFor: function () { return TIMEOUT_MS.doogoSmall; }, label: "DB센터 응답", track: false });
+    return request(doogoOrigin + "/api/baljuora/runner/" + encodeURIComponent(code) + "/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .then(function (response) {
+        return response.json().catch(function () { return null; }).then(function (json) {
+          if (!response.ok || !json || json.ok === false) return { ok: false, status: response.status, message: (json && json.error && json.error.message) || "DB센터 응답 오류(" + response.status + ")" };
+          return { ok: true, status: response.status, data: json.data || {} };
+        });
+      })
+      .catch(function (error) { return { ok: false, status: 0, message: describeError(error) }; });
+  }
+
+  // 1.21.0: 취소로 끝난 작업 패널 아래 안내(예전 "끝날 때까지 이 창을 닫지 마세요 … 작업은 계속돼요" 대신)
+  var CANCELLED_NOTE = "취소한 작업은 다시 이어지지 않아요. 이 창을 열어 두면 다음 동기화는 DB센터 버튼만 눌러도 바로 시작돼요.";
+
+  function cancelAnswerText(answers) {
+    var done = answers.filter(function (answer) { return answer.ok; });
+    if (answers.length && !done.length) return "이 창의 동기화는 멈췄지만 DB센터에 알리지 못했어요(" + answers[0].message + "). DB센터 운영 홈에서 '동기화 취소'를 한 번 더 눌러 주세요.";
+    var first = done.length ? done[0].data || {} : {};
+    if (done.length && first.cancelled === false && first.message) return "동기화를 멈췄어요. " + first.message;
+    return "동기화를 취소했어요. 지금까지 바뀐 것은 그대로 두고 남은 일은 하지 않아요. DB센터 운영 홈에도 '취소했어요'로 보여요.";
+  }
+
+  async function cancelSync(win, doogoOrigin, options) {
+    var settings = options || {};
+    var resident = activeResident;
+    var info = resident && typeof resident.state === "function" ? resident.state() : {};
+    var current = win.__doogoSyncCurrent && win.__doogoSyncRunning && win.__doogoSyncRunId === win.__doogoSyncCurrent.runId ? win.__doogoSyncCurrent : null;
+    var codes = [];
+    [current && current.code, info.loginCode, info.queued].forEach(function (code) {
+      if (code && !codes.some(function (seen) { return codeKey(seen) === codeKey(code); })) codes.push(code);
+    });
+    if (!codes.length) return { cancelled: false, codes: codes };
+    if (!settings.skipConfirm && typeof win.confirm === "function" && !win.confirm("동기화를 취소할까요?\n지금까지 바뀐 것은 그대로 두고, 남은 일은 하지 않아요.")) return { cancelled: false, asked: true, codes: codes };
+    var panel = (current && current.panel) || (resident && typeof resident.panel === "function" ? resident.panel() : null);
+    // 1) 이 창: 기다리던 작업(앞 작업 뒤·로그인)을 지우고 지금 작업의 요청을 바로 끊음
+    if (resident && typeof resident.clearPending === "function") resident.clearPending(true);
+    clearLoginWait(win);
+    if (current) stopRun(win, current, "runner");
+    if (panel && !panel.closed) {
+      panel.cancellable(false);
+      panel.status("동기화를 취소하는 중… DB센터에 알리는 중이에요.");
+    }
+    // 2) DB센터에 알림(작업 코드마다)
+    var answers = [];
+    for (var index = 0; index < codes.length; index += 1) answers.push(await postCancel(win, doogoOrigin, codes[index]));
+    var text = cancelAnswerText(answers);
+    if (panel && !panel.closed) {
+      var unreported = answers.length > 0 && answers.every(function (answer) { return !answer.ok; });
+      var stoppedOnly = answers.some(function (answer) { return answer.ok && answer.data && answer.data.cancelled === false; });
+      panel.status(text);
+      // 기록 줄은 짧게(위 굵은 글과 같은 문장을 두 번 쓰지 않음) — DB센터에 못 알렸으면 그 안내를 빨간 줄로
+      panel.log(unreported ? text : stoppedOnly ? "이 창의 동기화를 멈췄어요." : "이 창에서 동기화를 취소했어요.", unreported);
+      panel.note(CANCELLED_NOTE);
+    }
+    // 3) 버튼 '동기화 취소됨'(지금 작업이 끝날 때도 같은 상태로)
+    if (resident && typeof resident.cancelled === "function") resident.cancelled(panel, text);
+    return { cancelled: true, codes: codes, answers: answers };
+  }
+
   // 작업 코드 하나를 실행합니다(책갈피를 누를 때 · 1.12.0부터는 이 창에 남은 버튼이 DB센터에서 온 코드를 받을 때도).
   async function runSyncJob(win, doogoOrigin, code, options) {
     var opts = options || {};
@@ -4257,7 +4425,10 @@
     win.__doogoSyncRunId = runId;
     markActivity(win);
     var resident = activeResident;
-    var panel = createPanel(win.document, { minimize: true });
+    var panel = createPanel(win.document, { minimize: true, onCancel: function () { void cancelSync(win, doogoOrigin); } });
+    // 1.21.0: 동기화 취소가 이 실행을 찾고(지금 작업 코드 — 이어 가면 바뀜) 진행 중인 요청을 끊을 수 있게
+    var current = { runId: runId, code: code, panel: panel, controllers: new Set(), cancelled: null };
+    win.__doogoSyncCurrent = current;
     if (resident) resident.jobStarted(code);
     var outcome = "error";
     panel.status("DB센터에서 작업을 받는 중…");
@@ -4268,6 +4439,7 @@
     var doogoFetch = guardFetch(win, win.fetch.bind(win), {
       label: "DB센터 응답",
       stopped: stopped,
+      registry: current.controllers,
       timeoutFor: function (url) {
         var match = /\/runner\/[^/?#]+(\/[a-z-]+)?/.exec(url);
         return doogoTimeoutFor(match && match[1] ? match[1] : "");
@@ -4293,7 +4465,10 @@
         var now = Date.now();
         if (now - lastProgressAt > 1500) {
           lastProgressAt = now;
-          postJson("/progress", { done: done, total: total, message: message }).catch(function () { /* 진행 표시는 실패해도 계속 */ });
+          postJson("/progress", { done: done, total: total, message: message }).catch(function (error) {
+            // 진행 표시는 실패해도 계속 — 단 DB센터에서 취소한 작업(409)이면 바로 멈춤(1.21.0, 다음 결과를 보낼 때까지 읽지 않게)
+            if (error && error.status === 409 && /취소/.test(error.message || "")) stopRun(win, current, "doogo");
+          });
         }
       },
       log: function (text, isError) { panel.log(text, isError); },
@@ -4322,7 +4497,8 @@
       var pageFetch = guardFetch(win, win.fetch.bind(win), {
         timeoutFor: baljuoraTimeoutFor,
         label: function (url) { return String(url).indexOf(doogoOrigin) === 0 ? "DB센터 응답" : "발주오라 응답"; },
-        stopped: stopped
+        stopped: stopped,
+        registry: current.controllers
       });
       var runnerEnv = { fetch: pageFetch, locks: win.navigator && win.navigator.locks, consoleOrigin: win.location.origin, pagePath: win.location.pathname, loadedScripts: loadedScripts, apiBase: win.__doogoSyncApiBase || API_BASE, doogoOrigin: doogoOrigin, convertImage: makeImageConverter(win), resourceEntries: resourceEntries };
       runner = createRunner(runnerEnv);
@@ -4339,6 +4515,8 @@
         var stopText = answer && (answer.gone || (answer.status && answer.status !== "waiting")) ? helloStopText(answer) : "";
         if (stopText) {
           clearLoginWait(win);
+          // 1.21.0: DB센터에서 취소한 작업이면 오류가 아니라 '동기화 취소됨'으로 끝냅니다(아래 finally).
+          if (answer && answer.status === "cancelled") current.cancelled = "doogo";
           panel.status(stopText);
           panel.log(describeError(loginError));
           return;
@@ -4395,6 +4573,7 @@
           return;
         }
         code = next.next.code;
+        current.code = code;
         var pushJob = await postJson("");
         panel.log((fullSync ? "DB센터 반영을 마쳤습니다. 이어서 보내기: DB센터 변경 " : "이어서 보내기: DB센터 변경 ") + pushJob.plan.items.length + "개" + (pushJob.plan.categoryTree ? " + 카테고리 맞추기" : "") + ((pushJob.plan.bundleItems || []).length ? " + 묶음상품 " + pushJob.plan.bundleItems.length + "개" : ""));
         var chained = await nextRunner().runPush(pushJob.plan, report, code);
@@ -4428,6 +4607,7 @@
             panel.progress(1, 1);
           } else {
             code = nextSync.next.code;
+            current.code = code;
             var compareJob = await postJson("");
             panel.log("② 상품 동기화: 발주오라 상품을 읽는 중…");
             var comparedAll = await nextRunner().runCompare(compareJob.plan, report);
@@ -4444,15 +4624,33 @@
       try { win.sessionStorage.removeItem("doogo-sync-code"); } catch { /* 무시 */ }
       outcome = "done";
     } catch (error) {
-      var message = describeError(error);
-      panel.status("중단: " + message);
-      panel.log(message, true);
-      try {
-        await postJson("/results", { final: true, error: message, diagnostics: runner ? runner.diagnostics({ fatal: true }) : { version: VERSION, fatal: true } });
-      } catch { /* 작업이 이미 끝났거나 만료 */ }
+      // 1.21.0: DB센터에서 취소한 작업(결과·이어 가기가 409 "…취소…")은 오류가 아니라 취소로 끝냅니다(이 창에서 누른 취소는 이미 표시됨).
+      if (!current.cancelled && error && error.status === 409 && /취소/.test(error.message || "")) stopRun(win, current, "doogo");
+      if (!current.cancelled) {
+        var message = describeError(error);
+        panel.status("중단: " + message);
+        panel.log(message, true);
+        try {
+          await postJson("/results", { final: true, error: message, diagnostics: runner ? runner.diagnostics({ fatal: true }) : { version: VERSION, fatal: true } });
+        } catch { /* 작업이 이미 끝났거나 만료 */ }
+      }
     } finally {
-      // 1.20.0: 멈춘 작업으로 보고 끝낸 실행(다른 실행이 번호를 바꿈)은 새 작업의 '작업 중' 표시·버튼 상태를 건드리지 않습니다.
-      if (!stopped()) {
+      if (win.__doogoSyncCurrent === current) win.__doogoSyncCurrent = null;
+      if (outcome !== "login") panel.cancellable(false);
+      if (current.cancelled) {
+        // 1.21.0: 취소한 실행 — 다른 작업이 이미 이 창에서 시작했으면 그 작업의 버튼 상태는 건드리지 않습니다.
+        outcome = "cancelled";
+        if (win.__doogoSyncRunId === runId) {
+          win.__doogoSyncRunning = false;
+          win.__doogoSyncRunId = 0;
+        }
+        if (current.cancelled === "doogo" && !panel.closed) {
+          panel.status("DB센터에서 동기화를 취소했어요. 지금까지 바뀐 것은 그대로 두고 남은 일은 하지 않았어요.");
+          panel.log("DB센터에서 취소한 작업이라 여기서 멈췄어요.");
+        }
+        if (!panel.closed) panel.note(CANCELLED_NOTE);
+        if (!win.__doogoSyncRunning && resident) resident.jobEnded("cancelled", panel, code);
+      } else if (!stopped()) {
         win.__doogoSyncRunning = false;
         win.__doogoSyncRunId = 0;
         if (resident) resident.jobEnded(outcome, panel, code);
@@ -4469,6 +4667,8 @@
     guardFetch: guardFetch,
     sendHello: sendHello,
     helloStopText: helloStopText,
+    cancelSync: cancelSync,
+    cancelAnswerText: cancelAnswerText,
     baljuoraTimeoutFor: baljuoraTimeoutFor,
     toNumber: toNumber,
     unwrap: unwrap,

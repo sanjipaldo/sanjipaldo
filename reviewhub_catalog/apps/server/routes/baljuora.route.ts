@@ -64,7 +64,7 @@ import { cancelCategoryAlign, getCategoryAlignPreview, runCategoryAlignStep } fr
 import { listSalesOrders, parseSalesOrderQuery } from "../services/sales-orders";
 import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
 import { continueAllFromAdmin, continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, startAllSync, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
-import { continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
+import { cancelOpsSync, cancelSyncFromRunner, continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
 import { getBundleOverview } from "../services/baljuora-bundles";
 import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jobs";
 import { getBaljuoraSyncTimes, recordBaljuoraPull } from "../services/baljuora-sync-times";
@@ -360,6 +360,19 @@ baljuoraRouter.post("/admin/ops-sync/full/start", adminRoute, async (c) => {
 baljuoraRouter.post("/admin/ops-sync/full/continue", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await continueFullSyncFromAdmin()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 운영 홈 '동기화 취소'(2026-12-05 관리자 요청): 주문·상품·전체 동기화를 어느 단계에서든(기다림·읽기·DB센터 반영·이어 가기·보내기) 멈춥니다.
+// 이미 끝났으면 409, 이미 취소했으면 already. 공개 단가표 바뀜 표시는 올리지 않음(반영 중 취소면 반영한 만큼 서버가 직접 올림).
+baljuoraRouter.post("/admin/ops-sync/cancel", adminRoute, async (c) => {
+  const parsed = z.object({ kind: z.enum(["orders", "products", "full"]) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "취소할 동기화(주문·상품·전체)를 골라 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await cancelOpsSync(parsed.data.kind, user?.username || user?.email || null)));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -966,6 +979,18 @@ baljuoraRouter.post("/runner/:code/next", publicRoute, async (c) => {
   if (!code.success) return c.json(apiFailure("INVALID_INPUT", "작업 코드를 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await runnerNext(code.data)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 발주오라 창 오른쪽 아래 '동기화 취소'(2026-12-05, 책갈피 1.21.0): 작업 코드로 그 작업을 멈춥니다(운영 홈 회차면 이어 가기·DB센터 반영·보내기까지).
+// 끝난 작업도 200 + cancelled false + 까닭(책갈피가 문구만 보여 줌). 작업 코드는 SHA-256으로만 찾습니다(다른 작업은 건드리지 못함).
+baljuoraRouter.post("/runner/:code/cancel", publicRoute, async (c) => {
+  const code = CodeSchema.safeParse(c.req.param("code"));
+  if (!code.success) return c.json(apiFailure("INVALID_INPUT", "작업 코드를 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await cancelSyncFromRunner(code.data)));
   } catch (error) {
     return errorResponse(c, error);
   }

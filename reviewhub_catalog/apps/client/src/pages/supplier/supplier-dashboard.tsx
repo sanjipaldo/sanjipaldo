@@ -5,7 +5,7 @@
 // 2026-11-26: 맨 위에 '두고푸드 계약 조건'(supplier-contract.tsx: 정산 방식 · 판매 수수료 · 지급 주기)을 두고, 다음 정산 띠 위 작은 글씨는 공급사 이름만.
 // 2026-11-30: 두고푸드가 지급 완료 때 적은 실제 입금액·입금일(paidAmount·paidOn)이 있으면 그 금액을 '입금 완료'로 보여 줘요(계산과 다르면 차이도).
 // 2026-11-30: 다음 정산 띠 아래 '세금계산서 발행할 것'(supplier-goods-invoice.tsx) — 입금 완료 기간의 물품 대금 세금계산서 발행 대기·확인 중.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BadgePercent, BookOpen, Boxes, CalendarDays, CircleAlert, ClipboardList, PackagePlus, ShieldAlert } from "lucide-react";
 import {
@@ -178,6 +178,14 @@ export function feeDueMap(fees: SupplierFee[] | undefined, month: string) {
   return map;
 }
 
+// 숫자 카드 큰 숫자(2026-12-05 관리자 신고 "172,200 / 원이 두 줄로 내려간다"): 숫자와 '원'을 한 줄로 두고, 카드보다 넓으면
+// CSS(icon3d.css)가 카드 폭(cqi)에 맞춰 글자를 줄이도록 글자 폭(em)을 조금 넉넉히 어림해 넘깁니다(Inter 굵게 숫자 0.58em · 한글 0.96em).
+function StatValue({ text }: { text: string }) {
+  let em = 0.12;
+  for (const char of text) em += /\d/.test(char) ? 0.6 : /[,.\s]/.test(char) ? 0.3 : /[가-힣]/.test(char) ? 0.98 : 0.66;
+  return <strong className="stat-fit" style={{ "--stat-fit": em.toFixed(2) } as CSSProperties}>{text}</strong>;
+}
+
 /** 대시보드 달력: 날짜마다 판매 금액, 정산 입금일(두고푸드 → 공급사)·수수료 입금일(공급사 → 두고푸드) 표시. 누르면 판매·정산 화면으로 */
 function SupplierMiniCalendar({ month, today, days, payoutDays, fees }: { month: string; today: string; days: SalesDay[]; payoutDays: SalesMonth["payoutDays"]; fees?: SupplierFee[] }) {
   const { start, end } = monthRange(month);
@@ -295,14 +303,14 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
       {/* 입금 완료한 기간의 물품 대금 세금계산서(2026-11-30): 발행 대기·두고푸드 확인 중인 것만 */}
       <GoodsInvoiceTodoCard items={data.goodsInvoiceTodo ?? []} />
       <section className="admin-home-stat-grid">
-        <Link to="/supplier/sales" className="admin-home-stat featured"><span>{monthLabel(data.month)} {amountLabel}</span><strong>{won(sales.totals.netAmount)}</strong><small>{commission ? "판매" : "공급"} {won(sales.totals.saleAmount)} · 반품 {won(sales.totals.returnAmount)}</small><Icon3D name="money-bag" tone="green" className="stat-card-3d" /></Link>
-        <Link to="/supplier/sales" className="admin-home-stat"><span>{upcomingPaid !== null ? (daily ? "오늘 입금" : "이번 정산 입금") : daily ? "오늘 입금 예정" : "다음 정산 입금"}</span><strong>{won(upcomingPaid ?? upcoming.payoutAmount)}</strong><small>{formatPayoutLabel(upcoming)} · <PayoutStatus state={upcoming.state} /></small><Icon3D name="bank" tone="violet" className="stat-card-3d" /></Link>
+        <Link to="/supplier/sales" className="admin-home-stat featured"><span>{monthLabel(data.month)} {amountLabel}</span><StatValue text={won(sales.totals.netAmount)} /><small>{commission ? "판매" : "공급"} {won(sales.totals.saleAmount)} · 반품 {won(sales.totals.returnAmount)}</small><Icon3D name="money-bag" tone="green" className="stat-card-3d" /></Link>
+        <Link to="/supplier/sales" className="admin-home-stat"><span>{upcomingPaid !== null ? (daily ? "오늘 입금" : "이번 정산 입금") : daily ? "오늘 입금 예정" : "다음 정산 입금"}</span><StatValue text={won(upcomingPaid ?? upcoming.payoutAmount)} /><small>{formatPayoutLabel(upcoming)} · <PayoutStatus state={upcoming.state} /></small><Icon3D name="bank" tone="violet" className="stat-card-3d" /></Link>
         {commission ? (
-          <Link to="/supplier/sales" className="admin-home-stat"><span>{monthLabel(data.month)} 판매 수수료</span><strong>{won(thisMonthFee?.commission ?? sales.totals.commission)}</strong><small>{settings.commissionRate}% · {nextMonthKey(data.month).slice(5).replace(/^0/, "")}월 1~3일 두고푸드로 · {COMMISSION_INVOICE_ITEM} 세금계산서</small><Icon3D name="receipt" tone="violet" className="stat-card-3d" /></Link>
+          <Link to="/supplier/sales" className="admin-home-stat"><span>{monthLabel(data.month)} 판매 수수료</span><StatValue text={won(thisMonthFee?.commission ?? sales.totals.commission)} /><small>{settings.commissionRate}% · {nextMonthKey(data.month).slice(5).replace(/^0/, "")}월 1~3일 두고푸드로 · {COMMISSION_INVOICE_ITEM} 세금계산서</small><Icon3D name="receipt" tone="violet" className="stat-card-3d" /></Link>
         ) : (
           <Link to="/supplier/account" className="admin-home-stat"><span>정산 방식</span><strong className="is-text">일반 도매(매입)</strong><small>공급가 × 판매 수량 · 판매 수수료 없음</small><Icon3D name="handshake" tone="violet" className="stat-card-3d" /></Link>
         )}
-        <Link to="/supplier/products" className="admin-home-stat"><span>판매 중인 상품</span><strong>{count(onSale)}</strong><small>내 상품 {count(products.total)} · 품절 {count(products.soldOut)} · 승인 대기 {count(requests.pending, "건")}</small><Icon3D name="package" tone="amber" className="stat-card-3d" /></Link>
+        <Link to="/supplier/products" className="admin-home-stat"><span>판매 중인 상품</span><StatValue text={count(onSale)} /><small>내 상품 {count(products.total)} · 품절 {count(products.soldOut)} · 승인 대기 {count(requests.pending, "건")}</small><Icon3D name="package" tone="amber" className="stat-card-3d" /></Link>
       </section>
 
       <div className="sup-dash-sales">

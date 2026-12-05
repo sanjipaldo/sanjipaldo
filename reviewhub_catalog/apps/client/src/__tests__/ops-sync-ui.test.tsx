@@ -29,6 +29,7 @@ afterEach(() => {
   apiFetch.mockReset();
   toastMock.success.mockReset();
   toastMock.error.mockReset();
+  toastMock.info.mockReset();
   window.localStorage.clear();
   resetBaljuoraRunnerForTest();
 });
@@ -405,9 +406,9 @@ describe("발주오라 창이 작업을 받았는지(기다리는 동안)", () =
     expect(open).toHaveBeenCalledWith(expect.stringContaining("#doogo-sync=NONE234567"), "doogo-baljuora");
     expect(await screen.findByText("발주오라 창으로 작업을 보냈어요 · 시작을 기다리는 중")).toBeTruthy();
     expect(document.querySelector(".osync-wait-card")).toBeNull();
-    // 취소
-    fireEvent.click(screen.getByRole("button", { name: "취소" }));
-    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/baljuora/admin/jobs/fw-none/cancel", expect.objectContaining({ method: "POST" })));
+    // 동기화 취소(2026-12-05): 시작 전(기다림)이라 확인 없이 바로 — 운영 홈 취소 API(종류 full)
+    fireEvent.click(document.querySelector(".osync-wait-actions .osync-cancel") as HTMLElement);
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/baljuora/admin/ops-sync/cancel", expect.objectContaining({ method: "POST", body: JSON.stringify({ kind: "full" }) })));
   });
 
   it("발주오라 창이 '로그인 필요'를 알려 오면 로그인 안내, '앞 작업 중'이면 앞 작업 안내를 보여 줍니다(주문·상품 동기화도 같음)", async () => {
@@ -440,7 +441,7 @@ describe("발주오라 창이 작업을 받았는지(기다리는 동안)", () =
     render(<Home />);
     const notice = (await screen.findByText(/발주오라 창에서 5분째 새 소식이 없어요/)).closest(".osync-wait-card") as HTMLElement;
     expect(notice.className).toContain("is-silent");
-    expect(within(notice).getByRole("button", { name: "취소" })).toBeTruthy();
+    expect(within(notice).getByRole("button", { name: "전체 동기화 취소" })).toBeTruthy();
     // 버튼은 실제로 읽는 중이라 돕니다.
     expect(document.querySelector(".osync-button.is-full .osync-icon.is-spinning")).toBeTruthy();
     cleanup();
@@ -449,6 +450,85 @@ describe("발주오라 창이 작업을 받았는지(기다리는 동안)", () =
     render(<Home />);
     expect(await screen.findByText("발주오라 상품 목록 300 / 2998개 읽음")).toBeTruthy();
     expect(screen.queryByText(/새 소식이 없어요/)).toBeNull();
+  });
+});
+
+// 2026-12-05 관리자 요청 "동기화가 작동이 안 되면 동기화 취소, 동기화 도중에도 동기화 취소 버튼": 어느 단계든(DB센터 반영 중 포함) 운영 홈에서 멈춤
+describe("운영 홈 '동기화 취소'", () => {
+  const totals = { linked: 0, categoriesCreated: 0, categoriesRenamed: 0, categoriesMoved: 0, categoriesReordered: 0, productsUpdated: 0, productsUnchanged: 0, initialUpdated: 0, imported: 0, failed: 0, skippedFields: 0 };
+  const applying = (): OpsStatus => idle({ full: { ...EMPTY_FULL_STATUS, phase: "applying", compareJob: { ...job("fa-1", "done"), type: "compare" }, apply: { step: "products", stepLabel: "발주오라에서 바뀐 상품 반영", done: 25, total: 60, totals: { ...totals, productsUpdated: 25 }, startedAt: new Date().toISOString(), finishedAt: null, busy: true } } });
+
+  it("DB센터에 반영하는 중에도 버튼 밑에 '동기화 취소' → '정말 취소할까요?' → 취소하기로 서버에 취소(계속하기는 그대로)", async () => {
+    let cancelled = false;
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/baljuora/admin/ops-sync/cancel") {
+        cancelled = true;
+        expect(JSON.parse(String(init?.body))).toEqual({ kind: "full" });
+        return json({ kind: "full", cancelled: true, already: false, phase: "applying", from: "admin" });
+      }
+      if (cancelled) return json(idle({ full: { ...applying().full!, phase: "cancelled", cancelled: { at: new Date().toISOString(), from: "admin", phase: "applying" } } }));
+      return json(applying());
+    });
+    render(<Home />);
+    const cancel = await screen.findByRole("button", { name: "전체 동기화 취소" });
+    // 버튼 바로 밑(전체 동기화 칸 안)
+    expect(cancel.closest(".osync-item.is-full")).toBeTruthy();
+    expect(cancel.textContent).toContain("동기화 취소");
+    // 예전 칸 머리 ✕ 단추는 없음(반영 중에는 작업이 없어 취소할 수 없던 자리)
+    expect(document.querySelector(".osync-panel .osync-close")).toBeNull();
+    fireEvent.click(cancel);
+    const ask = screen.getByRole("group", { name: "전체 동기화 취소 확인" });
+    expect(ask.textContent).toContain("정말 취소할까요?");
+    fireEvent.click(within(ask).getByRole("button", { name: "계속하기" }));
+    expect(screen.queryByRole("group", { name: "전체 동기화 취소 확인" })).toBeNull();
+    expect(apiFetch).not.toHaveBeenCalledWith("/baljuora/admin/ops-sync/cancel", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "전체 동기화 취소" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "전체 동기화 취소 확인" })).getByRole("button", { name: "취소하기" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("전체 동기화를 취소했어요. DB센터에 반영하던 묶음까지만 반영하고 멈춰요."));
+    // 취소 뒤: 진행 칸·취소 버튼이 사라지고 버튼은 다시 누를 수 있음(운영 홈에서 누른 취소 + 반영한 것 있음 → 한 줄 알림)
+    await waitFor(() => expect(screen.queryByRole("button", { name: "전체 동기화 취소" })).toBeNull());
+    expect((document.querySelector(".osync-button.is-full") as HTMLButtonElement).disabled).toBe(false);
+    const notice = document.querySelector(".osync-panel.is-cancelled") as HTMLElement;
+    expect(notice.textContent).toContain("전체 동기화를 취소했어요");
+    expect(notice.textContent).toContain("운영 홈에서 취소했어요");
+    expect(notice.textContent).toContain("취소 전에 DB센터에 반영한 것(그대로 둬요): 바뀐 상품 25개");
+  });
+
+  it("발주오라 창 오른쪽 아래에서 취소하면 알림 + '발주오라 창에서 취소했어요' 칸(닫으면 사라짐) · 운영 홈에서 취소하고 반영한 것이 없으면 칸 없음", async () => {
+    let step = 0;
+    apiFetch.mockImplementation(async () => {
+      step += 1;
+      if (step === 1) return json(idle({ products: { phase: "reading", compareJob: { ...job("pc-1", "running"), type: "compare" }, pushJob: null, options: null, planned: null, stalled: false, error: null, last: null } }));
+      return json(idle({ products: { phase: "cancelled", compareJob: { ...job("pc-1", "cancelled"), type: "compare" }, pushJob: null, options: null, planned: null, stalled: false, error: null, cancelled: { at: new Date().toISOString(), from: "runner", phase: "reading" }, last: null } }));
+    });
+    render(<Home />);
+    await screen.findByRole("button", { name: "상품 동기화 취소" });
+    await waitFor(() => expect(toastMock.info).toHaveBeenCalledWith("발주오라 창에서 상품 동기화를 취소했어요."), { timeout: 4000 });
+    const notice = document.querySelector(".osync-panel.is-cancelled") as HTMLElement;
+    expect(notice.textContent).toContain("상품 동기화를 취소했어요");
+    expect(notice.textContent).toContain("발주오라 창 오른쪽 아래에서 취소했어요");
+    fireEvent.click(within(notice).getByRole("button", { name: "닫기" }));
+    expect(document.querySelector(".osync-panel.is-cancelled")).toBeNull();
+    cleanup();
+    apiFetch.mockImplementation(async () => json(idle({ orders: { job: job("oc-1", "cancelled"), last: null, recent: null, cancelled: { at: new Date().toISOString(), from: "admin", phase: "reading" } } })));
+    render(<Home />);
+    await screen.findByRole("button", { name: /주문 동기화/ });
+    expect(document.querySelector(".osync-panel.is-cancelled")).toBeNull();
+  }, 10_000);
+
+  it("기다리는 중(시작 전)에는 확인 없이 바로 취소 · 이미 끝난 동기화면 서버 안내를 알림으로", async () => {
+    apiFetch.mockImplementation(async (path: string) => {
+      if (path === "/baljuora/admin/ops-sync/cancel") return json({}, 409);
+      return json(idle({ orders: { job: job("ow-1", "waiting"), last: null, recent: null } }));
+    });
+    render(<Home />);
+    const under = await screen.findAllByRole("button", { name: "주문 동기화 취소" });
+    // 버튼 밑 + 기다림 안내 칸 두 곳, 둘 다 바로 취소
+    expect(under).toHaveLength(2);
+    fireEvent.click(under[0]!);
+    expect(screen.queryByRole("group", { name: "주문 동기화 취소 확인" })).toBeNull();
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/baljuora/admin/ops-sync/cancel", expect.objectContaining({ body: JSON.stringify({ kind: "orders" }) })));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("실패"));
   });
 });
 

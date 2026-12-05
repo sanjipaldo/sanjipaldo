@@ -48,7 +48,8 @@ import {
   type CategoryAgreement,
   type SupplierSyncResult
 } from "./baljuora-sync";
-import { assertNothingRunning, bundlePreviewOf, bundleResultOf, productSelection, runnerNextJob, STORE_FULL_SYNC, type ProductSyncPreview } from "./baljuora-ops-sync";
+import { assertNothingRunning, bundlePreviewOf, bundleResultOf, cancelOrderSync, cancelProductSync, currentOpsRunId, productSelection, runnerNextJob, STORE_FULL_SYNC, type OpsCancelResult, type ProductSyncPreview } from "./baljuora-ops-sync";
+import { assertNotCancelled, cancelJobIfActive, cancelledError, cancelMarkFor, logCancel, writeCancelMark, type SyncCancelKind, type SyncCancelMark } from "./baljuora-sync-cancel";
 import { loadCategoryMirrorForFullSync, mirrorCategoryTreeForFullSync } from "./baljuora-category-align";
 import { orderSyncFacts } from "./baljuora-sales";
 import { bumpCatalogRevision } from "./catalog-version";
@@ -150,7 +151,8 @@ export type FullSyncSummary = {
 
 type FullStore = { run: FullRun | null; last: FullSyncSummary | null };
 
-export type FullSyncPhase = "idle" | "waiting" | "reading" | "applying" | "linking" | "sending" | "done" | "failed";
+// cancelled(2026-12-05) = 운영 홈·발주오라 창에서 '동기화 취소'(다 끝난 뒤에 누른 취소는 done 그대로)
+export type FullSyncPhase = "idle" | "waiting" | "reading" | "applying" | "linking" | "sending" | "done" | "failed" | "cancelled";
 
 export type FullSyncPreview = {
   compared: boolean;
@@ -452,8 +454,9 @@ async function runChunk(run: FullRun, chunk: string[], by: string) {
 
 const CHUNK_OF: Partial<Record<FullSyncApplyStep, number>> = { link: LINK_CHUNK, products: PULL_CHUNK, initial: PULL_CHUNK, imports: IMPORT_CHUNK };
 
-// 반영을 budgetMs만큼 합니다. "done" = 반영 끝, "more" = 남음(다시 부름), "busy" = 다른 요청이 반영하는 중.
-async function applyFor(store: FullStore, budgetMs: number, by: string): Promise<"done" | "more" | "busy"> {
+// 반영을 budgetMs만큼 합니다. "done" = 반영 끝, "more" = 남음(다시 부름), "busy" = 다른 요청이 반영하는 중,
+// "cancelled" = 운영 홈·발주오라 창에서 취소(2026-12-05 — 묶음마다 보고 하던 묶음까지만 반영하고 멈춤, 반영한 것은 그대로).
+async function applyFor(store: FullStore, budgetMs: number, by: string): Promise<"done" | "more" | "busy" | "cancelled"> {
   const run = store.run!;
   const apply = run.apply;
   // 단계는 advance()가 바꾸므로 읽을 때마다 새로 봅니다(타입 좁히기에 걸리지 않게 함수로).
@@ -471,8 +474,13 @@ async function applyFor(store: FullStore, budgetMs: number, by: string): Promise
     logLine("apply-start", { job: run.compareJobId.slice(0, 8) });
   }
   await writeFull(store);
+  let cancelled = false;
   try {
     while (!finished() && Date.now() - started < budgetMs) {
+      if (await cancelMarkFor("full", run.compareJobId)) {
+        cancelled = true;
+        break;
+      }
       if (apply.step === "categories") {
         // 카테고리 트리는 한 번에(칸은 많아야 수백 개): 발주오라에만 있는 칸 만들기 · 발주오라에서 바꾼 이름 · 자리 · 순서
         const agreement = await readCategoryAgreement();
@@ -527,8 +535,14 @@ async function applyFor(store: FullStore, budgetMs: number, by: string): Promise
       if (apply.changed) await bumpCatalogRevision();
       logLine("apply-done", { job: run.compareJobId.slice(0, 8), totals: apply.totals });
     }
+    // 취소 전까지 DB센터 값을 바꿨으면 공개 단가표도 새로 받게(바뀜 표시)
+    if (cancelled) {
+      if (apply.changed) await bumpCatalogRevision();
+      logLine("apply-cancelled", { job: run.compareJobId.slice(0, 8), step: apply.step, totals: apply.totals });
+    }
     await writeFull(store);
   }
+  if (cancelled) return "cancelled";
   return finished() ? "done" : "more";
 }
 
@@ -572,8 +586,9 @@ async function continueFullPush(store: FullStore) {
     return { nothing: true as const, planned: run.planned };
   };
   // 묶음상품(2026-11-30)도 함께 보내므로 보낼 상품이 없어도 보내기 계획을 만들어 봅니다(묶음도 없으면 400 → 보낼 것 없음).
+  let created: Awaited<ReturnType<typeof createBaljuoraJob>>;
   try {
-    const created = await createBaljuoraJob({
+    created = await createBaljuoraJob({
       type: "push",
       productIds,
       fieldsByProduct,
@@ -590,7 +605,6 @@ async function continueFullPush(store: FullStore) {
     run.error = null;
     await writeFull(store);
     logLine("push-planned", { job: created.job.id.slice(0, 8), planned: run.planned });
-    return { nothing: false as const, job: created.job, code: created.code, consoleUrl: created.consoleUrl, planned: run.planned };
   } catch (error) {
     // 고른 상품이 모두 이미 같아 보낼 칸이 없으면(400) 보낼 것이 없는 회차로 끝냅니다.
     if (error instanceof DatabaseError && error.status === 400) return markNothing();
@@ -598,6 +612,13 @@ async function continueFullPush(store: FullStore) {
     await writeFull(store);
     throw error;
   }
+  // 보내기 작업을 만드는 사이 취소했으면(운영 홈 취소와 책갈피 이어 가기가 겹침) 방금 만든 작업도 취소합니다.
+  const cancelled = await cancelMarkFor("full", run.compareJobId);
+  if (cancelled) {
+    await cancelJobIfActive(created.job.id);
+    throw cancelledError("full", cancelled);
+  }
+  return { nothing: false as const, job: created.job, code: created.code, consoleUrl: created.consoleUrl, planned: run.planned };
 }
 
 type AdvanceResult =
@@ -610,8 +631,11 @@ async function advanceFullSync(store: FullStore, budgetMs: number): Promise<Adva
   const by = run.createdBy || "전체 동기화";
   if (run.apply.step !== "done") {
     const state = await applyFor(store, budgetMs, by);
+    if (state === "cancelled") throw cancelledError("full", (await cancelMarkFor("full", run.compareJobId)) ?? { from: "admin" });
     if (state !== "done") return { kind: "wait", busy: state === "busy", step: run.apply.step, done: run.apply.done, total: run.apply.total, totals: run.apply.totals };
   }
+  // 반영은 끝났고 보내기 작업을 만들기 전에 취소했으면 보내지 않음
+  await assertNotCancelled("full", run.compareJobId);
   const result = await continueFullPush(store);
   if (result.nothing) return { kind: "nothing", planned: result.planned };
   return { kind: "push", job: result.job, code: result.code, consoleUrl: result.consoleUrl, planned: result.planned };
@@ -626,8 +650,10 @@ function waitMessage(result: Extract<AdvanceResult, { kind: "wait" }>) {
 async function assertContinuable(store: FullStore, compareJob: { id: string; status: string; finishedAt: string | null }) {
   const run = store.run;
   if (!run || run.compareJobId !== compareJob.id) throw new DatabaseError("DATABASE_QUERY_FAILED", "운영 홈 전체 동기화의 마지막 회차가 아니에요. 운영 홈에서 전체 동기화를 다시 눌러 주세요.", 409);
+  // 운영 홈·발주오라 창에서 취소한 회차면 반영·보내기로 이어 가지 않음(2026-12-05)
+  await assertNotCancelled("full", run.compareJobId);
   if (compareJob.status !== "done") {
-    throw new DatabaseError("DATABASE_QUERY_FAILED", compareJob.status === "failed" ? "발주오라 값을 다 읽지 못해 맞추지 않았어요. 운영 홈에서 전체 동기화를 다시 눌러 주세요." : "발주오라 값을 아직 읽는 중이에요.", 409);
+    throw new DatabaseError("DATABASE_QUERY_FAILED", compareJob.status === "cancelled" ? "취소한 전체 동기화예요. 이어서 하지 않았어요." : compareJob.status === "failed" ? "발주오라 값을 다 읽지 못해 맞추지 않았어요. 운영 홈에서 전체 동기화를 다시 눌러 주세요." : "발주오라 값을 아직 읽는 중이에요.", 409);
   }
   if (!run.apply.startedAt && (!compareJob.finishedAt || Date.now() - Date.parse(compareJob.finishedAt) > CONTINUE_WINDOW_MS)) {
     throw new DatabaseError("DATABASE_QUERY_FAILED", "발주오라 값을 읽은 지 30분이 지나 맞추지 않았어요. 최신 값으로 맞추도록 운영 홈에서 전체 동기화를 다시 눌러 주세요.", 409);
@@ -666,8 +692,14 @@ export async function continueFullSyncFromAdmin() {
 
 // ─── 상태(운영 홈) ─────────────────────────────────────────────────────────────
 
-function fullPhase(run: FullRun | null, compareJob: JobView | null, pushJob: JobView | null): FullSyncPhase {
+function fullPhase(run: FullRun | null, compareJob: JobView | null, pushJob: JobView | null, cancelMark: SyncCancelMark | null = null): FullSyncPhase {
   if (!run || !compareJob) return "idle";
+  const base = fullBasePhase(run, compareJob, pushJob);
+  if (base !== "done" && (cancelMark || compareJob.status === "cancelled" || pushJob?.status === "cancelled")) return "cancelled";
+  return base;
+}
+
+function fullBasePhase(run: FullRun, compareJob: JobView, pushJob: JobView | null): FullSyncPhase {
   if (compareJob.status === "waiting") return "waiting";
   if (compareJob.status === "running") return "reading";
   if (compareJob.status !== "done") return "failed";
@@ -737,8 +769,8 @@ async function summaryFrom(run: FullRun, compareJob: JobView, pushJob: JobView |
 export async function getFullSyncStatus() {
   const store = await readFull();
   const run = store.run;
-  const [compareJob, pushJob] = await Promise.all([lightJob(run?.compareJobId), lightJob(run?.pushJobId)]);
-  const phase = fullPhase(run, compareJob, pushJob);
+  const [compareJob, pushJob, mark] = await Promise.all([lightJob(run?.compareJobId), lightJob(run?.pushJobId), cancelMarkFor("full", run?.compareJobId)]);
+  const phase = fullPhase(run, compareJob, pushJob, mark);
   if (run && compareJob && phase === "done" && store.last?.compareJobId !== run.compareJobId) {
     store.last = await summaryFrom(run, compareJob, pushJob);
     await writeFull(store);
@@ -767,10 +799,90 @@ export async function getFullSyncStatus() {
     planned: run?.planned ?? null,
     stalled,
     error: run?.error ?? null,
+    // 취소한 회차(언제·어디서·어느 단계) — 반영 중에 취소했으면 apply.totals가 취소 전까지 DB센터에 반영한 것
+    cancelled: phase === "cancelled" ? (mark ?? cancelledJobInfo([compareJob, pushJob])) : null,
     last: store.last
   };
 }
 
+function cancelledJobInfo(jobs: Array<JobView | null>): SyncCancelMark | null {
+  const job = jobs.find((item) => item?.status === "cancelled");
+  return job ? { id: job.id, at: job.finishedAt ?? nowIso(), by: null, from: "admin", phase: "unknown" } : null;
+}
+
 export type FullSyncStatus = Awaited<ReturnType<typeof getFullSyncStatus>>;
 
-export const EMPTY_FULL_SYNC_STATUS: FullSyncStatus = { phase: "idle", compareJob: null, pushJob: null, options: null, apply: null, planned: null, stalled: false, error: null, last: null };
+export const EMPTY_FULL_SYNC_STATUS: FullSyncStatus = { phase: "idle", compareJob: null, pushJob: null, options: null, apply: null, planned: null, stalled: false, error: null, cancelled: null, last: null };
+
+// ─── 동기화 취소(2026-12-05 관리자 요청 "동기화 도중에 동기화 취소 버튼 · 발주오라 창 오른쪽 아래에서도 쉽게 동기화 취소") ─────────
+// 전체 동기화는 읽기·보내기 = 작업 취소, DB센터에 반영하는 중·보내기 작업을 만들기 전 = 취소 표시(반영은 다음 묶음 전에 보고 멈춤 —
+// 하던 묶음(길어야 1분)까지는 반영되고 되돌리지 않음). 주문·상품 동기화는 baljuora-ops-sync.ts.
+export type FullCancelResult = OpsCancelResult & { applied?: FullSyncApplyTotals | null };
+
+export async function cancelFullSync(by: string | null, from: "admin" | "runner" = "admin"): Promise<FullCancelResult> {
+  const run = (await readFull()).run;
+  if (!run) throw new DatabaseError("DATABASE_QUERY_FAILED", "취소할 전체 동기화가 없어요.", 409);
+  const existing = await cancelMarkFor("full", run.compareJobId);
+  const [compareJob, pushJob] = await Promise.all([lightJob(run.compareJobId), lightJob(run.pushJobId)]);
+  const phase = fullPhase(run, compareJob, pushJob, existing);
+  if (phase === "cancelled") return { kind: "full", cancelled: true, already: true, phase: existing?.phase ?? "cancelled", from: existing?.from ?? from, applied: run.apply.startedAt ? run.apply.totals : null };
+  if (phase !== "waiting" && phase !== "reading" && phase !== "applying" && phase !== "linking" && phase !== "sending") {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", phase === "done" ? "이미 끝난 전체 동기화예요." : "진행 중인 전체 동기화가 없어요.", 409);
+  }
+  // 표시를 먼저 적고(반영·이어 가기가 멈추게) 작업을 취소 → 그사이 만든 보내기 작업이 있으면 그것도
+  await writeCancelMark("full", { id: run.compareJobId, at: nowIso(), by, from, phase });
+  await cancelJobIfActive(run.compareJobId);
+  await cancelJobIfActive(run.pushJobId);
+  const after = (await readFull()).run;
+  if (after && after.compareJobId === run.compareJobId && after.pushJobId && after.pushJobId !== run.pushJobId) await cancelJobIfActive(after.pushJobId);
+  logCancel({ kind: "full", job: run.compareJobId.slice(0, 8), phase, from, applyStep: phase === "applying" ? run.apply.step : null });
+  return { kind: "full", cancelled: true, already: false, phase, from, applied: run.apply.startedAt ? run.apply.totals : null };
+}
+
+/** 운영 홈 '동기화 취소': 주문·상품·전체 동기화 중 고른 것을 멈춥니다. */
+export async function cancelOpsSync(kind: SyncCancelKind, by: string | null): Promise<FullCancelResult> {
+  if (kind === "orders") return cancelOrderSync(by, "admin");
+  if (kind === "products") return cancelProductSync(by, "admin");
+  return cancelFullSync(by, "admin");
+}
+
+// 작업 코드 → 그 작업이 속한 운영 홈 회차: 주문 = 판매 작업(ops orders) · 상품·전체 = 비교 작업(ops products·full) · 보내기 작업은 compareJobId 회차
+function runnerCancelTarget(plan: Awaited<ReturnType<typeof runnerJobByCode>>["plan"], jobId: string): { kind: SyncCancelKind; runId: string } | null {
+  if (!plan) return null;
+  if (plan.type === "sales" && plan.ops === "orders") return { kind: "orders", runId: jobId };
+  if (plan.type === "compare" && (plan.ops === "products" || plan.ops === "full")) return { kind: plan.ops, runId: jobId };
+  if (plan.type === "push" && (plan.ops === "products" || plan.ops === "full") && plan.compareJobId) return { kind: plan.ops, runId: plan.compareJobId };
+  return null;
+}
+
+/**
+ * 발주오라 창 오른쪽 아래 '동기화 취소'(책갈피 1.21.0): 작업 코드로 그 작업을 멈춥니다. 운영 홈 회차의 작업이면 그 회차를 통째로(상품·전체
+ * 동기화의 이어 가기·DB센터 반영·보내기까지) 취소하고, 발주오라 동기화 화면 등 다른 작업이면 그 작업만. 끝난 작업이면 cancelled false + 까닭.
+ */
+export async function cancelSyncFromRunner(code: string) {
+  const { row, plan } = await runnerJobByCode(code);
+  const target = runnerCancelTarget(plan, row.id);
+  if (target) {
+    const current = target.kind === "full" ? (await readFull()).run?.compareJobId ?? null : await currentOpsRunId(target.kind);
+    if (current === target.runId) {
+      try {
+        const result = target.kind === "full" ? await cancelFullSync(null, "runner") : target.kind === "products" ? await cancelProductSync(null, "runner") : await cancelOrderSync(null, "runner");
+        return { ...result, status: "cancelled" as string, message: null as string | null };
+      } catch (error) {
+        if (error instanceof DatabaseError && error.status === 409) return { kind: target.kind, cancelled: false, already: false, phase: "done", from: "runner" as const, status: row.status as string, message: error.message as string | null };
+        throw error;
+      }
+    }
+  }
+  const cancelled = await cancelJobIfActive(row.id);
+  if (cancelled) logCancel({ kind: null, job: row.id.slice(0, 8), type: row.type, from: "runner" });
+  return {
+    kind: null,
+    cancelled,
+    already: !cancelled && row.status === "cancelled",
+    phase: cancelled ? row.status : "done",
+    from: "runner" as const,
+    status: (cancelled ? "cancelled" : row.status) as string,
+    message: cancelled ? null : row.status === "cancelled" ? "이미 취소한 작업이에요." : "이미 끝난 작업이에요."
+  };
+}

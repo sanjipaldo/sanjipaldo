@@ -116,6 +116,13 @@
   .bjw-home-code { flex-direction: column; }
   .bjw-home-code .primary-action { width: 100%; }
   .bjw-home-toggle { justify-self: stretch; justify-content: center; }
+  /* 콤팩트(2026-12-05): 설명 글은 3D 그림·'숨기기' 사이 좁은 기둥 대신 칸 폭 전체로(제목 줄 = 그림 · 제목 · 숨기기) */
+  .bjw-home-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "icon title hide" "text text text"; align-items: center; gap: 4px 10px; }
+  .bjw-home-icon { grid-area: icon; }
+  .bjw-home-title { display: contents; }
+  .bjw-home-title h2 { grid-area: title; }
+  .bjw-home-title p { grid-area: text; margin: 4px 0 0; }
+  .bjw-home-hide { grid-area: hide; }
 }
 @media (max-width: 380px) {
   .bjw-home-hide span { display: none; }

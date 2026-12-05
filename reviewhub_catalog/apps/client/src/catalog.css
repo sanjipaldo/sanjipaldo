@@ -738,6 +738,13 @@ a { color: inherit; text-decoration: none; }
 .excel-sync-panel > div:first-child > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .excel-sync-panel strong { font-size: 13px; }
 .excel-sync-panel small { color: #6d7b74; font-size: 11px; line-height: 1.5; }
+/* 엑셀 종류별 쓰는 법(2026-12-05 콤팩트 — 긴 설명을 접어 둠) */
+.excel-sync-more { margin-top: 2px; font-size: 12px; }
+.excel-sync-more summary { display: inline-flex; align-items: center; gap: 4px; color: #2f6b1f; font-weight: 700; cursor: pointer; list-style: none; }
+.excel-sync-more summary::-webkit-details-marker { display: none; }
+.excel-sync-more summary::after { content: "▾"; font-size: 11px; transition: transform .15s ease; }
+.excel-sync-more[open] summary::after { transform: rotate(180deg); }
+.excel-sync-more ul { display: grid; gap: 5px; margin: 6px 0 0; padding-left: 16px; color: #5b6b62; line-height: 1.55; }
 .excel-icon { display: grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; border-radius: 11px; color: #fff; background: linear-gradient(135deg,#13865c,#38b985); box-shadow: 0 7px 16px rgba(21,149,101,.18); }
 .excel-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .excel-actions button { display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 10px; border: 1px solid #cfded7; border-radius: 8px; color: #496258; background: #fff; font-size: 11px; font-weight: 800; }
@@ -745,8 +752,6 @@ a { color: inherit; text-decoration: none; }
 .excel-actions button:hover { color: #087656; border-color: #82cbae; background: #f7fcfa; }
 .excel-actions button:disabled { cursor: wait; opacity: .55; }
 .excel-actions .excel-upload-action { color: #fff; border-color: #159565; background: linear-gradient(135deg,#159565,#38b985); }
-.sync-status { display: inline-flex; align-items: center; grid-column: 1 / -1; gap: 6px; padding-top: 10px; border-top: 1px solid #dcece5; color: #738279; font-size: 10px; font-weight: 700; }
-.sync-status span { width: 7px; height: 7px; border-radius: 50%; background: #e1a331; box-shadow: 0 0 0 4px rgba(225,163,49,.12); }
 .admin-table { min-width: 880px; }
 .product-admin-table { min-width: 1320px; table-layout: fixed; }
 .product-admin-table th, .product-admin-table td { padding-right: 8px; padding-left: 8px; font-size: 11px; }
@@ -1494,7 +1499,6 @@ a { color: inherit; text-decoration: none; }
   .sales-calendar article small { font-size: 8px; }
   .excel-sync-panel { grid-template-columns: 1fr; }
   .excel-actions { justify-content: flex-start; }
-  .sync-status { grid-column: auto; }
   .excel-preview-summary { grid-template-columns: 1fr 1fr; }
   .excel-change-list > div { grid-template-columns: 48px 1fr auto; }
   .excel-change-list > div > em { grid-column: 2; }

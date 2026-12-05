@@ -9,6 +9,7 @@ import { Icon3D, icon3dSrc, pageIconProps } from "@/components/icon3d/Icon3D";
 import { ADMIN_SECTION_ICONS, SUPPLIER_SECTION_ICONS } from "@/lib/section-icons";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { setTheme } from "@/lib/theme";
+import { markHeadingNotes, toggleHeadingNote } from "@/lib/heading-notes";
 
 const root = path.resolve(__dirname, "..");
 const iconDir = path.resolve(root, "../public/assets/icons3d");
@@ -60,11 +61,11 @@ describe("메뉴마다 3D 그림", () => {
   it("왼쪽 메뉴·본문 칸: 관리자·공급사 센터 모두 3D 그림 + 페이지 제목 그림(같은 is-master 메뉴 모양)", () => {
     const admin = read("pages/admin/CatalogAdmin.tsx");
     expect(admin).toContain('<span className="admin-nav-icon" aria-hidden="true"><img src={icon3dSrc(ADMIN_ICONS[item.section].name)}');
-    expect(admin).toContain('<div className="admin-content" {...pageIconProps(ADMIN_ICONS[section].name, ADMIN_ICONS[section].tone)}>');
+    expect(admin).toContain('<div className="admin-content" {...pageIconProps(ADMIN_ICONS[section].name, ADMIN_ICONS[section].tone)}');
     const supplier = read("pages/supplier/SupplierCenter.tsx");
     expect(supplier).toContain('className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`}');
     expect(supplier).toContain('<span className="admin-nav-icon" aria-hidden="true"><img src={icon3dSrc(SUPPLIER_ICONS[item.section].name)}');
-    expect(supplier).toContain('<div className="admin-content" {...pageIconProps(SUPPLIER_ICONS[section].name, SUPPLIER_ICONS[section].tone)}>');
+    expect(supplier).toContain('<div className="admin-content" {...pageIconProps(SUPPLIER_ICONS[section].name, SUPPLIER_ICONS[section].tone)}');
   });
 });
 
@@ -192,5 +193,109 @@ describe("운영 홈 동기화 버튼·칸 3D · 상품 썸네일 · 상태 탭"
     for (const name of ["calendar", "trophy", "farmer", "label", "shopping-bags"]) expect(sales).toContain(`<Icon3D name="${name}" tone="page" size="sm" className="card-heading-3d" />`);
     expect(read("pages/admin/sales-widgets.tsx")).toContain('<Icon3D name="fire" tone="page" size="sm" className="card-heading-3d" />');
     expect(read("pages/supplier/SupplierProducts.tsx")).toContain('<Icon3D name={card.icon} tone={card.tone} className="stat-card-3d" />');
+  });
+});
+
+describe("휴대폰 공급사 화면(2026-12-05 관리자 휴대폰 화면)", () => {
+  it("대시보드 숫자 카드: 3D 칸 자리는 제목 줄만 비우고 큰 숫자는 카드 폭 전체에 한 줄(넓으면 글자를 줄임)", () => {
+    const css = read("components/icon3d/icon3d.css");
+    // 예전: 카드 전체 오른쪽 70px(휴대폰 54px)을 비워 큰 숫자 줄이 좁아 '원'이 다음 줄로
+    expect(css).not.toContain(".admin-home-stat:has(> .stat-card-3d) { position: relative; padding-right: 70px; }");
+    expect(css).toContain(".admin-home-stat:has(> .stat-card-3d) { position: relative; container-type: inline-size; }");
+    // 3D 칸도 span이라 제목은 첫 칸만(예전 규칙이 3D 칸에 걸리면 그림이 밀려 안 보임)
+    expect(css).toContain(".admin-home-stat:has(> .stat-card-3d) > span:first-child { min-height: 40px; padding-right: 54px; }");
+    expect(css).toContain(".admin-home-stat:has(> .stat-card-3d) > span:first-child { min-height: 32px; padding-right: 42px; }");
+    expect(css).toContain(".admin-home-stat:has(> .stat-card-3d) > strong.stat-fit { white-space: nowrap; font-size: min(32px, calc(100cqi / var(--stat-fit, 5))); }");
+    expect(css).toContain(".admin-home-stat:has(> .stat-card-3d) > strong.stat-fit { font-size: min(27px, calc(100cqi / var(--stat-fit, 5))); }");
+    const dashboard = read("pages/supplier/supplier-dashboard.tsx");
+    for (const value of ["won(sales.totals.netAmount)", "won(upcomingPaid ?? upcoming.payoutAmount)", "won(thisMonthFee?.commission ?? sales.totals.commission)", "count(onSale)"]) {
+      expect(dashboard, value).toContain(`<StatValue text={${value}} />`);
+    }
+  });
+
+  it("메뉴 서랍: 아래 버튼이 3개(공급사)면 한 줄에 하나씩 · 로그아웃은 맨 아래 옅은 바탕 · 긴 공급사 이름은 서랍 안에서 줄바꿈", () => {
+    const css = read("wise-theme.css");
+    expect(css).toContain(".admin-sidebar.is-master .sidebar-bottom:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr); gap: 5px; }");
+    expect(css).toContain(".admin-sidebar.is-master .sidebar-bottom:has(> :nth-child(3)) > :last-child { color: var(--sb-caption); background: #f7f8f5; }");
+    expect(css).toContain("white-space: normal; word-break: keep-all; overflow-wrap: anywhere;");
+    expect(css).not.toMatch(/\.admin-sidebar\.is-master \.admin-role strong \{[^}]*white-space: nowrap/);
+    // 공급사 서랍 아래 버튼: 사용방법 · 공개 단가표 · 로그아웃(맨 아래)
+    const shell = read("pages/supplier/SupplierCenter.tsx");
+    const bottom = shell.slice(shell.indexOf('<div className="sidebar-bottom">'), shell.indexOf("</aside>"));
+    expect(bottom.indexOf("공급사 사용방법")).toBeLessThan(bottom.indexOf("공개 단가표 보기"));
+    expect(bottom.indexOf("공개 단가표 보기")).toBeLessThan(bottom.indexOf("로그아웃"));
+  });
+});
+
+describe("메뉴 화면 콤팩트(2026-12-05 관리자 요청 \"각 메뉴 조금 더 콤팩트하게, 복잡하지 않게\")", () => {
+  it("휴대폰 페이지 제목: 영어 작은 제목 숨김 · 3D 칸 옆 제목 한 줄 · 설명은 폭 전체 두 줄(펼치면 전부) · 칸 간격이 있는 화면은 겹치는 간격 없음", () => {
+    const css = read("components/icon3d/icon3d.css");
+    const phone = css.slice(css.indexOf("/* ── 콤팩트(2026-12-05"));
+    expect(phone).toContain(".admin-content[data-page-tone] .admin-page-heading > div:first-child > span:first-child:not(:only-child) { display: none; }");
+    expect(phone).toContain("min-height: 48px; margin: 0; padding-left: 60px; font-size: 23px;");
+    expect(phone).toContain("-webkit-line-clamp: 2; line-clamp: 2;");
+    expect(phone).toContain("> p[data-open] { display: block; overflow: visible; -webkit-line-clamp: none; line-clamp: none; }");
+    // 예전: 제목 아래 24px + 칸 사이 16px = 40px
+    expect(phone).toContain(".admin-content[data-page-tone] :is(.sa-page, .bj-sync, .smh-page) > .admin-page-heading { margin-bottom: 4px; }");
+    // 제목 줄 버튼: 두 칸 꽉 찬 버튼 대신 낮은 버튼이 흘러가게
+    expect(phone).toContain(".admin-content[data-page-tone] .admin-heading-actions { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }");
+    // 관리자·공급사 센터 본문 칸에 설명 펼치기 연결
+    for (const file of ["pages/admin/CatalogAdmin.tsx", "pages/supplier/SupplierCenter.tsx"]) {
+      expect(read(file), file).toContain("ref={headingNotes.ref} onClick={headingNotes.onClick} onKeyDown={headingNotes.onKeyDown}");
+    }
+  });
+
+  it("설명 글 펼치기: 잘린 글만 버튼(펼치기 ↔ 접기) · PC 폭이면 표시를 모두 뗌", () => {
+    const originalMatchMedia = window.matchMedia;
+    let phone = true;
+    window.matchMedia = ((query: string) => ({ matches: phone, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    try {
+      const box = document.createElement("div");
+      box.innerHTML = '<div class="admin-page-heading"><div><span>PRODUCT</span><h1>상품</h1><p id="long">긴 설명</p></div></div><div class="admin-page-heading"><div><h1>짧음</h1><p id="short">짧은 설명</p></div></div>';
+      document.body.appendChild(box);
+      const long = box.querySelector("#long") as HTMLElement;
+      const short = box.querySelector("#short") as HTMLElement;
+      Object.defineProperty(long, "scrollHeight", { configurable: true, value: 120 });
+      Object.defineProperty(long, "clientHeight", { configurable: true, value: 40 });
+      Object.defineProperty(short, "scrollHeight", { configurable: true, value: 40 });
+      Object.defineProperty(short, "clientHeight", { configurable: true, value: 40 });
+      markHeadingNotes(box);
+      expect(long.hasAttribute("data-clamped")).toBe(true);
+      expect(long.getAttribute("role")).toBe("button");
+      expect(long.getAttribute("aria-expanded")).toBe("false");
+      expect(short.hasAttribute("data-clamped")).toBe(false);
+      expect(short.hasAttribute("role")).toBe(false);
+      toggleHeadingNote(long);
+      expect(long.hasAttribute("data-open")).toBe(true);
+      expect(long.getAttribute("aria-expanded")).toBe("true");
+      // 펼친 글은 다시 재도 그대로
+      markHeadingNotes(box);
+      expect(long.hasAttribute("data-open")).toBe(true);
+      toggleHeadingNote(long);
+      expect(long.hasAttribute("data-open")).toBe(false);
+      toggleHeadingNote(long);
+      phone = false;
+      markHeadingNotes(box);
+      expect(long.hasAttribute("data-open")).toBe(false);
+      expect(long.hasAttribute("data-clamped")).toBe(false);
+      expect(long.hasAttribute("role")).toBe(false);
+      box.remove();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it("숫자 카드·카드형 표 여백 줄임 · 상품 리스트 엑셀 안내는 한 줄 + '엑셀 종류별 쓰는 법'(예전 'API 자동연동 준비' 줄 없음) · 묶음상품 안내 글은 한 덩어리 · 동기화 준비 칸 설명은 폭 전체", () => {
+    const css = read("components/icon3d/icon3d.css");
+    expect(css).toContain(".admin-content .admin-stat-card { gap: 4px; min-height: 0; padding-top: 14px; padding-bottom: 13px; }");
+    expect(css).toContain(".admin-content .stackable-table tbody td { gap: 2px; padding: 8px 12px !important; font-size: 14px !important; }");
+    const admin = read("pages/admin/CatalogAdmin.tsx");
+    expect(admin).not.toContain("API 자동연동 준비");
+    expect(admin).toContain('<details className="excel-sync-more"><summary>엑셀 종류별 쓰는 법</summary>');
+    for (const kind of ["<b>일괄변경 양식</b>", "<b>단가관리(danga-admin) \"엑셀 일괄변경\" 파일</b>", "<b>공급사 \"단가표\" 엑셀</b>"]) expect(admin, kind).toContain(kind);
+    expect(read("pages/admin/baljuora-bundles.css")).toContain(".bbx-note:not(:has(> svg)) { display: block; }");
+    const sync = read("pages/admin/baljuora-window.css");
+    expect(sync).toContain('grid-template-areas: "icon title hide" "text text text";');
+    expect(sync).toContain(".bjw-home-title { display: contents; }");
   });
 });

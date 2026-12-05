@@ -344,7 +344,6 @@ body { color: var(--w-ink); background: var(--w-soft); font-family: var(--w-font
 .transmission-success-count { color: var(--w-positive-deep) !important; }
 .status-pill { border-radius: 999px !important; font-weight: 700; }
 .status-pill.active { color: var(--w-positive-deep); background: var(--w-primary-pale); }
-.sync-status { color: var(--w-body) !important; font-size: 13px !important; }
 
 /* 관리자 공통: 카드 사이 간격, 윤곽 버튼 */
 .admin-card + .admin-card { margin-top: 16px; }
@@ -3635,9 +3634,10 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
 .admin-sidebar.is-master .admin-brand button { color: var(--sb-text); }
 .admin-sidebar.is-master .admin-role { gap: 9px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--sb-line); border-radius: 12px; background: #f7f8f5; }
 .admin-sidebar.is-master .admin-role svg { flex: 0 0 auto; color: var(--sb-icon); }
-.admin-sidebar.is-master .admin-role span { flex-direction: row; align-items: baseline; gap: 8px; min-width: 0; }
+.admin-sidebar.is-master .admin-role span { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
 .admin-sidebar.is-master .admin-role small { color: var(--sb-caption); font-size: 11px; font-weight: 700; letter-spacing: .1em; }
-.admin-sidebar.is-master .admin-role strong { margin-top: 0; color: var(--sb-text); font-size: 15px; font-weight: 700; white-space: nowrap; }
+/* 이름이 길면(예: 농업회사법인 다미 주식회사) 서랍 밖으로 나가지 않고 다음 줄로(2026-12-05 관리자 휴대폰 화면) */
+.admin-sidebar.is-master .admin-role strong { min-width: 0; margin-top: 0; color: var(--sb-text); font-size: 15px; font-weight: 700; line-height: 1.3; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
 .admin-sidebar.is-master .admin-sidebar-primary { min-height: 46px; margin: 0 0 14px; color: var(--sb-text) !important; font-size: 16px; font-weight: 800; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 6px 14px rgba(124, 201, 74, .28) !important; }
 .admin-sidebar.is-master .admin-sidebar-primary:hover { background: #b3f08c !important; }
 .admin-sidebar.is-master nav { gap: 3px; margin: 0 -6px; padding: 6px 6px 12px; border-top: 1px solid var(--sb-line); }
@@ -3695,6 +3695,12 @@ html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon img { filter: d
 .admin-sidebar.is-master .sidebar-bottom a:hover,
 .admin-sidebar.is-master .sidebar-bottom button:hover { color: var(--sb-text); background: var(--sb-hover); }
 .admin-sidebar.is-master .sidebar-bottom svg { flex: 0 0 auto; color: var(--sb-icon); }
+/* 아래 버튼이 3개(공급사 센터: 공급사 사용방법 · 공개 단가표 보기 · 로그아웃)면 두 칸 줄에 로그아웃만 반 칸 남고 좁은 휴대폰에서
+   글자가 칸을 넘쳐(2026-12-05 관리자 휴대폰 화면 "로그아웃 부분 수정") 한 줄에 하나씩 — 로그아웃은 맨 아래 옅은 바탕으로 구분.
+   관리자(공개 페이지 · 로그아웃 2개)는 예전처럼 한 줄 두 칸. */
+.admin-sidebar.is-master .sidebar-bottom:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.admin-sidebar.is-master .sidebar-bottom:has(> :nth-child(3)) > :last-child { color: var(--sb-caption); background: #f7f8f5; }
+.admin-sidebar.is-master .sidebar-bottom:has(> :nth-child(3)) > :last-child:hover { color: var(--sb-text); background: var(--sb-hover); }
 
 /* 낮은 화면(노트북 125% 배율 등): 위쪽을 줄여 메뉴가 더 많이 보이게 */
 @media (max-height: 820px) {

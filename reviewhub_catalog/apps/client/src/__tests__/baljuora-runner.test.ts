@@ -2390,7 +2390,7 @@ describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보�
     expect(panelText).toContain("발주오라에서 바뀐 상품 반영 25 / 60");
     expect(panelText).toContain("DB센터 반영을 마쳤습니다");
     expect(panelText).toContain("성공 1개");
-    expect(internals.VERSION).toBe("1.20.0");
+    expect(internals.VERSION).toBe("1.21.0");
   }, 10_000);
 
   it("보낼 변경이 없으면 보내지 않고 그 안내로 끝냅니다", async () => {
@@ -2820,8 +2820,10 @@ describe("발주오라 창에 남는 동기화 버튼(1.12.0)", () => {
     try {
       await internals.main(win);
       const panel = document.getElementById("doogo-sync-panel") as HTMLElement;
-      expect(panel.textContent).toContain("DB센터에서 이 작업을 취소했어요");
-      expect(win.__doogoSyncResident.state()).toMatchObject({ job: "error", loginCode: null });
+      // 1.21.0: DB센터에서 취소한 작업은 오류(빨강)가 아니라 '동기화 취소됨'
+      expect(panel.textContent).toContain("DB센터에서 동기화를 취소했어요");
+      expect(win.__doogoSyncResident.state()).toMatchObject({ job: "cancelled", loginCode: null });
+      expect(fabOf().textContent).toContain("동기화 취소됨");
       expect(win.__doogoSyncRunning).toBe(false);
       expect(calls.filter((call) => call.startsWith("GET"))).toEqual([]);
       expect(internals.helloStopText({ gone: true, message: "작업 코드가 만료되었습니다." })).toContain("만료됐거나 없어요");
@@ -2936,6 +2938,186 @@ describe("발주오라 창에 남는 동기화 버튼(1.12.0)", () => {
       expect(calls.filter((call) => call.startsWith("GET"))).toEqual([]);
     } finally {
       internals.TIMEOUT_MS.login = saved;
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  // 1.21.0(2026-12-05 관리자 요청 "발주오라에서 책갈피가 돌면 오른쪽 아래에 뜨는 데서도 쉽게 동기화 취소")
+  const cancelFabOf = () => document.getElementById("doogo-sync-fab-cancel") as HTMLButtonElement;
+  // 잡아 둔 요청이 취소(AbortController)로 끊기는지 보려고, 잡아 둔 작업 받기 요청은 신호가 오면 진짜 fetch처럼 AbortError로 끝냅니다.
+  function abortableHold(win: any, code: string) {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const real = win.fetch;
+    const state = { reached: false };
+    win.fetch = async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      if (url.pathname === `/api/baljuora/runner/${code}` && (init.method || "GET") === "GET") {
+        state.reached = true;
+        await new Promise<void>((resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new DOMException("끊김", "AbortError")));
+          void held.then(resolve);
+        });
+      }
+      return real(input, init);
+    };
+    return { release: () => release(), reached: () => state.reached };
+  }
+
+  it("1.21.0: 진행 패널 '동기화 취소' → 확인 → 진행 중인 요청을 바로 끊고 DB센터에 취소를 알린 뒤 버튼은 '동기화 취소됨'(오류 결과를 보내지 않음)", async () => {
+    const { win, calls, posted } = residentWindow({ hash: "#doogo-sync=STOP234567" });
+    const hold = abortableHold(win, "STOP234567");
+    win.confirm = vi.fn(() => true);
+    try {
+      const running = internals.main(win);
+      await vi.waitFor(() => expect(hold.reached()).toBe(true));
+      const panel = document.getElementById("doogo-sync-panel") as HTMLElement;
+      const cancel = panel.querySelector("[data-cancel]") as HTMLButtonElement;
+      expect(cancel.textContent).toBe("동기화 취소");
+      cancel.click();
+      expect(win.confirm).toHaveBeenCalledWith(expect.stringContaining("동기화를 취소할까요?"));
+      await running;
+      await vi.waitFor(() => expect(calls).toContain("POST STOP234567/cancel"));
+      await vi.waitFor(() => expect(panel.textContent).toContain("동기화를 취소했어요. 지금까지 바뀐 것은 그대로 두고 남은 일은 하지 않아요."));
+      // 기록 줄은 짧게 한 번(굵은 안내와 같은 문장을 두 번 쓰지 않음) · 아래 안내는 "작업은 계속돼요" 대신 취소 안내
+      const logLines = [...panel.querySelectorAll("[data-log] li")].map((line) => line.textContent);
+      expect(logLines.filter((line) => line?.includes("취소"))).toEqual(["이 창에서 동기화를 취소했어요."]);
+      expect(panel.querySelector("[data-note]")?.textContent).toBe("취소한 작업은 다시 이어지지 않아요. 이 창을 열어 두면 다음 동기화는 DB센터 버튼만 눌러도 바로 시작돼요.");
+      expect(win.__doogoSyncRunning).toBe(false);
+      expect(win.__doogoSyncResident.state()).toMatchObject({ job: "cancelled", queued: null, loginCode: null });
+      expect(fabOf().getAttribute("data-state")).toBe("cancelled");
+      expect(fabOf().textContent).toContain("동기화 취소됨");
+      // 끊긴 작업이 오류 결과를 DB센터에 보내지 않음(취소는 DB센터가 이미 앎)
+      expect(posted.STOP234567).toBeUndefined();
+      expect((panel.querySelector("[data-cancel]") as HTMLElement).style.display).toBe("none");
+      // 잡아 둔 작업 받기 요청은 취소로 끊겨 작업을 받지 않았음(GET이 DB센터에 닿지 않음)
+      expect(calls).not.toContain("GET STOP234567");
+      hold.release();
+      // 접으면 버튼은 보이고 '동기화 취소'는 숨김(취소할 작업 없음)
+      (panel.querySelector("[data-close]") as HTMLButtonElement).click();
+      expect(fabOf().hidden).toBe(false);
+      expect(cancelFabOf().hidden).toBe(true);
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.21.0: 접어 두면 동기화 버튼 위 '동기화 취소'(로그인 기다리는 중에도) — 확인에서 '취소'를 누르면 그대로, 확인하면 기다리던 작업을 DB센터에 취소하고 기억을 지워요", async () => {
+    const { win, calls } = residentWindow({ hash: "#doogo-sync=WAIT234567" });
+    const realFetch = win.fetch;
+    win.fetch = async (input: string, init: RequestInit = {}) => {
+      if (new URL(input).pathname === "/api/auth/refresh") return jsonResponse(401, { statusCode: 401, message: "Unauthorized" });
+      return realFetch(input, init);
+    };
+    win.sessionStorage = { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() };
+    win.location.pathname = "/doogobiz24/login";
+    try {
+      await internals.main(win);
+      expect(win.__doogoSyncResident.state()).toMatchObject({ job: "login", loginCode: "WAIT234567" });
+      const panel = document.getElementById("doogo-sync-panel") as HTMLElement;
+      // 로그인 기다리는 패널에도 '동기화 취소'가 남아 있음
+      expect((panel.querySelector("[data-cancel]") as HTMLElement).style.display).toBe("");
+      expect(cancelFabOf().hidden).toBe(true);
+      (panel.querySelector("[data-close]") as HTMLButtonElement).click();
+      expect(fabOf().textContent).toContain("로그인하면 시작");
+      const cancelFab = cancelFabOf();
+      expect(cancelFab.hidden).toBe(false);
+      expect(cancelFab.textContent).toBe("동기화 취소");
+      win.confirm = vi.fn(() => false);
+      cancelFab.click();
+      expect(calls).not.toContain("POST WAIT234567/cancel");
+      expect(win.__doogoSyncResident.state().job).toBe("login");
+      win.confirm = vi.fn(() => true);
+      cancelFab.click();
+      await vi.waitFor(() => expect(win.__doogoSyncResident.state().job).toBe("cancelled"));
+      expect(calls).toContain("POST WAIT234567/cancel");
+      expect(win.sessionStorage.removeItem).toHaveBeenCalledWith("doogo-sync-login-wait");
+      expect(win.__doogoSyncResident.state()).toMatchObject({ loginCode: null });
+      expect(cancelFabOf().hidden).toBe(true);
+      expect(fabOf().textContent).toContain("동기화 취소됨");
+      // 로그인해도 취소한 작업은 시작하지 않음
+      fabOf().click();
+      expect(calls.filter((call) => call.startsWith("GET"))).toEqual([]);
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.21.0: DB센터 운영 홈에서 취소하면 진행 알림·결과의 409(…취소…)를 보고 멈추고 오류가 아니라 '동기화 취소됨'으로 끝나요", async () => {
+    const { win, posted } = residentWindow({ hash: "#doogo-sync=ADMN234567" });
+    const realFetch = win.fetch;
+    const cancelled = jsonResponse(409, { ok: false, error: { code: "DATABASE_QUERY_FAILED", message: "DB센터에서 취소한 작업입니다." } });
+    win.fetch = async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      if (/\/runner\/ADMN234567\/(progress|results)$/.test(url.pathname)) return cancelled.clone();
+      return realFetch(input, init);
+    };
+    try {
+      await internals.main(win);
+      const panel = document.getElementById("doogo-sync-panel") as HTMLElement;
+      expect(panel.textContent).toContain("DB센터에서 동기화를 취소했어요");
+      expect(panel.textContent).not.toContain("중단:");
+      expect(panel.querySelector("[data-note]")?.textContent).toContain("취소한 작업은 다시 이어지지 않아요");
+      expect(panel.textContent).not.toContain("작업은 계속돼요");
+      expect(win.__doogoSyncResident.state().job).toBe("cancelled");
+      expect(fabOf().getAttribute("data-state")).toBe("cancelled");
+      expect(posted.ADMN234567).toBeUndefined();
+      expect(win.__doogoSyncRunning).toBe(false);
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.21.0: 앞 작업 뒤에 기다리던 다음 작업도 함께 취소하고(시작하지 않음), DB센터에서 다음 작업을 취소하면 줄에서 빼요", async () => {
+    const { win, calls } = residentWindow({ hash: "#doogo-sync=BUSY765432" });
+    const hold = abortableHold(win, "BUSY765432");
+    const { hellos } = captureHellos(win);
+    win.confirm = vi.fn(() => true);
+    try {
+      const running = internals.main(win);
+      await vi.waitFor(() => expect(hold.reached()).toBe(true));
+      win.location.hash = "#doogo-sync=NEXT765432";
+      win.dispatch("hashchange");
+      await vi.waitFor(() => expect(helloStates(hellos, "NEXT765432")).toEqual(["queued"]));
+      expect(win.__doogoSyncResident.state().queued).toBe("NEXT765432");
+      (document.querySelector("#doogo-sync-panel [data-cancel]") as HTMLButtonElement).click();
+      await running;
+      await vi.waitFor(() => expect(calls).toEqual(expect.arrayContaining(["POST BUSY765432/cancel", "POST NEXT765432/cancel"])));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(calls).not.toContain("GET NEXT765432");
+      expect(win.__doogoSyncResident.state()).toMatchObject({ job: "cancelled", queued: null });
+      hold.release();
+      // 줄에서 빼기: 앞 작업 중에 온 다음 작업을 DB센터가 취소했다고 알려 오면(30초마다 '앞 작업 중' 알림의 답) 시작하지 않음
+      expect(internals.cancelAnswerText([{ ok: false, status: 0, message: "연결 끊김" }])).toContain("DB센터에 알리지 못했어요");
+      expect(internals.cancelAnswerText([{ ok: true, status: 200, data: { cancelled: false, message: "이미 끝난 작업이에요." } }])).toBe("동기화를 멈췄어요. 이미 끝난 작업이에요.");
+    } finally {
+      win.__doogoSyncResident?.dispose();
+    }
+  });
+
+  it("1.21.0: 앞 작업 중에 기다리던 다음 작업을 DB센터가 취소하면('앞 작업 중' 알림의 답이 cancelled) 줄에서 빼고 시작하지 않아요", async () => {
+    const { win, calls, posted } = residentWindow({ hash: "#doogo-sync=HOLD765432" });
+    const hold = abortableHold(win, "HOLD765432");
+    const realFetch = win.fetch;
+    win.fetch = async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      if (url.pathname === "/api/baljuora/runner/DROP765432/hello") return jsonResponse(200, { ok: true, data: { ok: true, status: "cancelled" } });
+      return realFetch(input, init);
+    };
+    try {
+      const running = internals.main(win);
+      await vi.waitFor(() => expect(hold.reached()).toBe(true));
+      win.location.hash = "#doogo-sync=DROP765432";
+      win.dispatch("hashchange");
+      await vi.waitFor(() => expect(win.__doogoSyncResident.state().queued).toBe("DROP765432"));
+      for (let tick = 0; tick < 15; tick += 1) win.__doogoSyncResident.tick();
+      await vi.waitFor(() => expect(win.__doogoSyncResident.state().queued).toBeNull());
+      hold.release();
+      await running;
+      await vi.waitFor(() => expect(finished(posted, "HOLD765432")).toBe(true), { timeout: 3000 });
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(calls).not.toContain("GET DROP765432");
+    } finally {
       win.__doogoSyncResident?.dispose();
     }
   });
