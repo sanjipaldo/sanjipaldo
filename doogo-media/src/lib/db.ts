@@ -4,6 +4,7 @@ import { BlobPreconditionFailedError, get as blobGet, put as blobPut } from "@ve
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { SEED_FILMS, SEED_PHOTOS, SEED_SETTINGS } from "./media-seed";
 
 /**
  * DB 연결 (세 가지 방식)
@@ -124,7 +125,7 @@ const FILM_SEED: Array<[string, string, number]> = [
 const PHOTO_CATS = ["제품", "제품", "제품", "모델", "모델", "제품", "제품", "모델", "모델", "제품", "모델", "모델", "제품", "모델", "모델", "제품", "제품", "제품", "제품", "제품", "모델", "제품", "제품", "제품", "모델", "제품", "푸드·리빙", "푸드·리빙", "제품", "모델", "푸드·리빙", "제품"];
 
 /** 스키마가 바뀌면 올려요 (Blob 방식에서 다시 마이그레이션할지 판단) */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 async function migrate(c: Client) {
   for (const sql of SCHEMA) await c.execute(sql);
@@ -150,6 +151,45 @@ async function migrate(c: Client) {
     stmts.push({ sql: "INSERT INTO settings (key, value) VALUES ('__seeded', '1')", args: [] });
     await c.batch(stmts, "write");
   }
+  const media = await c.execute("SELECT value FROM settings WHERE key = '__media_v1'");
+  if (media.rows.length === 0) await seedMedia(c);
+}
+
+/**
+ * 기본 미디어(public/media)를 한 번만 채워요.
+ * - 포트폴리오: 비어 있는 '교체 예정' 자리에만 넣고, 남는 빈자리는 지워요. 관리자가 넣은 작업은 그대로.
+ * - 설정(히어로 영상·고객사 로고·스튜디오 사진): 값이 비어 있을 때만 채워요.
+ */
+async function seedMedia(c: Client) {
+  const stmts: Array<{ sql: string; args: InArgs }> = [];
+  for (const [kind, items] of [
+    ["film", SEED_FILMS],
+    ["photo", SEED_PHOTOS],
+  ] as const) {
+    const ph = await c.execute({
+      sql: "SELECT id FROM portfolio_items WHERE kind = ? AND media_url = '' ORDER BY featured DESC, sort_order, id",
+      args: [kind],
+    });
+    const ids = ph.rows.map((r) => Number(r.id));
+    items.forEach((it, i) => {
+      if (i >= ids.length) return;
+      stmts.push({
+        sql: `UPDATE portfolio_items SET title = ?, brand = ?, category = ?, media_type = ?, media_url = ?, thumb_url = ?, vertical = ?, featured = 1, sort_order = ?
+              WHERE id = ?`,
+        args: [it.title, it.brand, it.category, it.media_type, it.media_url, it.thumb_url, it.vertical, i + 1, ids[i]],
+      });
+    });
+    for (const id of ids.slice(items.length)) stmts.push({ sql: "DELETE FROM portfolio_items WHERE id = ?", args: [id] });
+  }
+  for (const [k, v] of Object.entries(SEED_SETTINGS)) {
+    stmts.push({
+      sql: `INSERT INTO settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value IS NULL OR settings.value = ''`,
+      args: [k, v],
+    });
+  }
+  stmts.push({ sql: "INSERT INTO settings (key, value) VALUES ('__media_v1', '1')", args: [] });
+  await c.batch(stmts, "write");
 }
 
 export async function db(): Promise<Client> {

@@ -207,7 +207,8 @@ a.ad-kpi:hover { border-color: #cfcfcb; }
   .ad-grid2 { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
-  .ad { grid-template-columns: minmax(0, 1fr); }
+  /* 내용이 짧은 화면에서 남는 높이가 상단 메뉴로 가지 않도록: 메뉴는 제 높이, 본문이 나머지 */
+  .ad { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; align-content: start; }
   .ad-side { display: none; }
   .ad-top { display: flex; position: sticky; top: 0; z-index: 20; background: #111111; color: #fff; padding: 10px 14px; gap: 10px; align-items: center; overflow-x: auto; }
   .ad-top img { height: 22px; width: auto; flex: none; }

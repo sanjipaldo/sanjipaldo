@@ -102,7 +102,7 @@ input, textarea, select { font: inherit; color: inherit; }
 .marquee-track { display: flex; gap: 60px; width: max-content; animation: marquee 40s linear infinite; align-items: center; }
 .marquee:hover .marquee-track { animation-play-state: paused; }
 @keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-.marquee img { height: 38px; width: auto; filter: grayscale(1); opacity: .7; }
+.marquee img { max-width: 150px; max-height: 34px; width: auto; height: auto; object-fit: contain; filter: grayscale(1); opacity: .72; mix-blend-mode: multiply; }
 .marquee .lt { font-size: 22px; font-weight: 800; color: #9a9ca3; letter-spacing: .02em; white-space: nowrap; }
 .marquee .ph { width: 150px; height: 40px; border-radius: 8px; border: 1.5px dashed #d6d6d6; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #b5b5b5; letter-spacing: .08em; }
 
