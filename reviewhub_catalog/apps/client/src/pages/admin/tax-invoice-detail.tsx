@@ -2,8 +2,9 @@
 // 세금계산서가 얼마이다, 그리고 세금계산서 양식이 이런 식으로 나간다는 샘플 양식도"):
 // ① 날짜별 구매 내역(매출처) / 날짜별 판매·취소·반품(매입처 판매 수수료) ② 세금계산서 금액 계산 ③ 양식 미리보기(tax-invoice-form.tsx).
 // 한 사업자가 과세·면세를 다 샀으면 위 탭으로 세금계산서(과세) ↔ 계산서(면세)를 바꿔 봄. 아래 버튼으로 이 건만 발행·발행 완료 표시.
+// 2026-12-06 관리자 요청("실수로 발행완료를 누르면 돌릴 수 없다"): 발행 완료한 건은 아래 '발행 완료 되돌리기'(확인 창은 발행 칸이 띄움).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CalendarDays, Calculator, CheckCircle2, FileText, Loader2, Zap } from "lucide-react";
+import { AlertTriangle, CalendarDays, Calculator, CheckCircle2, FileText, Loader2, Undo2, Zap } from "lucide-react";
 import {
   formatTaxBusinessNumber,
   isTaxApprovalNumber,
@@ -102,7 +103,7 @@ function calcNote(view: TaxInvoiceDetailView, invoice: TaxInvoiceDetailInvoice) 
     : "판매 금액을 공급가액으로 보고 세액 10%를 더했어요.";
 }
 
-export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, channel, busy, onClose, onIssue, onMarkIssued }: {
+export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, channel, busy, onClose, onIssue, onMarkIssued, onRevert }: {
   side: TaxInvoiceSide;
   month: string;
   partnerKey: string;
@@ -112,6 +113,8 @@ export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, ch
   onClose: () => void;
   onIssue: (targets: TaxInvoiceTarget[]) => void;
   onMarkIssued: (ids: string[], approvalNumber?: string) => void;
+  /** 발행 완료 되돌리기(이 건) — 확인 창·요청은 발행 칸이 */
+  onRevert?: (targets: TaxInvoiceTarget[]) => void;
 }) {
   const [view, setView] = useState<TaxInvoiceDetailView | null>(null);
   const [error, setError] = useState("");
@@ -151,7 +154,7 @@ export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, ch
     <div className="tid-foot">
       <div className="tid-foot-state">
         <StatusChip status={invoice.status} issuedAt={invoice.issuedAt} method={invoice.method} />
-        {invoice.approvalNumber && <small>승인번호 {invoice.approvalNumber}</small>}
+        {invoice.approvalNumber && <small>{issued ? `승인번호 ${invoice.approvalNumber}` : `되돌리기 전 승인번호 ${invoice.approvalNumber}`}</small>}
       </div>
       {invoice.status === "prepared" && invoice.recordId && (
         <label className="tid-approval">
@@ -163,6 +166,11 @@ export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, ch
         {invoice.status === "prepared" && invoice.recordId && (
           <button type="button" className="outline-button" disabled={busy || !approvalOk} onClick={() => onMarkIssued([invoice.recordId as string], approvalText || undefined)}>
             <CheckCircle2 size={15} aria-hidden="true" /> 발행 완료로 표시
+          </button>
+        )}
+        {issued && onRevert && (
+          <button type="button" className="outline-button" disabled={busy} onClick={() => onRevert([{ kind: invoice.kind, partnerKey }])} title="발행 완료 표시를 되돌려요 — 발행 전으로 돌아가 다시 발행할 수 있어요">
+            {busy ? <Loader2 size={15} className="tix-spin" aria-hidden="true" /> : <Undo2 size={15} aria-hidden="true" />} 발행 완료 되돌리기
           </button>
         )}
         {canIssue && (
@@ -258,7 +266,7 @@ export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, ch
                 tax={invoice.tax}
                 total={invoice.total}
                 receiptType={invoice.receiptType}
-                approvalNumber={invoice.approvalNumber}
+                approvalNumber={issued ? invoice.approvalNumber : null}
                 status={invoice.status}
               />
               <p className="tid-note">

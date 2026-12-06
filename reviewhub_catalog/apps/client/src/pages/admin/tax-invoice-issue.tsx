@@ -7,8 +7,13 @@
 //  · 위 '전체 선택' · 거르기(전체·발행 전·발행 대기·발행 완료) · 검색 · 고르면 아래 선택 막대(고른 것 발행 · 발행 완료로 표시)
 //  · 발행 방법: 클로브로 발행(기본 — '클로브 발행 대기' 기록 + Claude에게 보낼 요청 문구) / 홈택스 엑셀(예전처럼 엑셀 내려받기)
 // 실제 국세청 발행: 클로브 = 관리자가 연결한 Claude가 클로브 미리보기를 보여 주고 확인받은 뒤 발행 · 홈택스 = 엑셀을 홈택스 일괄발급에 올림.
+//
+// 2026-12-06 관리자 요청("클로브 발행완료라고 하면 뒤로 돌아갈 수가 없는데, 실수로 발행완료라고 해 버리면 더 이상 발행을 못 한다 — 돌릴 수 있게"):
+//  · 발행 완료한 줄에 '되돌리기'(확인 창) · 발행 완료한 줄도 체크 → 선택 막대 '발행 완료 되돌리기(N)' · 거래처 팝업에도 같은 버튼
+//  · '발행 완료로 표시' 바로 뒤 알림에 '되돌리기'(10초) · 되돌리면 발행 전(클로브 발행 대기·홈택스 올리기 전)으로 돌아가 다시 발행할 수 있어요
+//  · DB센터 표시만 바뀌고 클로브·홈택스에서 실제로 발행한 세금계산서는 취소되지 않아요(승인번호가 있으면 확인 창에서 한 번 더 알림)
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Bot, CheckCircle2, ChevronRight, Download, FileSpreadsheet, Info, Loader2, Search, X, Zap } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, ChevronRight, Download, FileSpreadsheet, Info, Loader2, Search, Undo2, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import {
   formatTaxBusinessNumber,
@@ -27,7 +32,7 @@ import {
   countTaxFilters,
   filterTaxGroups,
   groupTaxItemsByPartner,
-  isSelectableTaxItem,
+  isIssuableTaxItem,
   TAX_ISSUE_FILTER_LABELS,
   TAX_ISSUE_FILTERS,
   taxItemKey,
@@ -131,7 +136,7 @@ function kindName(kind: TaxInvoiceKind, side: TaxInvoiceSide) {
   return kind === "taxable" ? "세금계산서" : "계산서";
 }
 
-function PartnerGroupRow({ group, side, selected, busy, channel, onToggle, onOpen, onIssue }: {
+function PartnerGroupRow({ group, side, selected, busy, channel, onToggle, onOpen, onIssue, onRevert }: {
   group: TaxPartnerGroup<TaxMonthItem>;
   side: TaxInvoiceSide;
   selected: Set<string>;
@@ -140,6 +145,7 @@ function PartnerGroupRow({ group, side, selected, busy, channel, onToggle, onOpe
   onToggle: (item: TaxMonthItem, checked: boolean) => void;
   onOpen: (partnerKey: string, kind?: TaxInvoiceKind) => void;
   onIssue: (targets: TaxInvoiceTarget[]) => void;
+  onRevert: (items: TaxMonthItem[]) => void;
 }) {
   const multi = group.items.length > 1;
   return (
@@ -152,12 +158,12 @@ function PartnerGroupRow({ group, side, selected, busy, channel, onToggle, onOpe
       <ul className="tix-group-rows">
         {group.items.map((item) => {
           const key = taxItemKey(item);
-          const selectable = isSelectableTaxItem(item);
-          const rowBusy = busy === `issue-${key}`;
+          const issuable = isIssuableTaxItem(item);
+          const rowBusy = busy === `issue-${key}` || busy === `revert-${key}`;
           return (
             <li key={key} className={`tix-row${item.status ? ` is-${item.status}` : ""}${selected.has(key) ? " is-checked" : ""}`}>
               <label className="tix-row-check">
-                <input type="checkbox" checked={selected.has(key)} disabled={!selectable} onChange={(event) => onToggle(item, event.target.checked)} aria-label={`${group.name} ${TAX_INVOICE_KIND_LABELS[item.kind]} 고르기`} />
+                <input type="checkbox" checked={selected.has(key)} onChange={(event) => onToggle(item, event.target.checked)} aria-label={`${group.name} ${TAX_INVOICE_KIND_LABELS[item.kind]} 고르기`} />
               </label>
               <button type="button" className="tix-row-main" onClick={() => onOpen(group.key, item.kind)}>
                 <span className="tix-row-title"><span className={`tix-kind is-${item.kind}`}>{KIND_SHORT[item.kind]}</span><strong>{kindName(item.kind, side)}</strong></span>
@@ -170,13 +176,20 @@ function PartnerGroupRow({ group, side, selected, busy, channel, onToggle, onOpe
               <div className="tix-row-state">
                 {side === "purchase" && <span className={`tix-chip ${item.paid ? "is-paid" : "is-unpaid"}`}>{item.paid ? "입금 · 영수" : "입금 전 · 청구"}</span>}
                 <StatusChip status={item.status} issuedAt={item.issuedAt} method={item.method} />
-                {item.approvalNumber && <small className="tix-approval-no" title="국세청 승인번호">승인 {item.approvalNumber}</small>}
+                {item.approvalNumber && (item.status === "issued"
+                  ? <small className="tix-approval-no" title="국세청 승인번호">승인 {item.approvalNumber}</small>
+                  : <small className="tix-approval-no is-old" title="되돌리기 전에 적힌 승인번호(국세청 세금계산서는 그대로 있어요)">예전 승인 {item.approvalNumber}</small>)}
               </div>
               <div className="tix-row-action">
-                {selectable && (
+                {issuable ? (
                   <button type="button" className={`tix-row-issue${item.status === "prepared" ? " is-again" : ""}`} onClick={() => onIssue([{ kind: item.kind, partnerKey: item.partnerKey }])} disabled={Boolean(busy)} title={channel === "clobe" ? "클로브로 이 건만 발행" : "홈택스 엑셀로 이 건만 발행"}>
                     {rowBusy ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : null}
                     {item.status === "prepared" ? "다시 발행" : "발행"}
+                  </button>
+                ) : (
+                  <button type="button" className="tix-row-revert" onClick={() => onRevert([item])} disabled={Boolean(busy)} aria-label={`${group.name} ${TAX_INVOICE_KIND_LABELS[item.kind]} 발행 완료 되돌리기`} title="발행 완료 표시를 되돌려요 — 발행 전으로 돌아가 다시 발행할 수 있어요">
+                    {rowBusy ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : <Undo2 size={14} aria-hidden="true" />}
+                    되돌리기
                   </button>
                 )}
               </div>
@@ -225,10 +238,10 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
   const groups = useMemo(() => groupTaxItemsByPartner(view?.items ?? []), [view]);
   const shown = useMemo(() => filterTaxGroups(groups, query, filter), [groups, query, filter]);
   const counts = useMemo(() => countTaxFilters(view?.items ?? []), [view]);
-  const shownSelectable = useMemo(() => shown.flatMap((group) => group.items.filter(isSelectableTaxItem)), [shown]);
+  const shownItems = useMemo(() => shown.flatMap((group) => group.items), [shown]);
   const selectedItems = useMemo(() => (view?.items ?? []).filter((item) => selected.has(taxItemKey(item))), [view, selected]);
-  const allShownChecked = shownSelectable.length > 0 && shownSelectable.every((item) => selected.has(taxItemKey(item)));
-  const someShownChecked = shownSelectable.some((item) => selected.has(taxItemKey(item)));
+  const allShownChecked = shownItems.length > 0 && shownItems.every((item) => selected.has(taxItemKey(item)));
+  const someShownChecked = shownItems.some((item) => selected.has(taxItemKey(item)));
 
   const toggle = (item: TaxMonthItem, checked: boolean) => setSelected((current) => {
     const next = new Set(current);
@@ -238,7 +251,7 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
   });
   const toggleAll = (checked: boolean) => setSelected((current) => {
     const next = new Set(current);
-    for (const item of shownSelectable) {
+    for (const item of shownItems) {
       if (checked) next.add(taxItemKey(item));
       else next.delete(taxItemKey(item));
     }
@@ -280,7 +293,8 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
     setBusy("status");
     try {
       const result = await readData<{ updated: number; warnings: string[] }>(await apiFetch("/baljuora/admin/tax-invoices/status", jsonInit("POST", { ids, status: "issued", ...(approvalNumber ? { approvalNumber } : {}) })));
-      toast.success(`${result.updated.toLocaleString("ko-KR")}건을 발행 완료로 표시했어요.`);
+      // 잘못 눌렀으면 바로 되돌릴 수 있게(2026-12-06 관리자 요청) — 그 뒤에도 줄의 '되돌리기'로 언제든
+      toast.success(`${result.updated.toLocaleString("ko-KR")}건을 발행 완료로 표시했어요.`, { duration: 10_000, action: { label: "되돌리기", onClick: () => void undoMarked(ids) } });
       result.warnings.forEach((warning) => toast.warning(warning));
       setSelected(new Set());
       setDetail(null);
@@ -288,6 +302,50 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
       await afterChange();
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : "표시하지 못했어요.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /** 방금 '발행 완료로 표시'한 것을 바로 되돌리기(알림의 '되돌리기') — 같은 기록을 발행 전으로 */
+  const undoMarked = async (ids: string[]) => {
+    setBusy("revert");
+    try {
+      const result = await readData<{ updated: number; warnings: string[] }>(await apiFetch("/baljuora/admin/tax-invoices/status", jsonInit("POST", { ids, status: "prepared" })));
+      toast.success(`${result.updated.toLocaleString("ko-KR")}건을 발행 완료 전으로 되돌렸어요. 다시 발행할 수 있어요.`);
+      result.warnings.forEach((warning) => toast.warning(warning));
+      await afterChange();
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "되돌리지 못했어요.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /** 발행 완료 되돌리기(줄·선택 막대·거래처 팝업): 확인 창 → 발행 전으로(기록 없이 공급사 정산 화면에서만 표시한 판매 수수료도) */
+  const revert = async (items: TaxMonthItem[]) => {
+    const targets = items.filter((item) => item.status === "issued");
+    if (targets.length === 0) return;
+    const first = targets[0]!;
+    const withApproval = targets.filter((item) => item.approvalNumber).length;
+    const lines = [
+      targets.length === 1 ? `${first.partnerName} ${kindName(first.kind, side)}의 '발행 완료'를 되돌릴까요?` : `고른 ${targets.length.toLocaleString("ko-KR")}건의 '발행 완료'를 되돌릴까요?`,
+      "",
+      "발행 전(클로브 발행 대기·홈택스 올리기 전)으로 돌아가 다시 발행할 수 있어요.",
+      "DB센터 표시만 바뀌어요 — 클로브·홈택스에서 실제로 발행한 세금계산서는 취소되지 않아요."
+    ];
+    if (withApproval > 0) lines.push("", `승인번호가 있는 ${withApproval.toLocaleString("ko-KR")}건은 국세청에 발행된 세금계산서예요. 다시 발행하면 같은 세금계산서가 한 번 더 나가요 — 금액을 고칠 때는 클로브·홈택스에서 수정 발행하세요.`);
+    if (!window.confirm(lines.join("\n"))) return;
+    setBusy(targets.length === 1 ? `revert-${taxItemKey(first)}` : "revert");
+    try {
+      const result = await readData<{ reverted: number; warnings: string[] }>(await apiFetch("/baljuora/admin/tax-invoices/revert", jsonInit("POST", { side, month, targets: targets.map((item) => ({ kind: item.kind, partnerKey: item.partnerKey })) })));
+      toast.success(`${result.reverted.toLocaleString("ko-KR")}건의 발행 완료를 되돌렸어요. 다시 발행할 수 있어요.`);
+      result.warnings.forEach((warning) => toast.warning(warning));
+      setSelected(new Set());
+      setDetail(null);
+      await afterChange();
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "되돌리지 못했어요.");
     } finally {
       setBusy("");
     }
@@ -324,6 +382,8 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
   const title = side === "sales" ? "매출처 세금계산서·계산서" : "매입처 판매 수수료 세금계산서";
   const kinds = side === "sales" ? (["taxable", "exempt"] as const) : (["commission"] as const);
   const selectedPrepared = selectedItems.filter((item) => item.status === "prepared" && item.recordId);
+  const selectedIssuable = selectedItems.filter(isIssuableTaxItem);
+  const selectedIssued = selectedItems.filter((item) => item.status === "issued");
   const selectedTotal = selectedItems.reduce((sum, item) => sum + item.total, 0);
   const canIssue = view.ready && !blocked;
   const clobePrepared = clobe ? (view.clobeBatches ?? []).find((batch) => batch.id === clobe.batchId)?.prepared ?? [] : [];
@@ -423,10 +483,10 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
                 type="checkbox"
                 checked={allShownChecked}
                 ref={(element) => { if (element) element.indeterminate = someShownChecked && !allShownChecked; }}
-                disabled={shownSelectable.length === 0}
+                disabled={shownItems.length === 0}
                 onChange={(event) => toggleAll(event.target.checked)}
               />
-              <span>전체 선택 <small>{shownSelectable.length.toLocaleString("ko-KR")}건</small></span>
+              <span>전체 선택 <small>{shownItems.length.toLocaleString("ko-KR")}건</small></span>
             </label>
             <div className="tix-filter" role="tablist" aria-label="상태로 거르기">
               {TAX_ISSUE_FILTERS.map((value) => (
@@ -446,7 +506,7 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
           ) : (
             <ul className="tix-groups" aria-label="거래처별 세금계산서">
               {shown.map((group) => (
-                <PartnerGroupRow key={group.key} group={group} side={side} selected={selected} busy={busy} channel={channel} onToggle={toggle} onOpen={(partnerKey, kind) => setDetail({ partnerKey, kind: kind ?? null })} onIssue={(targets) => void issue(targets)} />
+                <PartnerGroupRow key={group.key} group={group} side={side} selected={selected} busy={busy} channel={channel} onToggle={toggle} onOpen={(partnerKey, kind) => setDetail({ partnerKey, kind: kind ?? null })} onIssue={(targets) => void issue(targets)} onRevert={(items) => void revert(items)} />
               ))}
             </ul>
           )}
@@ -454,13 +514,20 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
           {selectedItems.length > 0 && (
             <div className="tix-pick-bar" role="toolbar" aria-label="고른 세금계산서">
               <span><b>{selectedItems.length.toLocaleString("ko-KR")}건</b> 고름 · {won(selectedTotal)}</span>
-              <button type="button" className="primary-action" disabled={!canIssue || Boolean(busy)} onClick={() => void issue(selectedItems.map((item) => ({ kind: item.kind, partnerKey: item.partnerKey })))}>
-                {busy === "issue-selected" ? <Loader2 size={15} className="tix-spin" aria-hidden="true" /> : <Zap size={15} aria-hidden="true" />}
-                고른 {selectedItems.length.toLocaleString("ko-KR")}건 발행 · {channel === "clobe" ? "클로브" : "엑셀"}
-              </button>
+              {selectedIssuable.length > 0 && (
+                <button type="button" className="primary-action" disabled={!canIssue || Boolean(busy)} onClick={() => void issue(selectedIssuable.map((item) => ({ kind: item.kind, partnerKey: item.partnerKey })))}>
+                  {busy === "issue-selected" ? <Loader2 size={15} className="tix-spin" aria-hidden="true" /> : <Zap size={15} aria-hidden="true" />}
+                  고른 {selectedIssuable.length.toLocaleString("ko-KR")}건 발행 · {channel === "clobe" ? "클로브" : "엑셀"}
+                </button>
+              )}
               {selectedPrepared.length > 0 && (
                 <button type="button" className="outline-button" disabled={Boolean(busy)} onClick={() => void markIssued(selectedPrepared.map((item) => item.recordId as string))}>
                   <CheckCircle2 size={15} aria-hidden="true" /> 발행 완료로 표시 ({selectedPrepared.length.toLocaleString("ko-KR")})
+                </button>
+              )}
+              {selectedIssued.length > 0 && (
+                <button type="button" className="outline-button tix-pick-revert" disabled={Boolean(busy)} onClick={() => void revert(selectedIssued)}>
+                  {busy === "revert" ? <Loader2 size={15} className="tix-spin" aria-hidden="true" /> : <Undo2 size={15} aria-hidden="true" />} 발행 완료 되돌리기 ({selectedIssued.length.toLocaleString("ko-KR")})
                 </button>
               )}
               <button type="button" className="tix-pick-clear" onClick={() => setSelected(new Set())} aria-label="고르기 해제"><X size={16} aria-hidden="true" /></button>
@@ -495,6 +562,7 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
           onClose={() => setDetail(null)}
           onIssue={(targets) => void issue(targets)}
           onMarkIssued={(ids, approvalNumber) => void markIssued(ids, approvalNumber)}
+          onRevert={(targets) => void revert(view.items.filter((item) => targets.some((target) => target.kind === item.kind && target.partnerKey === item.partnerKey)))}
         />
       )}
       {clobe && <ClobeRequestModal info={clobe} preparedIds={clobePrepared} busy={Boolean(busy)} onClose={() => setClobe(null)} onMarkIssued={(ids) => void markIssued(ids)} />}

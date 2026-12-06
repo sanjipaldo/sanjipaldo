@@ -544,6 +544,66 @@ export async function setTaxInvoiceStatus(input: { ids: string[]; status: unknow
   });
 }
 
+/** 판매 수수료: 공급사 정산 화면(inv:YYYY-MM)에서 발행 완료로 표시한 공급사 이름(발행 칸 줄의 partnerKey와 같은 글자) */
+async function feeInvoiceIssuedNames(month: string) {
+  const list = await listSupplierSettlements({ kind: "fee", period: month });
+  return new Set(list.rows.filter((row) => row.invoice?.issued).map((row) => row.supplierName));
+}
+
+/**
+ * '발행 완료 되돌리기'(2026-12-06 관리자 요청 "클로브 발행완료라고 하면 뒤로 돌아갈 수가 없는데, 실수로 발행완료라고 해 버리면 더 이상 발행을 못 한다 — 돌릴 수 있게"):
+ * 이번 달 발행 칸의 줄(거래처·종류)로 되돌립니다. 기록이 '발행 완료'면 발행 전(클로브 발행 대기 · 홈택스 올리기 전)으로 — 상태 바꾸기 prepared와 같고
+ * 판매 수수료는 공급사 정산 화면 표시도 함께. 기록 없이 공급사 정산 화면에서만 발행 완료로 표시한 판매 수수료는 그 표시만 지웁니다(→ 아직 발행 전).
+ * DB센터 표시만 바꾸고 클로브·홈택스에서 실제로 발행한 세금계산서는 취소하지 않습니다(화면 확인 창이 알림). 승인번호는 기록에 그대로 남깁니다(무엇을 되돌렸는지).
+ */
+export async function revertTaxInvoiceIssued(input: { side: unknown; month: unknown; targets: TaxInvoiceTarget[] }, by: string | null) {
+  return guarded(async () => {
+    const { side, month } = input;
+    assertSide(side);
+    assertMonth(month);
+    const wanted = [...new Map(input.targets.filter((target) => TAX_INVOICE_KINDS.includes(target.kind) && target.partnerKey).map((target) => [taxInvoiceTargetKey(target), target])).values()].slice(0, 500);
+    if (wanted.length === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", "되돌릴 세금계산서를 골라 주세요.", 400);
+    const records = (await taxInvoiceRecordsReady()) ? await monthRecords(side, month) : [];
+    const byKey = new Map(records.map((row) => [recordKey(row.kind, row.partnerKey), row]));
+    const issuedRows: TaxInvoiceRecordRow[] = [];
+    const settlementOnly: string[] = [];
+    let notIssued = 0;
+    let settled: Set<string> | null = null;
+    for (const target of wanted) {
+      const row = byKey.get(recordKey(target.kind, target.partnerKey));
+      if (row?.status === "issued") {
+        issuedRows.push(row);
+        continue;
+      }
+      if (side === "purchase" && target.kind === "commission") {
+        settled ??= await feeInvoiceIssuedNames(month);
+        if (settled.has(target.partnerKey)) {
+          settlementOnly.push(target.partnerKey);
+          continue;
+        }
+      }
+      notIssued += 1;
+    }
+    if (issuedRows.length === 0 && settlementOnly.length === 0) {
+      throw new DatabaseError("DATABASE_QUERY_FAILED", "고른 세금계산서는 발행 완료가 아니에요(이미 되돌렸거나 아직 발행 전). 화면을 새로 고쳐 확인해 주세요.", 409);
+    }
+    const warnings = issuedRows.length > 0 ? await applyStatus(issuedRows, "prepared", null, by) : [];
+    let settlementReverted = 0;
+    if (settlementOnly.length > 0) {
+      try {
+        settlementReverted = (await markFeeInvoices({ month, supplierNames: settlementOnly, issued: false }, by)).updated;
+      } catch (error) {
+        warnings.push(`${taxInvoiceMonthLabel(month)} 공급사 정산 화면의 발행 완료 표시는 되돌리지 못했어요: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    const reverted = issuedRows.length + settlementReverted;
+    if (reverted === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", warnings[0] ?? "되돌리지 못했어요.", 409);
+    const withApproval = issuedRows.filter((row) => row.approvalNumber).length;
+    console.info(`[tax-invoice] revert ${side} ${month} ${JSON.stringify({ records: issuedRows.length, settlementOnly: settlementReverted, notIssued, withApproval })}`);
+    return { reverted, records: issuedRows.length, settlementOnly: settlementReverted, notIssued, withApproval, warnings };
+  });
+}
+
 // ─── 클로브 발행 요청(Claude가 읽는 서명 링크 · 완료 링크) ───────────────────────────────────
 
 type RequestSummary = { side: TaxInvoiceSide; month: string; count: number; total: number };

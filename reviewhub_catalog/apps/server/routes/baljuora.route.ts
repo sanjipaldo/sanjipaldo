@@ -66,7 +66,7 @@ import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
 import { continueAllFromAdmin, continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, startAllSync, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
 import { cancelOpsSync, cancelSyncFromRunner, continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
 import { runnerReport } from "../services/baljuora-sync-report";
-import { clobeRequestForBatch, getTaxInvoiceDetail, getTaxInvoiceMonth, issueTaxInvoiceMonth, listTaxInvoiceRecords, setTaxInvoiceStatus, taxInvoiceBatchFile } from "../services/tax-invoice-records";
+import { clobeRequestForBatch, getTaxInvoiceDetail, getTaxInvoiceMonth, issueTaxInvoiceMonth, listTaxInvoiceRecords, revertTaxInvoiceIssued, setTaxInvoiceStatus, taxInvoiceBatchFile } from "../services/tax-invoice-records";
 import { getBundleOverview } from "../services/baljuora-bundles";
 import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jobs";
 import { getBaljuoraSyncTimes, recordBaljuoraPull } from "../services/baljuora-sync-times";
@@ -793,6 +793,23 @@ baljuoraRouter.post("/admin/tax-invoices/status", adminRoute, async (c) => {
   try {
     const user = c.var.currentUser;
     return c.json(apiSuccess(await setTaxInvoiceStatus(parsed.data, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 발행 완료 되돌리기(2026-12-06 관리자 요청 "실수로 발행완료를 누르면 다시 발행할 수 없다 — 돌릴 수 있게"): 이번 달 발행 칸의 줄(거래처·종류)로.
+// 기록이 발행 완료면 발행 전(클로브 발행 대기 · 홈택스 올리기 전)으로, 공급사 정산 화면에서만 표시한 판매 수수료는 그 표시를 지움. DB센터 표시만 바꿈.
+baljuoraRouter.post("/admin/tax-invoices/revert", adminRoute, async (c) => {
+  const parsed = z.object({
+    side: z.enum(["sales", "purchase"]),
+    month: MonthSchema,
+    targets: z.array(TaxTargetSchema).min(1).max(500)
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "되돌릴 세금계산서(매출처·매입처, 달, 거래처)를 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await revertTaxInvoiceIssued(parsed.data, user?.username || user?.email || null)));
   } catch (error) {
     return errorResponse(c, error);
   }

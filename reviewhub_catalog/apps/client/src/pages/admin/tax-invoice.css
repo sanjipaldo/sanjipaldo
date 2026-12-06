@@ -82,6 +82,11 @@
 .tix-row-issue { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 70px; min-height: 34px; padding: 0 12px; border: 1px solid #163300; border-radius: 999px; background: #163300; color: #fff; font-size: 13px; font-weight: 800; cursor: pointer; }
 .tix-row-issue.is-again { background: #fff; color: #163300; }
 .tix-row-issue:disabled { opacity: .5; cursor: default; }
+/* 발행 완료 되돌리기(2026-12-06): 발행 완료한 줄 — 눈에 덜 띄는 회색 테두리 알약 · 예전 승인번호는 흐리게 */
+.tix-row-revert { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 70px; min-height: 34px; padding: 0 11px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; background: #fff; color: var(--w-body, #454745); font-size: 12.5px; font-weight: 800; cursor: pointer; }
+.tix-row-revert:hover:not(:disabled) { border-color: #b4471c; color: #b4471c; }
+.tix-row-revert:disabled { opacity: .5; cursor: default; }
+.tix-approval-no.is-old { text-decoration: line-through; text-decoration-color: rgba(134, 134, 133, .55); }
 .tix-row .tix-item-note { grid-column: 2 / -1; }
 
 /* 고른 세금계산서 막대(아래에 붙음 · 휴대폰은 아래 탭 위) */
@@ -90,6 +95,7 @@
 .tix-pick-bar > span b { font-size: 15px; }
 .tix-page .tix-pick-bar .primary-action { min-height: 40px; padding: 0 16px; border-radius: 999px; background: #9fe870; color: #163300; font-weight: 800; }
 .tix-page .tix-pick-bar .outline-button { min-height: 40px; padding: 0 14px; border-color: rgba(255, 255, 255, .7); border-radius: 999px; background: transparent; color: #fff; }
+.tix-page .tix-pick-bar .tix-pick-revert { border-color: #ffd8c2; color: #ffe7d9; }
 .tix-pick-clear { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .14); color: #fff; cursor: pointer; }
 
 /* 발행 방법(클로브 · 홈택스 엑셀) */

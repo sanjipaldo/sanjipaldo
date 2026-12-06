@@ -13,6 +13,7 @@ const { default: app } = await import("../_core/create-app");
 const { executeSql } = await import("../_core/db");
 const { applyMigrations, fetchWithAuth, resetDatabase, signUpAndGetToken } = await import("../_test/helpers");
 const records = await import("../services/tax-invoice-records");
+const deployTask = await import("../services/tax-invoice-deploy-task");
 
 const SUPPLIER = { businessNumber: "111-22-33333", branchNumber: "", companyName: "두고푸드", ceoName: "두대표", address: "서울시 마포구 1", businessType: "도소매", businessItem: "농축수산물", email: "tax@doogo.test" };
 const today = seoulDateKey();
@@ -199,6 +200,79 @@ describe("세금계산서 메뉴", () => {
     // 공급사 정산 화면에서 먼저 발행 완료로 표시한 공급사도 이 메뉴에서 다시 발행하지 않음
     const nothing = await call(admin, "/admin/tax-invoices/issue", "POST", { side: "purchase", month });
     expect(nothing.status).toBe(409);
+  });
+
+  it("발행 완료 되돌리기(2026-12-06): 공급사 정산 화면에서만 표시한 것 · 기록(승인번호는 남김) → 다시 발행 · 운영 배포 때 1회 작업은 승인번호·다른 날 표시는 그대로", async () => {
+    const admin = await adminToken();
+    await syncSales(admin);
+    await call(admin, "/admin/hometax/settings", "PUT", { supplier: SUPPLIER });
+    const setSettlement = (id: string, body: unknown) => fetchWithAuth(app, admin, `/api/catalog/admin/suppliers/${id}/settlement`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect((await setSettlement("sup-spring", { type: "commission", commissionRate: 10, cycle: "monthly" })).status).toBe(200);
+    expect((await setSettlement("sup-sea", { type: "commission", commissionRate: 10, cycle: "monthly" })).status).toBe(200);
+    await executeSql("UPDATE suppliers SET businessNumber = ?, representative = ?, address = ?, email = ? WHERE id = 'sup-spring'", ["222-33-44444", "봄대표", "충북 청주시 1", "spring@example.com"]);
+    await executeSql("UPDATE suppliers SET businessNumber = ?, representative = ?, address = ? WHERE id = 'sup-sea'", ["333-44-55555", "바다대표", "부산시 1"]);
+    const monthView = async () => (await call<MonthView>(admin, `/admin/tax-invoices/month?side=purchase&month=${month}`)).data;
+    const state = async () => Object.fromEntries((await monthView()).items.map((item) => [item.partnerName, item.status]));
+    const feeIssued = async () => Object.fromEntries((await call<{ rows: Array<{ supplierName: string; invoice: { issued: boolean } | null }> }>(admin, `/admin/settlements?kind=fee&period=${month}`)).data.rows.map((row) => [row.supplierName, Boolean(row.invoice?.issued)]));
+    const revert = (targets: unknown) => call<{ reverted: number; records: number; settlementOnly: number; notIssued: number; withApproval: number; warnings: string[] }>(admin, "/admin/tax-invoices/revert", "POST", { side: "purchase", month, targets });
+    expect(await state()).toEqual({ 봄날농원: null, 바다상회: null });
+
+    // ① 공급사 정산 화면에서만 '발행 완료'(기록 없음) → 발행 칸도 발행 완료 → 되돌리면 그 표시만 지움(아직 발행 전)
+    expect((await call(admin, "/admin/settlements/fee-invoices", "POST", { month, supplierNames: ["바다상회"], issued: true })).status).toBe(200);
+    expect(await state()).toEqual({ 봄날농원: null, 바다상회: "issued" });
+    const settlementOnly = await revert([{ kind: "commission", partnerKey: "바다상회" }]);
+    expect(settlementOnly.data).toMatchObject({ reverted: 1, records: 0, settlementOnly: 1, notIssued: 0, warnings: [] });
+    expect(await state()).toEqual({ 봄날농원: null, 바다상회: null });
+    expect((await feeIssued())["바다상회"]).toBe(false);
+
+    // ② 발행(기록) → 발행 완료로 표시(봄날농원은 승인번호까지) → 되돌리기 → 클로브 발행 대기·홈택스 올리기 전(prepared) · 공급사 정산 표시도 · 승인번호는 기록에 남음
+    expect((await call(admin, "/admin/tax-invoices/issue", "POST", { side: "purchase", month })).status).toBe(200);
+    const recorded = await monthView();
+    const idOf = (name: string) => recorded.items.find((item) => item.partnerName === name)!.recordId as string;
+    expect((await call(admin, "/admin/tax-invoices/status", "POST", { ids: [idOf("봄날농원")], status: "issued", approvalNumber: "20261130-41000099-00000001" })).status).toBe(200);
+    expect((await call(admin, "/admin/tax-invoices/status", "POST", { ids: [idOf("바다상회")], status: "issued" })).status).toBe(200);
+    expect(await state()).toEqual({ 봄날농원: "issued", 바다상회: "issued" });
+    expect(await feeIssued()).toMatchObject({ 봄날농원: true, 바다상회: true });
+    // 다시 발행하려 해도 막힘(예전 문제: 실수로 발행 완료를 누르면 더 발행할 수 없었음)
+    expect((await call(admin, "/admin/tax-invoices/issue", "POST", { side: "purchase", month })).status).toBe(409);
+
+    // ③ 운영 배포 때 1회 작업(그 달 · 그날 표시 · 승인번호 없음 · 고른 사업자만): 바다상회만 되돌리고 봄날농원(승인번호)은 그대로 · 다시 돌려도 0
+    const task = await deployTask.runFeeIssuedRevertTask({ month, markedOn: today, businessNumbers: ["2223344444", "333-44-55555"] });
+    expect(task).toMatchObject({ month, issued: 2, matched: 2, reverted: 1, keptWithApproval: 1, keptOtherDay: 0, warnings: 0 });
+    expect(await state()).toEqual({ 봄날농원: "issued", 바다상회: "prepared" });
+    expect(await feeIssued()).toMatchObject({ 봄날농원: true, 바다상회: false });
+    expect(await deployTask.runFeeIssuedRevertTask({ month, markedOn: today, businessNumbers: ["2223344444", "3334455555"] })).toMatchObject({ reverted: 0, keptWithApproval: 1 });
+    // 다른 날 다시 표시한 기록·목록에 없는 사업자는 건드리지 않음
+    expect((await call(admin, "/admin/tax-invoices/status", "POST", { ids: [idOf("바다상회")], status: "issued" })).status).toBe(200);
+    expect(await deployTask.runFeeIssuedRevertTask({ month, markedOn: "2000-01-01", businessNumbers: ["3334455555"] })).toMatchObject({ matched: 1, reverted: 0, keptOtherDay: 1 });
+    expect(await deployTask.runFeeIssuedRevertTask({ month, markedOn: today, businessNumbers: ["9998887777"] })).toMatchObject({ matched: 0, reverted: 0 });
+    expect(await state()).toEqual({ 봄날농원: "issued", 바다상회: "issued" });
+
+    // ④ 발행 칸에서 되돌리기(승인번호가 있어도 — 화면이 확인 창으로 알림): 둘 다 발행 전으로 · 승인번호 남음 · 이미 되돌린 것은 409
+    const both = await revert([{ kind: "commission", partnerKey: "봄날농원" }, { kind: "commission", partnerKey: "바다상회" }, { kind: "commission", partnerKey: "봄날농원" }]);
+    expect(both.data).toMatchObject({ reverted: 2, records: 2, settlementOnly: 0, notIssued: 0, withApproval: 1, warnings: [] });
+    expect(await state()).toEqual({ 봄날농원: "prepared", 바다상회: "prepared" });
+    expect(await feeIssued()).toMatchObject({ 봄날농원: false, 바다상회: false });
+    const list = await call<{ items: Array<{ partnerName: string; status: string; issuedAt: string | null; approvalNumber: string | null }> }>(admin, `/admin/tax-invoices?from=${month}&to=${month}&side=purchase`);
+    expect(list.data.items.find((row) => row.partnerName === "봄날농원")).toMatchObject({ status: "prepared", issuedAt: null, approvalNumber: "20261130-41000099-00000001" });
+    const again = await revert([{ kind: "commission", partnerKey: "봄날농원" }]);
+    expect(again.status).toBe(409);
+    expect(again.message).toContain("발행 완료가 아니에요");
+
+    // ⑤ 되돌린 뒤에는 다시 발행할 수 있음(같은 기록을 새 묶음으로)
+    const reissued = await call<{ batch: { count: number }; alreadyIssued: string[] }>(admin, "/admin/tax-invoices/issue", "POST", { side: "purchase", month });
+    expect(reissued.status).toBe(200);
+    expect(reissued.data).toMatchObject({ batch: { count: 2 }, alreadyIssued: [] });
+
+    // 입력 확인 · 관리자만
+    expect((await call(admin, "/admin/tax-invoices/revert", "POST", { side: "purchase", month, targets: [] })).status).toBe(400);
+    expect((await call(admin, "/admin/tax-invoices/revert", "POST", { side: "other", month, targets: [{ kind: "commission", partnerKey: "봄날농원" }] })).status).toBe(400);
+    expect((await app.fetch(new Request("http://localhost/api/baljuora/admin/tax-invoices/revert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ side: "purchase", month, targets: [{ kind: "commission", partnerKey: "봄날농원" }] }) }))).status).toBe(401);
+  });
+
+  it("운영 배포 때 1회 작업 대상: 2026년 11월 판매 수수료 중 클로브·홈택스에 발행 내역이 없는 4곳(대현에벤에셀 제외) · 12월 6일 표시만", () => {
+    expect(deployTask.NOVEMBER_FEE_REVERT).toEqual({ month: "2026-11", markedOn: "2026-12-06", businessNumbers: ["6808803285", "4648101560", "2801402106", "4528703908"] });
+    expect(deployTask.NOVEMBER_FEE_REVERT.businessNumbers).not.toContain("2048604204");
   });
 
   it("입력 확인 · 관리자만 · 044 표가 없으면(운영 배포 전 미리보기) 보기만 되고 발행은 안내", async () => {

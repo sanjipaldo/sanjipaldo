@@ -8,6 +8,7 @@ import { baljuoraSyncStore } from "../db/schema";
 import { runAlignOnDeploy } from "./baljuora-align";
 import { runCategoryCleanupTask } from "./category-deploy-task";
 import { runSettlementStartCleanup } from "./settlement-start-task";
+import { runFeeIssuedRevertTask } from "./tax-invoice-deploy-task";
 
 export async function runOnce(taskKey: string, work: () => Promise<unknown>) {
   const key = `deploy_task:${taskKey}`;
@@ -33,6 +34,9 @@ export async function runDeployTasks() {
     // 2026-11-30 관리자 요청: 📦 기타(국내·해외)·💊 국내 건강식품 지우기(상품은 옮김) · 💊 건강식품 → 🚚 국내 건강식품 · 1차 순서 = 발주오라 최종 순서
     await runOnce("2026-11-30-category-cleanup", () => runCategoryCleanupTask()),
     // 2026-12-01 관리자 요청: 정산 첫 시작은 2026년 11월 — 10월(그 전) 정산 기간의 지급·수수료 상태·입금 기록 지우기(판매 줄은 그대로)
-    await runOnce("2026-12-01-settlement-start-november", () => runSettlementStartCleanup())
+    await runOnce("2026-12-01-settlement-start-november", () => runSettlementStartCleanup()),
+    // 2026-12-06 관리자 요청: 2026년 11월 매입처 판매 수수료 '발행 완료'를 잘못 누른 것 되돌리기 — 클로브·홈택스에 발행 내역이 없는 4곳만
+    // 발행 전(클로브 발행 대기)으로, 대현에벤에셀(12월 1일 클로브로 실제 발행)은 그대로
+    await runOnce("2026-12-06-tax-invoice-november-fee-revert", () => runFeeIssuedRevertTask())
   ];
 }

@@ -94,7 +94,9 @@ function standardApi(state: { sales: "fresh" | "prepared" | "issued" }) {
     }
     if (url.pathname === "/api/baljuora/admin/tax-invoices/file") return new Response(new Blob(["xlsx"]), { status: 200, headers: { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`홈택스_${url.searchParams.get("kind")}.xlsx`)}` } });
     if (url.pathname === "/api/baljuora/admin/tax-invoices/status" && method === "POST") {
-      if ((body as { status: string }).status === "issued") state.sales = "issued";
+      const next = (body as { status: string }).status;
+      if (next === "issued") state.sales = "issued";
+      if (next === "prepared" && state.sales === "issued") state.sales = "prepared";
       return json({ updated: (body as { ids: string[] }).ids.length, issuedAt: "2026-12-05", warnings: [] });
     }
     if (url.pathname === "/api/baljuora/admin/tax-invoices") return json(historyList(url.searchParams));
@@ -158,6 +160,15 @@ describe("세금계산서 메뉴", () => {
     expect(callsTo("/baljuora/admin/tax-invoices/status", "POST")[0]!.body).toEqual({ ids: ["r-health", "r-green"], status: "issued" });
     expect(within(panel).getAllByText("발행 완료 · 12.05")).toHaveLength(2);
     expect((within(panel).getByRole("button", { name: /모두 발행 완료/ }) as HTMLButtonElement).disabled).toBe(true);
+
+    // 2026-12-06: 잘못 눌렀으면 알림의 '되돌리기'(10초)로 바로 — 같은 기록을 발행 전으로 → 다시 '발행 완료로 표시'할 수 있음
+    const marked = toastMock.success.mock.calls.find(([message]) => message === "2건을 발행 완료로 표시했어요.");
+    expect(marked?.[1]).toMatchObject({ duration: 10_000, action: { label: "되돌리기" } });
+    (marked![1] as unknown as { action: { onClick: () => void } }).action.onClick();
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/status", "POST").at(-1)!.body).toEqual({ ids: ["r-health", "r-green"], status: "prepared" }));
+    expect(toastMock.success).toHaveBeenCalledWith("2건을 발행 완료 전으로 되돌렸어요. 다시 발행할 수 있어요.");
+    await waitFor(() => expect(within(panel).getAllByText("홈택스 올리기 전")).toHaveLength(2));
+    expect(within(panel).getByRole("button", { name: /발행 완료로 표시 \(2건\)/ })).toBeTruthy();
   });
 
   it("매입처 탭: 판매 수수료 세금계산서 · 입금 전이면 청구 · 주소에 탭이 남음", async () => {
@@ -218,7 +229,7 @@ describe("세금계산서 메뉴", () => {
     fireEvent.click(within(bar).getByRole("button", { name: "발행 전으로" }));
     await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/status", "POST")).toHaveLength(1));
     expect(callsTo("/baljuora/admin/tax-invoices/status", "POST")[0]!.body).toEqual({ ids: ["r-spring"], status: "prepared" });
-    expect(toastMock.success).toHaveBeenCalledWith("1건을 '홈택스 올리기 전'으로 바꿨어요.");
+    expect(toastMock.success).toHaveBeenCalledWith("1건을 발행 전(클로브 발행 대기·홈택스 올리기 전)으로 바꿨어요.");
     // 바꾼 뒤에는 고른 것이 풀림
     await waitFor(() => expect(within(history).queryByRole("toolbar")).toBeNull());
 
@@ -387,8 +398,9 @@ describe("세금계산서 — 사업자 묶음 · 체크 · 거래처 팝업 · 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(within(panel).getByText("발행 완료 · 12.05")).toBeTruthy());
     expect(within(panel).getByText("승인 20261130-41000099-00000001")).toBeTruthy();
-    // 발행 완료한 줄은 체크할 수 없음
-    expect((within(panel).getByRole("checkbox", { name: "티젠아이 계산서(면세) 고르기" }) as HTMLInputElement).disabled).toBe(true);
+    // 발행 완료한 줄: 발행 버튼 대신 '되돌리기' · 체크도 됨(2026-12-06 — 골라서 '발행 완료 되돌리기')
+    expect((within(panel).getByRole("checkbox", { name: "티젠아이 계산서(면세) 고르기" }) as HTMLInputElement).disabled).toBe(false);
+    expect(within(panel).getByRole("button", { name: "티젠아이 계산서(면세) 발행 완료 되돌리기" })).toBeTruthy();
     delete (window.navigator as unknown as Record<string, unknown>).clipboard;
   });
 
@@ -459,5 +471,145 @@ describe("세금계산서 — 사업자 묶음 · 체크 · 거래처 팝업 · 
     await screen.findByRole("dialog", { name: "클로브로 발행 요청을 만들었어요" });
     expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", channel: "clobe", targets: [{ kind: "exempt", partnerKey: "s-tzen" }] });
     expect(screen.queryByRole("dialog", { name: "티젠아이" })).toBeNull();
+  });
+});
+
+// ─── 2026-12-06: 발행 완료 되돌리기("클로브 발행완료라고 하면 뒤로 돌아갈 수가 없는데 … 돌릴 수 있게") ───
+function issuedPurchase(reverted: Set<string>) {
+  const rows = [
+    { key: "sup-sea", name: "바다상회", supply: 589127, tax: 58913, total: 648040, approval: "20261201-41000099-00000009" },
+    { key: "sup-spring", name: "봄날농원", supply: 105182, tax: 10518, total: 115700, approval: null },
+    { key: "sup-hill", name: "언덕농장", supply: 11745, tax: 1175, total: 12920, approval: null }
+  ];
+  const items = rows.map((row) => {
+    const back = reverted.has(row.key);
+    return item({ kind: "commission", partnerKey: row.key, partnerName: row.name, businessNumber: "2223344444", ceoName: "대표", supply: row.supply, tax: row.tax, total: row.total, itemSummary: "판매대행·마케팅대행 수수료(11월분)", receiptType: "02", paid: false, status: back ? "prepared" : "issued", method: "clobe", recordId: `r-${row.key}`, issuedAt: back ? null : "2026-12-06", approvalNumber: row.approval });
+  });
+  const issued = items.filter((row) => row.status === "issued").length;
+  return {
+    ready: true, side: "purchase", month: "2026-11", writeDate: "20261130", supplierProblems: [], lineCount: null, items, orphans: [], skipped: [],
+    totals: zero, byKind: { commission: { ...zero, count: 3, issued, total: 776660 } }, pending: 3 - issued, batches: [], clobeBatches: []
+  };
+}
+
+function springDetail(reverted: boolean) {
+  return {
+    ...DETAIL,
+    side: "purchase",
+    partner: { ...PARTY, businessNumber: "2223344444", companyName: "봄날농원", ceoName: "대표", key: "sup-spring", name: "봄날농원", problems: [] },
+    invoices: [{ kind: "commission", supply: 105182, tax: 10518, total: 115700, productGross: 115700, shippingTotal: 0, productCount: 1, receiptType: "02", status: reverted ? "prepared" : "issued", method: "clobe", recordId: "r-sup-spring", issuedAt: reverted ? null : "2026-12-06", approvalNumber: null, changed: false,
+      items: [{ day: "30", name: "판매대행·마케팅대행 수수료(11월분)", spec: "", quantity: null, unitPrice: null, supply: 105182, tax: 10518, note: "" }] }],
+    days: [],
+    commission: { saleAmount: 1157000, returnAmount: 0, netAmount: 1157000, rate: 10, commission: 115700, paid: false }
+  };
+}
+
+function revertApi(reverted: Set<string>) {
+  stubApi((url, method, body) => {
+    if (url.pathname === "/api/baljuora/admin/hometax/settings") return json({ settings: SETTINGS });
+    if (url.pathname === "/api/baljuora/admin/sales/summary") return json({ sync: null });
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/month") return json(url.searchParams.get("side") === "purchase" ? issuedPurchase(reverted) : salesMonth("issued"));
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/detail") return json(springDetail(reverted.has("sup-spring")));
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/revert" && method === "POST") {
+      const targets = (body as { targets: Array<{ partnerKey: string }> }).targets;
+      targets.forEach((target) => reverted.add(target.partnerKey));
+      return json({ reverted: targets.length, records: targets.length, settlementOnly: 0, notIssued: 0, withApproval: targets.filter((target) => target.partnerKey === "sup-sea").length, warnings: [] });
+    }
+    if (url.pathname === "/api/baljuora/admin/tax-invoices") return json({ ...historyList(url.searchParams), items: [], total: 0, totals: zero });
+    return undefined;
+  });
+}
+
+const rowOf = (panel: HTMLElement, name: string) => within(panel).getByRole("button", { name: `${name} 자세히 보기` }).closest(".tix-group") as HTMLElement;
+
+describe("세금계산서 — 발행 완료 되돌리기(2026-12-06)", () => {
+  it("발행 완료한 줄마다 '되돌리기' → 확인 창('아니오'면 그대로) → 클로브 발행 대기로 돌아가 '다시 발행'", async () => {
+    const reverted = new Set<string>();
+    revertApi(reverted);
+    renderPage("/admin/taxInvoices?tab=purchase");
+    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
+    // 발행 완료 3건: 발행 버튼 없이 '되돌리기' · 체크는 됨 · 큰 버튼은 '모두 발행 완료'(누를 수 없음)
+    expect(within(panel).getAllByRole("button", { name: /발행 완료 되돌리기$/ })).toHaveLength(3);
+    expect(within(panel).queryByRole("button", { name: "발행" })).toBeNull();
+    expect((within(panel).getByRole("checkbox", { name: "봄날농원 판매 수수료 세금계산서 고르기" }) as HTMLInputElement).disabled).toBe(false);
+    expect((within(panel).getByRole("button", { name: /2026년 11월 모두 발행 완료/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(rowOf(panel, "바다상회")).getByText("승인 20261201-41000099-00000009")).toBeTruthy();
+
+    const confirmSpy = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirmSpy);
+    const button = within(panel).getByRole("button", { name: "봄날농원 판매 수수료 세금계산서 발행 완료 되돌리기" });
+    expect(button.textContent).toBe("되돌리기");
+    fireEvent.click(button);
+    const text = String((confirmSpy.mock.calls[0] as unknown[])[0]);
+    expect(text).toContain("봄날농원 판매 수수료 세금계산서의 '발행 완료'를 되돌릴까요?");
+    expect(text).toContain("발행 전(클로브 발행 대기·홈택스 올리기 전)으로 돌아가 다시 발행할 수 있어요.");
+    expect(text).toContain("클로브·홈택스에서 실제로 발행한 세금계산서는 취소되지 않아요.");
+    expect(text).not.toContain("승인번호가 있는");
+    expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")).toHaveLength(0);
+
+    confirmSpy.mockReturnValue(true);
+    fireEvent.click(button);
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")).toHaveLength(1));
+    expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")[0]!.body).toEqual({ side: "purchase", month: "2026-11", targets: [{ kind: "commission", partnerKey: "sup-spring" }] });
+    expect(toastMock.success).toHaveBeenCalledWith("1건의 발행 완료를 되돌렸어요. 다시 발행할 수 있어요.");
+    // 다시 읽은 뒤: 봄날농원은 '클로브 발행 대기' + '다시 발행' · 나머지는 그대로 발행 완료
+    await waitFor(() => expect(rowOf(panel, "봄날농원").querySelector(".tix-chip.is-clobe")?.textContent).toBe("클로브 발행 대기"));
+    expect(within(rowOf(panel, "봄날농원")).getByRole("button", { name: "다시 발행" })).toBeTruthy();
+    expect(within(panel).getAllByRole("button", { name: /발행 완료 되돌리기$/ })).toHaveLength(2);
+    expect(within(panel).getByRole("button", { name: /2026년 11월 발행 전 1건 모두 발행/ })).toBeTruthy();
+
+    // 발행 대기·발행 완료가 섞여 있으면: '고른 N건 발행'은 발행할 수 있는 것만(1건) · 발행 완료로 표시(1) · 발행 완료 되돌리기(2)
+    fireEvent.click(within(panel).getByRole("checkbox", { name: /전체 선택/ }));
+    const bar = within(panel).getByRole("toolbar", { name: "고른 세금계산서" });
+    expect(within(bar).getByText("3건")).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: /고른 1건 발행 · 클로브/ })).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: /발행 완료로 표시 \(1\)/ })).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: /발행 완료 되돌리기 \(2\)/ })).toBeTruthy();
+  });
+
+  it("발행 완료 거르기 → 전체 선택 → '발행 완료 되돌리기 (3)' · 승인번호가 있으면 확인 창에서 한 번 더 알림", async () => {
+    const reverted = new Set<string>();
+    revertApi(reverted);
+    renderPage("/admin/taxInvoices?tab=purchase");
+    const panel = await screen.findByRole("region", { name: /매입처 판매 수수료 세금계산서/ });
+    fireEvent.click(within(panel).getByRole("tab", { name: /발행 완료/ }));
+    fireEvent.click(within(panel).getByRole("checkbox", { name: /전체 선택/ }));
+    const bar = within(panel).getByRole("toolbar", { name: "고른 세금계산서" });
+    expect(within(bar).getByText("3건")).toBeTruthy();
+    // 발행 완료만 골랐으니 '발행' 버튼은 없고 되돌리기만
+    expect(within(bar).queryByRole("button", { name: /고른 .*건 발행/ })).toBeNull();
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirmSpy);
+    fireEvent.click(within(bar).getByRole("button", { name: /발행 완료 되돌리기 \(3\)/ }));
+    const text = String((confirmSpy.mock.calls[0] as unknown[])[0]);
+    expect(text).toContain("고른 3건의 '발행 완료'를 되돌릴까요?");
+    expect(text).toContain("승인번호가 있는 1건은 국세청에 발행된 세금계산서예요. 다시 발행하면 같은 세금계산서가 한 번 더 나가요");
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")).toHaveLength(1));
+    expect((callsTo("/baljuora/admin/tax-invoices/revert", "POST")[0]!.body as { targets: unknown[] }).targets).toEqual([
+      { kind: "commission", partnerKey: "sup-sea" }, { kind: "commission", partnerKey: "sup-spring" }, { kind: "commission", partnerKey: "sup-hill" }
+    ]);
+    expect(toastMock.success).toHaveBeenCalledWith("3건의 발행 완료를 되돌렸어요. 다시 발행할 수 있어요.");
+    await waitFor(() => expect(within(panel).queryByRole("toolbar")).toBeNull());
+    // 되돌린 뒤 바다상회의 승인번호는 '예전 승인'으로 흐리게(국세청 세금계산서는 그대로라는 뜻)
+    fireEvent.click(within(panel).getByRole("tab", { name: /^전체/ }));
+    await waitFor(() => expect(within(rowOf(panel, "바다상회")).getByText("예전 승인 20261201-41000099-00000009")).toBeTruthy());
+  });
+
+  it("거래처 팝업: 발행 완료한 건은 '발행 완료 되돌리기' → 확인 → 팝업 닫히고 발행 전으로", async () => {
+    const reverted = new Set<string>();
+    revertApi(reverted);
+    renderPage("/admin/taxInvoices?tab=purchase");
+    const panel = await screen.findByRole("region", { name: /매입처 판매 수수료 세금계산서/ });
+    fireEvent.click(within(panel).getByRole("button", { name: "봄날농원 자세히 보기" }));
+    const dialog = await screen.findByRole("dialog", { name: "봄날농원" });
+    await within(dialog).findByText("이렇게 계산했어요");
+    expect(within(dialog).queryByRole("button", { name: /이 건 발행/ })).toBeNull();
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirmSpy);
+    fireEvent.click(within(dialog).getByRole("button", { name: /발행 완료 되돌리기/ }));
+    expect(String((confirmSpy.mock.calls[0] as unknown[])[0])).toContain("봄날농원 판매 수수료 세금계산서의 '발행 완료'를 되돌릴까요?");
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")[0]!.body).toEqual({ side: "purchase", month: "2026-11", targets: [{ kind: "commission", partnerKey: "sup-spring" }] }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "봄날농원" })).toBeNull());
+    await waitFor(() => expect(rowOf(panel, "봄날농원").querySelector(".tix-chip.is-clobe")?.textContent).toBe("클로브 발행 대기"));
   });
 });

@@ -23,8 +23,11 @@ const KIND_ORDER: Record<TaxInvoiceKind, number> = { taxable: 0, exempt: 1, comm
 
 export const taxItemKey = (item: { kind: TaxInvoiceKind; partnerKey: string }) => `${item.kind}\u0000${item.partnerKey}`;
 
-/** 체크할 수 있는 것: 아직 발행 완료가 아닌 것(발행 전·발행 대기) */
-export const isSelectableTaxItem = (item: { status: TaxInvoiceStatus | null }) => item.status !== "issued";
+/**
+ * 발행할 수 있는 것: 아직 발행 완료가 아닌 것(발행 전·발행 대기). 체크는 모든 줄이 됩니다 —
+ * 2026-12-06 관리자 요청("실수로 발행완료를 누르면 돌릴 수 없다")부터 발행 완료한 줄도 골라 '발행 완료 되돌리기'를 할 수 있어요.
+ */
+export const isIssuableTaxItem = (item: { status: TaxInvoiceStatus | null }) => item.status !== "issued";
 
 export function taxIssueFilterOf(item: { status: TaxInvoiceStatus | null }): Exclude<TaxIssueFilter, "all"> {
   return item.status === "issued" ? "done" : item.status === "prepared" ? "waiting" : "todo";
