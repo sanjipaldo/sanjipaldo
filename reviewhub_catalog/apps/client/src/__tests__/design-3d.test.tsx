@@ -1,15 +1,17 @@
 // 관리자·공급사 센터 디자인 — 메뉴만 3D, 나머지는 2D(2026-12-06 관리자 요청 "3D로 구현하고 나서부터 홈 화면이 버벅거리고
 // '페이지에서 응답이 없습니다'가 뜬다 — 메뉴 부분만 3D로 두고 나머지는 예전 2D로, 공급사 페이지도 똑같이").
 // 2026-12-03 3D 디자인 통일 때의 규칙 중 위 줄 순서(발주오라 → 마스터 관리자 → 달)·아래 탭 '메뉴'·상품 썸네일 크기·상태 탭·공급사 휴대폰 손질은 그대로 둡니다.
-// 같은 날 두 번째 요청("메뉴 아이콘도 공개 단가표처럼 그냥 2D로 — 고퀄리티 작업이 로딩을 잡아먹는다"): 메뉴(왼쪽 메뉴·메뉴 서랍·아래 탭)도 2D 선 아이콘이라
-// 3D 그림(public/assets/icons3d)은 화면 어디에서도 받지 않습니다. 관리자 틀의 :has() 규칙도 화면 코드가 붙이는 class로 바꿨습니다.
+// 같은 날 두 번째 요청("메뉴 아이콘도 공개 단가표처럼 그냥 2D로")으로 메뉴도 2D였다가, 멈춤의 진짜 원인(컨테이너 쿼리)을 없앤 뒤 다섯 번째 요청
+// ("속도 괜찮아졌으니 왼쪽 메뉴·하단 메뉴 아이콘만 3D로 — 두고푸드와 잘 어울리게, 다른 건 3D 하지 말고")으로 메뉴(왼쪽 메뉴·메뉴 서랍·역할 칸·아래 탭)만
+// 다시 3D 그림(public/assets/icons3d — MenuIcon3D)입니다. 화면 안 아이콘은 그대로 2D. 관리자 틀의 :has() 규칙도 화면 코드가 붙이는 class로 바꿨습니다.
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ICON_2D, Icon2D, Icon3D, type Icon3DName } from "@/components/icon3d/Icon3D";
-import { ADMIN_SECTION_ICONS, SUPPLIER_SECTION_ICONS } from "@/lib/section-icons";
+import { ICON_2D, Icon2D, Icon3D, MenuIcon3D, icon3dSrc, type Icon3DName } from "@/components/icon3d/Icon3D";
+import { ADMIN_ROLE_ICON, ADMIN_SECTION_ICONS, SUPPLIER_ROLE_ICON, SUPPLIER_SECTION_ICONS } from "@/lib/section-icons";
+import { TAB_IMAGES } from "@/components/navigation/AppTabBar";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { setTheme } from "@/lib/theme";
 
@@ -37,33 +39,56 @@ afterEach(() => {
   setTheme("light");
 });
 
-describe("메뉴도 2D 선 아이콘(3D 그림 받지 않음)", () => {
-  it("관리자 메뉴 23개·공급사 메뉴 5개 모두 아이콘·색이 있고 같은 뜻의 2D 선 아이콘이 있어요", () => {
+describe("메뉴만 3D 그림(왼쪽 메뉴·메뉴 서랍·역할 칸·아래 탭), 나머지는 2D", () => {
+  it("관리자 메뉴 23개·공급사 메뉴 5개 모두 그림·색이 있고, 그림 파일이 저장소에 있어요(3D 그림 주소는 메뉴 코드에서만)", () => {
     const adminSections = read("pages/admin/CatalogAdmin.tsx").match(/type AdminSection = ([^;]+);/)?.[1].match(/"([a-zA-Z]+)"/g)?.map((value) => value.replace(/"/g, "")) ?? [];
     expect(adminSections.length).toBe(23);
     expect(Object.keys(ADMIN_SECTION_ICONS).sort()).toEqual([...adminSections].sort());
     expect(Object.keys(SUPPLIER_SECTION_ICONS)).toEqual(["home", "products", "requests", "sales", "account"]);
-    const names = new Set([...Object.values(ADMIN_SECTION_ICONS), ...Object.values(SUPPLIER_SECTION_ICONS)].map((icon) => icon.name));
-    // + 메뉴 서랍 역할 칸(마스터 방패 · 공급사 가게)
-    for (const name of [...names, "shield", "convenience-store"] as Icon3DName[]) expect(ICON_2D[name], name).toBeTruthy();
+    const names = new Set<Icon3DName>([...Object.values(ADMIN_SECTION_ICONS), ...Object.values(SUPPLIER_SECTION_ICONS)].map((icon) => icon.name));
+    // + 메뉴 서랍 역할 칸(마스터 방패 · 공급사 농부) + 아래 탭 그림
+    for (const name of [...names, ADMIN_ROLE_ICON, SUPPLIER_ROLE_ICON, ...Object.values(TAB_IMAGES), "money-bag"] as Icon3DName[]) {
+      expect(existsSync(path.resolve(root, `../public/assets/icons3d/${name}.webp`)), name).toBe(true);
+      expect(ICON_2D[name], name).toBeTruthy();
+    }
+    expect(readFileSync(path.resolve(root, "../public/assets/icons3d/LICENSE.txt"), "utf8")).toContain("MIT License");
+    // 두고푸드 느낌: 홈은 나무가 있는 집 · 입점·소싱은 악수 · 공급사 역할은 농부
+    expect(ADMIN_SECTION_ICONS.home.name).toBe("house-garden");
+    expect(SUPPLIER_SECTION_ICONS.home.name).toBe("house-garden");
+    expect(ADMIN_SECTION_ICONS.sourcing.name).toBe("handshake");
+    expect([ADMIN_ROLE_ICON, SUPPLIER_ROLE_ICON]).toEqual(["shield", "farmer"]);
     expect(ADMIN_SECTION_ICONS.products.tone).toBe("amber");
     expect(ADMIN_SECTION_ICONS.sync.tone).toBe("blue");
     expect(ADMIN_SECTION_ICONS.settlements.tone).toBe("violet");
-    // 3D 그림 주소를 쓰는 화면 코드가 없음(메뉴·아래 탭 포함)
-    for (const file of ["pages/admin/CatalogAdmin.tsx", "pages/supplier/SupplierCenter.tsx", "components/navigation/AppTabBar.tsx", "components/icon3d/Icon3D.tsx", "pages/admin/AdminHomeBoard.tsx", "pages/admin/OpsSync.tsx", "pages/admin/BaljuoraOfficialPanel.tsx", "components/theme/ThemeToggle.tsx", "pages/supplier/supplier-guide.tsx"]) {
-      expect(read(file), file).not.toMatch(/icon3dSrc|\/assets\/icons3d\/|TAB_IMAGES/);
+    // 3D 그림 주소는 메뉴 부품(MenuIcon3D·아래 탭)에서만 — 운영 홈·동기화 버튼·발주오라 대시보드·위 줄 버튼·공급사 안내는 그대로 2D
+    for (const file of ["pages/admin/AdminHomeBoard.tsx", "pages/admin/OpsSync.tsx", "pages/admin/BaljuoraOfficialPanel.tsx", "components/theme/ThemeToggle.tsx", "pages/supplier/supplier-guide.tsx", "pages/supplier/supplier-dashboard.tsx"]) {
+      expect(read(file), file).not.toMatch(/MenuIcon3D|icon3dSrc|\/assets\/icons3d\/|TAB_IMAGES/);
     }
+    expect(icon3dSrc("package")).toBe("/assets/icons3d/package.webp");
   });
 
-  it("왼쪽 메뉴·메뉴 서랍: 메뉴 줄마다 2D 선 아이콘 + 묶음 색(tone-*), 역할 칸도 선 아이콘 — 관리자·공급사 같은 is-master 모양", () => {
+  it("MenuIcon3D는 3D 그림(img) 하나 — 화면 읽기에서 숨기고(옆 글자가 이름) 서랍을 열 때 늦게 뜨지 않게 미리 받음(loading=lazy 없음)", () => {
+    const { container } = render(<MenuIcon3D name="house-garden" size={22} className="extra" />);
+    const img = container.querySelector("img") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe("/assets/icons3d/house-garden.webp");
+    expect(img.className).toBe("menu-3d extra");
+    expect(img.getAttribute("alt")).toBe("");
+    expect(img.getAttribute("aria-hidden")).toBe("true");
+    expect(img.getAttribute("width")).toBe("22");
+    expect(img.getAttribute("loading")).toBeNull();
+    expect(img.getAttribute("draggable")).toBe("false");
+  });
+
+  it("왼쪽 메뉴·메뉴 서랍: 메뉴 줄마다 묶음 색 옅은 칸 + 3D 그림, 역할 칸도 3D — 관리자·공급사 같은 is-master 모양", () => {
     const admin = read("pages/admin/CatalogAdmin.tsx");
-    expect(admin).toContain('<span className={`admin-nav-icon tone-${ADMIN_ICONS[item.section].tone}`} aria-hidden="true"><Icon2D name={ADMIN_ICONS[item.section].name} size={20} /></span>');
-    expect(admin).toContain('<span className="admin-role-icon tone-green" aria-hidden="true"><Icon2D name="shield" size={17} /></span>');
+    expect(admin).toContain('<span className={`admin-nav-icon is-3d tone-${ADMIN_ICONS[item.section].tone}`} aria-hidden="true"><MenuIcon3D name={ADMIN_ICONS[item.section].name} size={22} /></span>');
+    expect(admin).toContain('<span className="admin-role-icon is-3d tone-green" aria-hidden="true"><MenuIcon3D name={ADMIN_ROLE_ICON} size={22} /></span>');
     expect(admin).toContain('<div className="admin-content">');
     const supplier = read("pages/supplier/SupplierCenter.tsx");
     expect(supplier).toContain('className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`}');
-    expect(supplier).toContain('<span className={`admin-nav-icon tone-${SUPPLIER_ICONS[item.section].tone}`} aria-hidden="true"><Icon2D name={SUPPLIER_ICONS[item.section].name} size={20} /></span>');
-    expect(supplier).toContain('<span className="admin-role-icon tone-violet" aria-hidden="true"><Icon2D name="convenience-store" size={17} /></span>');
+    expect(supplier).toContain('<span className={`admin-nav-icon is-3d tone-${SUPPLIER_ICONS[item.section].tone}`} aria-hidden="true"><MenuIcon3D name={SUPPLIER_ICONS[item.section].name} size={22} /></span>');
+    expect(supplier).toContain('<span className="admin-role-icon is-3d tone-violet" aria-hidden="true"><MenuIcon3D name={SUPPLIER_ROLE_ICON} size={22} /></span>');
+    expect(supplier).toContain('{ key: "sales", label: "판매·정산", icon: Wallet, to: "/supplier/sales", active: section === "sales", image: "money-bag" }');
     expect(supplier).toContain('<div className="admin-content">');
     for (const source of [admin, supplier]) {
       expect(source).not.toMatch(/pageIconProps|useHeadingNotes|headingNotes|<img className="admin-role-3d"/);
@@ -71,13 +96,19 @@ describe("메뉴도 2D 선 아이콘(3D 그림 받지 않음)", () => {
     // 휴대폰 제목 설명 펼치기(화면 글자를 지켜보다 rAF마다 높이를 재던 코드 — 홈 화면 멈춤의 큰 원인)는 지움
     expect(existsSync(path.resolve(root, "lib/heading-notes.ts"))).toBe(false);
     const theme = read("wise-theme.css");
+    expect(theme).toContain(".admin-sidebar.is-master .admin-nav-icon.is-3d { width: 32px; height: 32px; border-radius: 10px; background: #f0f3ec; }");
     for (const tone of ["green", "amber", "blue", "violet", "teal", "slate"]) {
-      expect(theme).toContain(`.admin-sidebar.is-master .admin-nav-icon.tone-${tone} { color:`);
-      expect(theme).toContain(`html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-${tone} { color:`);
+      expect(theme).toContain(`.admin-sidebar.is-master .admin-nav-icon.is-3d.tone-${tone} { background:`);
+      expect(theme).toContain(`html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.is-3d.tone-${tone} { background:`);
     }
-    expect(theme).not.toContain(".admin-nav-icon img");
-    // 지금 메뉴(검은 알약)는 묶음 색보다 연두가 이김(선택자가 더 구체적)
-    expect(theme).toContain(".admin-sidebar.is-master nav a.active .admin-nav-icon { color: var(--sb-accent); }");
+    expect(theme).toContain(".admin-sidebar.is-master .menu-3d { display: block; flex: 0 0 auto; width: 22px; height: 22px;");
+    // 지금 메뉴(검은 알약)의 칸은 두고푸드 연두 · 줄 높이는 예전과 같게(위아래 여백 5px)
+    expect(theme).toContain(".admin-sidebar.is-master nav a.active .admin-nav-icon.is-3d { background: #dff5cb; }");
+    expect(theme).toContain("padding: 5px 14px 5px 10px;");
+    // 메뉴 그림 규칙에 무거운 효과 없음(그라데이션·그림자·필터)
+    const menuRules = rules(theme).split("\n").filter((line) => /admin-nav-icon\.is-3d|\.menu-3d|admin-role-icon/.test(line)).join("\n");
+    expect(menuRules.length).toBeGreaterThan(0);
+    expect(menuRules).not.toMatch(/gradient\(|box-shadow|filter:/);
   });
 
   it("관리자 틀(관리자·공급사 공통) 스타일에 :has() 규칙 없음 — 화면 코드가 붙이는 class로(아래 탭·설치 칩·선택 바 빈칸·메뉴 서랍 아래 버튼·운영 홈 칸 손잡이)", () => {

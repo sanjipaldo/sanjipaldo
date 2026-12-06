@@ -3647,10 +3647,11 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
 .admin-sidebar.is-master nav a,
 .admin-sidebar.is-master nav a.nav-child {
   flex: 0 0 auto;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   margin: 0;
-  padding: 10px 14px;
+  /* 메뉴 아이콘 3D 칸(32px)을 넣고도 줄 높이는 예전과 같게(10 + 22 + 10 = 5 + 32 + 5) — 2026-12-06 다섯 번째 요청 */
+  padding: 5px 14px 5px 10px;
   border-radius: 12px;
   color: var(--sb-text);
   font-size: 16px;
@@ -3660,28 +3661,35 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
 .admin-sidebar.is-master .admin-nav-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 24px; height: 24px; color: var(--sb-icon); }
 .admin-sidebar.is-master nav a .admin-nav-icon svg,
 .admin-sidebar.is-master nav a.nav-child .admin-nav-icon svg:first-child { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; color: inherit; opacity: 1; stroke-width: 1.8; }
-/* 메뉴 아이콘(2026-12-03 3D 그림 → 2026-12-06 관리자 요청 "메뉴 아이콘도 공개 단가표처럼 그냥 2D로 — 고퀄리티 작업이 로딩을 잡아먹는다"):
-   2D 선 아이콘(Icon2D)에 메뉴 묶음 색(tone-*: 홈 초록 · 상품 관리 주황 · 발주오라 도매몰 파랑 · 공급사·입점 보라 · 공지·운영 청록 · 설정 회색).
-   그림 파일을 받지 않아 메뉴를 열 때 내려받기·그림 풀기가 없습니다. 지금 메뉴(검은 알약)에서는 연두(아래 a.active 규칙). */
-.admin-sidebar.is-master .admin-nav-icon.tone-green { color: #2f6b1f; }
-.admin-sidebar.is-master .admin-nav-icon.tone-amber { color: #a35f00; }
-.admin-sidebar.is-master .admin-nav-icon.tone-blue { color: #2a5fc4; }
-.admin-sidebar.is-master .admin-nav-icon.tone-violet { color: #6d45d6; }
-.admin-sidebar.is-master .admin-nav-icon.tone-teal { color: #0b7d73; }
-.admin-sidebar.is-master .admin-nav-icon.tone-slate { color: #475569; }
-.admin-sidebar.is-master .admin-nav-icon.tone-rose { color: #c0153f; }
-.admin-sidebar.is-master .admin-role .admin-role-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: #2f6b1f; background: #ebf6e4; }
-.admin-sidebar.is-master .admin-role .admin-role-icon.tone-violet { color: #6d45d6; background: #efe9fd; }
+/* 메뉴 아이콘 3D(2026-12-03 3D 그림 → 같은 해 12-06 두 번째 요청으로 2D → 12-06 다섯 번째 관리자 요청 "속도 괜찮아졌으니 왼쪽 메뉴·하단 메뉴
+   아이콘만 3D로 — 두고푸드와 잘 어울리게, 다른 건 3D 하지 말고"): 메뉴 묶음 색 옅은 둥근 칸(32px) 안에 3D 그림(22px, MenuIcon3D —
+   public/assets/icons3d, 96px webp 1~2.5KB) — 운영 홈·카드의 '옅은 색 칸 + 아이콘' 짜임과 같은 모양이라 화면과 어울립니다.
+   칸은 단색(그라데이션·그림자·필터 없음 — 휴대폰 그리기 가볍게). 지금 메뉴(검은 알약)에서는 칸이 두고푸드 연두.
+   묶음 색: 홈 초록 · 상품 관리 주황 · 발주오라 도매몰 파랑 · 공급사·입점 보라 · 공지·운영 청록 · 설정 회색. */
+.admin-sidebar.is-master .admin-nav-icon.is-3d { width: 32px; height: 32px; border-radius: 10px; background: #f0f3ec; }
+.admin-sidebar.is-master .admin-nav-icon.is-3d.tone-green { background: #e8f5dc; }
+.admin-sidebar.is-master .admin-nav-icon.is-3d.tone-amber { background: #fcefd8; }
+.admin-sidebar.is-master .admin-nav-icon.is-3d.tone-blue { background: #e5eefc; }
+.admin-sidebar.is-master .admin-nav-icon.is-3d.tone-violet { background: #eee8fc; }
+.admin-sidebar.is-master .admin-nav-icon.is-3d.tone-teal { background: #dff3ef; }
+.admin-sidebar.is-master .admin-nav-icon.is-3d.tone-slate { background: #eceff3; }
+.admin-sidebar.is-master .admin-nav-icon.is-3d.tone-rose { background: #fde6ec; }
+.admin-sidebar.is-master .menu-3d { display: block; flex: 0 0 auto; width: 22px; height: 22px; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.admin-sidebar.is-master nav a.active .admin-nav-icon.is-3d { background: #dff5cb; }
+.admin-sidebar.is-master .admin-role .admin-role-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 32px; height: 32px; border-radius: 10px; color: #2f6b1f; background: #e8f5dc; }
+.admin-sidebar.is-master .admin-role .admin-role-icon.tone-violet { color: #6d45d6; background: #eee8fc; }
 .admin-sidebar.is-master .admin-role .admin-role-icon svg { display: block; }
-html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-green { color: #b7ee93; }
-html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-amber { color: #f8c977; }
-html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-blue { color: #a9c4fb; }
-html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-violet { color: #c8b5fb; }
-html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-teal { color: #8fe0d6; }
-html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-slate { color: #cbd5e1; }
-html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-rose { color: #f7a8ba; }
-html[data-theme="dark"] .admin-sidebar.is-master .admin-role .admin-role-icon { color: #b7ee93; background: rgba(159, 232, 112, .14); }
-html[data-theme="dark"] .admin-sidebar.is-master .admin-role .admin-role-icon.tone-violet { color: #c8b5fb; background: rgba(150, 120, 245, .16); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.is-3d { background: rgba(255, 255, 255, .07); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.is-3d.tone-green { background: rgba(159, 232, 112, .15); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.is-3d.tone-amber { background: rgba(248, 201, 119, .15); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.is-3d.tone-blue { background: rgba(147, 180, 250, .16); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.is-3d.tone-violet { background: rgba(185, 160, 250, .16); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.is-3d.tone-teal { background: rgba(120, 220, 205, .15); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.is-3d.tone-slate { background: rgba(203, 213, 225, .11); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.is-3d.tone-rose { background: rgba(247, 168, 186, .15); }
+html[data-theme="dark"] .admin-sidebar.is-master nav a.active .admin-nav-icon.is-3d { background: rgba(159, 232, 112, .26); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-role .admin-role-icon { color: #b7ee93; background: rgba(159, 232, 112, .15); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-role .admin-role-icon.tone-violet { color: #c8b5fb; background: rgba(185, 160, 250, .16); }
 .admin-sidebar.is-master nav a:hover { color: var(--sb-text); background: var(--sb-hover); }
 .admin-sidebar.is-master nav a.active,
 .admin-sidebar.is-master nav a.nav-child.active {

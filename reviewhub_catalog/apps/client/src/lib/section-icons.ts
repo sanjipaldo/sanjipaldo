@@ -1,13 +1,15 @@
 // 메뉴마다 아이콘·색(2026-12-03 관리자 요청 "관리자·공급사 센터 모든 메뉴를 메인 홈처럼 통일성 있게 3D로").
-// 2026-12-06 관리자 요청("3D로 바꾸고 나서 버벅거린다")으로 메뉴만 3D였다가, 같은 날 두 번째 요청("메뉴 아이콘도 그냥 2D로 — 로딩을 잡아먹는다")으로
-// 메뉴도 2D 선 아이콘(Icon2D — 이름은 Icon3D.tsx ICON_2D와 같음)입니다. 왼쪽 메뉴 줄 · 휴대폰 메뉴 서랍에서 씁니다.
-// 색은 메뉴 묶음 색: 홈 초록 · 상품 관리 주황 · 발주오라 도매몰 파랑 · 공급사·입점 보라 · 공지·운영 청록 · 설정 회색.
+// 2026-12-06 관리자 요청("3D로 바꾸고 나서 버벅거린다")으로 메뉴만 3D → 같은 날 두 번째 요청("메뉴 아이콘도 그냥 2D로")으로 2D였다가,
+// 멈춤의 진짜 원인(컨테이너 쿼리)을 없앤 뒤 다섯 번째 요청("속도 괜찮아졌으니 왼쪽 메뉴·하단 메뉴 아이콘만 3D로 — 두고푸드와 잘 어울리게")으로
+// 메뉴 줄 아이콘은 다시 3D 그림(MenuIcon3D — public/assets/icons3d/<이름>.webp)입니다. 왼쪽 메뉴 줄 · 휴대폰 메뉴 서랍에서 씁니다.
+// 색은 메뉴 묶음 색(그림 뒤 옅은 칸 — wise-theme.css .admin-nav-icon.is-3d): 홈 초록 · 상품 관리 주황 · 발주오라 도매몰 파랑 · 공급사·입점 보라 ·
+// 공지·운영 청록 · 설정 회색. 두고푸드 느낌으로 홈은 나무가 있는 집(house-garden), 입점·소싱은 악수(handshake).
 import type { Icon3DName, PageTone } from "@/components/icon3d/Icon3D";
 
 export type SectionIcon = { name: Icon3DName; tone: PageTone };
 
 export const ADMIN_SECTION_ICONS = {
-  home: { name: "house", tone: "green" },
+  home: { name: "house-garden", tone: "green" },
   products: { name: "package", tone: "amber" },
   bundles: { name: "basket", tone: "amber" },
   newProducts: { name: "sparkles", tone: "amber" },
@@ -24,7 +26,7 @@ export const ADMIN_SECTION_ICONS = {
   // 세금계산서(2026-12-05): 공급사·입점 묶음(정산 밑)으로 옮겨 보라
   taxInvoices: { name: "receipt", tone: "violet" },
   supplierRequests: { name: "clipboard", tone: "violet" },
-  sourcing: { name: "inbox-tray", tone: "violet" },
+  sourcing: { name: "handshake", tone: "violet" },
   notices: { name: "loudspeaker", tone: "teal" },
   usageGuide: { name: "open-book", tone: "teal" },
   encyclopedia: { name: "magnifying-glass", tone: "teal" },
@@ -36,7 +38,7 @@ export const ADMIN_SECTION_ICONS = {
 export type AdminIconSection = keyof typeof ADMIN_SECTION_ICONS;
 
 export const SUPPLIER_SECTION_ICONS = {
-  home: { name: "house", tone: "green" },
+  home: { name: "house-garden", tone: "green" },
   products: { name: "package", tone: "amber" },
   requests: { name: "clipboard", tone: "violet" },
   sales: { name: "money-bag", tone: "violet" },
@@ -44,6 +46,10 @@ export const SUPPLIER_SECTION_ICONS = {
 } as const satisfies Record<string, SectionIcon>;
 
 export type SupplierIconSection = keyof typeof SUPPLIER_SECTION_ICONS;
+
+/** 메뉴 서랍 맨 위 역할 칸 3D 그림: 마스터·서브 마스터 방패 · 공급사 농부(공급사 관리 메뉴와 같은 그림) */
+export const ADMIN_ROLE_ICON = "shield" as const satisfies Icon3DName;
+export const SUPPLIER_ROLE_ICON = "farmer" as const satisfies Icon3DName;
 
 export function adminSectionIcon(section: string): SectionIcon {
   return (ADMIN_SECTION_ICONS as Record<string, SectionIcon>)[section] ?? ADMIN_SECTION_ICONS.home;

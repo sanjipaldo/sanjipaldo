@@ -1,6 +1,7 @@
 import { useEffect, type ComponentType } from "react";
 import { Link } from "react-router-dom";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
+import { MenuIcon3D, type Icon3DName } from "@/components/icon3d/Icon3D";
 import "./app-tabbar.css";
 
 // 휴대폰(720px 이하) 관리자·공급사 센터 아래 앱 탭(2026-12-01 관리자 요청 "삼선(메뉴 버튼) 대신 쿠캣 앱처럼 화면 아래에 —
@@ -13,10 +14,21 @@ import "./app-tabbar.css";
 // Fluent Emoji 3D)으로 바꾸고, 지금 탭은 연두 알약 바탕 + 진한 초록 굵은 글자(그림은 2026-12-06에 다시 2D 선 아이콘으로 — 아래).
 // 2026-12-03 관리자 요청 "하단에 있는 전체 부분은 메뉴로": 보이는 이름은 '메뉴', 화면 읽기 이름은 '전체 메뉴'(menu.ariaLabel).
 // 2026-12-06 관리자 요청("메뉴 아이콘은 3D 해 줘도 되는데 공개 단가표처럼 그냥 2D로 표현해 줘도 돼 — 고퀄리티 작업이 로딩을 잡아먹는다"):
-// 3D 그림(webp)을 받지 않고 탭마다 2D 선 아이콘(lucide, 탭이 준 icon)만 그립니다. 색은 탭 묶음 색(data-tab — app-tabbar.css),
-// 지금 탭은 연두 알약 바탕 + 진한 초록 굵은 글자 그대로.
+// 3D 그림(webp)을 받지 않고 탭마다 2D 선 아이콘(lucide, 탭이 준 icon)만 그렸다가, 같은 날 다섯 번째 요청("속도 괜찮아졌으니 왼쪽 메뉴·하단 메뉴
+// 아이콘만 3D로 — 두고푸드와 잘 어울리게")으로 다시 탭마다 3D 그림(TAB_IMAGES, 탭에 image를 주면 그 그림 — MenuIcon3D)입니다.
+// 지금 탭은 연두 알약 바탕 + 진한 초록 굵은 글자 그대로, 그림에 그림자·필터는 넣지 않습니다(휴대폰 그리기 가볍게).
 
 type TabIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
+
+/** 탭 key → 3D 그림 이름(public/assets/icons3d/<이름>.webp). 홈은 왼쪽 메뉴와 같은 나무가 있는 집. */
+export const TAB_IMAGES: Record<string, Icon3DName> = {
+  menu: "card-index-dividers",
+  products: "package",
+  home: "house-garden",
+  sales: "chart-increasing",
+  settlements: "money-bag",
+  requests: "clipboard"
+};
 
 export type AppTab = {
   key: string;
@@ -26,6 +38,8 @@ export type AppTab = {
   /** 지금 화면이 이 탭(또는 이 탭 묶음)에 속하는지 */
   active: boolean;
   badge?: number;
+  /** 3D 그림 이름(없으면 TAB_IMAGES[key], 그것도 없으면 icon) */
+  image?: Icon3DName;
 };
 
 export type AppTabMenu = {
@@ -40,13 +54,14 @@ export type AppTabMenu = {
   current: boolean;
   badge?: number;
   controls: string;
+  image?: Icon3DName;
 };
 
-function TabContent({ label, icon: Icon, active, badge }: { label: string; icon: TabIcon; active: boolean; badge?: number }) {
+function TabContent({ label, icon: Icon, image, active, badge }: { label: string; icon: TabIcon; image?: Icon3DName; active: boolean; badge?: number }) {
   return (
     <>
       <span className="app-tabbar-icon" aria-hidden="true">
-        <Icon size={21} strokeWidth={active ? 2.4 : 2} />
+        {image ? <MenuIcon3D name={image} size={26} className="app-tabbar-3d" /> : <Icon size={21} strokeWidth={active ? 2.4 : 2} />}
         {badge ? <b className="app-tabbar-badge">{badge > 99 ? "99+" : badge}</b> : null}
       </span>
       <span className="app-tabbar-label">{label}</span>
@@ -73,7 +88,7 @@ export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]
         aria-label={`${menu.ariaLabel ?? `${menu.label} 메뉴`}${menu.badge ? ` · 확인할 것 ${menu.badge}건` : ""}`}
         onClick={menu.onToggle}
       >
-        <TabContent label={menu.label} icon={menu.icon} active={menuActive} badge={menu.badge} />
+        <TabContent label={menu.label} icon={menu.icon} image={menu.image ?? TAB_IMAGES.menu} active={menuActive} badge={menu.badge} />
       </button>
       {tabs.map((tab) => {
         // 전체 메뉴가 열려 있으면 '전체'만 지금 탭으로 보입니다.
@@ -92,7 +107,7 @@ export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]
               else if (tab.active) window.scrollTo({ top: 0, behavior: "smooth" });
             }}
           >
-            <TabContent label={tab.label} icon={tab.icon} active={active} badge={tab.badge} />
+            <TabContent label={tab.label} icon={tab.icon} image={tab.image ?? TAB_IMAGES[tab.key]} active={active} badge={tab.badge} />
           </Link>
         );
       })}

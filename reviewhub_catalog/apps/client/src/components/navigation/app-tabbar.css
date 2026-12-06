@@ -71,13 +71,13 @@
     transition: background .16s ease, box-shadow .16s ease;
   }
   .app-tabbar-icon svg { display: block; width: 21px; height: 21px; transition: transform .16s ease; }
-  /* 2026-12-06 관리자 요청 "메뉴 아이콘도 그냥 2D로": 3D 그림 대신 2D 선 아이콘 + 탭 묶음 색(지금 탭은 아래 규칙이 진한 초록) */
-  .app-tabbar > [data-tab="menu"] .app-tabbar-icon { color: #475569; }
-  .app-tabbar > [data-tab="products"] .app-tabbar-icon { color: #a35f00; }
-  .app-tabbar > [data-tab="home"] .app-tabbar-icon { color: #2f6b1f; }
-  .app-tabbar > [data-tab="sales"] .app-tabbar-icon { color: #2a5fc4; }
-  .app-tabbar > [data-tab="settlements"] .app-tabbar-icon { color: #6d45d6; }
-  .app-tabbar > [data-tab="requests"] .app-tabbar-icon { color: #0b7d73; }
+  /* 2026-12-06 다섯 번째 관리자 요청 "속도 괜찮아졌으니 하단 메뉴 아이콘도 3D로 — 두고푸드와 잘 어울리게": 탭마다 3D 그림 26px
+     (AppTabBar TAB_IMAGES — 메뉴 🗂️ · 상품 📦 · 홈 🏡 · 판매 📈 · 정산 💰 · 요청 📋, 공급사 판매·정산 💰). 그림에 그림자·채도 필터는 넣지 않고,
+     지금 탭은 연두 알약 위에서 조금 크게(1.08배). 그림이 없는 탭만 선 아이콘(위 svg 규칙). */
+  .app-tabbar-3d { display: block; width: 26px; height: 26px; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; transition: transform .16s ease; }
+  .app-tabbar > .is-active .app-tabbar-3d { transform: scale(1.08); }
+  .app-tabbar > a:active .app-tabbar-3d,
+  .app-tabbar > button:active .app-tabbar-3d { transform: scale(.9); }
   .app-tabbar > .is-active .app-tabbar-icon {
     color: #163300;
     background: #e3f5d3;
@@ -89,12 +89,6 @@
   .app-tabbar > .is-active .app-tabbar-label { color: #163300; font-weight: 800; }
   /* 다크: 자동 다크 규칙(postcss-doogo-dark)이 알약을 탁하게 바꾸지 않게 손으로 적음 */
   html[data-theme="dark"] .app-tabbar-icon { color: #8b97a8; }
-  html[data-theme="dark"] .app-tabbar > [data-tab="menu"] .app-tabbar-icon { color: #cbd5e1; }
-  html[data-theme="dark"] .app-tabbar > [data-tab="products"] .app-tabbar-icon { color: #f8c977; }
-  html[data-theme="dark"] .app-tabbar > [data-tab="home"] .app-tabbar-icon { color: #b7ee93; }
-  html[data-theme="dark"] .app-tabbar > [data-tab="sales"] .app-tabbar-icon { color: #a9c4fb; }
-  html[data-theme="dark"] .app-tabbar > [data-tab="settlements"] .app-tabbar-icon { color: #c8b5fb; }
-  html[data-theme="dark"] .app-tabbar > [data-tab="requests"] .app-tabbar-icon { color: #8fe0d6; }
   html[data-theme="dark"] .app-tabbar > .is-active .app-tabbar-icon {
     color: #c6f6a3;
     background: rgba(159, 232, 112, .16);

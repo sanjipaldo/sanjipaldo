@@ -56,8 +56,8 @@ import { COURIER_SUGGESTIONS, DOMESTIC_REGIONS, ORIGIN_KINDS, emptyProductExtras
 import { isSupplierAccount } from "@/components/auth/AdminGuard";
 import { AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
-import { Icon2D, Icon3D } from "@/components/icon3d/Icon3D";
-import { ADMIN_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
+import { Icon2D, Icon3D, MenuIcon3D } from "@/components/icon3d/Icon3D";
+import { ADMIN_ROLE_ICON, ADMIN_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { SupplierProfileAlert, SupplierProfileChangeLog } from "./supplier-profile-alerts";
 import { RATE_TYPE_LABELS, RATE_TYPE_OPTIONS, SHIPPING_UNIT_LABELS, effectiveRate, rangeUnit, rateTierLines } from "@/lib/shipping-rates";
@@ -659,7 +659,7 @@ export function AdminLoginPage() {
 // 주문 자료가 들어오지 않던 "통계"를 빼고, 실제로 동작하는 "발주오라 동기화" 하나로 합쳤습니다.
 type AdminNavGroup = "product" | "baljuora" | "supplier" | "operations";
 const adminNavGroupLabels: Record<AdminNavGroup, string> = { product: "상품 관리", baljuora: "발주오라 도매몰", supplier: "공급사·입점", operations: "공지·운영" };
-// 메뉴 그림은 3D(2026-12-03, lib/section-icons.ts — 페이지 제목 받침·휴대폰 메뉴 서랍과 같은 그림)
+// 메뉴 줄 아이콘(lib/section-icons.ts): 2026-12-06 다섯 번째 요청으로 다시 3D 그림(MenuIcon3D) — 왼쪽 메뉴·휴대폰 메뉴 서랍만, 화면 안 아이콘은 2D
 const ADMIN_ICONS: Record<AdminSection, SectionIcon> = ADMIN_SECTION_ICONS;
 const adminNav: Array<{ section: AdminSection; label: string; group?: AdminNavGroup }> = [
   { section: "home", label: "홈" },
@@ -961,7 +961,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     <div className="admin-shell">
       <aside id="admin-menu-sheet" className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`}>
         <div className="admin-brand"><Link to="/admin/home" aria-label="관리자 홈으로 이동"><DoogoLogo /></Link><button onClick={() => setSidebarOpen(false)} aria-label="메뉴 닫기"><X size={20} /></button></div>
-        <div className="admin-role"><span className="admin-role-icon tone-green" aria-hidden="true"><Icon2D name="shield" size={17} /></span><span><small>{isPrimaryAdmin ? "MASTER" : "SUB MASTER"}</small><strong>{adminName}</strong></span></div>
+        <div className="admin-role"><span className="admin-role-icon is-3d tone-green" aria-hidden="true"><MenuIcon3D name={ADMIN_ROLE_ICON} size={22} /></span><span><small>{isPrimaryAdmin ? "MASTER" : "SUB MASTER"}</small><strong>{adminName}</strong></span></div>
         <Link to="/admin/products" className="admin-sidebar-primary" onClick={() => setSidebarOpen(false)}><Plus size={17} /> 상품 등록</Link>
         <nav ref={navRef} onScroll={updateNavScroll} className={`${navScroll.up ? "can-scroll-up" : ""} ${navScroll.down ? "can-scroll-down" : ""}`} aria-label="관리자 메뉴">
           {adminNav.map((item, index) => {
@@ -980,7 +980,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
             const groupOpen = !item.group || openNavGroups[item.group];
             const badge = item.section === "supplierRequests" && supplierPending > 0 ? <span className="admin-nav-badge" aria-label={`승인 대기 ${supplierPending}건`}>{supplierPending}</span>
               : item.section === "suppliers" && profileChanges > 0 ? <span className="admin-nav-badge" aria-label={`공급사 정보 변경 알림 ${profileChanges}건`}>{profileChanges}</span> : null;
-            return <Fragment key={item.section}>{groupCaption}{groupOpen && <Link to={`/admin/${item.section}`} className={`${section === item.section ? "active" : ""} ${item.group ? "nav-child" : ""}`} data-group={item.group ?? "home"} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className={`admin-nav-icon tone-${ADMIN_ICONS[item.section].tone}`} aria-hidden="true"><Icon2D name={ADMIN_ICONS[item.section].name} size={20} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>}</Fragment>;
+            return <Fragment key={item.section}>{groupCaption}{groupOpen && <Link to={`/admin/${item.section}`} className={`${section === item.section ? "active" : ""} ${item.group ? "nav-child" : ""}`} data-group={item.group ?? "home"} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className={`admin-nav-icon is-3d tone-${ADMIN_ICONS[item.section].tone}`} aria-hidden="true"><MenuIcon3D name={ADMIN_ICONS[item.section].name} size={22} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>}</Fragment>;
           })}
         </nav>
         <div className="sidebar-bottom"><Link to="/" onClick={() => setSidebarOpen(false)} title="공개 페이지 보기"><Truck size={17} /> 공개 페이지</Link><button onClick={() => void signOut()}><LogOut size={17} /> 로그아웃</button></div>

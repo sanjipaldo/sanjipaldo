@@ -42,8 +42,8 @@ import { SupplierGuideButton } from "./supplier-guide";
 import { AppInstallCard, AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
-import { Icon2D, Icon3D } from "@/components/icon3d/Icon3D";
-import { SUPPLIER_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
+import { Icon2D, Icon3D, MenuIcon3D } from "@/components/icon3d/Icon3D";
+import { SUPPLIER_ROLE_ICON, SUPPLIER_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
 import "@/components/navigation/topbar-tools.css";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
 import { forgetSupplierReturn, rememberSupplierReturn } from "./supplier-return";
@@ -339,20 +339,20 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
     { key: "products", label: "내 상품", icon: Boxes, to: "/supplier/products", active: section === "products" },
     { key: "home", label: "홈", icon: LayoutDashboard, to: "/supplier/home", active: section === "home" },
     { key: "requests", label: "요청 내역", icon: ClipboardList, to: "/supplier/requests", active: section === "requests", badge: pendingCount },
-    // 판매·정산은 지갑 선 아이콘(2026-12-06 3D 그림 → 2D, 관리자 '판매' 탭은 막대 그래프)
-    { key: "sales", label: "판매·정산", icon: Wallet, to: "/supplier/sales", active: section === "sales" }
+    // 판매·정산은 돈 주머니 3D 그림(관리자 '판매' 탭은 오르는 그래프 — AppTabBar TAB_IMAGES · 2026-12-06 다섯 번째 요청으로 아래 탭 다시 3D)
+    { key: "sales", label: "판매·정산", icon: Wallet, to: "/supplier/sales", active: section === "sales", image: "money-bag" }
   ];
   return (
     <div className="admin-shell supplier-shell">
-      {/* 왼쪽 메뉴는 마스터 관리자와 같은 모양(is-master 규칙 — 흰 바탕 · 메뉴 아이콘 · 지금 메뉴 검은 알약, 2026-12-03 · 2026-12-06 아이콘 3D → 2D) */}
+      {/* 왼쪽 메뉴는 마스터 관리자와 같은 모양(is-master 규칙 — 흰 바탕 · 메뉴 아이콘 · 지금 메뉴 검은 알약, 2026-12-03 · 2026-12-06 다섯 번째 요청으로 메뉴 아이콘 다시 3D) */}
       <aside id="supplier-menu-sheet" className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`} aria-label="공급사 센터 메뉴">
         <div className="admin-brand"><Link to="/supplier/home" aria-label="공급사 대시보드로 이동"><DoogoLogo /></Link><button onClick={() => setSidebarOpen(false)} aria-label="메뉴 닫기"><X size={20} /></button></div>
-        <div className="admin-role"><span className="admin-role-icon tone-violet" aria-hidden="true"><Icon2D name="convenience-store" size={17} /></span><span><small>SUPPLIER</small><strong>{profile.supplier.name}</strong></span></div>
+        <div className="admin-role"><span className="admin-role-icon is-3d tone-violet" aria-hidden="true"><MenuIcon3D name={SUPPLIER_ROLE_ICON} size={22} /></span><span><small>SUPPLIER</small><strong>{profile.supplier.name}</strong></span></div>
         <button type="button" className="admin-sidebar-primary" onClick={openCreate}><PackagePlus size={16} /> 상품 등록 요청</button>
         <nav>
           {supplierNav.map((item) => {
             const badge = item.section === "requests" && pendingCount > 0 ? <span className="admin-nav-badge sup-nav-badge" aria-label={`승인 대기 ${pendingCount}건`}>{pendingCount}</span> : null;
-            return <Link key={item.section} to={`/supplier/${item.section}`} className={section === item.section ? "active" : ""} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className={`admin-nav-icon tone-${SUPPLIER_ICONS[item.section].tone}`} aria-hidden="true"><Icon2D name={SUPPLIER_ICONS[item.section].name} size={20} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>;
+            return <Link key={item.section} to={`/supplier/${item.section}`} className={section === item.section ? "active" : ""} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className={`admin-nav-icon is-3d tone-${SUPPLIER_ICONS[item.section].tone}`} aria-hidden="true"><MenuIcon3D name={SUPPLIER_ICONS[item.section].name} size={22} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>;
           })}
         </nav>
         <div className="sidebar-bottom is-stacked">
