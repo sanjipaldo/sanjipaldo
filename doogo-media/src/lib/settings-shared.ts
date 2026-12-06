@@ -44,10 +44,10 @@ export const DEFAULT_SETTINGS = {
   // 회사 정보 (푸터·견적표·메일)
   company_name: "(주)두고미디어",
   company_name_en: "DOOGO MEDIA",
-  ceo: "",
-  biz_no: "",
+  ceo: "김윤정",
+  biz_no: "354-81-03882",
   address: "서울특별시 금천구 가산디지털2로 169-16 10층 1018, 1019호",
-  contact_email: "",
+  contact_email: "doogomd@gmail.com",
   contact_phone: "",
   instagram_url: "https://www.instagram.com/doogoboss/",
   youtube_url: "https://www.youtube.com/channel/UCo1RxkVgrVSn0fZQqcWmn_Q",
