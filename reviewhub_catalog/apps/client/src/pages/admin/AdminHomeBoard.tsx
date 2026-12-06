@@ -36,6 +36,7 @@ import {
 import { OpsSyncButtons, OpsSyncPanel, useOpsSync } from "./OpsSync";
 import { HomeSyncSetupCard } from "./baljuora-window-ui";
 import { OfficialPartWidget, useOfficialDashboard } from "./BaljuoraOfficialPanel";
+import { SalesDailyStatusWidget } from "./sales-daily-status";
 import { Icon2D } from "@/components/icon3d/Icon3D";
 import "./sales-admin.css";
 import "./admin-home-board.css";
@@ -43,9 +44,9 @@ import "./admin-home-board.css";
 export type WidgetId =
   | "sales-kpi" | "members" | "catalog-stats" | "sales-today" | "sales-daily" | "sales-top10"
   | "sourcing" | "baljuora" | "notices" | "rank-buyers" | "rank-suppliers" | "rank-categories"
-  | "baljuora-recent" | "baljuora-periods" | "baljuora-sellers" | "baljuora-products";
+  | "baljuora-recent" | "baljuora-periods" | "baljuora-sellers" | "baljuora-products" | "sales-daily-status";
 type WidgetSize = "full" | "half";
-type WidgetInfo = { id: WidgetId; title: string; description: string; size: WidgetSize; needs: "sales" | "members" | "overview" | "official" };
+type WidgetInfo = { id: WidgetId; title: string; description: string; size: WidgetSize; needs: "sales" | "members" | "overview" | "official" | "daily" };
 
 export const HOME_WIDGETS: WidgetInfo[] = [
   { id: "sales-kpi", title: "판매 요약", description: "판매 금액·주문·주문한 매출처·매입원가 뺀 금액(이전 같은 기간과 비교)", size: "full", needs: "sales" },
@@ -65,14 +66,16 @@ export const HOME_WIDGETS: WidgetInfo[] = [
   { id: "baljuora-recent", title: "최근 7일간 주문 현황", description: "발주오라 대시보드 최근 7일 주문 상태별 숫자(누르면 주문 목록)와 DB센터 비교", size: "full", needs: "official" },
   { id: "baljuora-periods", title: "기간별 매출", description: "발주오라 월별 통계와 같은 주문건수·실매출·실매입·마진(오늘·어제·이번달·저번달)과 DB센터 비교", size: "full", needs: "official" },
   { id: "baljuora-sellers", title: "매출처 TOP", description: "발주오라 대시보드 매출처 TOP 5(주문건수·실매출)와 DB센터 비교", size: "half", needs: "official" },
-  { id: "baljuora-products", title: "상품별 매출", description: "발주오라 대시보드 상품별 매출 TOP 5(썸네일·주문·실매출)와 DB센터 비교", size: "half", needs: "official" }
+  { id: "baljuora-products", title: "상품별 매출", description: "발주오라 대시보드 상품별 매출 TOP 5(썸네일·주문·실매출)와 DB센터 비교", size: "half", needs: "official" },
+  // 일별 매출 현황(2026-12-07 관리자 요청 "cafe24 일별 매출 현황 — 메인 홈에 내가 추가 넣을 수 있게"): 기본 배치에는 없음, 넣으면 그 칸이 스스로 불러옴
+  { id: "sales-daily-status", title: "일별 매출 현황", description: "오늘 포함 4일 결제·환불 금액과 건수 · 7일·30일 평균과 합계", size: "half", needs: "daily" }
 ];
 const WIDGET_BY_ID = new Map(HOME_WIDGETS.map((widget) => [widget.id, widget]));
 
 // 칸 제목 옆 아이콘: 칸 색 옅은 네모 + 2D 선 아이콘(2026-12-06 3D 그림 → 2D — 메뉴만 3D, 이름은 Icon3D.tsx ICON_2D와 같은 이름)
 type HomeIconName =
   | "money-bag" | "bar-chart" | "handshake" | "package" | "fire" | "calendar" | "trophy" | "inbox-tray"
-  | "arrows-cycle" | "loudspeaker" | "shopping-bags" | "farmer" | "label" | "clipboard" | "convenience-store" | "basket";
+  | "arrows-cycle" | "loudspeaker" | "shopping-bags" | "farmer" | "label" | "clipboard" | "convenience-store" | "basket" | "receipt";
 export const HOME_WIDGET_ICONS: Record<WidgetId, HomeIconName> = {
   "sales-kpi": "money-bag",
   "baljuora-recent": "clipboard",
@@ -89,7 +92,8 @@ export const HOME_WIDGET_ICONS: Record<WidgetId, HomeIconName> = {
   notices: "loudspeaker",
   "rank-buyers": "shopping-bags",
   "rank-suppliers": "farmer",
-  "rank-categories": "label"
+  "rank-categories": "label",
+  "sales-daily-status": "receipt"
 };
 
 export function HomeIcon({ name, small = false }: { name: HomeIconName; small?: boolean }) {
@@ -561,6 +565,8 @@ export function AdminHomeBoard({ overview: initialOverview = null, onRefresh }: 
         return <OfficialPartWidget part="sellers" state={official} icon={widgetIcon("baljuora-sellers")} />;
       case "baljuora-products":
         return <OfficialPartWidget part="products" state={official} icon={widgetIcon("baljuora-products")} />;
+      case "sales-daily-status":
+        return <SalesDailyStatusWidget icon={widgetIcon("sales-daily-status")} stamp={officialStamp} />;
       case "rank-suppliers":
         return <SalesCard icon={widgetIcon("rank-suppliers")} title="공급사 순위" subtitle={`공급사 제품 판매 금액 · ${salesSubtitle}`}>{salesGate((summary) => <SupplierRankList summary={summary} />)}</SalesCard>;
       case "rank-categories":

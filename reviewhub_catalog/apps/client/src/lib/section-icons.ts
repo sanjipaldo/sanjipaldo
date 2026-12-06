@@ -19,6 +19,8 @@ export const ADMIN_SECTION_ICONS = {
   history: { name: "mantelpiece-clock", tone: "amber" },
   sync: { name: "arrows-cycle", tone: "blue" },
   sales: { name: "chart-increasing", tone: "blue" },
+  // 매출 분석(2026-12-07): 판매 현황 다음, 막대 그래프
+  salesAnalysis: { name: "bar-chart", tone: "blue" },
   buyers: { name: "convenience-store", tone: "blue" },
   suppliers: { name: "farmer", tone: "violet" },
   settlements: { name: "money-bag", tone: "violet" },

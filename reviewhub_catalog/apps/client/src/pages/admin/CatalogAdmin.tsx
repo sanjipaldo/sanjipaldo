@@ -81,7 +81,7 @@ import "@/components/navigation/topbar-tools.css";
 import { NEW_PRODUCT_DEFAULT_DAYS, NEW_PRODUCT_MAX_DAYS, NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, seoulDayKey, shortDayLabel } from "@/lib/new-products";
 import type { AdminCatalogData, Category, GuideContent, Notice, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
 
-type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "buyers" | "taxInvoices" | "settlements" | "settlementMails" | "admins" | "settings";
+type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "taxInvoices" | "settlements" | "settlementMails" | "admins" | "settings";
 
 // 공급사 센터 관련 관리자 화면(변경 요청 검토 · 공급사 계정 창)은 처음 열 때만 불러옵니다.
 const SupplierRequestsAdmin = lazy(() => import("./SupplierPortalAdmin").then((module) => ({ default: module.SupplierRequestsAdmin })));
@@ -93,6 +93,8 @@ const BaljuoraSyncAdmin = lazy(() => import("./BaljuoraSyncAdmin").then((module)
 const SelectionGroupModal = lazy(() => import("./ProductGroupsAdmin").then((module) => ({ default: module.SelectionGroupModal })));
 // 발주오라 판매·매출처·홈택스 신고·공급사 정산(2026-11-23, migration 036): 처음 열 때 불러옵니다.
 const SalesDashboardAdmin = lazy(() => import("./SalesDashboardAdmin").then((module) => ({ default: module.SalesDashboardAdmin })));
+// 매출 분석(2026-12-07): 일·주·월 매출과 전월·작년 대비 · 방향 잡기(처음 열 때 불러옴)
+const SalesAnalysisAdmin = lazy(() => import("./SalesAnalysisAdmin").then((module) => ({ default: module.SalesAnalysisAdmin })));
 const BuyersAdmin = lazy(() => import("./BuyersAdmin").then((module) => ({ default: module.BuyersAdmin })));
 const TaxInvoiceAdmin = lazy(() => import("./TaxInvoiceAdmin").then((module) => ({ default: module.TaxInvoiceAdmin })));
 const SupplierSettlementsAdmin = lazy(() => import("./SupplierSettlementsAdmin").then((module) => ({ default: module.SupplierSettlementsAdmin })));
@@ -672,6 +674,7 @@ const adminNav: Array<{ section: AdminSection; label: string; group?: AdminNavGr
   { section: "history", label: "가격변동 이력", group: "product" },
   { section: "sync", label: "발주오라 동기화", group: "baljuora" },
   { section: "sales", label: "판매 현황", group: "baljuora" },
+  { section: "salesAnalysis", label: "매출 분석", group: "baljuora" },
   { section: "buyers", label: "매출처(셀러)", group: "baljuora" },
   { section: "suppliers", label: "공급사 관리", group: "supplier" },
   { section: "settlements", label: "공급사 정산", group: "supplier" },
@@ -834,7 +837,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     // 2,347-product catalog here made the bundle list wait for data it never
     // renders.
     // 운영 홈(home)도 자기 칸 자료를 스스로 부릅니다 — 예전에는 여기서 운영 홈 숫자(overview)를 다 받을 때까지 화면 전체가 '데이터 불러오는 중'이었음(2026-12-06).
-    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "buyers", "taxInvoices", "settlements", "settlementMails", "admins", "settings"]);
+    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "taxInvoices", "settlements", "settlementMails", "admins", "settings"]);
     if (childOwnsData.has(section)) {
       if (!silent) setLoading(false);
       return;
@@ -1016,9 +1019,10 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
               {section === "settlementMails" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>정산서 발송내역을 불러오는 중…</span></div>}><SettlementMailHistoryAdmin /></Suspense>}
               {section === "admins" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>관리자 계정을 불러오는 중…</span></div>}><AdminAccountsAdmin /></Suspense>}
               {section === "settings" && <AdminSettingsPage name={adminName} username={(adminSession?.user as { username?: string | null } | undefined)?.username ?? null} isPrimary={isPrimaryAdmin} onSignOut={() => void signOut()} />}
-              {(section === "sales" || section === "buyers" || section === "taxInvoices" || section === "settlements") && (
+              {(section === "sales" || section === "salesAnalysis" || section === "buyers" || section === "taxInvoices" || section === "settlements") && (
                 <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>불러오는 중…</span></div>}>
                   {section === "sales" && <SalesDashboardAdmin />}
+                  {section === "salesAnalysis" && <SalesAnalysisAdmin />}
                   {section === "buyers" && <BuyersAdmin />}
                   {section === "taxInvoices" && <TaxInvoiceAdmin />}
                   {section === "settlements" && <SupplierSettlementsAdmin />}

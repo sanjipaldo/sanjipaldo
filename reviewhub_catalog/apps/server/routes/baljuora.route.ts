@@ -55,6 +55,7 @@ import {
   updateSettlementLedgerMode
 } from "../services/baljuora-sales";
 import { BUYER_OVERRIDE_FIELDS } from "@repo/shared/baljuora-sales";
+import { getSalesAnalysis } from "../services/sales-analysis";
 import { SUPPLIER_SETTLEMENT_STATUSES } from "@repo/shared/supplier-portal";
 import { BANK_ACCOUNT_LIMITS, invoiceFileName } from "@repo/shared/supplier-invoice";
 import { getSupplierInvoice, saveSupplierBankAccount } from "../services/supplier-invoice";
@@ -190,8 +191,8 @@ baljuoraRouter.post("/admin/jobs", adminRoute, async (c) => {
   const parsed = z.discriminatedUnion("type", [
     // sales: 비교 때 판매·매출처도 함께 읽을지(없으면 동기화 설정을 따름) · suppliers: 발주오라 매입처 목록도 읽어 DB센터 공급사 관리에 없는 곳을 등록(판매도 함께)
     z.object({ type: z.literal("compare"), sales: z.boolean().optional(), daily: z.boolean().optional(), suppliers: z.boolean().optional() }),
-    // 판매·매출처만 읽기(이번 달 포함 최근 months개월)
-    z.object({ type: z.literal("sales"), months: z.number().int().min(1).max(12).optional() }),
+    // 판매·매출처만 읽기(이번 달 포함 최근 months개월 — 매출 분석의 작년 대비를 위해 24개월까지, 2026-12-07)
+    z.object({ type: z.literal("sales"), months: z.number().int().min(1).max(24).optional() }),
     z.object({
       type: z.literal("push"),
       productIds: ProductIdsSchema,
@@ -549,6 +550,17 @@ const MonthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 baljuoraRouter.get("/admin/sales/summary", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await getSalesDashboard({ from: c.req.query("from") ?? null, to: c.req.query("to") ?? null })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 매출 분석(2026-12-07 관리자 요청 "월별·일별·지정 기간별로 작년 대비·전월 대비 성장하는지 · 상품·공급사·가격 방향을 잡는 데이터"):
+// 일·주·월 묶음 결제·환불·순매출과 바로 앞 기간·작년 같은 기간 비교, 방향 잡기 지표. lite=1이면 날짜별 금액만(운영 홈 '일별 매출 현황'). 읽기만 합니다.
+baljuoraRouter.get("/admin/sales/analysis", adminRoute, async (c) => {
+  try {
+    c.header("Cache-Control", "no-store");
+    return c.json(apiSuccess(await getSalesAnalysis({ unit: c.req.query("unit") ?? null, from: c.req.query("from") ?? null, to: c.req.query("to") ?? null, lite: c.req.query("lite") === "1" })));
   } catch (error) {
     return errorResponse(c, error);
   }

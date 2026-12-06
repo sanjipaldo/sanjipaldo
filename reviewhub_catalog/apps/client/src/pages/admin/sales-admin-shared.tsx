@@ -88,9 +88,10 @@ type JobView = {
 const STATUS_LABELS: Record<JobView["status"], string> = { waiting: "발주오라 창에서 시작을 기다리는 중", running: "발주오라에서 읽는 중", done: "다 불러왔어요", failed: "불러오지 못했어요", expired: "작업 코드가 만료됐어요", cancelled: "취소했어요" };
 const MONTH_OPTIONS = [1, 2, 3, 6, 12];
 
-/** 발주오라에서 판매·매출처 불러오기(작업 만들기 → 발주오라 창 열기 → 책갈피 → 진행 상황) */
-export function SalesSyncCard({ sync, onDone, compact = false }: { sync: SalesSyncState; onDone: () => void; compact?: boolean }) {
-  const [months, setMonths] = useState(2);
+/** 발주오라에서 판매·매출처 불러오기(작업 만들기 → 발주오라 창 열기 → 책갈피 → 진행 상황).
+ *  monthOptions·defaultMonths: 매출 분석은 작년 대비를 위해 '최근 24개월'까지(2026-12-07, 서버 판매 작업도 24개월까지). */
+export function SalesSyncCard({ sync, onDone, compact = false, monthOptions = MONTH_OPTIONS, defaultMonths = 2 }: { sync: SalesSyncState; onDone: () => void; compact?: boolean; monthOptions?: number[]; defaultMonths?: number }) {
+  const [months, setMonths] = useState(defaultMonths);
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState<{ view: JobView; code: string; consoleUrl: string } | null>(null);
   const active = job ? job.view.status === "waiting" || job.view.status === "running" : false;
@@ -170,7 +171,7 @@ export function SalesSyncCard({ sync, onDone, compact = false }: { sync: SalesSy
           <label>
             <span>기간</span>
             <select value={months} onChange={(event) => setMonths(Number(event.target.value))} disabled={busy || active}>
-              {MONTH_OPTIONS.map((value) => <option key={value} value={value}>{value === 1 ? "이번 달" : `최근 ${value}개월`}</option>)}
+              {monthOptions.map((value) => <option key={value} value={value}>{value === 1 ? "이번 달" : `최근 ${value}개월`}</option>)}
             </select>
           </label>
           <button type="button" className="primary-action" onClick={() => void start()} disabled={busy || active}>

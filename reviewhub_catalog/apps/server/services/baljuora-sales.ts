@@ -175,7 +175,7 @@ export function isMissingSalesTable(error: unknown) {
   return texts.some((text) => /no such table/i.test(text) && /(baljuora_sales_lines|baljuora_buyers|supplier_settlements)/i.test(text));
 }
 
-async function guarded<T>(work: () => Promise<T>): Promise<T> {
+export async function guarded<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -769,7 +769,7 @@ export const revenueWhere = (): SQL => sql`(${baljuoraSalesLines.status} IS NULL
  * 판매 현황·운영 홈·매출처 숫자의 계산 기준(SalesBasis, 발주오라 대시보드와 맞춰 고름 — getSalesBasis)을 SQL로.
  * status = 셀 주문 상태, counted = 셀 줄(남은 수량이 있는 줄만 등), amount = 금액(배송비 포함 등), orders = 주문건(줄 수 또는 주문 수).
  */
-function basisSql(basis: SalesBasis, withCs: boolean) {
+export function basisSql(basis: SalesBasis, withCs: boolean) {
   const L = baljuoraSalesLines;
   const excluded = basis.pending ? SALES_EXCLUDED_STATUSES.filter((status) => status !== "pending") : SALES_EXCLUDED_STATUSES;
   const status = sql`(${L.status} IS NULL OR lower(${L.status}) NOT IN (${sql.join(excluded.map((value) => sql`${value}`), sql`, `)}))`;
@@ -803,10 +803,15 @@ function basisSql(basis: SalesBasis, withCs: boolean) {
     quantity: sql<number>`coalesce(sum(case when ${counted} then ${L.netQuantity} else 0 end), 0)`,
     lines: sql<number>`coalesce(sum(case when ${counted} then 1 else 0 end), 0)`,
     buyers: sql<number>`count(distinct case when ${counted} then coalesce(${L.sellerId}, ${L.sellerName}) end)`,
-    products: sql<number>`count(distinct case when ${counted} then coalesce(${L.productId}, ${L.baljuoraProductId}, ${L.productName}) end)`
+    products: sql<number>`count(distinct case when ${counted} then coalesce(${L.productId}, ${L.baljuoraProductId}, ${L.productName}) end)`,
+    // 매출 분석(2026-12-07)이 함께 씀: 셀 줄 조건 · 주문 수량(취소·반품 전, 평균 판매 단가용) · 판매가 있는 공급사 수 · 주문 수
+    counted,
+    orderedQuantity: sql<number>`coalesce(sum(case when ${counted} then ${L.quantity} else 0 end), 0)`,
+    suppliers: sql<number>`count(distinct case when ${counted} then nullif(trim(${L.supplierName}), '') end)`,
+    orderIds: sql<number>`count(distinct case when ${counted} then coalesce(${L.orderId}, ${L.id}) end)`
   };
 }
-type BasisSql = ReturnType<typeof basisSql>;
+export type BasisSql = ReturnType<typeof basisSql>;
 
 /** 공급사 센터용 supplier_sales(날짜·공급사·상품별 판매·반품)를 판매 줄로 다시 만듭니다. */
 async function rebuildSupplierSales(start: string, end: string) {
@@ -874,9 +879,9 @@ export async function getSalesSyncState() {
   return readStore<SalesSyncState | null>(STORE_SALES_STATE, null);
 }
 
-/** 동기화할 판매 기간: 이번 달 포함 최근 N개월(1일 ~ 오늘) */
+/** 동기화할 판매 기간: 이번 달 포함 최근 N개월(1일 ~ 오늘). 동기화 설정은 12개월까지, 매출 분석의 '작년 주문까지 불러오기'는 24개월까지(2026-12-07). */
 export function salesRangeFor(months: number, today = seoulDateKey()) {
-  const count = Math.min(12, Math.max(1, Math.round(months || 1)));
+  const count = Math.min(24, Math.max(1, Math.round(months || 1)));
   return { start: `${nextMonthKey(today.slice(0, 7), -(count - 1))}-01`, end: today };
 }
 
@@ -1017,13 +1022,13 @@ export async function getOfficialDashboard() {
 // 판매 현황·매출처 SQL은 줄의 주문일에 저장된 발주오라 취소·반품 금액(csSalesAmount — 완료된 요청·교환 포함)을 뺍니다. 주문 동기화 때 발주오라
 // 숫자로 고른 취소·반품 규칙(sales-basis getCsRule)이 그와 다르면(접수일·처리일 기준 등) 그 차이만큼 기간·상품·공급사·매출처·카테고리 금액을 고칩니다.
 
-type CsDeltaRow = { date: string; sales: number; purchase: number; productKey: string; supplierKey: string; sellerId: string | null; sellerName: string | null; categoryId: string | null };
+export type CsDeltaRow = { date: string; sales: number; purchase: number; productKey: string; supplierKey: string; sellerId: string | null; sellerName: string | null; categoryId: string | null };
 
 function supplierGroupKey(name: string | null) {
   return (name ?? "").trim() || "(공급사 미지정)";
 }
 
-async function salesCsDeltas(basis: SalesBasis, rule: CsRule, withCs: boolean, from: string, to: string): Promise<CsDeltaRow[]> {
+export async function salesCsDeltas(basis: SalesBasis, rule: CsRule, withCs: boolean, from: string, to: string): Promise<CsDeltaRow[]> {
   if (!withCs || basis.amount !== "exact" || sameCsRule(rule, DEFAULT_CS_RULE)) return [];
   const L = baljuoraSalesLines;
   const rows = await getDb().select({

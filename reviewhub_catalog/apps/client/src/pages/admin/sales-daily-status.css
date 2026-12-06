@@ -1,0 +1,27 @@
+/* 운영 홈 '일별 매출 현황' 칸(2026-12-07) — cafe24 일별 매출 현황처럼: 날짜 · 결제 · 환불(금액 아래 건수), 오늘 줄 강조,
+   7일·30일 평균(검정)·합계(파랑). 색은 hex라 다크 모드는 postcss-doogo-dark가 저절로. 그림자·필터 없음. */
+.ahb-widget[data-widget="sales-daily-status"] { --ahb-tone: #0284c7; --ahb-ink: #0369a1; --ahb-soft: #eaf5fb; --ahb-soft-2: #d6ebf7; --ahb-line: rgba(2, 132, 199, .46); --ahb-rule: rgba(2, 132, 199, .2); --ahb-glow: rgba(2, 132, 199, .3); }
+.sds-table { display: grid; margin-top: 4px; }
+.sds-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; padding: 11px 10px; border-bottom: 1px solid #eef0ec; }
+.sds-row > span { display: grid; justify-items: end; min-width: 0; text-align: right; }
+.sds-row > span:first-child { justify-items: start; text-align: left; }
+.sds-row.is-head { padding-top: 6px; padding-bottom: 9px; color: var(--w-body, #454745); font-size: 13px; font-weight: 600; }
+.sds-row b { color: var(--w-ink, #0e0f0c); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sds-row small { color: var(--w-mute, #868685); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.sds-date { gap: 4px; color: var(--w-ink, #0e0f0c); font-size: 14px; font-variant-numeric: tabular-nums; }
+.sds-date em { padding: 1px 9px; border: 1px solid #2b8fb7; border-radius: 999px; color: #1f7aa0; font-size: 11.5px; font-style: normal; font-weight: 700; }
+.sds-row.is-today { background: #f0f8fc; }
+.sds-row.is-summary { border-bottom-color: #f1f3ef; }
+/* 날짜 줄과 7일 줄 사이 · 7일 합계와 30일 평균 사이 굵은 선(캡처처럼) */
+.sds-row:not(.is-summary) + .sds-row.is-summary { margin-top: 8px; border-top: 1px solid #c9cdc5; }
+.sds-row.is-summary.is-accent + .sds-row.is-summary:not(.is-accent) { border-top: 2px solid var(--w-ink, #0e0f0c); }
+.sds-label { color: var(--w-ink, #0e0f0c); font-size: 14px; font-weight: 700; }
+.sds-row.is-summary b { font-weight: 800; }
+.sds-row.is-accent .sds-label, .sds-row.is-accent b { color: #1f6fd1; }
+.sds-note { margin: 10px 2px 0; color: var(--w-mute, #868685); font-size: 12px; line-height: 1.5; }
+
+@media (max-width: 720px) {
+  .sds-row { gap: 6px; padding: 10px 6px; }
+  .sds-row b { font-size: 14px; }
+  .sds-date, .sds-label { font-size: 13.5px; }
+}
