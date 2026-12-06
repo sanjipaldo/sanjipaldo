@@ -5,12 +5,16 @@ import {
   OctagonXIcon,
   TriangleAlertIcon,
 } from "lucide-react"
+import { useEffect } from "react"
 import { useTheme } from "@/lib/theme"
+import { releaseCancelledToastTouch } from "@/lib/toast-touch"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 
 const Toaster = ({ ...props }: ToasterProps) => {
   // 알림 창 색도 DB센터 다크 모드 / 기본 모드를 따릅니다(2026-12-02, 예전: 휴대폰 시스템 설정).
   const theme = useTheme()
+  // 휴대폰에서 알림을 누른 손가락이 취소되면 알림이 멈춰 주변 탭을 막는 sonner 문제를 풉니다(2026-12-06, lib/toast-touch.ts).
+  useEffect(() => releaseCancelledToastTouch(), [])
 
   return (
     <Sonner

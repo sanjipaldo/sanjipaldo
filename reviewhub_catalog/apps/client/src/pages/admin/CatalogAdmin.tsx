@@ -65,6 +65,8 @@ import { AdminSettingsPage } from "./AdminSettingsPage";
 import { SupplierProfileAlert, SupplierProfileChangeLog } from "./supplier-profile-alerts";
 import { RATE_TYPE_LABELS, RATE_TYPE_OPTIONS, SHIPPING_UNIT_LABELS, effectiveRate, rangeUnit, rateTierLines } from "@/lib/shipping-rates";
 import { authClient, clearAuthToken } from "@/lib/auth";
+import { openAdminAfterLogin, takeAdminLoginNotice } from "@/lib/admin-login-handoff";
+import { startFreezeWatch } from "@/lib/freeze-watch";
 import { SUPPLY_STATUS_LABELS, supplyStatus, type SupplyStatus } from "@/lib/supply-status";
 import { GroupTag, ProductGroupField, SINGLE_GROUP_VALUE, suggestGroupFor, useGroupMemberships } from "./product-group-tools";
 import { BulkPriceExcelModal } from "./bulk-price-excel";
@@ -605,7 +607,11 @@ export function AdminLoginPage() {
         throw new Error("관리자 권한이 없는 계정입니다.");
       }
 
-      toast.success("마스터 관리자로 로그인했습니다.");
+      // 운영 홈 주소를 새로 엽니다(2026-12-06 "로그인했다고 나온 뒤 1분 동안 아무 버튼도 안 눌림" — lib/admin-login-handoff.ts).
+      // 알림은 새로 연 화면에서 보여 주고, 저장이 막힌 브라우저만 예전처럼 화면 안에서 넘어갑니다.
+      const loginMessage = "마스터 관리자로 로그인했습니다.";
+      if (openAdminAfterLogin(returnTo, loginMessage) === "reload") return;
+      toast.success(loginMessage);
       navigate(returnTo, { replace: true });
     } catch (error) {
       setRedirecting(false);
@@ -794,6 +800,13 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
 
   // 책갈피를 누른 발주오라 창이 보내는 "켜져 있음 · 지금 경로" 알림을 관리자 화면 어디서든 받아 둡니다(책갈피 1.12.0).
   useEffect(() => { listenBaljuoraRunner(); }, []);
+  // 로그인 직후 새로 연 화면이면 '마스터 관리자로 로그인했습니다'를 한 번 보여 주고(lib/admin-login-handoff.ts),
+  // 이 화면을 연 뒤 3분 동안 화면이 멈추면(손가락으로 눌러도 반응이 늦음) 그 시간만 서버 기록에 남깁니다(lib/freeze-watch.ts, 2026-12-06).
+  useEffect(() => {
+    startFreezeWatch();
+    const notice = takeAdminLoginNotice();
+    if (notice) toast.success(notice);
+  }, []);
   // DB센터 화면에서 책갈피를 시험 삼아 실행하면(휴대폰 주소창 ★ 줄) 경고창 대신 이 알림으로 알려 줍니다(책갈피 1.12.1).
   useEffect(() => whenBookmarkletTested(() => {
     toast.success("책갈피가 잘 작동해요! 이제 DB센터 버튼으로 열린 발주오라 관리자 창에서 똑같이 실행해 주세요.", { duration: 8000 });
