@@ -192,15 +192,64 @@ a.ad-kpi:hover { border-color: #cfcfcb; }
 .ad-sticky { position: sticky; bottom: 0; background: rgba(244,244,242,.94); backdrop-filter: blur(6px); padding: 14px 0; margin-top: 16px; display: flex; align-items: center; gap: 12px; border-top: 1px solid #e3e3e0; z-index: 5; }
 
 /* 로그인 */
-.ad-login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: #111111; }
-.ad-login .box { width: 100%; max-width: 400px; background: #fff; border-radius: 22px; padding: 34px 30px 30px; box-shadow: 0 30px 80px rgba(0,0,0,.35); }
-.ad-login .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
-.ad-login .brand img.w { height: 30px; width: auto; }
-.ad-login h1 { margin: 0 0 6px; font-size: 22px; font-weight: 900; }
-.ad-login p.d { margin: 0 0 22px; font-size: 14px; color: var(--muted); }
-.ad-login .ad-btn { height: 48px; width: 100%; font-size: 16px; margin-top: 4px; }
-.ad-login .note { margin-top: 16px; font-size: 12.5px; color: var(--faint); line-height: 1.6; }
-.ad-login .note code { background: #f2f2ef; border-radius: 5px; padding: 1px 5px; }
+/* ── 로그인 (촬영 현장 사진 + 검정 톤) ── */
+.lg { min-height: 100vh; min-height: 100dvh; background: #0a0a0b; color: #fff; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(420px, 1fr); word-break: keep-all; }
+.lg-hero { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; padding: 32px 44px 48px; min-height: 100vh; min-height: 100dvh; isolation: isolate; }
+.lg-hero .bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 60% 50%; z-index: -2; transform: scale(1.02); }
+.lg-hero .shade { position: absolute; inset: 0; z-index: -1; background:
+  linear-gradient(180deg, rgba(10,10,11,.55) 0%, rgba(10,10,11,.12) 32%, rgba(10,10,11,.35) 58%, rgba(10,10,11,.94) 100%),
+  linear-gradient(90deg, rgba(10,10,11,.25) 0%, rgba(10,10,11,0) 55%, rgba(10,10,11,.85) 100%); }
+.lg-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lg-top .logo img { height: 34px; width: auto; display: block; }
+.lg-top .pill { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 15px 0 12px; border-radius: 999px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.22); color: #fff; font-size: 13.5px; font-weight: 700; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.lg-top .pill:hover { background: rgba(255,255,255,.2); }
+.lg-hero .copy { max-width: 560px; }
+.lg-hero .eyebrow { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 13px; font-weight: 800; letter-spacing: .18em; color: rgba(255,255,255,.82); }
+.lg-hero .eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(43,59,255,.25); }
+.lg-hero h1 { margin: 0; font-size: 46px; line-height: 1.22; font-weight: 900; letter-spacing: -.03em; }
+.lg-hero h1 mark { display: inline-block; background: #fff; color: #0a0a0b; padding: 0 12px 2px; margin-right: 2px; border-radius: 10px; line-height: 1.18; }
+.lg-hero .chips { list-style: none; margin: 22px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.lg-hero .chips li { height: 32px; padding: 0 13px; border-radius: 999px; display: inline-flex; align-items: center; font-size: 13px; font-weight: 700; color: rgba(255,255,255,.88); background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+
+.lg-side { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 40px 32px; background: radial-gradient(120% 80% at 50% 0%, #1a1a1d 0%, #0a0a0b 60%); }
+.lg-card { width: 100%; max-width: 420px; background: #fff; color: var(--ink); border-radius: 28px; padding: 34px 30px 30px; box-shadow: 0 40px 90px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.06); }
+.lg-card .ico { width: 50px; height: 50px; border-radius: 15px; background: #0a0a0b; color: #fff; display: flex; align-items: center; justify-content: center; margin-bottom: 18px; }
+.lg-card h2 { margin: 0 0 6px; font-size: 24px; font-weight: 900; letter-spacing: -.02em; }
+.lg-card .d { margin: 0 0 24px; font-size: 14.5px; color: var(--muted); }
+.lg-card .note { margin: 18px 0 0; font-size: 12.5px; color: var(--faint); line-height: 1.6; }
+.lg-card .note code { background: #f2f2ef; border-radius: 5px; padding: 1px 5px; }
+.lg-form { display: flex; flex-direction: column; gap: 14px; }
+.lg-f { display: flex; flex-direction: column; gap: 7px; font-size: 13.5px; font-weight: 700; color: var(--sub); }
+.lg-f input { width: 100%; height: 54px; border-radius: 14px; border: 1.5px solid #e2e2e0; background: #f7f7f6; padding: 0 16px; font-size: 16px; font-weight: 600; color: var(--ink); transition: border-color .15s, background .15s; }
+.lg-f input::placeholder { color: #a3a5ab; font-weight: 500; }
+.lg-f input:focus { outline: none; border-color: #0a0a0b; background: #fff; }
+.lg-f .pw { position: relative; display: block; }
+.lg-f .pw input { padding-right: 52px; }
+.lg-f .eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 42px; height: 42px; border: 0; background: none; border-radius: 10px; color: #8a8c92; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.lg-f .eye:hover { color: var(--ink); background: #ececea; }
+.lg-err { margin: 0; padding: 11px 14px; border-radius: 12px; background: #fff1f1; color: #c62828; font-size: 13.5px; font-weight: 600; }
+.lg-btn { margin-top: 6px; height: 56px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font-size: 17px; font-weight: 800; cursor: pointer; transition: background .15s, transform .1s; }
+.lg-btn:hover { background: var(--accent-ink); }
+.lg-btn:active { transform: scale(.99); }
+.lg-btn:disabled { opacity: .6; cursor: default; }
+.lg-foot { margin: 0; font-size: 12.5px; color: rgba(255,255,255,.45); }
+
+@media (max-width: 960px) {
+  .lg { display: block; }
+  .lg-hero { min-height: 0; height: 56vh; height: 56svh; min-height: 400px; max-height: 560px; padding: calc(16px + env(safe-area-inset-top)) 20px 64px; }
+  .lg-hero .shade { background: linear-gradient(180deg, rgba(10,10,11,.6) 0%, rgba(10,10,11,.1) 30%, rgba(10,10,11,.45) 62%, #0a0a0b 100%); }
+  .lg-top .logo img { height: 28px; }
+  .lg-top .pill { height: 34px; font-size: 13px; padding: 0 13px 0 10px; }
+  .lg-hero .eyebrow { font-size: 11.5px; margin-bottom: 10px; }
+  .lg-hero h1 { font-size: 30px; line-height: 1.28; }
+  .lg-hero h1 mark { padding: 0 9px 1px; border-radius: 8px; }
+  .lg-hero .chips { display: none; }
+  .lg-side { background: #0a0a0b; padding: 0 16px calc(28px + env(safe-area-inset-bottom)); margin-top: -40px; position: relative; z-index: 1; justify-content: flex-start; gap: 18px; }
+  .lg-card { max-width: 480px; border-radius: 24px; padding: 26px 20px 22px; }
+  .lg-card .ico { width: 44px; height: 44px; border-radius: 13px; margin-bottom: 14px; }
+  .lg-card h2 { font-size: 21px; }
+  .lg-card .d { font-size: 14px; margin-bottom: 20px; }
+}
 
 @media (max-width: 1100px) {
   .ad-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -228,4 +277,41 @@ a.ad-kpi:hover { border-color: #cfcfcb; }
   .ad-pf .th.v { width: 30px; margin: 0 20px; }
   .ad-cal .cell { min-height: 64px; padding: 5px 4px; }
   .ad-cal .cell .sl .tm, .ad-cal .cell .sl span { display: none !important; }
+
+  /* 긴 환경 변수 이름이 화면 밖으로 나가지 않도록 */
+  .ad-main code { overflow-wrap: anywhere; word-break: break-all; }
+  .ad-head h1 { font-size: 24px; }
+  .ad-card { padding: 18px 16px; border-radius: 16px; }
+  .ad-table-wrap { margin: 0 -16px; padding: 0 16px; }
+
+  /* 입력칸: 아이폰에서 확대되지 않도록 16px, 손가락으로 누르기 쉬운 높이 */
+  .ad-f input[type="text"], .ad-f input[type="email"], .ad-f input[type="password"], .ad-f input[type="date"], .ad-f input[type="time"], .ad-f input[type="url"], .ad-f input[type="number"], .ad-f select, .ad-f textarea, .ad-search input { font-size: 16px; }
+  .ad-f input[type="text"], .ad-f input[type="email"], .ad-f input[type="password"], .ad-f input[type="date"], .ad-f input[type="time"], .ad-f input[type="url"], .ad-f input[type="number"], .ad-f select { height: 46px; }
+  .ad-btn { height: 46px; font-size: 15px; }
+  .ad-btn.sm { height: 38px; font-size: 13.5px; }
+  .ad-tabs { gap: 6px; }
+
+  /* 목록 표 → 카드 */
+  .ad-table.cards, .ad-table.cards tbody { display: block; }
+  .ad-table.cards thead { display: none; }
+  .ad-table.cards tr { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; padding: 14px 0; border-bottom: 1px solid #efefec; }
+  .ad-table.cards tr:last-child { border-bottom: 0; }
+  .ad-table.cards td { display: block; padding: 0; border: 0; max-width: none !important; min-width: 0; }
+  .ad-table.cards .c-a { grid-column: 1; grid-row: 1; }
+  .ad-table.cards .c-b { grid-column: 2; grid-row: 1; justify-self: end; }
+  .ad-table.cards .c-main { grid-column: 1 / -1; font-size: 15.5px; }
+  .ad-table.cards .c-main .muted { display: inline; margin-left: 6px; }
+  .ad-table.cards .c-sum { grid-column: 1 / -1; white-space: normal; font-size: 13.5px; color: var(--sub); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ad-table.cards .c-sum .muted { display: inline; margin-left: 6px; }
+  .ad-table.cards .c-l { grid-column: 1; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ad-table.cards .c-l .muted { display: inline; margin-left: 6px; font-size: 12.5px; }
+  .ad-table.cards .c-r { grid-column: 2; justify-self: end; font-size: 12.5px; }
+  .ad-table.cards .c-a .muted { display: inline; margin-left: 6px; }
+  /* 카드 어디를 눌러도 상세로 */
+  .ad-table.cards a.row::after { content: ""; position: absolute; inset: 0; }
+  .ad-table.cards tr:active { background: #fafaf8; }
+
+  /* 설정 저장: 화면 아래 꽉 찬 버튼 */
+  .ad-sticky { flex-wrap: wrap; margin: 16px -14px 0; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); background: rgba(255,255,255,.96); }
+  .ad-sticky .ad-btn { flex: 1 1 auto; height: 52px; font-size: 16px; border-radius: 14px; }
 }

@@ -75,7 +75,7 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
           <p className="ad-empty">{q ? "검색 결과가 없어요." : "해당하는 예약이 없어요."}</p>
         ) : (
           <div className="ad-table-wrap">
-            <table className="ad-table">
+            <table className="ad-table cards">
               <thead>
                 <tr>
                   <th>촬영일</th>
@@ -89,28 +89,28 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
               <tbody>
                 {list.map((b) => (
                   <tr key={b.id}>
-                    <td className="nowrap">
+                    <td className="nowrap c-a">
                       <b>{dayLabel(b.date)}</b>
                       {b.start_time && <div className="muted">{b.start_time}{b.end_time ? `~${b.end_time}` : ""}</div>}
                     </td>
-                    <td>
+                    <td className="c-main">
                       <Link href={`/admin/bookings/${b.id}`} className="row">
                         {b.company || "(업체명 없음)"}
                       </Link>
                       <div className="muted">{b.name}</div>
                     </td>
-                    <td className="nowrap">
+                    <td className="nowrap c-sum">
                       {b.team}
                       <div className="muted">{b.duration}</div>
                     </td>
-                    <td className="nowrap">
+                    <td className="nowrap c-l">
                       {b.phone}
                       <div className="muted">{b.email}</div>
                     </td>
-                    <td>
+                    <td className="c-b">
                       <span className={`bdg ${b.status}`}>{BOOKING_STATUS[b.status] || b.status}</span>
                     </td>
-                    <td className="muted nowrap">{kst(b.created_at)}</td>
+                    <td className="muted nowrap c-r">{kst(b.created_at)}</td>
                   </tr>
                 ))}
               </tbody>

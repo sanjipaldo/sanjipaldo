@@ -1,27 +1,56 @@
 import type { Metadata, Viewport } from "next";
+import { SEO, publicUrl } from "@/lib/seo";
 import "./globals.css";
 
-const siteUrl = (process.env.SITE_URL || "http://localhost:3000").replace(/\/$/, "");
+const siteUrl = publicUrl();
+
+// 검색 등록 인증 코드 (구글 서치 콘솔 · 네이버 서치어드바이저에서 받은 값을 환경 변수로 넣어요)
+const googleVerify = process.env.GOOGLE_SITE_VERIFICATION || "";
+const naverVerify = process.env.NAVER_SITE_VERIFICATION || "";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: {
-    default: "DOOGO MEDIA | 브랜드 광고 사진과 영상, 한 팀이 완성합니다",
-    template: "%s | DOOGO MEDIA",
-  },
-  description:
-    "브랜드의 광고 사진, 숏폼, 브랜드 필름까지. 모델 섭외부터 후반 작업까지 한 번에 맡기세요. (주)두고미디어 DOOGO MEDIA.",
+  title: { default: SEO.title, template: "%s | 두고미디어 DOOGO MEDIA" },
+  description: SEO.description,
+  keywords: SEO.keywords,
+  applicationName: SEO.siteName,
+  authors: [{ name: "(주)두고미디어" }],
+  creator: "(주)두고미디어",
+  publisher: "(주)두고미디어",
+  category: "business",
+  formatDetection: { telephone: false, email: false, address: false },
   openGraph: {
-    title: "DOOGO MEDIA | 브랜드 광고 사진과 영상, 한 팀이 완성합니다",
-    description: "광고 사진, 숏폼, 브랜드 필름까지 한 번에. 1분이면 견적표를 받아볼 수 있어요.",
-    images: [{ url: "/brand/og.png", width: 1200, height: 630 }],
     type: "website",
     locale: "ko_KR",
-    siteName: "DOOGO MEDIA",
+    url: "/",
+    siteName: SEO.siteName,
+    title: SEO.title,
+    description: SEO.shortDescription,
+    images: [SEO.ogImage],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SEO.title,
+    description: SEO.shortDescription,
+    images: [SEO.ogImage.url],
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 },
   },
   icons: {
-    icon: [{ url: "/brand/favicon-48.png", sizes: "48x48" }, { url: "/brand/icon-512.png", sizes: "512x512" }],
-    apple: "/brand/apple-icon.png",
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/brand/favicon-48.png", sizes: "48x48", type: "image/png" },
+      { url: "/brand/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/brand/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/brand/apple-icon.png", sizes: "180x180" }],
+  },
+  verification: {
+    ...(googleVerify ? { google: googleVerify } : {}),
+    ...(naverVerify ? { other: { "naver-site-verification": naverVerify } } : {}),
   },
 };
 

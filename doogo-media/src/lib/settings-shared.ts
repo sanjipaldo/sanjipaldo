@@ -51,6 +51,7 @@ export const DEFAULT_SETTINGS = {
   contact_phone: "",
   instagram_url: "https://www.instagram.com/doogoboss/",
   youtube_url: "https://www.youtube.com/channel/UCo1RxkVgrVSn0fZQqcWmn_Q",
+  map_url: "https://naver.me/FBM22nR3",
 
   // 견적표 페이지
   price_tagline: "광고 사진 · 영상 · 숏폼 · 브랜드 필름",
@@ -124,6 +125,7 @@ export const SETTING_FIELDS: Array<{
       { key: "contact_phone", label: "대표 전화" },
       { key: "instagram_url", label: "인스타그램 주소", type: "url" },
       { key: "youtube_url", label: "유튜브 주소", type: "url" },
+      { key: "map_url", label: "지도 주소 (위치보기 버튼)", type: "url" },
     ],
   },
   {

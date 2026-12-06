@@ -102,7 +102,7 @@ export default async function InquiriesPage({ searchParams }: { searchParams: Pr
           <p className="ad-empty">{q ? "검색 결과가 없어요." : "해당하는 문의가 없어요."}</p>
         ) : (
           <div className="ad-table-wrap">
-            <table className="ad-table">
+            <table className="ad-table cards">
               <thead>
                 <tr>
                   <th>종류</th>
@@ -116,23 +116,23 @@ export default async function InquiriesPage({ searchParams }: { searchParams: Pr
               <tbody>
                 {list.map((r) => (
                   <tr key={r.id}>
-                    <td>
+                    <td className="c-a">
                       <span className={`bdg t-${r.type}`}>{INQUIRY_TYPE[r.type] || r.type}</span>
                     </td>
-                    <td>
+                    <td className="c-main">
                       <Link href={`/admin/inquiries/${r.id}`} className="row">
                         {r.brand || r.name || "(이름 없음)"}
                       </Link>
                       {r.brand && r.name && <div className="muted">{r.name}</div>}
                     </td>
-                    <td className="muted" style={{ maxWidth: 340 }}>
+                    <td className="muted c-sum" style={{ maxWidth: 340 }}>
                       {summary(r)}
                     </td>
-                    <td className="muted">{r.email}</td>
-                    <td>
+                    <td className="muted c-l">{r.email}</td>
+                    <td className="c-b">
                       <span className={`bdg ${r.status}`}>{INQUIRY_STATUS[r.status] || r.status}</span>
                     </td>
-                    <td className="muted nowrap">{kst(r.created_at)}</td>
+                    <td className="muted nowrap c-r">{kst(r.created_at)}</td>
                   </tr>
                 ))}
               </tbody>

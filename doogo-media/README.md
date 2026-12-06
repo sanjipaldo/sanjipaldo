@@ -84,6 +84,7 @@ npm run dev                  # http://localhost:3000
 | `MAIL_FROM` | 보내는 사람 표시. 예: `두고미디어 <hello@doogomedia.com>` |
 | `ADMIN_NOTIFY_EMAIL` | 문의·예약 알림 받을 주소 (여러 개면 쉼표로 구분) |
 | `MAIL_REPLY_TO` | 고객이 자동 회신 메일에 답장하면 받을 주소 (비우면 알림 주소 첫 번째) |
+| `GOOGLE_SITE_VERIFICATION` / `NAVER_SITE_VERIFICATION` | 구글·네이버 검색 등록 소유확인 코드 (HTML 태그의 content 값) |
 
 ### Gmail / 구글 워크스페이스로 보내기
 1. 보내는 구글 계정에서 **2단계 인증**을 켜요.
@@ -102,6 +103,8 @@ npm run dev                  # http://localhost:3000
 ---
 
 ## 5. 배포 (Vercel 기준)
+
+> 도메인 연결, Vercel CLI 명령, 메일 켜기, 구글·네이버 등록까지 최종 배포 순서는 [`DEPLOY.md`](./DEPLOY.md)에 정리돼 있어요.
 
 > 이 폴더는 저장소 안의 하위 폴더예요. 저장소 루트의 `vercel.json`은 두고마켓용이라 **새 Vercel 프로젝트**로 따로 배포해요.
 

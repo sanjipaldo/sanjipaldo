@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
+import { pageMeta } from "@/lib/seo";
 import { getSettings } from "@/lib/settings";
 import PriceCalculator from "@/components/site/PriceCalculator";
 import { todayKST } from "@/lib/calendar";
 
-export const metadata: Metadata = {
-  title: "견적표 · 단가표",
-  description: "사진·영상·사진+영상 패키지 단가와 추가 옵션. 원하는 항목을 고르면 예상 견적이 바로 계산돼요.",
-};
+export const metadata: Metadata = pageMeta(
+  "견적표 · 촬영 단가표",
+  "광고 사진·영상·사진+영상 패키지 단가와 리터칭·출장 등 추가 옵션. 원하는 항목을 고르면 예상 견적이 바로 계산돼요.",
+  "/price",
+);
 
 export default async function PricePage() {
   const s = await getSettings();

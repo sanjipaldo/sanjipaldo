@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
+import { pageMeta } from "@/lib/seo";
 import Link from "next/link";
 import { getSettings } from "@/lib/settings";
 
-export const metadata: Metadata = { title: "개인정보처리방침" };
+export const metadata: Metadata = pageMeta(
+  "개인정보처리방침",
+  "(주)두고미디어 웹사이트의 개인정보 수집·이용 목적, 보관 기간, 이용자 권리 안내.",
+  "/privacy",
+);
 
 export default async function PrivacyPage() {
   const s = await getSettings();

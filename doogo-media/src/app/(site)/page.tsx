@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { getSettings } from "@/lib/settings";
 import { listPortfolio } from "@/lib/portfolio";
@@ -7,6 +8,8 @@ import HeroMedia from "@/components/site/HeroMedia";
 import { FaqList, HeroButtons, ServiceCards, ServiceList } from "@/components/site/HomeBits";
 import { FilmGrid, HomePhotoSection } from "@/components/site/Portfolio";
 import { QuoteButton } from "@/components/site/SiteUI";
+
+export const metadata: Metadata = { alternates: { canonical: "/" } };
 
 export default async function HomePage() {
   const [s, films, photos] = await Promise.all([

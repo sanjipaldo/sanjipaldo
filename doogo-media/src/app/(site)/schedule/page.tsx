@@ -1,10 +1,15 @@
 import type { Metadata } from "next";
+import { pageMeta } from "@/lib/seo";
 import Link from "next/link";
 import { addDays, BOOKING_HORIZON_DAYS, freeWeekdaysNext3Weeks, getMonthView, monthFromOffset, todayKST } from "@/lib/calendar";
 import ScheduleClient from "@/components/site/ScheduleClient";
 import { QuoteButton } from "@/components/site/SiteUI";
 
-export const metadata: Metadata = { title: "촬영 일정" };
+export const metadata: Metadata = pageMeta(
+  "촬영 일정 · 스튜디오 예약",
+  "서울 가산 두고미디어 스튜디오의 촬영 가능 날짜를 확인하고 바로 예약 요청하세요. 사진·영상 팀 일정이 실시간으로 반영돼요.",
+  "/schedule",
+);
 
 const MAX_OFFSET = 2;
 

@@ -38,10 +38,20 @@ export default function Footer({ s }: { s: SiteSettings }) {
               YouTube
             </a>
           )}
+          {s.map_url && (
+            <a href={s.map_url} target="_blank" rel="noopener">
+              <svg width="16" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" />
+                <circle cx="12" cy="10" r="2.6" />
+              </svg>
+              위치보기
+            </a>
+          )}
         </div>
         <div className="links">
           <Link href="/privacy">개인정보처리방침</Link>
           <ContactButton className="">1:1 문의하기</ContactButton>
+          <Link href="/admin/login" rel="nofollow">관리자</Link>
         </div>
       </div>
     </footer>
