@@ -11,7 +11,6 @@
   padding: 22px 22px 20px;
   border: 1.5px solid #d7e8c9;
   background: linear-gradient(180deg, #fbfef8 0%, #fff 120px);
-  container: bjs / inline-size;
 }
 .bjs.is-pull {
   --bjs-accent: #1d3f99;
@@ -27,7 +26,9 @@
 .bjs-head p { margin: 0; color: var(--w-body, #454745); font-size: 13.5px; line-height: 1.55; }
 
 /* 마지막 동기화(2026-12-02): 머리 오른쪽 위 두 칸 — DB센터 → 발주오라 = 초록 · 발주오라 → DB센터 = 파랑, 지금 고른 방향 칸은 색을 채움.
-   칸이 넓으면(1060px 이상) 오른쪽에 나란히, 보통은 오른쪽에 위아래, 좁으면(760px 이하) 제목 아래 두 칸, 더 좁으면(520px 이하) 제목 아래 위아래. */
+   칸이 넓으면(1060px 이상) 오른쪽에 나란히, 보통은 오른쪽에 위아래, 좁으면(760px 이하) 제목 아래 두 칸, 더 좁으면(520px 이하) 제목 아래 위아래.
+   2026-12-06: 예전 칸 폭 컨테이너 쿼리(bjs) 대신 같은 자리의 화면 폭 — 칸 안쪽 폭 = PC(1051px~) 화면 − 약 335px · 1050px 이하 화면 − 약 80px · 720px 이하 화면 − 약 51px.
+   컨테이너 쿼리는 휴대폰에서 배치 계산을 되풀이하게 만들어 쓰지 않습니다(design-3d.test.tsx가 막음). */
 .bjs-last { display: grid; gap: 7px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .bjs-last-item {
   --last-accent: #163300;
@@ -59,14 +60,14 @@
 .bjs-last-item.is-current .bjs-last-icon { color: #fff; background: var(--last-accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25); }
 .bjs-last-item.is-current .bjs-last-text strong em { color: #fff; background: var(--last-accent); }
 
-@container bjs (min-width: 1060px) {
+@media (min-width: 1400px) {
   .bjs-last { grid-template-columns: repeat(2, auto); gap: 8px; }
 }
-@container bjs (max-width: 760px) {
+@media (max-width: 850px), (min-width: 1051px) and (max-width: 1100px) {
   .bjs-head { grid-template-columns: minmax(0, 1fr); }
   .bjs-last { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@container bjs (max-width: 520px) {
+@media (max-width: 570px) {
   .bjs-last { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .bjs-last-item { gap: 8px; padding: 7px 10px 7px 7px; border-radius: 13px; }
   .bjs-last-icon { padding: 6px; }

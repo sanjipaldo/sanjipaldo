@@ -70,30 +70,31 @@
     background: transparent;
     transition: background .16s ease, box-shadow .16s ease;
   }
-  .app-tabbar-icon svg { display: block; width: 20px; height: 20px; }
-  .app-tabbar-3d {
-    display: block;
-    width: 26px;
-    height: 26px;
-    object-fit: contain;
-    opacity: .9;
-    pointer-events: none;
-    user-select: none;
-    -webkit-user-drag: none;
-    transition: transform .16s ease, opacity .16s ease;
-  }
+  .app-tabbar-icon svg { display: block; width: 21px; height: 21px; transition: transform .16s ease; }
+  /* 2026-12-06 관리자 요청 "메뉴 아이콘도 그냥 2D로": 3D 그림 대신 2D 선 아이콘 + 탭 묶음 색(지금 탭은 아래 규칙이 진한 초록) */
+  .app-tabbar > [data-tab="menu"] .app-tabbar-icon { color: #475569; }
+  .app-tabbar > [data-tab="products"] .app-tabbar-icon { color: #a35f00; }
+  .app-tabbar > [data-tab="home"] .app-tabbar-icon { color: #2f6b1f; }
+  .app-tabbar > [data-tab="sales"] .app-tabbar-icon { color: #2a5fc4; }
+  .app-tabbar > [data-tab="settlements"] .app-tabbar-icon { color: #6d45d6; }
+  .app-tabbar > [data-tab="requests"] .app-tabbar-icon { color: #0b7d73; }
   .app-tabbar > .is-active .app-tabbar-icon {
     color: #163300;
     background: #e3f5d3;
     box-shadow: inset 0 0 0 1px rgba(75, 154, 47, .24);
   }
-  .app-tabbar > .is-active .app-tabbar-3d { opacity: 1; transform: scale(1.08); }
-  .app-tabbar > a:active .app-tabbar-3d,
-  .app-tabbar > button:active .app-tabbar-3d { transform: scale(.9); }
+  .app-tabbar > a:active .app-tabbar-icon svg,
+  .app-tabbar > button:active .app-tabbar-icon svg { transform: scale(.9); }
   .app-tabbar-label { max-width: 100%; overflow: hidden; color: #6f766b; text-overflow: ellipsis; white-space: nowrap; line-height: 14px; }
   .app-tabbar > .is-active .app-tabbar-label { color: #163300; font-weight: 800; }
   /* 다크: 자동 다크 규칙(postcss-doogo-dark)이 알약을 탁하게 바꾸지 않게 손으로 적음 */
   html[data-theme="dark"] .app-tabbar-icon { color: #8b97a8; }
+  html[data-theme="dark"] .app-tabbar > [data-tab="menu"] .app-tabbar-icon { color: #cbd5e1; }
+  html[data-theme="dark"] .app-tabbar > [data-tab="products"] .app-tabbar-icon { color: #f8c977; }
+  html[data-theme="dark"] .app-tabbar > [data-tab="home"] .app-tabbar-icon { color: #b7ee93; }
+  html[data-theme="dark"] .app-tabbar > [data-tab="sales"] .app-tabbar-icon { color: #a9c4fb; }
+  html[data-theme="dark"] .app-tabbar > [data-tab="settlements"] .app-tabbar-icon { color: #c8b5fb; }
+  html[data-theme="dark"] .app-tabbar > [data-tab="requests"] .app-tabbar-icon { color: #8fe0d6; }
   html[data-theme="dark"] .app-tabbar > .is-active .app-tabbar-icon {
     color: #c6f6a3;
     background: rgba(159, 232, 112, .16);
@@ -175,12 +176,12 @@
 
   /* ── 본문·화면 아래에 붙는 것들이 탭에 가리지 않게 ─────────── */
   .admin-shell .admin-content { padding-bottom: calc(var(--app-tabbar-space) + 28px); }
-  /* 상품 리스트 선택 바는 탭 위를 덮는 시트(선택을 끝내면 탭이 다시 보임) */
-  .admin-shell .admin-content:has(.bulk-selection-bar) { padding-bottom: 300px; }
+  /* 상품 리스트 선택 바는 탭 위를 덮는 시트(선택을 끝내면 탭이 다시 보임) — 바 아래 빈칸은 .bulk-selection-spacer(wise-theme.css) */
   .admin-shell .display-order-page .editor-footer,
   .admin-shell .usage-admin-savebar { bottom: var(--app-tabbar-space); }
   .admin-shell .spc-alert { bottom: calc(var(--app-tabbar-space) + 10px); }
-  body:has(.admin-shell .app-tabbar) [data-sonner-toaster][data-y-position="bottom"] {
+  /* 2026-12-06: 예전 body:has(.admin-shell .app-tabbar) 대신 아래 탭이 화면에 있는 동안 AppTabBar가 <html>에 붙이는 has-app-tabbar(스타일 계산이 가벼움) */
+  html.has-app-tabbar [data-sonner-toaster][data-y-position="bottom"] {
     --offset-bottom: calc(60px + env(safe-area-inset-bottom, 0px) + 12px) !important;
     --mobile-offset-bottom: calc(60px + env(safe-area-inset-bottom, 0px) + 12px) !important;
   }

@@ -25,7 +25,15 @@ export const APP_ICON_SRC = "/icon-192.png";
 
 export function AppInstallChip({ area }: { area: AppArea }) {
   const state = useAppInstall(area);
-  if (!shouldShowInstallChip(state)) return null;
+  const show = shouldShowInstallChip(state);
+  // 설치 칩이 보이는 동안 <html>에 has-install-chip(2026-12-06: 예전 .admin-topbar-tools:has(.app-install-chip) 대신 — 스타일 계산이 가벼움)
+  useEffect(() => {
+    if (!show || typeof document === "undefined") return;
+    const root = document.documentElement;
+    root.classList.add("has-install-chip");
+    return () => root.classList.remove("has-install-chip");
+  }, [show]);
+  if (!show) return null;
   return (
     <Link to={`${APP_AREAS[area].settings}#app`} className="app-install-chip" aria-label="앱으로 설치할 수 있어요 · 설치 방법 보기" title="휴대폰 홈 화면에 두고푸드 앱 아이콘 만들기">
       <img src={APP_ICON_SRC} alt="" width={24} height={24} />

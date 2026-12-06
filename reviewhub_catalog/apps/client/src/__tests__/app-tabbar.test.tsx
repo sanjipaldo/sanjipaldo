@@ -5,11 +5,11 @@
 import React, { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BarChart3, Boxes, HandCoins, LayoutDashboard, Menu } from "lucide-react";
-import { AppTabBar, TAB_IMAGES, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
+import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 
 function Where() {
   const location = useLocation();
@@ -104,27 +104,22 @@ describe("휴대폰 아래 탭(2026-12-01)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("탭 그림(2026-12-02 두 번째 요청 \"하단 메뉴 아이콘 다른 디자인으로\"): 칸마다 운영 홈과 같은 3D 그림, 지금 탭은 연두 알약", () => {
+  it("탭 아이콘(2026-12-06 관리자 요청 \"메뉴 아이콘도 그냥 2D로\"): 3D 그림 없이 2D 선 아이콘 + 탭 묶음 색, 지금 탭은 연두 알약 · 아래 탭이 있는 동안 <html>에 has-app-tabbar", () => {
     renderAt("/admin/home");
     const keys = Array.from(nav().children).map((node) => node.getAttribute("data-tab"));
     expect(keys).toEqual(["menu", "products", "home", "sales", "settlements"]);
-    const images = Array.from(nav().querySelectorAll<HTMLImageElement>("img.app-tabbar-3d")).map((node) => node.getAttribute("src"));
-    expect(images).toEqual(["menu", "products", "home", "sales", "settlements"].map((key) => `/assets/icons3d/${TAB_IMAGES[key]}.webp`));
-    // 그림 파일이 모두 있음(공급사 '요청 내역' · 판매·정산 돈 주머니 포함)
-    const iconDir = path.resolve(__dirname, "../../public/assets/icons3d");
-    for (const name of [...Object.values(TAB_IMAGES), "money-bag"]) expect(existsSync(path.join(iconDir, `${name}.webp`)), name).toBe(true);
-    // 탭에 image를 주면 그 그림(공급사 판매·정산)
+    // 그림(img) 없이 칸마다 선 아이콘(svg) 하나
+    expect(nav().querySelectorAll("img")).toHaveLength(0);
+    for (const tab of Array.from(nav().children)) expect(tab.querySelectorAll(".app-tabbar-icon svg"), tab.getAttribute("data-tab") ?? "").toHaveLength(1);
+    expect(document.documentElement.classList.contains("has-app-tabbar")).toBe(true);
     cleanup();
-    render(
-      <MemoryRouter initialEntries={["/supplier/sales"]}>
-        <AppTabBar label="공급사 아래 메뉴" tabs={[{ key: "sales", label: "판매·정산", icon: Boxes, to: "/supplier/sales", active: true, image: "money-bag" }]} menu={{ label: "전체", icon: Menu, open: false, onToggle: () => undefined, onClose: () => undefined, current: false, controls: "menu-sheet" }} />
-      </MemoryRouter>
-    );
-    expect(screen.getByRole("link", { name: "판매·정산" }).querySelector("img")?.getAttribute("src")).toBe("/assets/icons3d/money-bag.webp");
-    // 예전 탭마다 색 칸은 없애고 지금 탭 알약 · 다크 모드 알약을 손으로 적어 둠
+    expect(document.documentElement.classList.contains("has-app-tabbar")).toBe(false);
     const css = readFileSync(path.resolve(__dirname, "../components/navigation/app-tabbar.css"), "utf8");
     expect(css).not.toContain("--tab-tone");
-    expect(css).toContain(".app-tabbar > .is-active .app-tabbar-icon {");
+    expect(css).not.toContain("app-tabbar-3d");
+    for (const key of ["menu", "products", "home", "sales", "settlements", "requests"]) expect(css).toContain(`.app-tabbar > [data-tab="${key}"] .app-tabbar-icon { color:`);
+    // 지금 탭 알약 규칙은 탭 색 규칙보다 뒤(같은 구체성이라 뒤가 이김) · 다크 모드 알약도 손으로 적어 둠
+    expect(css.indexOf(".app-tabbar > .is-active .app-tabbar-icon {")).toBeGreaterThan(css.indexOf('.app-tabbar > [data-tab="requests"] .app-tabbar-icon { color:'));
     expect(css).toContain('html[data-theme="dark"] .app-tabbar > .is-active .app-tabbar-icon {');
   });
 

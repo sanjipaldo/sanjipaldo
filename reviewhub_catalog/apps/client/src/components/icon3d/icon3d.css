@@ -43,15 +43,21 @@ html[data-theme="dark"] .icon3d.is-bare { background: none; }
   .admin-stat-card > .stat-card-3d { top: 10px; right: 10px; width: 28px; height: 28px; border-radius: 9px; }
 }
 /* 공급사 대시보드 숫자 카드(.admin-home-stat): 아이콘 칸은 오른쪽 위, 제목 줄만 그 자리를 비우고 큰 숫자는 카드 폭 전체를 씀.
-   큰 숫자(.stat-fit)는 한 줄 — 화면이 넘긴 글자 폭(--stat-fit, em)이 카드보다 넓으면 카드 폭(cqi)에 맞춰 글자를 줄입니다(2026-12-05 '원' 줄바꿈). */
-.admin-home-stat.has-stat-icon { position: relative; container-type: inline-size; }
+   큰 숫자(.stat-fit)는 한 줄 — 화면이 넘긴 글자 폭(--stat-fit, em)이 카드보다 넓으면 카드 안쪽 폭(--stat-w)에 맞춰 글자를 줄입니다(2026-12-05 '원' 줄바꿈).
+   2026-12-06: 카드 폭을 컨테이너 쿼리 단위(cqi)로 재지 않고 화면 폭으로 어림합니다 — 숫자 카드 격자(PC 네 칸 · 720px 이하 두 칸)라
+   카드 안쪽 = PC(1051px~) 25vw − 125px · 721~1050px 25vw − 61px · 휴대폰 50vw − 47px. 컨테이너 쿼리는 휴대폰에서 배치 계산을 되풀이하게 만들어 쓰지 않습니다. */
+.admin-home-stat.has-stat-icon { position: relative; --stat-w: calc(25vw - 125px); }
 .admin-home-stat > .stat-card-3d { position: absolute; top: 16px; right: 16px; }
 .admin-home-stat.has-stat-icon > span:first-child { min-height: 40px; padding-right: 54px; }
-.admin-home-stat.has-stat-icon > strong.stat-fit { white-space: nowrap; font-size: min(32px, calc(100cqi / var(--stat-fit, 5))); }
+.admin-home-stat.has-stat-icon > strong.stat-fit { white-space: nowrap; font-size: min(32px, calc(var(--stat-w) / var(--stat-fit, 5))); }
+@media (min-width: 721px) and (max-width: 1050px) {
+  .admin-home-stat.has-stat-icon { --stat-w: calc(25vw - 61px); }
+}
 @media (max-width: 720px) {
+  .admin-home-stat.has-stat-icon { --stat-w: calc(50vw - 47px); }
   .admin-home-stat > .stat-card-3d { top: 12px; right: 12px; width: 32px; height: 32px; border-radius: 10px; }
   .admin-home-stat.has-stat-icon > span:first-child { min-height: 32px; padding-right: 42px; }
-  .admin-home-stat.has-stat-icon > strong.stat-fit { font-size: min(27px, calc(100cqi / var(--stat-fit, 5))); }
+  .admin-home-stat.has-stat-icon > strong.stat-fit { font-size: min(27px, calc(var(--stat-w) / var(--stat-fit, 5))); }
 }
 
 /* ── 숫자 카드·카드형 표 여백(2026-12-05 '콤팩트' 중 2D와 상관없는 여백 줄이기만 남김) ───── */

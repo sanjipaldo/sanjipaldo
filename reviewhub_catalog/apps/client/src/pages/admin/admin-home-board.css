@@ -24,7 +24,9 @@
 
 /* 격자: PC 두 칸(반 칸 = 한 칸, 한 줄 = 두 칸), 1050px 이하 한 칸 */
 .ahb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 18px; align-items: stretch; }
-.ahb-widget { position: relative; display: flex; flex-direction: column; min-width: 0; border-radius: 26px; container-type: inline-size; transition: opacity .15s, outline-color .15s; outline: 2px solid transparent; outline-offset: 6px; }
+/* 2026-12-06 두 번째: 칸 틀에 걸었던 칸 폭 컨테이너 쿼리(container-type)를 뺐습니다 — 휴대폰 멈춤(배치 계산을 여러 번 되풀이)의 원인.
+   칸 안 모양은 칸 크기 표시(size-half)와 화면 폭(@media)으로 맞춥니다(아래 '칸 안쪽'). */
+.ahb-widget { position: relative; display: flex; flex-direction: column; min-width: 0; border-radius: 26px; transition: opacity .15s, outline-color .15s; outline: 2px solid transparent; outline-offset: 6px; }
 .ahb-widget.size-full { grid-column: 1 / -1; }
 .ahb-widget > .admin-card, .ahb-widget > .ahb-block { flex: 1 1 auto; margin: 0 !important; }
 .ahb-widget .admin-home-panel { min-height: 0; }
@@ -97,7 +99,7 @@
 /* 마우스가 있는 기기에서 키보드로 칸 안을 다닐 때도(:focus-visible) 도구를 보입니다. 휴대폰(마우스 없음)은 막대·링크를 눌러도
    도구가 제목을 가리지 않고, "화면 편집"을 켜서 옮기기·빼기를 합니다. :has를 모르는 브라우저에서 아래 편집 규칙까지 버려지지 않게 따로 씁니다. */
 @media (hover: hover) {
-  .ahb-widget:has(:focus-visible) > .ahb-tools { opacity: 1; pointer-events: auto; transform: none; }
+  .ahb-widget:focus-within > .ahb-tools { opacity: 1; pointer-events: auto; transform: none; }
 }
 .ahb-grid.is-editing .ahb-tools { opacity: 1; pointer-events: auto; transform: none; }
 .ahb-grid.is-editing .ahb-widget { outline: 2px dashed #b7dfa0; }
@@ -157,13 +159,13 @@
 .ahb-add-list strong { font-size: 14px; }
 .ahb-add-list small { color: var(--w-mute, #868685); font-size: 12px; line-height: 1.45; }
 
-/* 칸 안쪽: 반 칸처럼 좁으면 카드 네 개를 두 줄로 */
-@container (max-width: 760px) {
-  .sales-kpi-grid, .admin-home-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+/* 칸 안쪽: 반 칸처럼 좁으면 카드 네 개를 두 줄로(예전 컨테이너 쿼리 760px 자리 — 반 칸 · 본문 760px ≈ 화면 1090px 아래) */
+.ahb-widget.size-half .sales-kpi-grid, .ahb-widget.size-half .admin-home-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+@media (max-width: 1090px) {
+  .ahb-widget .sales-kpi-grid, .ahb-widget .admin-home-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
 }
-@container (max-width: 470px) {
-  .ahb-members { grid-template-columns: minmax(0, 1fr); }
-}
+/* 매출처·공급사 카드: 칸이 넓으면 두 칸, 좁으면 한 줄씩(auto-fit — 예전 컨테이너 쿼리 470px 자리) */
+.ahb-members { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 
 @media (max-width: 1050px) {
   .ahb-grid { grid-template-columns: minmax(0, 1fr); }

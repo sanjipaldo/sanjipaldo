@@ -77,6 +77,24 @@ describe("관리자 화면 멈춤 기록(/api/admin-diag/freeze)", () => {
     expect(after.data?.version).toEqual(before.data?.version);
   });
 
+  // 2026-12-06 두 번째: 긴 화면 그리기(코드·스타일·배치 시간·오래 걸린 코드 이름)와 화면 환경을 함께 받음(없어도 받음 — 위 시험)
+  it("긴 화면 그리기(frames)·화면 환경(env)도 받아 적고, 칸이 너무 많거나 틀리면 400", async () => {
+    const admin = await userToken("admin");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const frame = { at: 3232, ms: 13441, block: 13391, script: 120, style: 13300, render: 13310, scripts: [{ ms: 120, fsl: 0, type: "event-listener", inv: "MessagePort.onmessage", src: "index-Db5ViuqN.js:D:4360" }] };
+    const env = { dark: true, theme: "dark", dpr: 2.63, rootFont: 16, sheets: 9, rules: 13200, nodes: 640, widgets: 1, imgs: 2 };
+    const res = await post(admin, { ...REPORT, frames: [frame], env: { ...env, extra: 1 } });
+    expect(res.status).toBe(200);
+    const line = warn.mock.calls.map((call) => String(call[0])).find((text) => text.startsWith("[admin-diag] freeze "));
+    const logged = JSON.parse(String(line).slice("[admin-diag] freeze ".length)) as { frames: Array<typeof frame>; env: Record<string, unknown> };
+    expect(logged.frames[0].style).toBe(13300);
+    expect(logged.frames[0].scripts[0].src).toBe("index-Db5ViuqN.js:D:4360");
+    expect(logged.env).toEqual(env);
+    expect((await post(admin, { ...REPORT, frames: [frame, frame, frame, frame] })).status).toBe(400);
+    expect((await post(admin, { ...REPORT, frames: [{ ...frame, scripts: [...frame.scripts, ...frame.scripts, ...frame.scripts, ...frame.scripts] }] })).status).toBe(400);
+    expect((await post(admin, { ...REPORT, env: { ...env, dpr: -1 } })).status).toBe(400);
+  });
+
   it("로그인 없음 401 · 관리자가 아님 403 · 모양이 틀리면 400(기록 안 남김)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect((await post(null, REPORT)).status).toBe(401);

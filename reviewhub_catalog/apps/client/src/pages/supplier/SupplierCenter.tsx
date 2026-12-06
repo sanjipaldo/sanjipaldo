@@ -11,7 +11,6 @@ import { Link, Navigate, useLocation, useNavigate, useParams } from "react-route
 import {
   BookOpen,
   Boxes,
-  CalendarDays,
   CircleAlert,
   ClipboardList,
   KeyRound,
@@ -22,6 +21,7 @@ import {
   ShieldAlert,
   Store,
   Truck,
+  Wallet,
   X
 } from "lucide-react";
 import { toast } from "sonner";
@@ -42,7 +42,7 @@ import { SupplierGuideButton } from "./supplier-guide";
 import { AppInstallCard, AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
-import { Icon2D, Icon3D, icon3dSrc } from "@/components/icon3d/Icon3D";
+import { Icon2D, Icon3D } from "@/components/icon3d/Icon3D";
 import { SUPPLIER_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
 import "@/components/navigation/topbar-tools.css";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
@@ -339,23 +339,23 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
     { key: "products", label: "내 상품", icon: Boxes, to: "/supplier/products", active: section === "products" },
     { key: "home", label: "홈", icon: LayoutDashboard, to: "/supplier/home", active: section === "home" },
     { key: "requests", label: "요청 내역", icon: ClipboardList, to: "/supplier/requests", active: section === "requests", badge: pendingCount },
-    // 판매·정산은 돈 주머니 3D 그림(관리자 '판매' 탭은 오르는 그래프 — AppTabBar TAB_IMAGES)
-    { key: "sales", label: "판매·정산", icon: CalendarDays, to: "/supplier/sales", active: section === "sales", image: "money-bag" }
+    // 판매·정산은 지갑 선 아이콘(2026-12-06 3D 그림 → 2D, 관리자 '판매' 탭은 막대 그래프)
+    { key: "sales", label: "판매·정산", icon: Wallet, to: "/supplier/sales", active: section === "sales" }
   ];
   return (
     <div className="admin-shell supplier-shell">
-      {/* 왼쪽 메뉴는 마스터 관리자와 같은 모양(is-master 규칙 — 흰 바탕 · 3D 그림 · 지금 메뉴 검은 알약, 2026-12-03) */}
+      {/* 왼쪽 메뉴는 마스터 관리자와 같은 모양(is-master 규칙 — 흰 바탕 · 메뉴 아이콘 · 지금 메뉴 검은 알약, 2026-12-03 · 2026-12-06 아이콘 3D → 2D) */}
       <aside id="supplier-menu-sheet" className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`} aria-label="공급사 센터 메뉴">
         <div className="admin-brand"><Link to="/supplier/home" aria-label="공급사 대시보드로 이동"><DoogoLogo /></Link><button onClick={() => setSidebarOpen(false)} aria-label="메뉴 닫기"><X size={20} /></button></div>
-        <div className="admin-role"><img className="admin-role-3d" src={icon3dSrc("convenience-store")} alt="" width="24" height="24" decoding="async" draggable={false} /><span><small>SUPPLIER</small><strong>{profile.supplier.name}</strong></span></div>
+        <div className="admin-role"><span className="admin-role-icon tone-violet" aria-hidden="true"><Icon2D name="convenience-store" size={17} /></span><span><small>SUPPLIER</small><strong>{profile.supplier.name}</strong></span></div>
         <button type="button" className="admin-sidebar-primary" onClick={openCreate}><PackagePlus size={16} /> 상품 등록 요청</button>
         <nav>
           {supplierNav.map((item) => {
             const badge = item.section === "requests" && pendingCount > 0 ? <span className="admin-nav-badge sup-nav-badge" aria-label={`승인 대기 ${pendingCount}건`}>{pendingCount}</span> : null;
-            return <Link key={item.section} to={`/supplier/${item.section}`} className={section === item.section ? "active" : ""} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className="admin-nav-icon" aria-hidden="true"><img src={icon3dSrc(SUPPLIER_ICONS[item.section].name)} alt="" width="22" height="22" decoding="async" draggable={false} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>;
+            return <Link key={item.section} to={`/supplier/${item.section}`} className={section === item.section ? "active" : ""} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className={`admin-nav-icon tone-${SUPPLIER_ICONS[item.section].tone}`} aria-hidden="true"><Icon2D name={SUPPLIER_ICONS[item.section].name} size={20} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>;
           })}
         </nav>
-        <div className="sidebar-bottom">
+        <div className="sidebar-bottom is-stacked">
           <Link to="/how-to/supplier" onClick={() => { setSidebarOpen(false); rememberSupplierReturn(`/supplier/${section}`); }}><BookOpen size={17} /> 공급사 사용방법</Link>
           <Link to="/" onClick={() => { setSidebarOpen(false); rememberSupplierReturn(`/supplier/${section}`); }}><Truck size={17} /> 공개 단가표 보기</Link>
           <button type="button" onClick={() => void signOut()}><LogOut size={17} /> 로그아웃</button>

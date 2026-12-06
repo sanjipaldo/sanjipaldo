@@ -1,6 +1,6 @@
 /* 옵션 묶음 관리 '발주오라 묶음상품' 칸 + 비교 팝업(BaljuoraBundlesCard.tsx) */
 
-.bbx-card { display: grid; gap: 12px; margin-bottom: 16px; border: 1px solid #cfe5c0; background: #fbfef8; container-type: inline-size; }
+.bbx-card { display: grid; gap: 12px; margin-bottom: 16px; border: 1px solid #cfe5c0; background: #fbfef8; }
 .bbx-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
 .bbx-title { display: flex; flex: 1 1 360px; align-items: flex-start; gap: 12px; min-width: 0; }
 .bbx-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: #163300; background: #9fe870; }
@@ -79,7 +79,7 @@
 .bbx-bulk { display: inline-flex; align-items: center; gap: 6px; color: #163300; font-size: 13px; font-weight: 700; cursor: pointer; }
 .bbx-bulk input, .bbx-choice input { width: 18px; height: 18px; accent-color: #163300; }
 .bbx-empty { margin: 0; padding: 28px 12px; color: #6b7468; font-size: 13px; text-align: center; }
-.bbx-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; container-type: inline-size; }
+.bbx-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .bbx-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px 12px; padding: 12px; border: 1px solid #e3e8e0; border-left-width: 4px; border-radius: 12px; background: #fff; }
 .bbx-row.is-same { border-left-color: #3c8a24; }
 .bbx-row.is-differs { border-left-color: #e0a019; }
@@ -113,8 +113,10 @@
 .bbx-save-points { display: grid; gap: 10px; margin: 0; padding: 0 0 0 18px; color: #26302a; font-size: 13.5px; font-weight: 600; line-height: 1.65; }
 .bbx-save-points b { color: #0e0f0c; }
 
-/* 줄 폭이 좁으면(휴대폰·좁은 팝업) DB센터 → 상태 → 발주오라를 위아래로 */
-@container (max-width: 560px) {
+/* 줄 폭이 좁으면(휴대폰) DB센터 → 상태 → 발주오라를 위아래로.
+   2026-12-06: 예전 목록 폭 컨테이너 쿼리(560px) 대신 화면 폭 — 비교 팝업은 720px 이하에서 전체 화면(안쪽 = 화면 − 32px)이라 화면 600px 아래가 같은 자리.
+   컨테이너 쿼리는 휴대폰에서 배치 계산을 되풀이하게 만들어 쓰지 않습니다. */
+@media (max-width: 600px) {
   .bbx-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .bbx-badge, .bbx-arrow { justify-self: start; }
   .bbx-arrow { transform: rotate(90deg); }

@@ -9,6 +9,10 @@
 // 3분이 끝나거나 화면을 떠날 때(reason "end"). 한 화면에서 최대 2번, 두 번째는 2.5초 넘는 멈춤이 또 있었을 때만.
 // 보내는 것: 경로(주소의 / 뒤만)·열린 방식·로그인 직후인지·브라우저 이름과 버전·화면 크기·기기 메모리·시간 숫자.
 // 아이디·이름·이메일·상품·주문 자료·누른 글자·화면 글자는 보내지 않습니다. 서버는 기록만 남기고 저장하지 않습니다(apps/server/routes/admin-diag.route.ts).
+// 2026-12-06 두 번째(휴대폰 기록: 운영 홈을 연 뒤 약 2초에 긴 작업 하나가 13~17초 — 개발 환경에서는 같은 숫자·사진·글꼴로도 0.3초 안이라 원인을
+// 기기에서 봐야 함): 긴 화면 그리기(Long Animation Frame, 크롬 123+·삼성 인터넷)마다 ④ 코드 시간·스타일·배치(화면 그리기) 시간과 가장 오래 걸린
+// 코드 3개(파일 이름·함수 이름·위치·부른 곳 종류 — 우리 화면 코드 이름만)와 ⑤ 화면 환경(다크 모드·화면 배율·글자 크기·스타일 규칙 수·화면 요소 수·
+// 운영 홈 칸 수·그림 수)을 함께 보냅니다. 이것으로 '코드가 오래 돈 것'인지 '화면 그리기(스타일·배치)가 오래 걸린 것'인지와 어느 함수인지 가릅니다.
 import { apiFetch } from "@/lib/api";
 import { peekAdminLoginNotice } from "@/lib/admin-login-handoff";
 
@@ -48,7 +52,63 @@ export type FreezeReport = {
   gaps: Array<{ at: number; ms: number }>;
   longTasks: { count: number; totalMs: number; maxMs: number; top: Array<{ at: number; ms: number }> };
   slowInputs: Array<{ name: string; at: number; ms: number; delay: number; target: string }>;
+  /** 가장 긴 화면 그리기 3개(LoAF) — script = 코드 시간 합, style = 스타일·배치 시작부터 끝까지, render = 화면 그리기 시작부터 끝까지 */
+  frames?: FreezeFrame[];
+  /** 보낼 때 화면 환경(숫자·켜짐 여부만) */
+  env?: FreezeEnvInfo;
 };
+
+export type FreezeFrame = {
+  at: number;
+  ms: number;
+  block: number;
+  script: number;
+  style: number;
+  render: number;
+  scripts: Array<{ ms: number; fsl: number; type: string; inv: string; src: string }>;
+};
+
+export type FreezeEnvInfo = {
+  dark: boolean;
+  theme: string;
+  dpr: number;
+  rootFont: number;
+  sheets: number;
+  rules: number;
+  nodes: number;
+  widgets: number;
+  imgs: number;
+};
+
+type LoafScript = { duration?: number; forcedStyleAndLayoutDuration?: number; invokerType?: string; invoker?: string; sourceURL?: string; sourceFunctionName?: string; sourceCharPosition?: number };
+type LoafEntry = PerformanceEntry & { blockingDuration?: number; renderStart?: number; styleAndLayoutStart?: number; scripts?: LoafScript[] };
+const FRAME_MIN_MS = 200;
+const MAX_FRAMES = 3;
+
+/** 긴 화면 그리기 하나를 보낼 모양으로(파일은 이름만 — 주소·검색어는 버림) */
+export function describeFrame(entry: LoafEntry): FreezeFrame {
+  const end = entry.startTime + entry.duration;
+  const scripts = (entry.scripts ?? []).map((script) => {
+    const file = String(script.sourceURL ?? "").split(/[?#]/)[0].split("/").pop() ?? "";
+    const where = `${file}:${String(script.sourceFunctionName ?? "").slice(0, 40)}:${Number(script.sourceCharPosition ?? -1)}`;
+    return {
+      ms: Math.round(script.duration ?? 0),
+      fsl: Math.round(script.forcedStyleAndLayoutDuration ?? 0),
+      type: String(script.invokerType ?? "").slice(0, 24),
+      inv: String(script.invoker ?? "").slice(0, 60),
+      src: where.slice(0, 100)
+    };
+  });
+  return {
+    at: Math.round(entry.startTime),
+    ms: Math.round(entry.duration),
+    block: Math.round(entry.blockingDuration ?? 0),
+    script: scripts.reduce((sum, script) => sum + script.ms, 0),
+    style: entry.styleAndLayoutStart ? Math.max(0, Math.round(end - entry.styleAndLayoutStart)) : 0,
+    render: entry.renderStart ? Math.max(0, Math.round(end - entry.renderStart)) : 0,
+    scripts: scripts.sort((a, b) => b.ms - a.ms).slice(0, 3)
+  };
+}
 
 type EventTimingEntry = PerformanceEntry & { processingStart?: number; processingEnd?: number; target?: Node | null; interactionId?: number };
 
@@ -94,7 +154,9 @@ export type FreezeWatchEnv = {
   visible: () => boolean;
   onVisibilityChange: (fn: () => void) => () => void;
   onPageHide: (fn: () => void) => () => void;
-  observe: (type: "longtask" | "event" | "first-input", fn: (entries: PerformanceEntry[]) => void) => () => void;
+  observe: (type: "longtask" | "event" | "first-input" | "long-animation-frame", fn: (entries: PerformanceEntry[]) => void) => () => void;
+  /** 보낼 때 화면 환경(없으면 보내지 않음) */
+  envInfo?: () => FreezeEnvInfo | null;
   context: () => Pick<FreezeReport, "path" | "nav" | "fromLogin" | "browser" | "mobile" | "viewport" | "memoryGb" | "cores">;
   pathNow: () => string;
   heapMb: () => number | null;
@@ -115,6 +177,7 @@ export function createFreezeWatch(env: FreezeWatchEnv) {
   const longTasks = { count: 0, totalMs: 0, maxMs: 0, top: [] as Array<{ at: number; ms: number }> };
   const slowInputs: FreezeReport["slowInputs"] = [];
   const seenInputs = new Set<string>();
+  const frames: FreezeFrame[] = [];
   /** 보내는 조건(2.5초)을 넘은 멈춤 수 · 보낸 기록 수 · 보낼 때의 멈춤 수 · 기다리는 보내기 */
   let bigGaps = 0;
   let sentCount = 0;
@@ -133,7 +196,16 @@ export function createFreezeWatch(env: FreezeWatchEnv) {
     maxGapMs,
     gaps: gaps.slice(),
     longTasks: { ...longTasks, top: longTasks.top.slice() },
-    slowInputs: slowInputs.slice().sort((a, b) => a.at - b.at)
+    slowInputs: slowInputs.slice().sort((a, b) => a.at - b.at),
+    ...(frames.length ? { frames: frames.slice() } : {}),
+    ...(() => {
+      try {
+        const info = env.envInfo?.();
+        return info ? { env: info } : {};
+      } catch {
+        return {};
+      }
+    })()
   });
   /** 보낼 것이 있음: 아직 2번 안 보냈고 보내는 조건을 넘었고, 처음이거나 지난번 뒤에 2.5초 넘는 멈춤이 또 있었음 */
   const hasNews = () => sentCount < FREEZE_MAX_REPORTS
@@ -207,6 +279,15 @@ export function createFreezeWatch(env: FreezeWatchEnv) {
   };
   const stopEvents = env.observe("event", onInputs);
   const stopFirstInput = env.observe("first-input", onInputs);
+  // 긴 화면 그리기(LoAF): 0.2초 넘는 것 중 가장 긴 3개만
+  const stopFrames = env.observe("long-animation-frame", (entries) => {
+    for (const raw of entries) {
+      if (raw.duration < FRAME_MIN_MS) continue;
+      frames.push(describeFrame(raw as LoafEntry));
+      frames.sort((a, b) => b.ms - a.ms);
+      frames.length = Math.min(frames.length, MAX_FRAMES);
+    }
+  });
 
   const finish = () => {
     if (done) return;
@@ -221,6 +302,7 @@ export function createFreezeWatch(env: FreezeWatchEnv) {
     stopLongTasks();
     stopEvents();
     stopFirstInput();
+    stopFrames();
     // 아직 보내지 않은 멈춤(기다리던 보내기 포함)만 보냄
     flush("end");
   };
@@ -281,6 +363,28 @@ export function startFreezeWatch(send: (report: FreezeReport) => void = sendFree
       cores: typeof navigator.hardwareConcurrency === "number" ? navigator.hardwareConcurrency : null
     }),
     pathNow: () => window.location.pathname.slice(0, 80),
+    envInfo: () => {
+      let rules = 0;
+      for (const sheet of Array.from(document.styleSheets)) {
+        try {
+          rules += sheet.cssRules.length;
+        } catch {
+          // 다른 주소의 스타일(글꼴 등)은 셀 수 없음
+        }
+      }
+      const root = document.documentElement;
+      return {
+        dark: typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches,
+        theme: (root.getAttribute("data-theme") ?? "").slice(0, 8),
+        dpr: Math.round((window.devicePixelRatio || 1) * 100) / 100,
+        rootFont: Math.round(parseFloat(getComputedStyle(root).fontSize || "0") * 10) / 10,
+        sheets: document.styleSheets.length,
+        rules,
+        nodes: document.getElementsByTagName("*").length,
+        widgets: document.querySelectorAll(".ahb-widget").length,
+        imgs: document.images.length
+      };
+    },
     heapMb: () => {
       const memory = (performance as { memory?: { usedJSHeapSize?: number } }).memory;
       return typeof memory?.usedJSHeapSize === "number" ? Math.round(memory.usedJSHeapSize / 1048576) : null;

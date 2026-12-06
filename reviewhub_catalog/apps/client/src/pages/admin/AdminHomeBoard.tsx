@@ -9,6 +9,10 @@
 // - 발주오라 대시보드(2026-12-02 두 번째 요청 "하나로 합쳐진 칸을 쪼개서 각각 화면 편집할 수 있게"): 예전 한 칸 'baljuora-dashboard'를
 //   부분별 칸 4개(최근 7일간 주문 현황 · 기간별 매출 · 매출처 TOP · 상품별 매출)로 나눴습니다. 숫자는 한 번만 불러와 칸끼리 나눠 쓰고,
 //   예전 칸을 저장해 둔 배치는 그 자리에 4칸으로 바꿔 보여 줍니다(뺐던 배치는 빼 둔 그대로, normalizeHomeLayout).
+// - 기본 2칸(2026-12-06 관리자 요청 "칸을 더 켜니까 로딩 속도가 너무 길다 — 홈 화면에서는 동기화 + 최근 7일간 주문 현황 2개 블럭만"):
+//   기본 배치는 머리의 동기화 버튼 칸 + '최근 7일간 주문 현황' 하나입니다. 다른 칸은 '화면 편집' → '+ 칸 추가'로 넣을 수 있고, 넣은 칸만 자료를 부릅니다
+//   (판매 칸이 없으면 판매 요약·기간 버튼도 부르지 않음). 이 요청 전에 저장한 배치는 한 번 새 기본으로 바꿉니다 — 새로 저장한 배치는
+//   known에 표시(HOME_LAYOUT_MARK)가 있어 그대로 둡니다(서버는 visible·known·sizes만 저장해 따로 칸을 만들지 않음).
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -88,11 +92,16 @@ export function HomeIcon({ name, small = false }: { name: HomeIconName; small?: 
 }
 
 const widgetIcon = (id: WidgetId) => <HomeIcon name={HOME_WIDGET_ICONS[id]} />;
-// 발주오라 대시보드 4칸은 판매 요약 바로 아래(2026-11-27 한 칸이던 자리): 최근 7일·기간별 매출은 한 줄 전체, 매출처 TOP·상품별 매출은 반 칸씩 나란히.
-export const DEFAULT_HOME_LAYOUT: WidgetId[] = ["sales-kpi", "baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products", "members", "catalog-stats", "sales-today", "sales-daily", "sales-top10", "sourcing", "baljuora", "notices", "rank-buyers"];
+// 기본 배치(2026-12-06 관리자 요청 "홈 화면에서는 동기화 + 최근 7일간 주문 현황 2개 블럭만"): 동기화 버튼은 머리에 늘 있고 칸은 최근 7일 하나.
+// 예전 기본(판매 요약 · 발주오라 대시보드 4칸 · 매출처·공급사 · 상품 현황 · 판매 칸들 · 요청 · 공지 — 14칸)은 '+ 칸 추가'에 그대로 있습니다.
+export const DEFAULT_HOME_LAYOUT: WidgetId[] = ["baljuora-recent"];
+/** 2026-12-06 새 기본 뒤에 저장한 배치 표시(known에 넣음). 없으면 그 전 배치라 한 번 새 기본으로 바꿉니다. 서버 칸 이름 규칙(영문 소문자·숫자·-)에 맞춤. */
+export const HOME_LAYOUT_MARK = "home-v2";
 // 예전 칸 → 나눈 칸(2026-12-02): 저장한 배치에 예전 칸이 있으면 그 자리에 나눈 칸들을 넣고, 예전 칸을 알던 배치는 나눈 칸도 아는 것으로 봅니다.
 const SPLIT_WIDGETS = new Map<string, WidgetId[]>([["baljuora-dashboard", ["baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products"]]]);
 const ALL_IDS = HOME_WIDGETS.map((widget) => widget.id);
+/** 저장할 때 known — 모든 칸 이름 + 새 기본 표시 */
+const KNOWN_IDS = [...ALL_IDS, HOME_LAYOUT_MARK];
 
 type LayoutState = { visible: WidgetId[]; sizes: Partial<Record<WidgetId, WidgetSize>> };
 type StoredLayout = { visible: string[]; known: string[]; sizes: Record<string, string> };
@@ -107,9 +116,11 @@ const count = (value: number) => value.toLocaleString("ko-KR");
 
 // 서버에 저장한 배치 → 화면 배치. 저장한 뒤 새로 생긴 칸(known에 없는 기본 칸)은 끝에 붙여 보여 줍니다.
 // 예전 한 칸 '발주오라 대시보드'는 그 자리에 부분별 칸 4개로(SPLIT_WIDGETS) — 빼 두었던 배치는 4칸도 빼 둔 그대로.
+// 2026-12-06 새 기본(2칸) 전에 저장한 배치(known에 HOME_LAYOUT_MARK 없음)는 한 번 새 기본으로 — 그 뒤 '화면 편집'으로 바꾸면 그 배치를 그대로 씁니다.
 export function normalizeHomeLayout(stored: StoredLayout | null | undefined): LayoutState {
   if (!stored || !Array.isArray(stored.visible)) return { visible: [...DEFAULT_HOME_LAYOUT], sizes: {} };
-  const known = new Set(Array.isArray(stored.known) ? stored.known : []);
+  if (!Array.isArray(stored.known) || !stored.known.includes(HOME_LAYOUT_MARK)) return { visible: [...DEFAULT_HOME_LAYOUT], sizes: {} };
+  const known = new Set(stored.known);
   for (const [legacy, parts] of SPLIT_WIDGETS) if (known.has(legacy)) for (const id of parts) known.add(id);
   const visible = stored.visible
     .flatMap((id) => SPLIT_WIDGETS.get(id) ?? [id])
@@ -138,7 +149,7 @@ function readCachedLayout(userId: string | undefined): LayoutState | null {
 function writeCachedLayout(userId: string | undefined, layout: LayoutState | null) {
   if (!userId) return;
   try {
-    if (layout) window.localStorage.setItem(layoutCacheKey(userId), JSON.stringify({ visible: layout.visible, known: ALL_IDS, sizes: layout.sizes }));
+    if (layout) window.localStorage.setItem(layoutCacheKey(userId), JSON.stringify({ visible: layout.visible, known: KNOWN_IDS, sizes: layout.sizes }));
     else window.localStorage.removeItem(layoutCacheKey(userId));
   } catch {
     // 저장이 막힌 브라우저는 서버 저장만 씁니다.
@@ -382,7 +393,7 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
     setSaveState("saving");
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
-      void apiFetch("/catalog/admin/home-layout", { ...jsonInit("PUT", { visible: next.visible, known: ALL_IDS, sizes: next.sizes }), silent: true })
+      void apiFetch("/catalog/admin/home-layout", { ...jsonInit("PUT", { visible: next.visible, known: KNOWN_IDS, sizes: next.sizes }), silent: true })
         .then((response) => setSaveState(response.ok ? "saved" : "error"))
         .catch(() => setSaveState("error"));
     }, 500);
@@ -527,14 +538,17 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
         <div>
           <span>DOOGO FOOD DATA CENTER</span>
           <h1>운영 홈</h1>
-          <p>판매·매출처·공급사·상품과 요청을 한 화면에서 봅니다. 칸에 마우스를 올리면 옮기거나 뺄 수 있어요.</p>
+          <p>기본은 동기화와 최근 7일간 주문 현황만 보여요. 다른 칸은 &lsquo;화면 편집&rsquo; → &lsquo;+ 칸 추가&rsquo;로 넣을 수 있어요(넣은 칸만 불러와요).</p>
         </div>
         <div className="ahb-side">
           <OpsSyncButtons state={ops} />
           <div className="ahb-actions">
-            <div className="sa-period ahb-period" role="group" aria-label="판매 기간">
-              {PERIODS.map((item) => <button key={item.key} type="button" className={period === item.key ? "is-active" : ""} aria-pressed={period === item.key} onClick={() => changePeriod(item.key)}>{item.label}</button>)}
-            </div>
+            {/* 판매 기간 버튼은 판매 칸(판매 요약·잘 팔린 상품·날짜별 판매·순위)이 화면에 있을 때만 */}
+            {needsSales && (
+              <div className="sa-period ahb-period" role="group" aria-label="판매 기간">
+                {PERIODS.map((item) => <button key={item.key} type="button" className={period === item.key ? "is-active" : ""} aria-pressed={period === item.key} onClick={() => changePeriod(item.key)}>{item.label}</button>)}
+              </div>
+            )}
             <button type="button" className={`ahb-edit-toggle${editing ? " is-on" : ""}`} aria-pressed={editing} onClick={() => { setEditing((value) => !value); setAddOpen(false); }}>
               <LayoutGrid size={16} aria-hidden="true" /> {editing ? "편집 끝내기" : "화면 편집"}
             </button>

@@ -24,7 +24,6 @@
 }
 .cfee-hatch {
   display: block;
-  container-type: inline-size;
   margin-top: 8px;
   padding: 8px 10px;
   border: 1px dashed #c98f22;
@@ -35,13 +34,16 @@
   text-align: left;
   min-width: 0;
 }
+/* 이름과 금액: 한 줄에 들어가면 이름 | 금액(오른쪽 끝), 안 들어가면 금액이 다음 줄 왼쪽으로(flex-wrap).
+   2026-12-06: 예전 칸 폭 컨테이너 쿼리(250px)를 flex-wrap으로 — 휴대폰에서 배치 계산을 되풀이하게 만드는 컨테이너 쿼리를 쓰지 않음. */
 .cfee-hatch-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px;
+  gap: 2px 8px;
 }
 .cfee-hatch-label {
+  flex: 1 1 auto;
   min-width: 0;
   font-size: 12px;
   font-weight: 800;
@@ -58,18 +60,13 @@
 }
 .cfee-hatch-note {
   display: block;
+  flex: 1 0 100%;
   margin: 0;
   color: #7a5513 !important;
   font-size: 11.5px;
   font-weight: 700;
   line-height: 1.45;
   word-break: keep-all;
-}
-/* 칸이 넓으면 이름과 금액을 한 줄에(오늘 지급할 것 카드 · 거래명세서 팝업) */
-@container (min-width: 250px) {
-  .cfee-hatch-body { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
-  .cfee-hatch-amount { text-align: right; }
-  .cfee-hatch-note { grid-column: 1 / -1; }
 }
 .cfee-hatch.is-minus .cfee-hatch-amount { color: #a3400a; }
 .cfee-hatch.is-wide { padding: 10px 12px; }

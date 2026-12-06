@@ -3660,10 +3660,28 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
 .admin-sidebar.is-master .admin-nav-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 24px; height: 24px; color: var(--sb-icon); }
 .admin-sidebar.is-master nav a .admin-nav-icon svg,
 .admin-sidebar.is-master nav a.nav-child .admin-nav-icon svg:first-child { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; color: inherit; opacity: 1; stroke-width: 1.8; }
-/* 메뉴 그림 3D(2026-12-03 관리자 요청 "모든 메뉴를 메인 홈처럼 3D로 통일" — 아래 탭과 같은 Fluent 3D 그림, 받침 칸 없이 22px) */
-/* 메뉴 3D 그림(2026-12-06: 메뉴만 3D로 남김 — 그림 자체에 그늘이 있어 drop-shadow 필터는 뺌, 메뉴 20여 개마다 필터를 그리면 휴대폰이 무거웠음) */
-.admin-sidebar.is-master .admin-nav-icon img { display: block; width: 22px; height: 22px; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
-.admin-sidebar.is-master .admin-role .admin-role-3d { flex: 0 0 auto; width: 24px; height: 24px; object-fit: contain; }
+/* 메뉴 아이콘(2026-12-03 3D 그림 → 2026-12-06 관리자 요청 "메뉴 아이콘도 공개 단가표처럼 그냥 2D로 — 고퀄리티 작업이 로딩을 잡아먹는다"):
+   2D 선 아이콘(Icon2D)에 메뉴 묶음 색(tone-*: 홈 초록 · 상품 관리 주황 · 발주오라 도매몰 파랑 · 공급사·입점 보라 · 공지·운영 청록 · 설정 회색).
+   그림 파일을 받지 않아 메뉴를 열 때 내려받기·그림 풀기가 없습니다. 지금 메뉴(검은 알약)에서는 연두(아래 a.active 규칙). */
+.admin-sidebar.is-master .admin-nav-icon.tone-green { color: #2f6b1f; }
+.admin-sidebar.is-master .admin-nav-icon.tone-amber { color: #a35f00; }
+.admin-sidebar.is-master .admin-nav-icon.tone-blue { color: #2a5fc4; }
+.admin-sidebar.is-master .admin-nav-icon.tone-violet { color: #6d45d6; }
+.admin-sidebar.is-master .admin-nav-icon.tone-teal { color: #0b7d73; }
+.admin-sidebar.is-master .admin-nav-icon.tone-slate { color: #475569; }
+.admin-sidebar.is-master .admin-nav-icon.tone-rose { color: #c0153f; }
+.admin-sidebar.is-master .admin-role .admin-role-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: #2f6b1f; background: #ebf6e4; }
+.admin-sidebar.is-master .admin-role .admin-role-icon.tone-violet { color: #6d45d6; background: #efe9fd; }
+.admin-sidebar.is-master .admin-role .admin-role-icon svg { display: block; }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-green { color: #b7ee93; }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-amber { color: #f8c977; }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-blue { color: #a9c4fb; }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-violet { color: #c8b5fb; }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-teal { color: #8fe0d6; }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-slate { color: #cbd5e1; }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-rose { color: #f7a8ba; }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-role .admin-role-icon { color: #b7ee93; background: rgba(159, 232, 112, .14); }
+html[data-theme="dark"] .admin-sidebar.is-master .admin-role .admin-role-icon.tone-violet { color: #c8b5fb; background: rgba(150, 120, 245, .16); }
 .admin-sidebar.is-master nav a:hover { color: var(--sb-text); background: var(--sb-hover); }
 .admin-sidebar.is-master nav a.active,
 .admin-sidebar.is-master nav a.nav-child.active {
@@ -3697,9 +3715,10 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
 /* 아래 버튼이 3개(공급사 센터: 공급사 사용방법 · 공개 단가표 보기 · 로그아웃)면 두 칸 줄에 로그아웃만 반 칸 남고 좁은 휴대폰에서
    글자가 칸을 넘쳐(2026-12-05 관리자 휴대폰 화면 "로그아웃 부분 수정") 한 줄에 하나씩 — 로그아웃은 맨 아래 옅은 바탕으로 구분.
    관리자(공개 페이지 · 로그아웃 2개)는 예전처럼 한 줄 두 칸. */
-.admin-sidebar.is-master .sidebar-bottom:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr); gap: 5px; }
-.admin-sidebar.is-master .sidebar-bottom:has(> :nth-child(3)) > :last-child { color: var(--sb-caption); background: #f7f8f5; }
-.admin-sidebar.is-master .sidebar-bottom:has(> :nth-child(3)) > :last-child:hover { color: var(--sb-text); background: var(--sb-hover); }
+/* 2026-12-06: 예전 :has(> :nth-child(3)) 대신 화면 코드가 붙이는 is-stacked(공급사 센터) — 스타일 계산이 가벼움 */
+.admin-sidebar.is-master .sidebar-bottom.is-stacked { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.admin-sidebar.is-master .sidebar-bottom.is-stacked > :last-child { color: var(--sb-caption); background: #f7f8f5; }
+.admin-sidebar.is-master .sidebar-bottom.is-stacked > :last-child:hover { color: var(--sb-text); background: var(--sb-hover); }
 
 /* 낮은 화면(노트북 125% 배율 등): 위쪽을 줄여 메뉴가 더 많이 보이게 */
 @media (max-height: 820px) {
@@ -4034,7 +4053,8 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
   transform: translateX(-50%); animation: bulk-bar-in .18s ease-out;
 }
 @keyframes bulk-bar-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
-.admin-content:has(.bulk-selection-bar) { padding-bottom: 176px; }
+/* 선택 바가 마지막 줄을 가리지 않게 바 아래 빈칸(2026-12-06: 예전 .admin-content:has(.bulk-selection-bar) 대신 — 스타일 계산이 가벼움) */
+.bulk-selection-spacer { height: 150px; }
 .bulk-selection-bar button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 15px; border: 1px solid var(--w-line); border-radius: 999px; background: var(--w-canvas); color: var(--w-ink); font-size: 14px; font-weight: 650; white-space: nowrap; cursor: pointer; }
 .bulk-selection-bar button:hover:not(:disabled) { border-color: var(--w-ink); }
 .bulk-selection-bar button:disabled { opacity: .5; cursor: default; }
@@ -4069,7 +4089,7 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
     border-width: 1px 0 0; border-radius: 20px 20px 0 0;
   }
   @keyframes bulk-bar-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
-  .admin-content:has(.bulk-selection-bar) { padding-bottom: 300px; }
+  .bulk-selection-spacer { height: 270px; }
   .bulk-selection-bar button { min-height: 42px; padding: 0 8px; font-size: 14px; }
   .bulk-bar-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .bulk-main-actions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); width: 100%; margin: 0; }

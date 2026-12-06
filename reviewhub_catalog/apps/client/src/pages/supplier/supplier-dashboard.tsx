@@ -179,7 +179,8 @@ export function feeDueMap(fees: SupplierFee[] | undefined, month: string) {
 }
 
 // 숫자 카드 큰 숫자(2026-12-05 관리자 신고 "172,200 / 원이 두 줄로 내려간다"): 숫자와 '원'을 한 줄로 두고, 카드보다 넓으면
-// CSS(icon3d.css)가 카드 폭(cqi)에 맞춰 글자를 줄이도록 글자 폭(em)을 조금 넉넉히 어림해 넘깁니다(Inter 굵게 숫자 0.58em · 한글 0.96em).
+// CSS(icon3d.css)가 카드 안쪽 폭(--stat-w, 2026-12-06부터 화면 폭으로 어림 — 컨테이너 쿼리 단위 cqi는 쓰지 않음)에 맞춰 글자를 줄이도록
+// 글자 폭(em)을 조금 넉넉히 어림해 넘깁니다(Inter 굵게 숫자 0.58em · 한글 0.96em).
 function StatValue({ text }: { text: string }) {
   let em = 0.12;
   for (const char of text) em += /\d/.test(char) ? 0.6 : /[,.\s]/.test(char) ? 0.3 : /[가-힣]/.test(char) ? 0.98 : 0.66;

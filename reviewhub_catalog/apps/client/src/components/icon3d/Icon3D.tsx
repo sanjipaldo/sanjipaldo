@@ -2,8 +2,8 @@
 // 2026-12-03에 화면 아이콘을 모두 3D 그림(Fluent Emoji 3D)으로 바꿨다가, 2026-12-06 관리자 요청("3D로 바꾸고 나서 관리자 페이지가 버벅거리고
 // '페이지에서 응답이 없습니다'가 뜬다 — 메뉴 부분만 3D로 두고 나머지는 예전 2D로, 공급사 페이지도 똑같이")으로 화면 안 아이콘은 다시 2D 선 아이콘(lucide)입니다.
 // 받침도 그라데이션·그림자·필터 없이 옅은 색 칸 하나(그림자·필터가 휴대폰 화면 그리기를 무겁게 했음 — 로컬 측정에서 그리기 시간이 약 2배).
-// 3D 그림(public/assets/icons3d/<이름>.webp, Microsoft Fluent Emoji 3D, MIT — 같은 폴더 LICENSE.txt)은 메뉴에만 씁니다:
-// 왼쪽 메뉴·휴대폰 메뉴 서랍(CatalogAdmin·SupplierCenter의 .admin-nav-icon)과 휴대폰 아래 탭(AppTabBar TAB_IMAGES) — icon3dSrc.
+// 같은 날 두 번째 요청("메뉴 아이콘은 3D 해 줘도 되는데 공개 단가표처럼 그냥 2D로 표현해 줘도 돼 — 고퀄리티 작업이 로딩을 잡아먹는다")으로
+// 메뉴(왼쪽 메뉴·휴대폰 메뉴 서랍·아래 탭)도 2D 선 아이콘이라 3D 그림(public/assets/icons3d)은 화면 어디에서도 받지 않습니다.
 import {
   BarChart3, Bookmark, BookOpen, CalendarDays, CircleCheck, CircleHelp, CircleX, Clapperboard, ClipboardList, Eye, Flame, FolderOpen,
   Handshake, History, Hourglass, House, IdCard, Inbox, KeyRound, Landmark, ListOrdered, Mail, Medal, Megaphone, Moon, NotebookPen, Package,
@@ -25,9 +25,6 @@ export type Icon3DName =
 export type Icon3DTone = "green" | "amber" | "blue" | "violet" | "teal" | "rose" | "slate" | "page";
 /** 메뉴 색("page" 제외) — lib/section-icons.ts */
 export type PageTone = Exclude<Icon3DTone, "page">;
-
-/** 3D 그림 주소 — 메뉴(왼쪽 메뉴·메뉴 서랍·아래 탭)에서만 씁니다. */
-export const icon3dSrc = (name: Icon3DName) => `/assets/icons3d/${name}.webp`;
 
 /** 그림 이름 → 같은 뜻의 2D 선 아이콘 */
 export const ICON_2D: Record<Icon3DName, LucideIcon> = {

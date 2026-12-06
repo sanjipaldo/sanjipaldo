@@ -18,7 +18,7 @@
 .som-list.is-loading { opacity: .6; }
 .som-empty, .som-error { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 18px 14px; border-radius: 12px; color: #4b5448; background: #f6f8f4; font-size: 13.5px; font-weight: 650; line-height: 1.6; }
 .som-error { padding: 10px 12px; color: #8a4b00; background: #fff6e5; }
-.som-day { display: grid; gap: 6px; container-type: inline-size; }
+.som-day { display: grid; gap: 6px; }
 .som-day-head { margin: 0; color: #163300; font-size: 13.5px; font-weight: 850; }
 .som-day ul { display: grid; margin: 0; padding: 0; border: 1px solid #e6ece2; border-radius: 14px; list-style: none; overflow: hidden; }
 /* 휴대폰(좁은 칸): 사진 | 상품명·시간 | 상태 / 매출처 → 공급사 / 수량 · 금액 */
@@ -49,8 +49,10 @@
 .som-amount small { color: #7a837c; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 .som-note { margin: 12px 0 0; color: #8a918a; font-size: 12px; font-weight: 650; line-height: 1.6; }
 
-/* 넓은 칸(PC 팝업): 사진 | 상품명·시간 | 매출처 → 공급사 | 수량 · 금액 | 상태 한 줄 */
-@container (min-width: 760px) {
+/* 넓은 칸(PC 팝업): 사진 | 상품명·시간 | 매출처 → 공급사 | 수량 · 금액 | 상태 한 줄.
+   2026-12-06: 예전 날짜 묶음 폭 컨테이너 쿼리(760px) 대신 화면 폭 — 넓은 팝업 안쪽 = min(1040px, 화면 − 48px) − 40px(스크롤 막대 포함 약 55px)라 화면 860px부터가 같은 자리.
+   컨테이너 쿼리는 휴대폰에서 배치 계산을 되풀이하게 만들어 쓰지 않습니다. */
+@media (min-width: 860px) {
   .som-row { grid-template-columns: 44px minmax(0, 2.2fr) minmax(0, 2fr) minmax(150px, 1fr) 88px; grid-template-areas: "thumb main route numbers status"; gap: 10px 14px; }
   .som-row > .sa-thumb { align-self: center; }
   .som-status { align-self: center; justify-self: end; }

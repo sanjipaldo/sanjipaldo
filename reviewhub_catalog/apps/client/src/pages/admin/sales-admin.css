@@ -131,11 +131,12 @@
 .sa-top-table .sa-qty small { font-size: 13px !important; }
 .sa-top-table .sa-amount b { font-size: 16.5px; font-weight: 800; white-space: nowrap; }
 /* 좁은 칸(휴대폰 · 운영 홈 반 칸)에서는 상품 판매 TOP 10을 상품마다 짧은 카드 한 장으로:
-   순위 | 썸네일 · 상품명 · 공급사 · 카테고리 / 수량 · 판매 금액 / 비중 (예전 휴대폰 카드는 상품 하나가 한 화면 가까이 차지) */
-.sa-top-box { container-type: inline-size; }
+   순위 | 썸네일 · 상품명 · 공급사 · 카테고리 / 수량 · 판매 금액 / 비중 (예전 휴대폰 카드는 상품 하나가 한 화면 가까이 차지)
+   2026-12-06: 칸 폭 컨테이너 쿼리(640px) 대신 화면 폭 — 휴대폰(720px 이하) 전부 · 운영 홈 반 칸(두 칸 격자인 1051px~, 반 칸 폭 640px ≈ 화면 1650px 아래).
+   컨테이너 쿼리는 휴대폰에서 배치 계산을 여러 번 되풀이하게 만들어 화면을 멈추게 했습니다(design-3d.test.tsx가 다시 넣지 못하게 막음). */
 .sa-product-text { display: grid; gap: 3px; min-width: 0; }
 .sa-top-box .sa-top-table .sa-product-meta { display: none; margin: 0; color: var(--w-mute, #868685); font-size: 12px; line-height: 1.4; }
-@container (max-width: 640px) {
+@media (max-width: 720px) {
   .sa-top-box .admin-table-wrap { overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
   .sa-top-box table.sa-top-table, .sa-top-box table.sa-top-table tbody { display: block; width: 100%; min-width: 0 !important; }
   .sa-top-box table.sa-top-table thead { display: none; }
@@ -153,6 +154,25 @@
   .sa-top-box .sa-product-cell strong { font-size: 14.5px !important; }
   .sa-top-box .sa-top-table .sa-product-meta { display: block; }
   .sa-top-box .sa-share i { max-width: none; }
+}
+@media (min-width: 1051px) and (max-width: 1650px) {
+  .ahb-widget.size-half .sa-top-box .admin-table-wrap { overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table, .ahb-widget.size-half .sa-top-box table.sa-top-table tbody { display: block; width: 100%; min-width: 0 !important; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table thead { display: none; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table tbody { display: grid; gap: 8px; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table tbody tr { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-areas: "rank product product" "rank qty amount" "rank share share"; align-items: center; gap: 8px 10px; padding: 12px 14px 12px 10px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 16px; background: #fff; overflow: hidden; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table tbody tr td { display: block; min-width: 0; padding: 0 !important; border: 0 !important; background: none !important; font-size: 14px !important; white-space: normal !important; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table tbody tr td::before { content: none !important; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table tbody tr td:nth-child(1) { grid-area: rank; align-self: start; padding-top: 10px !important; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table tbody tr td:nth-child(2) { grid-area: product; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table tbody tr td:nth-child(3), .ahb-widget.size-half .sa-top-box table.sa-top-table tbody tr td:nth-child(4) { display: none; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table tbody tr td.sa-qty { grid-area: qty; display: flex; flex-direction: row; align-items: baseline; gap: 6px; }
+  .ahb-widget.size-half .sa-top-box .sa-top-table .sa-qty b { display: inline; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table tbody tr td.sa-amount { grid-area: amount; text-align: right; }
+  .ahb-widget.size-half .sa-top-box table.sa-top-table tbody tr td:last-child { grid-area: share; }
+  .ahb-widget.size-half .sa-top-box .sa-product-cell strong { font-size: 14.5px !important; }
+  .ahb-widget.size-half .sa-top-box .sa-top-table .sa-product-meta { display: block; }
+  .ahb-widget.size-half .sa-top-box .sa-share i { max-width: none; }
 }
 
 /* 표 공통 */
@@ -316,8 +336,9 @@
 .sa-profit-grid .is-payout span em { color: #7a4b00; background: #fff1cc; }
 .sa-profit-grid .is-payout svg { color: #7a4b00; }
 .sa-profit-note { margin: 8px 2px 0; color: #7a4b00; font-size: 12px; line-height: 1.5; }
-@container (max-width: 760px) {
-  .sa-profit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* 운영 홈 반 칸(두 칸 격자 1051px~)에서는 두 줄(예전 칸 폭 컨테이너 쿼리 760px 자리) */
+@media (min-width: 1051px) {
+  .ahb-widget.size-half .sa-profit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 1050px) {
   .sa-profit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -393,7 +414,7 @@
 .inv-failure { margin: 0; padding: 12px 14px; border-radius: 12px; color: #b3261e; background: #fdecec; font-size: 13.5px; }
 .inv-loading { margin: 0; padding: 36px 0; color: var(--w-mute, #868685); text-align: center; font-size: 13.5px; }
 
-.inv-paper { container-type: inline-size; display: grid; gap: 22px; min-width: 0; padding: 34px 36px 20px; border: 1px solid #e3e6e0; border-radius: 14px; color: #1a1d17; background: #fff; box-shadow: 0 8px 26px rgba(22, 51, 0, .06); font-variant-numeric: tabular-nums; }
+.inv-paper { display: grid; gap: 22px; min-width: 0; padding: 34px 36px 20px; border: 1px solid #e3e6e0; border-radius: 14px; color: #1a1d17; background: #fff; box-shadow: 0 8px 26px rgba(22, 51, 0, .06); font-variant-numeric: tabular-nums; }
 .inv-paper-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px 24px; align-items: start; }
 .inv-from img { display: block; width: 104px; height: auto; margin-bottom: 12px; }
 .inv-label { display: block; margin-bottom: 4px; color: #868685; font-size: 11px; font-weight: 800; letter-spacing: .04em; }
@@ -467,8 +488,9 @@
 .inv-notes .is-warn { color: #c0262d; }
 .inv-paper-foot { padding-top: 12px; border-top: 1px solid #e3e6e0; color: #868685; font-size: 11px; text-align: center; }
 
-/* 좁은 화면(팝업 너비 기준): 머리·받는 곳·합계를 한 줄씩, 판매 줄은 카드로 */
-@container (max-width: 680px) {
+/* 좁은 화면: 머리·받는 곳·합계를 한 줄씩, 판매 줄은 카드로.
+   2026-12-06: 예전 팝업 폭 컨테이너 쿼리(명세서 안쪽 680px) 대신 화면 폭 — 팝업 = min(1080px, 화면 − 48px), 안쪽 = 팝업 − 약 120px라 화면 860px 아래가 같은 자리. */
+@media (max-width: 860px) {
   .inv-paper-head, .inv-parties, .inv-totals { grid-template-columns: minmax(0, 1fr); }
   .inv-title { justify-items: start; padding: 14px; border-radius: 12px; background: #f6fbf1; text-align: left; }
   .inv-title b { font-size: 30px; }

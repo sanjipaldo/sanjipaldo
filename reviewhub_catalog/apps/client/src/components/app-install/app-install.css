@@ -25,14 +25,15 @@
    479px 이하에서 설치 칩이 보이는 동안은 이름 칩을 숨깁니다 — 설치 칩도 같은 설정 화면(관리자 설정 · 공급사 내 정보)으로 가고,
    설정은 '메뉴' 맨 아래에도 있습니다. 앱을 설치하면 설치 칩이 사라지고 이름 칩이 다시 보입니다.
    480~579px에서 설치 칩이 보이면 이름 칩은 그림만 보이는 네모입니다(설치 칩 글자가 길어 이름까지는 한 줄에 안 들어감).
-   359px 이하는 설치 칩을 앱 그림만(글자는 화면 읽기 이름으로 남음) 보여 한 줄에 맞춥니다. */
+   359px 이하는 설치 칩을 앱 그림만(글자는 화면 읽기 이름으로 남음) 보여 한 줄에 맞춥니다.
+   2026-12-06: 설치 칩이 보이는지는 <html>의 has-install-chip으로 봅니다(AppInstallChip이 붙임 — 예전 :has() 규칙보다 스타일 계산이 가벼움). */
 @media (max-width: 579px) {
-  .admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account { width: 38px; padding: 0; }
-  .admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account .topbar-tool-icon { display: block; }
-  .admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account .topbar-tool-text { display: none; }
+  html.has-install-chip .admin-topbar .admin-topbar-tools .topbar-tool.is-account { width: 38px; padding: 0; }
+  html.has-install-chip .admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-icon { display: block; }
+  html.has-install-chip .admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { display: none; }
 }
 @media (max-width: 479px) {
-  .admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account { display: none !important; }
+  html.has-install-chip .admin-topbar .admin-topbar-tools .topbar-tool.is-account { display: none !important; }
 }
 @media (max-width: 359px) {
   .admin-topbar .app-install-chip { gap: 0; padding: 3px; }

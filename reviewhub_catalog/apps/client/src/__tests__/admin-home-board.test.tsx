@@ -1,5 +1,8 @@
 // 관리자 운영 홈(2026-11-24): 판매 요약·매출처·공급사 증감·상품 현황 등 칸(위젯), 칸 빼기·넣기·순서 바꾸기(아이디마다 서버 저장),
 // 날짜별 판매 막대 금액 말풍선, 잘 팔린 상품 썸네일.
+// 2026-12-06 관리자 요청 "홈 화면에서는 동기화 + 최근 7일간 주문 현황 2개 블럭만": 기본 배치는 '최근 7일간 주문 현황' 한 칸(동기화 버튼은 머리),
+// 그 전에 저장한 배치는 한 번 새 기본으로(known에 HOME_LAYOUT_MARK가 있는 배치만 그대로). 아래 시험 대부분은 예전 기본 14칸(FULL_LAYOUT)을
+// 저장해 둔 아이디로 칸 내용을 봅니다.
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -12,7 +15,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/api", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }));
 
-import { AdminHomeBoard, DEFAULT_HOME_LAYOUT, normalizeHomeLayout } from "@/pages/admin/AdminHomeBoard";
+import { AdminHomeBoard, DEFAULT_HOME_LAYOUT, HOME_LAYOUT_MARK, HOME_WIDGETS, normalizeHomeLayout } from "@/pages/admin/AdminHomeBoard";
 import { resetBaljuoraRunnerForTest, setSyncSetupHidden } from "@/lib/baljuora-window";
 import type { AdminHomeData } from "@/pages/catalog/types";
 import { DEFAULT_SALES_BASIS } from "@repo/shared/baljuora-dashboard";
@@ -76,6 +79,12 @@ const overview: AdminHomeData = {
   baljuora: { ready: true, linkedCount: 2071, lastCompareAt: null, lastPushAt: "2026-11-24T06:01:00Z", lastPushSummary: null }
 };
 
+// 예전 기본 14칸(2026-12-06 전) — '+ 칸 추가'로 다시 넣을 수 있는 칸들
+const FULL_LAYOUT = ["sales-kpi", "baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products", "members", "catalog-stats", "sales-today", "sales-daily", "sales-top10", "sourcing", "baljuora", "notices", "rank-buyers"];
+const ALL_WIDGET_IDS = HOME_WIDGETS.map((widget) => widget.id as string);
+/** 새 기본 뒤에 저장한 배치(표시 있음) */
+const marked = (visible: string[], sizes: Record<string, string> = {}) => ({ visible, known: [...ALL_WIDGET_IDS, HOME_LAYOUT_MARK], sizes });
+
 let savedLayout: unknown = null;
 const puts: Array<{ visible: string[]; sizes: Record<string, string> }> = [];
 
@@ -118,33 +127,67 @@ function widgetOrder(container: HTMLElement) {
 }
 
 describe("운영 홈 배치 규칙", () => {
-  it("저장한 배치가 없으면 기본 배치, 모르는 칸은 빼고 저장 뒤 새로 생긴 칸은 끝에 붙입니다", () => {
-    expect(normalizeHomeLayout(null).visible).toEqual(DEFAULT_HOME_LAYOUT);
-    const next = normalizeHomeLayout({ visible: ["notices", "unknown-widget", "sales-kpi", "notices"], known: ["notices", "sales-kpi", "members", "catalog-stats", "sales-today", "sales-daily", "sales-top10", "sourcing", "baljuora"], sizes: { notices: "full", "sales-kpi": "tiny" } });
-    // 저장 뒤 새로 생긴 칸(rank-buyers, 2026-12-02 발주오라 대시보드 부분별 칸 4개)은 기본 배치 순서대로 끝에 붙습니다.
-    expect(next.visible).toEqual(["notices", "sales-kpi", "baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products", "rank-buyers"]);
+  it("기본 배치는 '최근 7일간 주문 현황' 한 칸(2026-12-06) — 그 전에 저장한 배치(표시 없음)는 한 번 새 기본으로, 표시가 있으면 그대로", () => {
+    expect(DEFAULT_HOME_LAYOUT).toEqual(["baljuora-recent"]);
+    expect(normalizeHomeLayout(null)).toEqual({ visible: ["baljuora-recent"], sizes: {} });
+    // 예전 14칸·예전에 고쳐 둔 배치 모두(known에 표시 없음) → 새 기본
+    expect(normalizeHomeLayout({ visible: FULL_LAYOUT, known: ALL_WIDGET_IDS, sizes: { notices: "full" } })).toEqual({ visible: ["baljuora-recent"], sizes: {} });
+    expect(normalizeHomeLayout({ visible: ["notices"], known: [] as string[], sizes: {} }).visible).toEqual(["baljuora-recent"]);
+    // 새 기본 뒤에 '화면 편집'으로 저장한 배치는 그대로(칸을 다 뺀 배치도)
+    expect(normalizeHomeLayout(marked(FULL_LAYOUT, { notices: "full" }))).toEqual({ visible: FULL_LAYOUT, sizes: { notices: "full" } });
+    expect(normalizeHomeLayout(marked([])).visible).toEqual([]);
+    expect(HOME_LAYOUT_MARK).toMatch(/^[a-z0-9][a-z0-9-]{1,39}$/);
+  });
+
+  it("표시가 있는 배치: 모르는 칸은 빼고, 저장 뒤 새로 생긴 기본 칸은 끝에 붙입니다", () => {
+    const next = normalizeHomeLayout({ visible: ["notices", "unknown-widget", "sales-kpi", "notices"], known: ["notices", "sales-kpi", "members", HOME_LAYOUT_MARK], sizes: { notices: "full", "sales-kpi": "tiny" } });
+    expect(next.visible).toEqual(["notices", "sales-kpi", "baljuora-recent"]);
     expect(next.sizes).toEqual({ notices: "full" });
   });
 
   it("예전 한 칸 '발주오라 대시보드'를 저장한 배치는 그 자리에 부분별 칸 4개로, 빼 두었던 배치는 4칸도 빼 둔 그대로(2026-12-02)", () => {
-    const known = ["sales-kpi", "baljuora-dashboard", "members", "catalog-stats", "sales-today", "sales-daily", "sales-top10", "sourcing", "baljuora", "notices", "rank-buyers", "rank-suppliers", "rank-categories"];
+    const known = ["sales-kpi", "baljuora-dashboard", "members", "catalog-stats", "sales-today", "sales-daily", "sales-top10", "sourcing", "baljuora", "notices", "rank-buyers", "rank-suppliers", "rank-categories", HOME_LAYOUT_MARK];
     const kept = normalizeHomeLayout({ visible: ["members", "baljuora-dashboard", "sales-kpi"], known, sizes: { "baljuora-dashboard": "half", members: "full" } });
     expect(kept.visible).toEqual(["members", "baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products", "sales-kpi"]);
     expect(kept.sizes).toEqual({ members: "full" });
     const removed = normalizeHomeLayout({ visible: ["members", "sales-kpi"], known, sizes: {} });
     expect(removed.visible).toEqual(["members", "sales-kpi"]);
     // 나눈 칸 하나만 뺀 새 배치는 그대로(나머지 3칸만)
-    const partial = normalizeHomeLayout({ visible: ["baljuora-recent", "baljuora-sellers", "sales-kpi"], known: [...DEFAULT_HOME_LAYOUT], sizes: { "baljuora-sellers": "full" } });
+    const partial = normalizeHomeLayout(marked(["baljuora-recent", "baljuora-sellers", "sales-kpi"], { "baljuora-sellers": "full" }));
     expect(partial.visible).toEqual(["baljuora-recent", "baljuora-sellers", "sales-kpi"]);
     expect(partial.sizes).toEqual({ "baljuora-sellers": "full" });
   });
 });
 
 describe("운영 홈", () => {
-  it("판매 요약·매출처·공급사 증감·상품 현황·공지를 보여 주고 '데이터센터가 오늘도…' 띠는 없습니다", async () => {
+  it("기본(2026-12-06): 머리의 동기화 버튼 칸 + '최근 7일간 주문 현황' 한 칸 — 판매 요약·매출처 수·판매 기간 버튼은 부르지도 그리지도 않고, '+ 칸 추가'로 예전 칸을 넣을 수 있어요", async () => {
+    const { container } = renderBoard();
+    await waitFor(() => expect(apiFetch.mock.calls.some(([path]) => path === "/catalog/admin/home-layout")).toBe(true));
+    await waitFor(() => expect(widgetOrder(container)).toEqual(["baljuora-recent"]));
+    expect(container.querySelector('[data-widget="baljuora-recent"]')?.className).toContain("size-full");
+    expect(screen.queryByRole("group", { name: "판매 기간" })).toBeNull();
+    expect(screen.getByText(/기본은 동기화와 최근 7일간 주문 현황만 보여요/)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const paths = apiFetch.mock.calls.map(([path]) => String(path));
+    expect(paths.some((path) => path.startsWith("/baljuora/admin/sales/summary"))).toBe(false);
+    expect(paths).not.toContain("/catalog/admin/member-stats");
+    expect(paths.filter((path) => path === "/baljuora/admin/sales/official")).toHaveLength(1);
+    // 예전 칸은 '+ 칸 추가'에 그대로 — 판매 요약을 넣으면 그때 판매를 부르고 기간 버튼이 보임 · 저장한 배치에 새 기본 표시
+    fireEvent.click(screen.getByRole("button", { name: `칸 추가 (${HOME_WIDGETS.length - 1})` }));
+    fireEvent.click(within(screen.getByText("판매 요약", { selector: ".ahb-add-list strong" }).closest("li")!).getByRole("button", { name: /넣기/ }));
+    expect(widgetOrder(container)).toEqual(["baljuora-recent", "sales-kpi"]);
+    expect(await screen.findByText("9,921,066원")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "판매 기간" })).toBeTruthy();
+    await waitFor(() => expect(puts.length).toBeGreaterThan(0), { timeout: 2000 });
+    expect(puts.at(-1)?.visible).toEqual(["baljuora-recent", "sales-kpi"]);
+    expect((puts.at(-1) as { known?: string[] } | undefined)?.known).toContain(HOME_LAYOUT_MARK);
+  });
+
+  it("판매 요약·매출처·공급사 증감·상품 현황·공지를 보여 주고 '데이터센터가 오늘도…' 띠는 없습니다(예전 14칸을 넣어 둔 아이디)", async () => {
+    savedLayout = marked(FULL_LAYOUT);
     const { container } = renderBoard();
     expect(await screen.findByText("9,921,066원")).toBeTruthy();
-    expect(widgetOrder(container)).toEqual(DEFAULT_HOME_LAYOUT);
+    expect(widgetOrder(container)).toEqual(FULL_LAYOUT);
     expect(screen.queryByText(/데이터센터가 오늘도 준비되어 있습니다/)).toBeNull();
     // 판매 요약: 두고푸드 예상 수익 + 판매수수료 예상 · 일반 도매 · 배송비 차익 · 공급사에 줄 배송비(100%)
     const kpi = container.querySelector<HTMLElement>('[data-widget="sales-kpi"]')!;
@@ -173,6 +216,7 @@ describe("운영 홈", () => {
 
   it("기간 줄 바로 아래(동기화 진행 칸 위)에 '이 기기에서 동기화 준비'(책갈피 주소 복사·코드 칸)가 있고, 동기화가 된 기기에서는 보이지 않습니다", async () => {
     resetBaljuoraRunnerForTest();
+    savedLayout = marked(FULL_LAYOUT);
     const view = renderBoard();
     await screen.findByText("9,921,066원");
     const card = view.container.querySelector<HTMLElement>(".bjw-home")!;
@@ -190,6 +234,7 @@ describe("운영 홈", () => {
   });
 
   it("날짜별 판매 막대에 마우스를 올리면 그날 판매 금액을 원 단위로 보여 줍니다", async () => {
+    savedLayout = marked(FULL_LAYOUT);
     const { container } = renderBoard();
     await screen.findByText("9,921,066원");
     const chart = container.querySelector<HTMLElement>('[data-widget="sales-daily"]')!;
@@ -201,6 +246,7 @@ describe("운영 홈", () => {
   });
 
   it("휴대폰에서 막대를 누르면 말풍선이 바로 닫히지 않습니다(누른 직후 크롬이 보내는 mouseleave 무시)", async () => {
+    savedLayout = marked(FULL_LAYOUT);
     const { container } = renderBoard();
     await screen.findByText("9,921,066원");
     const chart = container.querySelector<HTMLElement>('[data-widget="sales-daily"]')!;
@@ -220,6 +266,7 @@ describe("운영 홈", () => {
   });
 
   it("칸을 빼고 다시 넣고 순서를 바꾸면 이 아이디 배치로 서버에 저장합니다", async () => {
+    savedLayout = marked(FULL_LAYOUT);
     const { container } = renderBoard();
     await screen.findByText("9,921,066원");
     fireEvent.click(screen.getByRole("button", { name: "최근 공지 빼기" }));
@@ -228,7 +275,7 @@ describe("운영 홈", () => {
     fireEvent.click(within(screen.getByText("최근 공지", { selector: ".ahb-add-list strong" }).closest("li")!).getByRole("button", { name: /넣기/ }));
     expect(widgetOrder(container).at(-1)).toBe("notices");
     fireEvent.click(screen.getByRole("button", { name: "판매 요약 뒤로" }));
-    // 기본 배치 두 번째 칸은 발주오라 대시보드 '최근 7일간 주문 현황'(2026-12-02 부분별 칸)
+    // 예전 기본 14칸의 두 번째 칸은 발주오라 대시보드 '최근 7일간 주문 현황'(2026-12-02 부분별 칸)
     expect(widgetOrder(container).slice(0, 2)).toEqual(["baljuora-recent", "sales-kpi"]);
     await waitFor(() => expect(puts.length).toBeGreaterThan(0), { timeout: 2000 });
     expect(puts.at(-1)?.visible.slice(0, 2)).toEqual(["baljuora-recent", "sales-kpi"]);
@@ -238,7 +285,7 @@ describe("운영 홈", () => {
   });
 
   it("저장한 배치(서버)대로 그리고, 기본 배치로 되돌릴 수 있습니다", async () => {
-    savedLayout = { visible: ["notices", "sales-kpi"], known: DEFAULT_HOME_LAYOUT, sizes: { notices: "full" } };
+    savedLayout = marked(["notices", "sales-kpi"], { notices: "full" });
     const { container } = renderBoard();
     await waitFor(() => expect(widgetOrder(container)).toEqual(["notices", "sales-kpi"]));
     expect(container.querySelector('[data-widget="notices"]')?.className).toContain("size-full");
@@ -284,12 +331,13 @@ describe("운영 홈 발주오라 대시보드 부분별 칸(2026-12-02)", () =>
   it("네 칸이 숫자를 한 번만 불러와 나눠 쓰고, 칸마다 같음/다름 · 3D 카드 · 메달 — 칸 하나만 빼도 나머지는 그대로", async () => {
     const base = apiFetch.getMockImplementation()!;
     apiFetch.mockImplementation(async (path: string, init?: RequestInit) => (path === "/baljuora/admin/sales/official" ? json(official) : base(path, init)));
+    savedLayout = marked(FULL_LAYOUT);
     const { container } = renderBoard();
     const part = (id: string) => container.querySelector<HTMLElement>(`[data-widget="${id}"]`)!;
     await waitFor(() => expect(part("baljuora-recent")?.querySelector(".bod-tile")).toBeTruthy());
     expect(within(part("baljuora-recent")).getByRole("heading", { name: "최근 7일간 주문 현황" })).toBeTruthy();
     expect(officialCalls()).toBe(1);
-    // 기본 배치: 판매 요약 바로 아래 4칸 · 최근 7일·기간별 매출은 한 줄 전체, 매출처 TOP·상품별 매출은 반 칸씩
+    // 예전 기본 14칸: 판매 요약 바로 아래 4칸 · 최근 7일·기간별 매출은 한 줄 전체, 매출처 TOP·상품별 매출은 반 칸씩
     expect(widgetOrder(container).slice(0, 5)).toEqual(["sales-kpi", "baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products"]);
     expect(part("baljuora-periods").className).toContain("size-full");
     expect(part("baljuora-sellers").className).toContain("size-half");
@@ -330,6 +378,7 @@ describe("운영 홈 발주오라 대시보드 부분별 칸(2026-12-02)", () =>
   it("주문 동기화 전(숫자 없음)에는 칸마다 주문 동기화 안내, 발주오라 칸이 화면에 없으면 숫자를 부르지 않아요", async () => {
     const base = apiFetch.getMockImplementation()!;
     apiFetch.mockImplementation(async (path: string, init?: RequestInit) => (path === "/baljuora/admin/sales/official" ? json({ available: false, basis: DEFAULT_SALES_BASIS, basisText: "배송비 포함", calibration: null }) : base(path, init)));
+    savedLayout = marked(FULL_LAYOUT);
     const first = renderBoard();
     const sellers = await waitFor(() => {
       const node = first.container.querySelector<HTMLElement>('[data-widget="baljuora-sellers"] .bod-empty');
@@ -339,7 +388,7 @@ describe("운영 홈 발주오라 대시보드 부분별 칸(2026-12-02)", () =>
     expect(sellers).toBeTruthy();
     first.unmount();
     apiFetch.mockClear();
-    savedLayout = { visible: ["notices", "sales-kpi"], known: DEFAULT_HOME_LAYOUT, sizes: {} };
+    savedLayout = marked(["notices", "sales-kpi"]);
     window.localStorage.clear();
     const second = renderBoard();
     await waitFor(() => expect(widgetOrder(second.container)).toEqual(["notices", "sales-kpi"]));

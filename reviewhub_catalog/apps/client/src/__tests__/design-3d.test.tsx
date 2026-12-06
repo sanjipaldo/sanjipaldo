@@ -1,18 +1,19 @@
 // 관리자·공급사 센터 디자인 — 메뉴만 3D, 나머지는 2D(2026-12-06 관리자 요청 "3D로 구현하고 나서부터 홈 화면이 버벅거리고
 // '페이지에서 응답이 없습니다'가 뜬다 — 메뉴 부분만 3D로 두고 나머지는 예전 2D로, 공급사 페이지도 똑같이").
 // 2026-12-03 3D 디자인 통일 때의 규칙 중 위 줄 순서(발주오라 → 마스터 관리자 → 달)·아래 탭 '메뉴'·상품 썸네일 크기·상태 탭·공급사 휴대폰 손질은 그대로 둡니다.
+// 같은 날 두 번째 요청("메뉴 아이콘도 공개 단가표처럼 그냥 2D로 — 고퀄리티 작업이 로딩을 잡아먹는다"): 메뉴(왼쪽 메뉴·메뉴 서랍·아래 탭)도 2D 선 아이콘이라
+// 3D 그림(public/assets/icons3d)은 화면 어디에서도 받지 않습니다. 관리자 틀의 :has() 규칙도 화면 코드가 붙이는 class로 바꿨습니다.
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { Icon2D, Icon3D, icon3dSrc } from "@/components/icon3d/Icon3D";
+import { ICON_2D, Icon2D, Icon3D, type Icon3DName } from "@/components/icon3d/Icon3D";
 import { ADMIN_SECTION_ICONS, SUPPLIER_SECTION_ICONS } from "@/lib/section-icons";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { setTheme } from "@/lib/theme";
 
 const root = path.resolve(__dirname, "..");
-const iconDir = path.resolve(root, "../public/assets/icons3d");
 const read = (file: string) => readFileSync(path.resolve(root, file), "utf8");
 
 // 같은 폭의 @media 묶음을 모두 모아 돌려줌(한 파일에 같은 폭 묶음이 여러 개일 수 있음)
@@ -36,47 +37,61 @@ afterEach(() => {
   setTheme("light");
 });
 
-describe("메뉴만 3D 그림", () => {
-  it("관리자 메뉴 23개·공급사 메뉴 5개 모두 그림·색이 있고 파일이 있어요(WebP) — 왼쪽 메뉴·메뉴 서랍·아래 탭에서만 씀", () => {
+describe("메뉴도 2D 선 아이콘(3D 그림 받지 않음)", () => {
+  it("관리자 메뉴 23개·공급사 메뉴 5개 모두 아이콘·색이 있고 같은 뜻의 2D 선 아이콘이 있어요", () => {
     const adminSections = read("pages/admin/CatalogAdmin.tsx").match(/type AdminSection = ([^;]+);/)?.[1].match(/"([a-zA-Z]+)"/g)?.map((value) => value.replace(/"/g, "")) ?? [];
     expect(adminSections.length).toBe(23);
     expect(Object.keys(ADMIN_SECTION_ICONS).sort()).toEqual([...adminSections].sort());
     expect(Object.keys(SUPPLIER_SECTION_ICONS)).toEqual(["home", "products", "requests", "sales", "account"]);
     const names = new Set([...Object.values(ADMIN_SECTION_ICONS), ...Object.values(SUPPLIER_SECTION_ICONS)].map((icon) => icon.name));
     // + 메뉴 서랍 역할 칸(마스터 방패 · 공급사 가게)
-    for (const name of [...names, "shield", "convenience-store"]) {
-      const file = path.join(iconDir, `${name}.webp`);
-      expect(existsSync(file), name).toBe(true);
-      const head = readFileSync(file).subarray(0, 12).toString("latin1");
-      expect(head.startsWith("RIFF") && head.endsWith("WEBP"), name).toBe(true);
-    }
+    for (const name of [...names, "shield", "convenience-store"] as Icon3DName[]) expect(ICON_2D[name], name).toBeTruthy();
     expect(ADMIN_SECTION_ICONS.products.tone).toBe("amber");
     expect(ADMIN_SECTION_ICONS.sync.tone).toBe("blue");
     expect(ADMIN_SECTION_ICONS.settlements.tone).toBe("violet");
-    expect(readFileSync(path.join(iconDir, "LICENSE.txt"), "utf8")).toContain("MIT License");
-    // 3D 그림 주소를 쓰는 화면 코드는 메뉴(관리자 틀·공급사 틀·아래 탭)와 Icon3D 정의뿐
-    const users = ["pages/admin/CatalogAdmin.tsx", "pages/supplier/SupplierCenter.tsx", "components/navigation/AppTabBar.tsx"];
-    for (const file of users) expect(read(file), file).toMatch(/icon3dSrc|\/assets\/icons3d\//);
-    for (const file of ["pages/admin/AdminHomeBoard.tsx", "pages/admin/OpsSync.tsx", "pages/admin/BaljuoraOfficialPanel.tsx", "components/theme/ThemeToggle.tsx", "pages/supplier/supplier-guide.tsx"]) {
-      expect(read(file), file).not.toMatch(/icon3dSrc|\/assets\/icons3d\//);
+    // 3D 그림 주소를 쓰는 화면 코드가 없음(메뉴·아래 탭 포함)
+    for (const file of ["pages/admin/CatalogAdmin.tsx", "pages/supplier/SupplierCenter.tsx", "components/navigation/AppTabBar.tsx", "components/icon3d/Icon3D.tsx", "pages/admin/AdminHomeBoard.tsx", "pages/admin/OpsSync.tsx", "pages/admin/BaljuoraOfficialPanel.tsx", "components/theme/ThemeToggle.tsx", "pages/supplier/supplier-guide.tsx"]) {
+      expect(read(file), file).not.toMatch(/icon3dSrc|\/assets\/icons3d\/|TAB_IMAGES/);
     }
   });
 
-  it("왼쪽 메뉴·메뉴 서랍은 3D 그림(관리자·공급사 같은 is-master 모양), 본문 칸은 예전 그대로(제목 3D 받침·설명 펼치기 없음)", () => {
+  it("왼쪽 메뉴·메뉴 서랍: 메뉴 줄마다 2D 선 아이콘 + 묶음 색(tone-*), 역할 칸도 선 아이콘 — 관리자·공급사 같은 is-master 모양", () => {
     const admin = read("pages/admin/CatalogAdmin.tsx");
-    expect(admin).toContain('<span className="admin-nav-icon" aria-hidden="true"><img src={icon3dSrc(ADMIN_ICONS[item.section].name)}');
-    expect(admin).toContain('<img className="admin-role-3d" src={icon3dSrc("shield")}');
+    expect(admin).toContain('<span className={`admin-nav-icon tone-${ADMIN_ICONS[item.section].tone}`} aria-hidden="true"><Icon2D name={ADMIN_ICONS[item.section].name} size={20} /></span>');
+    expect(admin).toContain('<span className="admin-role-icon tone-green" aria-hidden="true"><Icon2D name="shield" size={17} /></span>');
     expect(admin).toContain('<div className="admin-content">');
     const supplier = read("pages/supplier/SupplierCenter.tsx");
     expect(supplier).toContain('className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`}');
-    expect(supplier).toContain('<span className="admin-nav-icon" aria-hidden="true"><img src={icon3dSrc(SUPPLIER_ICONS[item.section].name)}');
+    expect(supplier).toContain('<span className={`admin-nav-icon tone-${SUPPLIER_ICONS[item.section].tone}`} aria-hidden="true"><Icon2D name={SUPPLIER_ICONS[item.section].name} size={20} /></span>');
+    expect(supplier).toContain('<span className="admin-role-icon tone-violet" aria-hidden="true"><Icon2D name="convenience-store" size={17} /></span>');
     expect(supplier).toContain('<div className="admin-content">');
     for (const source of [admin, supplier]) {
-      expect(source).not.toMatch(/pageIconProps|useHeadingNotes|headingNotes/);
+      expect(source).not.toMatch(/pageIconProps|useHeadingNotes|headingNotes|<img className="admin-role-3d"/);
     }
     // 휴대폰 제목 설명 펼치기(화면 글자를 지켜보다 rAF마다 높이를 재던 코드 — 홈 화면 멈춤의 큰 원인)는 지움
     expect(existsSync(path.resolve(root, "lib/heading-notes.ts"))).toBe(false);
-    expect(icon3dSrc("house")).toBe("/assets/icons3d/house.webp");
+    const theme = read("wise-theme.css");
+    for (const tone of ["green", "amber", "blue", "violet", "teal", "slate"]) {
+      expect(theme).toContain(`.admin-sidebar.is-master .admin-nav-icon.tone-${tone} { color:`);
+      expect(theme).toContain(`html[data-theme="dark"] .admin-sidebar.is-master .admin-nav-icon.tone-${tone} { color:`);
+    }
+    expect(theme).not.toContain(".admin-nav-icon img");
+    // 지금 메뉴(검은 알약)는 묶음 색보다 연두가 이김(선택자가 더 구체적)
+    expect(theme).toContain(".admin-sidebar.is-master nav a.active .admin-nav-icon { color: var(--sb-accent); }");
+  });
+
+  it("관리자 틀(관리자·공급사 공통) 스타일에 :has() 규칙 없음 — 화면 코드가 붙이는 class로(아래 탭·설치 칩·선택 바 빈칸·메뉴 서랍 아래 버튼·운영 홈 칸 손잡이)", () => {
+    for (const file of ["components/navigation/app-tabbar.css", "components/app-install/app-install.css", "pages/admin/admin-home-board.css", "components/icon3d/icon3d.css"]) {
+      expect(rules(read(file)), file).not.toContain(":has(");
+    }
+    const theme = rules(read("wise-theme.css"));
+    expect(theme).not.toMatch(/\.admin-content:has\(|\.sidebar-bottom:has\(/);
+    expect(read("components/navigation/app-tabbar.css")).toContain('html.has-app-tabbar [data-sonner-toaster][data-y-position="bottom"] {');
+    expect(read("components/navigation/AppTabBar.tsx")).toContain('root.classList.add("has-app-tabbar");');
+    expect(read("components/app-install/app-install.css")).toContain("html.has-install-chip .admin-topbar .admin-topbar-tools .topbar-tool.is-account { width: 38px; padding: 0; }");
+    expect(read("components/app-install/AppInstall.tsx")).toContain('root.classList.add("has-install-chip");');
+    expect(read("pages/admin/CatalogAdmin.tsx")).toContain('<div className="bulk-selection-spacer" aria-hidden="true" />');
+    expect(read("pages/admin/admin-home-board.css")).toContain(".ahb-widget:focus-within > .ahb-tools { opacity: 1; pointer-events: auto; transform: none; }");
   });
 });
 
@@ -144,14 +159,63 @@ describe("무거운 화면 효과 없음(휴대폰 멈춤 방지)", () => {
     expect(rules(read("components/navigation/app-tabbar.css"))).not.toMatch(/filter:/);
     expect(read("catalog.css")).toMatch(/\.admin-topbar \{ position: sticky;[^}]*\}/);
     expect(read("catalog.css").match(/\.admin-topbar \{ position: sticky;[^}]*\}/)?.[0]).not.toContain("backdrop-filter");
-    // 메뉴 3D 그림은 그대로 두되 그림마다 그리던 그림자 필터는 뺌
-    const theme = read("wise-theme.css");
-    expect(theme).toContain(".admin-sidebar.is-master .admin-nav-icon img { display: block; width: 22px; height: 22px; object-fit: contain; pointer-events: none;");
-    expect(theme).not.toMatch(/\.admin-nav-icon img \{[^}]*filter/);
     // 다크 모드 동기화 버튼도 단색
     expect(read("dark-theme.css")).not.toMatch(/\.osync-button[^{]*\{[^}]*linear-gradient/);
     // 운영 홈 카드: 예전 2D(먹색 26% 테두리 · 흰 바탕 · 얇은 그림자)
     expect(read("pages/admin/admin-home-board.css")).toContain(".ahb-widget > .admin-card, .ahb-widget > .ahb-block { border: 1px solid rgba(14, 15, 12, .26) !important; border-radius: 24px !important; background: var(--w-canvas, #fff) !important; box-shadow: 0 1px 2px rgba(14, 15, 12, .05) !important; }");
+  });
+});
+
+// 2026-12-06 관리자 신고("어떤 버튼을 누르면 그다음부터 관리자가 아무것도 안 눌린다"): 휴대폰(삼성 인터넷)에서 운영 홈·판매 칸에 숫자가 들어오는 순간
+// 화면 배치 계산이 수 초씩 되풀이되어 멈춘 원인은 컨테이너 쿼리(container-type · @container · cqi 같은 cq 단위)였습니다(로컬 휴대폰 흉내: 켜면 한 번에 0.8~4초,
+// 모두 끄면 0.4초 아래). 그래서 클라이언트 어디에도 컨테이너 쿼리를 쓰지 않고, 칸 크기 class(size-half)·화면 폭(@media)·auto-fit·flex-wrap으로 맞춥니다.
+const sourceFiles = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  const full = path.join(dir, entry.name);
+  if (entry.isDirectory()) return entry.name === "__tests__" || entry.name === "node_modules" ? [] : sourceFiles(full);
+  return /\.(css|tsx?|jsx?)$/.test(entry.name) ? [full] : [];
+});
+const withoutComments = (text: string, css: boolean) => css ? text.replace(/\/\*[\s\S]*?\*\//g, "") : text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+
+describe("컨테이너 쿼리 없음(휴대폰 멈춤 원인, 2026-12-06)", () => {
+  it("클라이언트 CSS·화면 코드 어디에도 container-type · container: · @container · cq 단위(cqi·cqw…)·Tailwind @container 변형이 없어요", () => {
+    const files = sourceFiles(root);
+    expect(files.length).toBeGreaterThan(50);
+    const found: string[] = [];
+    for (const file of files) {
+      const css = file.endsWith(".css");
+      const text = withoutComments(readFileSync(file, "utf8"), css);
+      const patterns = css
+        ? [/(^|[;{\s])container(-type|-name)?\s*:/m, /@container\b/, /\d(\.\d+)?cq(i|w|h|b|min|max)\b/]
+        : [/container-?[Tt]ype\s*:/, /["'`\s]@container\b/, /["'`\s]@(xs|sm|md|lg|xl|[2-7]xl|\[[^\]]+\])(\/[\w-]+)?:/, /\d(\.\d+)?cq(i|w|h|b|min|max)\b/];
+      for (const pattern of patterns) if (pattern.test(text)) found.push(`${path.relative(root, file)} — ${pattern}`);
+    }
+    expect(found).toEqual([]);
+  });
+
+  it("예전 컨테이너 쿼리 자리는 같은 폭의 화면 폭 규칙·칸 크기 class로(모양은 그대로)", () => {
+    const sales = read("pages/admin/sales-admin.css");
+    // 상품 판매 TOP 10 카드: 휴대폰 전부 · 운영 홈 반 칸(두 칸 격자 1051px~ · 반 칸 640px ≈ 화면 1650px 아래)
+    expect(block(sales, "max-width: 720px")).toContain(".sa-top-box table.sa-top-table thead { display: none; }");
+    expect(sales).toContain("@media (min-width: 1051px) and (max-width: 1650px) {\n  .ahb-widget.size-half .sa-top-box .admin-table-wrap");
+    expect(sales).toContain(".ahb-widget.size-half .sa-profit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }");
+    // 거래명세서(팝업 안 명세서 680px ≈ 화면 860px)
+    expect(block(sales, "max-width: 860px")).toContain(".inv-table thead { display: none; }");
+    // 최근 주문 목록 팝업 한 줄 모양(날짜 묶음 760px ≈ 화면 860px부터)
+    expect(read("pages/admin/sales-orders-modal.css")).toContain("@media (min-width: 860px) {\n  .som-row { grid-template-columns: 44px minmax(0, 2.2fr)");
+    // 판매 수수료 빗금 칸: 이름 | 금액 한 줄(들어가면) — flex-wrap
+    const fee = read("components/settlement/commission-fee.css");
+    expect(fee).toMatch(/\.cfee-hatch-body \{\s*display: flex;\s*flex-wrap: wrap;/);
+    expect(fee).toMatch(/\.cfee-hatch-note \{\s*display: block;\s*flex: 1 0 100%;/);
+    // 운영 홈 발주오라 대시보드 칸(예전 bod/bodp 컨테이너): 화면 폭 + 반 칸
+    const official = read("pages/admin/baljuora-official.css");
+    expect(official).toContain(".bod-panel { display: grid; gap: 14px; min-width: 0; }");
+    expect(official).toContain(".ahb-widget.size-half");
+    // 동기화 칸 · 정산서 발송내역 · 공급사 센터
+    expect(read("pages/admin/baljuora-simple-sync.css")).toContain("@media (max-width: 850px), (min-width: 1051px) and (max-width: 1100px) {");
+    expect(read("pages/admin/settlement-mail-history.css")).toContain("@media (max-width: 1020px), (min-width: 1051px) and (max-width: 1280px) {");
+    const supplier = read("pages/supplier/supplier-center.css");
+    expect(supplier).toContain("@media (max-width: 700px) {\n  .sup-contract-inner");
+    expect(supplier).toContain("@media (max-width: 380px), (min-width: 721px) and (max-width: 790px), (min-width: 1181px) and (max-width: 1520px) {");
   });
 });
 
@@ -192,8 +256,9 @@ describe("위 줄 버튼 순서·모양", () => {
     expect(block(css, "max-width: 359px")).toContain(".admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { display: none; }");
     expect(block(read("components/navigation/app-tabbar.css"), "max-width: 389px")).toContain(".admin-shell .app-topbar-logo .doogo-logo { width: 96px; height: 33px; }");
     const install = read("components/app-install/app-install.css");
-    expect(block(install, "max-width: 579px")).toContain(".admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account .topbar-tool-text { display: none; }");
-    expect(block(install, "max-width: 479px")).toContain(".admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account { display: none !important; }");
+    // 설치 칩이 보이는지는 <html>의 has-install-chip(2026-12-06 — 예전 :has(.app-install-chip) 대신)
+    expect(block(install, "max-width: 579px")).toContain("html.has-install-chip .admin-topbar .admin-topbar-tools .topbar-tool.is-account .topbar-tool-text { display: none; }");
+    expect(block(install, "max-width: 479px")).toContain("html.has-install-chip .admin-topbar .admin-topbar-tools .topbar-tool.is-account { display: none !important; }");
     expect(install).not.toContain(".topbar-tool-3d");
     const home = read("pages/admin/admin-home-board.css");
     expect(block(home, "min-width: 721px")).toContain(".ahb-heading > div:first-child { flex: 1 1 360px; }");
@@ -251,11 +316,14 @@ describe("운영 홈 동기화 버튼 · 상품 썸네일 · 상태 탭", () => 
 describe("휴대폰 공급사 화면(2026-12-05 관리자 휴대폰 화면)", () => {
   it("대시보드 숫자 카드: 아이콘 칸 자리는 제목 줄만 비우고 큰 숫자는 카드 폭 전체에 한 줄(넓으면 글자를 줄임)", () => {
     const css = read("components/icon3d/icon3d.css");
-    expect(css).toContain(".admin-home-stat.has-stat-icon { position: relative; container-type: inline-size; }");
+    // 2026-12-06: 카드 폭은 컨테이너 쿼리(cqi)가 아니라 화면 폭으로 어림한 --stat-w(PC 네 칸 · 721~1050px · 휴대폰 두 칸)
+    expect(css).toContain(".admin-home-stat.has-stat-icon { position: relative; --stat-w: calc(25vw - 125px); }");
+    expect(css).toContain(".admin-home-stat.has-stat-icon { --stat-w: calc(25vw - 61px); }");
+    expect(css).toContain(".admin-home-stat.has-stat-icon { --stat-w: calc(50vw - 47px); }");
     expect(css).toContain(".admin-home-stat.has-stat-icon > span:first-child { min-height: 40px; padding-right: 54px; }");
     expect(css).toContain(".admin-home-stat.has-stat-icon > span:first-child { min-height: 32px; padding-right: 42px; }");
-    expect(css).toContain(".admin-home-stat.has-stat-icon > strong.stat-fit { white-space: nowrap; font-size: min(32px, calc(100cqi / var(--stat-fit, 5))); }");
-    expect(css).toContain(".admin-home-stat.has-stat-icon > strong.stat-fit { font-size: min(27px, calc(100cqi / var(--stat-fit, 5))); }");
+    expect(css).toContain(".admin-home-stat.has-stat-icon > strong.stat-fit { white-space: nowrap; font-size: min(32px, calc(var(--stat-w) / var(--stat-fit, 5))); }");
+    expect(css).toContain(".admin-home-stat.has-stat-icon > strong.stat-fit { font-size: min(27px, calc(var(--stat-w) / var(--stat-fit, 5))); }");
     const dashboard = read("pages/supplier/supplier-dashboard.tsx");
     for (const value of ["won(sales.totals.netAmount)", "won(upcomingPaid ?? upcoming.payoutAmount)", "won(thisMonthFee?.commission ?? sales.totals.commission)", "count(onSale)"]) {
       expect(dashboard, value).toContain(`<StatValue text={${value}} />`);
@@ -269,12 +337,13 @@ describe("휴대폰 공급사 화면(2026-12-05 관리자 휴대폰 화면)", ()
 
   it("메뉴 서랍: 아래 버튼이 3개(공급사)면 한 줄에 하나씩 · 로그아웃은 맨 아래 옅은 바탕 · 긴 공급사 이름은 서랍 안에서 줄바꿈", () => {
     const css = read("wise-theme.css");
-    expect(css).toContain(".admin-sidebar.is-master .sidebar-bottom:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr); gap: 5px; }");
-    expect(css).toContain(".admin-sidebar.is-master .sidebar-bottom:has(> :nth-child(3)) > :last-child { color: var(--sb-caption); background: #f7f8f5; }");
+    expect(css).toContain(".admin-sidebar.is-master .sidebar-bottom.is-stacked { grid-template-columns: minmax(0, 1fr); gap: 5px; }");
+    expect(css).toContain(".admin-sidebar.is-master .sidebar-bottom.is-stacked > :last-child { color: var(--sb-caption); background: #f7f8f5; }");
     expect(css).toContain("white-space: normal; word-break: keep-all; overflow-wrap: anywhere;");
     expect(css).not.toMatch(/\.admin-sidebar\.is-master \.admin-role strong \{[^}]*white-space: nowrap/);
     const shell = read("pages/supplier/SupplierCenter.tsx");
-    const bottom = shell.slice(shell.indexOf('<div className="sidebar-bottom">'), shell.indexOf("</aside>"));
+    const bottom = shell.slice(shell.indexOf('<div className="sidebar-bottom is-stacked">'), shell.indexOf("</aside>"));
+    expect(shell).toContain('<div className="sidebar-bottom is-stacked">');
     expect(bottom.indexOf("공급사 사용방법")).toBeLessThan(bottom.indexOf("공개 단가표 보기"));
     expect(bottom.indexOf("공개 단가표 보기")).toBeLessThan(bottom.indexOf("로그아웃"));
   });

@@ -221,7 +221,7 @@ describe("관리자 화면 멈춤 기록(lib/freeze-watch.ts)", () => {
       }
     };
     const listeners: { visibility?: () => void; pagehide?: () => void } = {};
-    const observers: Partial<Record<"longtask" | "event" | "first-input", (entries: PerformanceEntry[]) => void>> = {};
+    const observers: Partial<Record<"longtask" | "event" | "first-input" | "long-animation-frame", (entries: PerformanceEntry[]) => void>> = {};
     const sent: FreezeReport[] = [];
     const env: FreezeWatchEnv = {
       now: () => now,
@@ -290,6 +290,56 @@ describe("관리자 화면 멈춤 기록(lib/freeze-watch.ts)", () => {
     fake.end();
     fake.pagehide();
     expect(fake.sent).toHaveLength(1);
+  });
+
+  // 2026-12-06 두 번째(휴대폰 기록: 운영 홈을 연 뒤 약 2초에 긴 작업 하나가 13~17초): 긴 화면 그리기(LoAF)의 코드·스타일·배치 시간과
+  // 오래 걸린 코드 이름(파일 이름만 — 주소·검색어 버림), 화면 환경을 함께 보냄
+  it("긴 화면 그리기(LoAF) 가장 긴 3개 — 코드 시간 · 스타일·배치 시간 · 오래 걸린 코드 3개(파일 이름·함수·위치) + 화면 환경", () => {
+    const env = { dark: true, theme: "dark", dpr: 2.63, rootFont: 16, sheets: 9, rules: 13200, nodes: 640, widgets: 1, imgs: 2 };
+    const fake = fakeEnv({ envInfo: () => env });
+    createFreezeWatch(fake.env);
+    fake.ticks(2);
+    freeze(fake, 13421);
+    const loaf = (startTime: number, duration: number, extra: Record<string, unknown> = {}) => ({ name: "long-animation-frame", entryType: "long-animation-frame", startTime, duration, ...extra }) as unknown as PerformanceEntry;
+    fake.observers["long-animation-frame"]?.([
+      loaf(100, 120),
+      loaf(3232, 13441, {
+        blockingDuration: 13391,
+        styleAndLayoutStart: 3232 + 141,
+        renderStart: 3232 + 131,
+        scripts: [
+          { duration: 30, forcedStyleAndLayoutDuration: 0, invokerType: "event-listener", invoker: "MessagePort.onmessage", sourceURL: "https://doogofood.site/assets/index-Db5ViuqN.js?v=1#x", sourceFunctionName: "D", sourceCharPosition: 4360 },
+          { duration: 90, forcedStyleAndLayoutDuration: 80, invokerType: "user-callback", invoker: "FrameRequestCallback", sourceURL: "https://doogofood.site/assets/AdminHomeBoard-x.js", sourceFunctionName: "measure", sourceCharPosition: 120 },
+          { duration: 5, invokerType: "classic-script", invoker: "", sourceURL: "", sourceFunctionName: "", sourceCharPosition: -1 },
+          { duration: 1, invokerType: "classic-script", invoker: "", sourceURL: "", sourceFunctionName: "", sourceCharPosition: -1 }
+        ]
+      }),
+      loaf(20000, 400), loaf(21000, 300), loaf(22000, 250)
+    ]);
+    fake.flushes();
+    const report = fake.sent[0];
+    expect(report.frames).toHaveLength(3);
+    expect(report.frames?.map((frame) => frame.ms)).toEqual([13441, 400, 300]);
+    const [big] = report.frames!;
+    expect(big).toMatchObject({ at: 3232, ms: 13441, block: 13391, script: 126, style: 13300, render: 13310 });
+    expect(big.scripts).toEqual([
+      { ms: 90, fsl: 80, type: "user-callback", inv: "FrameRequestCallback", src: "AdminHomeBoard-x.js:measure:120" },
+      { ms: 30, fsl: 0, type: "event-listener", inv: "MessagePort.onmessage", src: "index-Db5ViuqN.js:D:4360" },
+      { ms: 5, fsl: 0, type: "classic-script", inv: "", src: "::-1" }
+    ]);
+    expect(report.env).toEqual(env);
+    expect(JSON.stringify(report)).not.toContain("doogofood.site");
+  });
+
+  it("화면 환경을 읽다 오류가 나도 기록은 보냄(환경 칸만 빠짐)", () => {
+    const fake = fakeEnv({ envInfo: () => { throw new Error("no"); } });
+    createFreezeWatch(fake.env);
+    fake.ticks(2);
+    freeze(fake, 3000);
+    fake.flushes();
+    expect(fake.sent).toHaveLength(1);
+    expect(fake.sent[0].env).toBeUndefined();
+    expect(fake.sent[0].frames).toBeUndefined();
   });
 
   it("2.5초 넘는 멈춤이 또 있으면 한 번 더(한 화면에 최대 2번) · 기다리던 보내기는 화면을 떠날 때 바로(end)", () => {

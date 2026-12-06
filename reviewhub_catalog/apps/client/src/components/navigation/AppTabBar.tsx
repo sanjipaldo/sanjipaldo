@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { useEffect, type ComponentType } from "react";
 import { Link } from "react-router-dom";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
 import "./app-tabbar.css";
@@ -10,20 +10,13 @@ import "./app-tabbar.css";
 // 2026-12-02 관리자 요청 "아래 메뉴 아이콘을 컬러감 있게 — 너무 밋밋": 탭마다 색(data-tab: 전체 남색·상품 주황·홈 초록·판매 파랑·정산 보라·요청 청록),
 // 아이콘은 그 색 옅은 칸 안에, 지금 탭은 진한 색 입체 칸 + 흰 아이콘(app-tabbar.css). '전체' 메뉴는 화면 2/3 폭 서랍으로 열립니다.
 // 같은 날 두 번째 요청 "하단 메뉴 아이콘 다른 디자인으로 — 지금 있는 건 안 어울려": 색 칸 대신 운영 홈 칸과 같은 3D 그림(public/assets/icons3d,
-// Fluent Emoji 3D)으로 바꾸고, 지금 탭은 연두 알약 바탕 + 진한 초록 굵은 글자. 그림은 탭 key마다(TAB_IMAGES), 탭에 image를 주면 그 그림.
+// Fluent Emoji 3D)으로 바꾸고, 지금 탭은 연두 알약 바탕 + 진한 초록 굵은 글자(그림은 2026-12-06에 다시 2D 선 아이콘으로 — 아래).
 // 2026-12-03 관리자 요청 "하단에 있는 전체 부분은 메뉴로": 보이는 이름은 '메뉴', 화면 읽기 이름은 '전체 메뉴'(menu.ariaLabel).
+// 2026-12-06 관리자 요청("메뉴 아이콘은 3D 해 줘도 되는데 공개 단가표처럼 그냥 2D로 표현해 줘도 돼 — 고퀄리티 작업이 로딩을 잡아먹는다"):
+// 3D 그림(webp)을 받지 않고 탭마다 2D 선 아이콘(lucide, 탭이 준 icon)만 그립니다. 색은 탭 묶음 색(data-tab — app-tabbar.css),
+// 지금 탭은 연두 알약 바탕 + 진한 초록 굵은 글자 그대로.
 
 type TabIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
-
-/** 탭 key → 3D 그림 이름(public/assets/icons3d/<이름>.webp) */
-export const TAB_IMAGES: Record<string, string> = {
-  menu: "card-index-dividers",
-  products: "package",
-  home: "house",
-  sales: "chart-increasing",
-  settlements: "money-bag",
-  requests: "clipboard"
-};
 
 export type AppTab = {
   key: string;
@@ -33,8 +26,6 @@ export type AppTab = {
   /** 지금 화면이 이 탭(또는 이 탭 묶음)에 속하는지 */
   active: boolean;
   badge?: number;
-  /** 3D 그림 이름(없으면 TAB_IMAGES[key], 그것도 없으면 icon) */
-  image?: string;
 };
 
 export type AppTabMenu = {
@@ -49,16 +40,13 @@ export type AppTabMenu = {
   current: boolean;
   badge?: number;
   controls: string;
-  image?: string;
 };
 
-function TabContent({ label, icon: Icon, image, active, badge }: { label: string; icon: TabIcon; image?: string; active: boolean; badge?: number }) {
+function TabContent({ label, icon: Icon, active, badge }: { label: string; icon: TabIcon; active: boolean; badge?: number }) {
   return (
     <>
       <span className="app-tabbar-icon" aria-hidden="true">
-        {image
-          ? <img className="app-tabbar-3d" src={`/assets/icons3d/${image}.webp`} alt="" width={26} height={26} loading="lazy" decoding="async" draggable={false} />
-          : <Icon size={20} strokeWidth={active ? 2.3 : 2} />}
+        <Icon size={21} strokeWidth={active ? 2.4 : 2} />
         {badge ? <b className="app-tabbar-badge">{badge > 99 ? "99+" : badge}</b> : null}
       </span>
       <span className="app-tabbar-label">{label}</span>
@@ -68,6 +56,12 @@ function TabContent({ label, icon: Icon, image, active, badge }: { label: string
 
 export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]; menu: AppTabMenu }) {
   const menuActive = menu.open || menu.current;
+  // 아래 탭이 있는 동안 <html>에 has-app-tabbar(알림이 탭 위에 뜨게 — app-tabbar.css). 2026-12-06: 예전 body:has(.app-tabbar) 규칙 대신.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("has-app-tabbar");
+    return () => root.classList.remove("has-app-tabbar");
+  }, []);
   return (
     <nav className="app-tabbar" aria-label={label}>
       <button
@@ -79,7 +73,7 @@ export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]
         aria-label={`${menu.ariaLabel ?? `${menu.label} 메뉴`}${menu.badge ? ` · 확인할 것 ${menu.badge}건` : ""}`}
         onClick={menu.onToggle}
       >
-        <TabContent label={menu.label} icon={menu.icon} image={menu.image ?? TAB_IMAGES.menu} active={menuActive} badge={menu.badge} />
+        <TabContent label={menu.label} icon={menu.icon} active={menuActive} badge={menu.badge} />
       </button>
       {tabs.map((tab) => {
         // 전체 메뉴가 열려 있으면 '전체'만 지금 탭으로 보입니다.
@@ -98,7 +92,7 @@ export function AppTabBar({ label, tabs, menu }: { label: string; tabs: AppTab[]
               else if (tab.active) window.scrollTo({ top: 0, behavior: "smooth" });
             }}
           >
-            <TabContent label={tab.label} icon={tab.icon} image={tab.image ?? TAB_IMAGES[tab.key]} active={active} badge={tab.badge} />
+            <TabContent label={tab.label} icon={tab.icon} active={active} badge={tab.badge} />
           </Link>
         );
       })}

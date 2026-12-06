@@ -143,13 +143,12 @@
 .smh-mail-none p { margin: 0; font-size: 13.5px; }
 .smh-modal-state { display: grid; justify-items: center; gap: 8px; padding: 40px 12px; color: #d22c4b; text-align: center; }
 
-/* 목록 칸이 좁으면(노트북 · 태블릿 · 휴대폰) 표 대신 카드 — 화면 폭이 아니라 목록 칸 폭으로(왼쪽 메뉴가 있는 노트북에서도 안 잘리게) */
-.smh-page { container: smh-page / inline-size; }
-.smh-list-card { container: smh-list / inline-size; }
-@container smh-page (max-width: 760px) {
+/* 목록 칸이 좁으면(노트북 · 태블릿 · 휴대폰) 표 대신 카드 — 왼쪽 메뉴가 있는 노트북에서도 안 잘리게 목록 칸 폭(예전 컨테이너 쿼리 940px)과 같은 자리의 화면 폭으로:
+   목록 칸 안쪽 = PC(1051px~) 화면 − 약 330px · 1050px 이하 화면 − 약 74px. 2026-12-06: 컨테이너 쿼리는 휴대폰에서 배치 계산을 되풀이하게 만들어 쓰지 않습니다. */
+@media (max-width: 800px) {
   .smh-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@container smh-list (max-width: 940px) {
+@media (max-width: 1020px), (min-width: 1051px) and (max-width: 1280px) {
   .smh-cols { display: none; }
   .smh-rows { display: grid; gap: 8px; }
   .smh-rows li + li { border-top: 0; }
@@ -179,7 +178,7 @@
   .smh-what b, .smh-what small, .smh-who b, .smh-who small { overflow: visible; white-space: normal; overflow-wrap: anywhere; word-break: keep-all; }
 }
 /* 카드가 넉넉하면 두 줄로 */
-@container smh-list (min-width: 640px) and (max-width: 940px) {
+@media (min-width: 700px) and (max-width: 1020px), (min-width: 1051px) and (max-width: 1280px) {
   .smh-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 

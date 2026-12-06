@@ -58,7 +58,7 @@ import { COURIER_SUGGESTIONS, DOMESTIC_REGIONS, ORIGIN_KINDS, emptyProductExtras
 import { isSupplierAccount } from "@/components/auth/AdminGuard";
 import { AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
-import { Icon2D, Icon3D, icon3dSrc } from "@/components/icon3d/Icon3D";
+import { Icon2D, Icon3D } from "@/components/icon3d/Icon3D";
 import { ADMIN_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { SupplierProfileAlert, SupplierProfileChangeLog } from "./supplier-profile-alerts";
@@ -962,7 +962,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     <div className="admin-shell">
       <aside id="admin-menu-sheet" className={`admin-sidebar is-master ${sidebarOpen ? "open" : ""}`}>
         <div className="admin-brand"><Link to="/admin/home" aria-label="관리자 홈으로 이동"><DoogoLogo /></Link><button onClick={() => setSidebarOpen(false)} aria-label="메뉴 닫기"><X size={20} /></button></div>
-        <div className="admin-role"><img className="admin-role-3d" src={icon3dSrc("shield")} alt="" width="24" height="24" decoding="async" draggable={false} /><span><small>{isPrimaryAdmin ? "MASTER" : "SUB MASTER"}</small><strong>{adminName}</strong></span></div>
+        <div className="admin-role"><span className="admin-role-icon tone-green" aria-hidden="true"><Icon2D name="shield" size={17} /></span><span><small>{isPrimaryAdmin ? "MASTER" : "SUB MASTER"}</small><strong>{adminName}</strong></span></div>
         <Link to="/admin/products" className="admin-sidebar-primary" onClick={() => setSidebarOpen(false)}><Plus size={17} /> 상품 등록</Link>
         <nav ref={navRef} onScroll={updateNavScroll} className={`${navScroll.up ? "can-scroll-up" : ""} ${navScroll.down ? "can-scroll-down" : ""}`} aria-label="관리자 메뉴">
           {adminNav.map((item, index) => {
@@ -981,7 +981,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
             const groupOpen = !item.group || openNavGroups[item.group];
             const badge = item.section === "supplierRequests" && supplierPending > 0 ? <span className="admin-nav-badge" aria-label={`승인 대기 ${supplierPending}건`}>{supplierPending}</span>
               : item.section === "suppliers" && profileChanges > 0 ? <span className="admin-nav-badge" aria-label={`공급사 정보 변경 알림 ${profileChanges}건`}>{profileChanges}</span> : null;
-            return <Fragment key={item.section}>{groupCaption}{groupOpen && <Link to={`/admin/${item.section}`} className={`${section === item.section ? "active" : ""} ${item.group ? "nav-child" : ""}`} data-group={item.group ?? "home"} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className="admin-nav-icon" aria-hidden="true"><img src={icon3dSrc(ADMIN_ICONS[item.section].name)} alt="" width="22" height="22" decoding="async" draggable={false} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>}</Fragment>;
+            return <Fragment key={item.section}>{groupCaption}{groupOpen && <Link to={`/admin/${item.section}`} className={`${section === item.section ? "active" : ""} ${item.group ? "nav-child" : ""}`} data-group={item.group ?? "home"} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className={`admin-nav-icon tone-${ADMIN_ICONS[item.section].tone}`} aria-hidden="true"><Icon2D name={ADMIN_ICONS[item.section].name} size={20} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>}</Fragment>;
           })}
         </nav>
         <div className="sidebar-bottom"><Link to="/" onClick={() => setSidebarOpen(false)} title="공개 페이지 보기"><Truck size={17} /> 공개 페이지</Link><button onClick={() => void signOut()}><LogOut size={17} /> 로그아웃</button></div>
@@ -1918,6 +1918,8 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
         <div className="bulk-select-row">
           <label className="bulk-select-all"><input type="checkbox" checked={allFilteredSelected} ref={(element) => { if (element) element.indeterminate = !allFilteredSelected && filteredProductIds.some((id) => selectedProductIds.has(id)); }} onChange={toggleAllFiltered} disabled={filteredProductIds.length === 0} /> 검색 결과 전체 선택 <b>{filteredProductIds.length.toLocaleString("ko-KR")}개</b></label>
         </div>
+        {/* 선택 바가 마지막 줄을 가리지 않게 바 아래 빈칸(2026-12-06: 예전 .admin-content:has(.bulk-selection-bar) 규칙 대신) */}
+        {selectedProductIds.size > 0 && !bulkEditOpen && <div className="bulk-selection-spacer" aria-hidden="true" />}
         {selectedProductIds.size > 0 && !bulkEditOpen && <div className="bulk-selection-bar" role="region" aria-label="선택한 상품 일괄 작업">
           <div className="bulk-bar-head">
             <strong className="bulk-bar-count"><b>{selectedProductIds.size.toLocaleString("ko-KR")}</b>개 선택됨</strong>
