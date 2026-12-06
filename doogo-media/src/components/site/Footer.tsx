@@ -21,7 +21,7 @@ export default function Footer({ s }: { s: SiteSettings }) {
             </Link>
             <ContactButton className="">1:1 문의하기</ContactButton>
             <Link href="/admin/login" rel="nofollow">
-              관리자
+              관리자 로그인
             </Link>
           </nav>
           <div className="ftr-side">
@@ -61,15 +61,12 @@ export default function Footer({ s }: { s: SiteSettings }) {
 
         <div className="co">
           {line1.length > 0 && <p>{line1.join(" · ")}</p>}
-          {(s.address || s.contact_phone || s.contact_email) && (
+          {(s.address || s.contact_phone) && (
+            <p>{[s.address && `주소 ${s.address}`, s.contact_phone && `전화 ${s.contact_phone}`].filter(Boolean).join(" · ")}</p>
+          )}
+          {s.contact_email && (
             <p>
-              {[s.address && `주소 ${s.address}`, s.contact_phone && `전화 ${s.contact_phone}`].filter(Boolean).join(" · ")}
-              {s.contact_email && (
-                <>
-                  {(s.address || s.contact_phone) && " · "}
-                  이메일 <a href={`mailto:${s.contact_email}`}>{s.contact_email}</a>
-                </>
-              )}
+              이메일 <a href={`mailto:${s.contact_email}`}>{s.contact_email}</a>
             </p>
           )}
           <p className="copy">© {new Date().getFullYear()} {s.company_name_en || "DOOGO MEDIA"}. All rights reserved.</p>

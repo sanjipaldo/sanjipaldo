@@ -241,11 +241,14 @@ input, textarea, select { font: inherit; color: inherit; }
 /* ── 모달 공통 (견적/문의) ── */
 .qp { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; }
 .qp .dim { position: absolute; inset: 0; background: rgba(0,0,0,.5); border: 0; }
-.sheet { position: relative; width: min(560px, calc(100vw - 32px)); max-height: min(860px, calc(100vh - 40px)); background: #fff; border-radius: 22px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.3); }
+/* 높이는 vh가 아니라 실제 보이는 화면(.qp) 기준: 모바일 주소창이 있어도 위쪽 닫기 버튼이 잘리지 않아요 */
+.sheet { position: relative; width: min(560px, calc(100vw - 32px)); max-height: min(860px, calc(100vh - 40px)); max-height: min(860px, calc(100% - 40px)); background: #fff; border-radius: 22px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.3); }
 .sheet .grab { display: none; }
+.sheet .grab, .sheet .head, .sheet .bar, .sheet .foot { flex: none; }
 .sheet .head { display: flex; align-items: center; justify-content: space-between; padding: 20px 22px 14px; }
 .sheet .head strong { font-size: 18px; font-weight: 900; }
-.sheet .close { border: 0; background: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; }
+.sheet .close { border: 0; background: #f2f2f0; border-radius: 50%; width: 40px; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; }
+.sheet .close:hover { background: #e8e8e5; }
 .sheet .bar { height: 3px; background: #f0f0f0; }
 .sheet .bar i { display: block; height: 100%; background: var(--grad); transition: width .3s ease; }
 .sheet .body { flex: 1 1 auto; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 20px; -webkit-overflow-scrolling: touch; }
@@ -296,20 +299,21 @@ input, textarea, select { font: inherit; color: inherit; }
 
 /* ── 라이트박스 ── */
 .lb { position: fixed; inset: 0; z-index: 90; background: rgba(8,8,10,.94); display: flex; flex-direction: column; color: #fff; }
-.lb-top { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; gap: 12px; }
+.lb-top { position: relative; z-index: 3; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; padding-top: max(16px, env(safe-area-inset-top)); gap: 12px; }
 .lb-top .t { font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lb-top .r { display: flex; gap: 10px; align-items: center; flex: none; }
-.lb-x { width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; font-size: 24px; }
-.lb-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 70px 24px; position: relative; }
+.lb-x { width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.16); color: #fff; font-size: 24px; display: inline-flex; align-items: center; justify-content: center; }
+/* 영상 크기는 실제 남은 공간(컨테이너) 기준: 세로 숏폼이 위의 닫기 버튼을 덮지 않아요 */
+.lb-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 70px 24px; position: relative; container-type: size; overflow: hidden; }
 .lb-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.lb-stage .frame { width: min(100%, calc((100vh - 140px) * 16 / 9)); aspect-ratio: 16 / 9; background: #000; }
-.lb-stage .frame.v { width: min(100%, calc((100vh - 140px) * 9 / 16)); aspect-ratio: 9 / 16; }
+.lb-stage .frame { width: min(100%, calc((100vh - 140px) * 16 / 9)); width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; background: #000; }
+.lb-stage .frame.v { width: min(100%, calc((100vh - 140px) * 9 / 16)); width: min(100cqw, 100cqh * 9 / 16); aspect-ratio: 9 / 16; }
 .lb-stage .frame iframe, .lb-stage .frame video { width: 100%; height: 100%; border: 0; }
 .lb-stage .phbox { width: min(100%, 720px); aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; border-radius: 12px; text-align: center; padding: 20px; }
 .lb-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 52px; height: 52px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; font-size: 22px; }
 .lb-nav.prev { left: 10px; }
 .lb-nav.next { right: 10px; }
-.lb-count { text-align: center; padding-bottom: 18px; font-size: 13px; color: rgba(255,255,255,.6); }
+.lb-count { flex: none; text-align: center; padding-bottom: 18px; font-size: 13px; color: rgba(255,255,255,.6); }
 
 /* ── 서브 페이지 머리 ── */
 .phead { padding: 64px 0 24px; }
@@ -594,7 +598,8 @@ input, textarea, select { font: inherit; color: inherit; }
 
   /* 모달·일정·견적표 */
   .qp { align-items: flex-end; }
-  .sheet { width: 100vw; max-height: 92vh; border-radius: 22px 22px 0 0; }
+  .sheet { width: 100vw; max-height: 92vh; max-height: calc(100% - 20px); border-radius: 22px 22px 0 0; }
+  .sheet .head { padding: 12px 16px 12px 22px; }
   .sheet .grab { display: flex; justify-content: center; padding-top: 8px; }
   .sheet .grab span { width: 40px; height: 4px; border-radius: 4px; background: #d4d4d8; }
   .row2 { grid-template-columns: 1fr; }
@@ -606,6 +611,9 @@ input, textarea, select { font: inherit; color: inherit; }
   .facil { grid-template-columns: 1fr 1fr; }
   .checks { grid-template-columns: 1fr 1fr; }
   .pr-head .brand { font-size: 30px; }
-  .lb-stage { padding: 0 8px 16px; }
+  .lb-top { padding: 12px 14px; padding-top: max(12px, env(safe-area-inset-top)); gap: 10px; }
+  .lb-top .t { font-size: 14px; }
+  .lb-top .r { gap: 8px; }
+  .lb-stage { padding: 0 8px 12px; }
   .lb-nav { display: none; }
 }

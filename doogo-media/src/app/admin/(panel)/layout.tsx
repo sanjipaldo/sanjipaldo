@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { one } from "@/lib/db";
 import AdminNav from "@/components/admin/AdminNav";
+import AdminMobileNav from "@/components/admin/AdminMobileNav";
 import { logoutAction } from "../actions";
 
 export default async function PanelLayout({ children }: { children: React.ReactNode }) {
@@ -31,13 +32,20 @@ export default async function PanelLayout({ children }: { children: React.ReactN
           </form>
         </div>
       </aside>
-      <div className="ad-top">
-        <img src="/brand/logo-white.webp" alt="DOOGO MEDIA" />
-        <AdminNav counts={counts} variant="top" />
-        <form action={logoutAction}>
-          <button type="submit">로그아웃</button>
-        </form>
-      </div>
+      <AdminMobileNav
+        counts={counts}
+        username={session.username}
+        logout={
+          <form action={logoutAction}>
+            <button type="submit">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H9M15.5 16.5 20 12l-4.5-4.5M20 12H9" />
+              </svg>
+              로그아웃
+            </button>
+          </form>
+        }
+      />
       <main className="ad-main">{children}</main>
     </div>
   );
