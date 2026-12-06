@@ -547,7 +547,7 @@ export function SupplierProducts({ reloadKey, onCreate, onChanged }: { reloadKey
           <section className="admin-stat-grid sup-filter-grid" aria-label="상품 상태로 거르기">
             {filterCards.map((card, index) => {
               return (
-                <button key={card.key} type="button" className={`admin-stat-card ${index === 0 ? "featured" : ""} ${filter === card.key ? "selected" : ""}`} onClick={() => { setFilter(filter === card.key ? "all" : card.key); paging.resetPage(); }} aria-pressed={filter === card.key}>
+                <button key={card.key} type="button" className={`admin-stat-card has-stat-icon ${index === 0 ? "featured" : ""} ${filter === card.key ? "selected" : ""}`} onClick={() => { setFilter(filter === card.key ? "all" : card.key); paging.resetPage(); }} aria-pressed={filter === card.key}>
                   <div><span>{card.label}</span><strong>{card.value.toLocaleString("ko-KR")}</strong><small>{card.note}</small></div>
                   <Icon3D name={card.icon} tone={card.tone} className="stat-card-3d" />
                 </button>

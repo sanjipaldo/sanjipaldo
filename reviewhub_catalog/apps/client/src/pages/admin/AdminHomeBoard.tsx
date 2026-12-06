@@ -4,8 +4,8 @@
 //   발주오라 동기화 · 최근 공지 · 매출처/공급사/카테고리 순위. 예전 "데이터센터가 오늘도 준비되어 있습니다" 띠는 뺐습니다.
 // - 칸에 마우스를 올리면 오른쪽 위에 손잡이(끌어서 옮기기)·↑↓·넓게/좁게·× 가 보이고, "화면 편집"을 누르면 늘 보입니다(휴대폰).
 // - 배치는 로그인한 아이디마다 서버(/api/catalog/admin/home-layout)에 저장되고, 이 기기에도 바로 그리려고 기억해 둡니다.
-// - 칸마다 색·3D 아이콘(2026-12-02 관리자 요청 "칸마다 색을 구분하고 3D 느낌 아이콘·카드로 가독성 있게"): 칸 색은 admin-home-board.css의
-//   data-widget별 --ahb-tone, 아이콘은 public/assets/icons3d(Microsoft Fluent Emoji 3D, MIT — 같은 폴더 LICENSE.txt).
+// - 칸마다 색(2026-12-02): 칸 색은 admin-home-board.css의 data-widget별 --ahb-tone. 2026-12-06 관리자 요청("3D로 바꾸고 나서 버벅거린다 —
+//   메뉴만 3D, 나머지는 예전 2D로")으로 카드는 예전 2D 모양, 제목 옆 아이콘은 칸 색 옅은 네모 + 2D 선 아이콘(HomeIcon)입니다.
 // - 발주오라 대시보드(2026-12-02 두 번째 요청 "하나로 합쳐진 칸을 쪼개서 각각 화면 편집할 수 있게"): 예전 한 칸 'baljuora-dashboard'를
 //   부분별 칸 4개(최근 7일간 주문 현황 · 기간별 매출 · 매출처 TOP · 상품별 매출)로 나눴습니다. 숫자는 한 번만 불러와 칸끼리 나눠 쓰고,
 //   예전 칸을 저장해 둔 배치는 그 자리에 4칸으로 바꿔 보여 줍니다(뺐던 배치는 빼 둔 그대로, normalizeHomeLayout).
@@ -27,6 +27,7 @@ import {
 import { OpsSyncButtons, OpsSyncPanel, useOpsSync } from "./OpsSync";
 import { HomeSyncSetupCard } from "./baljuora-window-ui";
 import { OfficialPartWidget, useOfficialDashboard } from "./BaljuoraOfficialPanel";
+import { Icon2D } from "@/components/icon3d/Icon3D";
 import "./sales-admin.css";
 import "./admin-home-board.css";
 
@@ -59,7 +60,7 @@ export const HOME_WIDGETS: WidgetInfo[] = [
 ];
 const WIDGET_BY_ID = new Map(HOME_WIDGETS.map((widget) => [widget.id, widget]));
 
-// 칸 제목 옆 3D 아이콘(public/assets/icons3d/<이름>.webp, 256px — 화면에는 받침 안에 30px 안팎)
+// 칸 제목 옆 아이콘: 칸 색 옅은 네모 + 2D 선 아이콘(2026-12-06 3D 그림 → 2D — 메뉴만 3D, 이름은 Icon3D.tsx ICON_2D와 같은 이름)
 type HomeIconName =
   | "money-bag" | "bar-chart" | "handshake" | "package" | "fire" | "calendar" | "trophy" | "inbox-tray"
   | "arrows-cycle" | "loudspeaker" | "shopping-bags" | "farmer" | "label" | "clipboard" | "convenience-store" | "basket";
@@ -83,11 +84,7 @@ export const HOME_WIDGET_ICONS: Record<WidgetId, HomeIconName> = {
 };
 
 export function HomeIcon({ name, small = false }: { name: HomeIconName; small?: boolean }) {
-  return (
-    <span className={`ahb-icon3d${small ? " is-small" : ""}`} aria-hidden="true">
-      <img src={`/assets/icons3d/${name}.webp`} alt="" width={small ? 24 : 30} height={small ? 24 : 30} loading="lazy" decoding="async" draggable={false} />
-    </span>
-  );
+  return <span className={`ahb-icon${small ? " is-small" : ""}`} aria-hidden="true"><Icon2D name={name} size={small ? 17 : 19} /></span>;
 }
 
 const widgetIcon = (id: WidgetId) => <HomeIcon name={HOME_WIDGET_ICONS[id]} />;

@@ -5,12 +5,13 @@
 // 2026-11-29 다시 그림(관리자 신고 "휴대폰에서 기간별 매출 표의 마진 칸이 잘리고 DB센터 숫자가 넘친다 — 깔끔하게, 7일 주문 현황을 누르면 어떤 상품이
 // 누구한테 어떻게 배송되는지"): 기간별 매출은 기간 탭 + 발주오라 월별 통계와 같은 줄(주문건수·취소/반품건수·매출·배송비·취소/반품·실매출·매입…·마진),
 // 최근 7일 주문 현황은 누르면 그 상태의 주문 목록 팝업(SalesOrdersModal)이 열리는 칸, 매출처·상품 TOP은 이름 줄 + 숫자 줄로 — 360px까지 가로 넘침 없음.
-// 2026-12-02 관리자 요청 "너무 밋밋해 — 조금 더 3D 느낌으로 깔끔하게": 상태 칸마다 색 + 운영 홈과 같은 3D 그림(public/assets/icons3d),
-// 입체 카드·알약(baljuora-official.css). 숫자·누르는 곳·✓ 규칙은 그대로.
+// 2026-12-02 관리자 요청 "너무 밋밋해 — 조금 더 3D 느낌으로 깔끔하게": 상태 칸마다 색 + 3D 그림·입체 카드였다가, 2026-12-06 관리자 요청
+// ("3D로 바꾸고 나서 버벅거린다 — 메뉴만 3D, 나머지는 예전 2D로")으로 칸 색은 그대로 두고 2D 선 아이콘(Icon2D)·평평한 카드로(baljuora-official.css).
+// 숫자·누르는 곳·✓ 규칙은 그대로.
 // 2026-12-02 두 번째 요청 "운영 홈에서 하나로 합쳐진 칸을 3개로 쪼개 화면 편집에서 각각 옮길 수 있게 · 기간별 매출·매출처 TOP도 첫 화면(최근 7일)처럼
 // 3D로 깔끔하게": 숫자는 한 번만 불러오고(useOfficialDashboard) 부분마다 따로 그립니다 — 운영 홈은 부분별 칸 4개(OfficialPartWidget: 최근 7일간
 // 주문 현황 · 기간별 매출 · 매출처 TOP · 상품별 매출), 판매 현황 화면은 예전처럼 한 칸(BaljuoraOfficialPanel). 기간별 매출은 주문건수·실매출·실매입·마진
-// 3D 카드 + 실매출·실매입 내역, 매출처 TOP·상품별 매출은 1~3등 3D 메달 카드 + 1등 대비 막대. 숫자·누르는 곳·✓ 규칙은 그대로.
+// 큰 숫자 카드 + 실매출·실매입 내역, 매출처 TOP·상품별 매출은 1~3등 금·은·동 번호 카드(2026-12-06 3D 메달 → 2D 번호) + 1등 대비 막대.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, LayoutDashboard, RefreshCw } from "lucide-react";
 import type { BaljuoraDashboardView, DashboardCompare, DashboardPeriodKey, OfficialRankPeriod, SalesBasis } from "@repo/shared/baljuora-dashboard";
@@ -18,6 +19,7 @@ import { addDays, seoulDateKey } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
 import { dashboardPeriodRange, displayRange, koreanDate, koreanRange } from "@/lib/date-range-text";
 import { formatDateTime, readData } from "./sales-admin-shared";
+import { Icon2D, type Icon3DName } from "@/components/icon3d/Icon3D";
 import { SalesOrdersModal, salesOrderTabFor, type SalesOrderTab } from "./sales-orders-modal";
 import { SalesThumb } from "./sales-widgets";
 import "./sales-admin.css";
@@ -47,16 +49,15 @@ const has = (value: Num): value is number => value !== undefined && value !== nu
 const FLOW_KEYS = ["total", "pending", "accepted", "purchased", "preparing", "shipping", "delivered"] as const;
 const CS_KEYS = ["cancelled", "returned", "exchanged"] as const;
 const FLOW_LABELS: Record<(typeof FLOW_KEYS)[number], string> = { total: "전체주문", pending: "주문대기", accepted: "주문접수", purchased: "발주완료", preparing: "배송준비중", shipping: "배송중", delivered: "배송완료" };
-// 상태 칸 3D 그림(운영 홈 칸과 같은 Fluent Emoji 3D — public/assets/icons3d/LICENSE.txt)
-export const FLOW_ICONS: Record<(typeof FLOW_KEYS)[number], string> = { total: "shopping-cart", pending: "hourglass", accepted: "inbox-tray", purchased: "memo", preparing: "package", shipping: "delivery-truck", delivered: "house-garden" };
-export const CS_ICONS: Record<(typeof CS_KEYS)[number], string> = { cancelled: "cross-mark", returned: "return-arrow", exchanged: "repeat" };
-// 기간별 매출 큰 숫자 카드(2026-12-02 두 번째 요청) · 매출처 TOP·상품별 매출 1~3등 메달
-export const KPI_ICONS = { orders: "receipt", sales: "money-bag", purchase: "package", margin: "chart-increasing" } as const;
-export const MEDAL_ICONS = ["medal-1", "medal-2", "medal-3"] as const;
+// 상태 칸 아이콘(2D 선 아이콘 — Icon3D.tsx ICON_2D 이름)
+export const FLOW_ICONS: Record<(typeof FLOW_KEYS)[number], Icon3DName> = { total: "shopping-cart", pending: "hourglass", accepted: "inbox-tray", purchased: "memo", preparing: "package", shipping: "delivery-truck", delivered: "house-garden" };
+export const CS_ICONS: Record<(typeof CS_KEYS)[number], Icon3DName> = { cancelled: "cross-mark", returned: "return-arrow", exchanged: "repeat" };
+// 기간별 매출 큰 숫자 카드(2026-12-02 두 번째 요청)
+export const KPI_ICONS = { orders: "receipt", sales: "money-bag", purchase: "package", margin: "chart-increasing" } as const satisfies Record<string, Icon3DName>;
 type KpiKey = keyof typeof KPI_ICONS;
 
-function Icon3d({ name, size }: { name: string; size: number }) {
-  return <img className="bod-3d" src={`/assets/icons3d/${name}.webp`} alt="" width={size} height={size} loading="lazy" decoding="async" draggable={false} aria-hidden="true" />;
+function BodIcon({ name, size }: { name: Icon3DName; size: number }) {
+  return <Icon2D name={name} size={size} className="bod-ic" />;
 }
 const PERIOD_ORDER: DashboardPeriodKey[] = ["today", "yesterday", "thisMonth", "lastMonth"];
 
@@ -228,7 +229,7 @@ function RecentTiles({ model, onOpen }: { model: RecentModel; onOpen: (tab: Sale
       <div className="bod-tiles">
         {model.tiles.map((tile) => (
           <button key={tile.key} type="button" className={`bod-tile is-${tile.key}${tile.key === "total" ? " is-total" : ""}`} onClick={() => onOpen(salesOrderTabFor(tile.key))} title={`${tile.label} 주문 목록 보기`}>
-            <span className="bod-tile-icon"><Icon3d name={FLOW_ICONS[tile.key]} size={tile.key === "total" ? 30 : 24} /></span>
+            <span className="bod-tile-icon"><BodIcon name={FLOW_ICONS[tile.key]} size={tile.key === "total" ? 22 : 18} /></span>
             <em>{tile.label}</em>
             <b>{count(tile.official ?? tile.ours ?? 0)}</b>
             {tile.official !== null ? <Check official={tile.official} ours={tile.ours} /> : <span className="bod-check is-muted">DB센터</span>}
@@ -241,7 +242,7 @@ function RecentTiles({ model, onOpen }: { model: RecentModel; onOpen: (tab: Sale
           <span className="bod-cs-title">취소·반품·교환 접수</span>
           {model.cs.map((tile) => (
             <button key={tile.key} type="button" className={`bod-cs-chip is-${tile.key}`} onClick={() => onOpen("cs")} title="취소·반품 처리된 주문 목록 보기">
-              <Icon3d name={CS_ICONS[tile.key]} size={16} />{tile.label}<b>{count(tile.value ?? 0)}</b>
+              <BodIcon name={CS_ICONS[tile.key]} size={15} />{tile.label}<b>{count(tile.value ?? 0)}</b>
             </button>
           ))}
           {model.csLines !== undefined && <span className="bod-cs-ours">DB센터 취소·반품 처리 {count(model.csLines)}줄</span>}
@@ -251,7 +252,7 @@ function RecentTiles({ model, onOpen }: { model: RecentModel; onOpen: (tab: Sale
   );
 }
 
-/** 기간별 매출: 3D 큰 숫자 카드(주문건수·실매출·실매입·마진) + 실매출·실매입 내역 */
+/** 기간별 매출: 큰 숫자 카드(주문건수·실매출·실매입·마진) + 실매출·실매입 내역 */
 function Statement({ row }: { row: PeriodRow }) {
   const kpis = periodKpis(row);
   const groups = breakdownGroups(row);
@@ -260,7 +261,7 @@ function Statement({ row }: { row: PeriodRow }) {
       <div className="bod-kpis">
         {kpis.map((kpi) => (
           <div key={kpi.key} className={`bod-kpi is-${kpi.key}`}>
-            <span className="bod-kpi-icon"><Icon3d name={KPI_ICONS[kpi.key]} size={22} /></span>
+            <span className="bod-kpi-icon"><BodIcon name={KPI_ICONS[kpi.key]} size={18} /></span>
             <em>{kpi.label}</em>
             <b>{amountText(kpi.official)}{kpi.unit ?? ""}</b>
             <Check official={kpi.official} ours={kpi.ours} />
@@ -339,11 +340,9 @@ function PeriodsView({ data }: { data: Available }) {
   );
 }
 
-/** 순위: 1~3등은 3D 메달, 그 밖은 번호 */
+/** 순위 번호: 1~3등은 금·은·동 색 번호(2026-12-06 3D 메달 → 2D) */
 function Rank({ index }: { index: number }) {
-  const medal = MEDAL_ICONS[index];
-  if (medal) return <span className={`bod-no is-medal is-${index + 1}`}><Icon3d name={medal} size={30} /><span className="sr-only">{index + 1}위</span></span>;
-  return <span className="bod-no">{index + 1}</span>;
+  return <span className={`bod-no${index < 3 ? ` is-top is-${index + 1}` : ""}`} aria-label={`${index + 1}위`}>{index + 1}</span>;
 }
 
 /** 1등 금액 대비 막대 */

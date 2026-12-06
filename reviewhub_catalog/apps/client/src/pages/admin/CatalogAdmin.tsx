@@ -58,8 +58,7 @@ import { COURIER_SUGGESTIONS, DOMESTIC_REGIONS, ORIGIN_KINDS, emptyProductExtras
 import { isSupplierAccount } from "@/components/auth/AdminGuard";
 import { AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
-import { Icon3D, icon3dSrc, pageIconProps } from "@/components/icon3d/Icon3D";
-import { useHeadingNotes } from "@/lib/heading-notes";
+import { Icon2D, Icon3D, icon3dSrc } from "@/components/icon3d/Icon3D";
 import { ADMIN_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { SupplierProfileAlert, SupplierProfileChangeLog } from "./supplier-profile-alerts";
@@ -787,8 +786,6 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
   const [openNavGroups, setOpenNavGroups] = useState<Record<AdminNavGroup, boolean>>(readAdminNavGroups);
   // 메뉴 목록은 왼쪽 칸 안에서 따로 스크롤됩니다. 위·아래에 메뉴가 더 있으면 그쪽을 흐리게 보여 줍니다.
   const navRef = useRef<HTMLElement>(null);
-  // 휴대폰 페이지 제목 설명 글: 두 줄까지만 · 누르면 펼치기(2026-12-05 콤팩트)
-  const headingNotes = useHeadingNotes(section);
   const [navScroll, setNavScroll] = useState({ up: false, down: false });
   const updateNavScroll = useCallback(() => {
     const nav = navRef.current;
@@ -993,12 +990,12 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
       <main className="admin-main">
         <header className="admin-topbar"><TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setSidebarOpen(false)} /><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{adminNav.find((item) => item.section === section)?.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools">
           <AppInstallChip area="admin" />
-          {/* 위 줄 버튼(2026-12-03 관리자 요청 "발주오라 / 마스터 관리자 / 달 순서로, 더 깔끔하게"): 같은 높이·모양의 3D 칩(topbar-tools.css) */}
-          <a className="topbar-tool is-baljuora" href={baljuoraHomeUrl()} target="_blank" rel="noopener noreferrer" title="발주오라 두고푸드 관리자 페이지(새 창)" aria-label="발주오라 두고푸드 관리자 페이지 새 창으로 열기"><img className="topbar-tool-3d" src={icon3dSrc("shopping-cart")} alt="" width="22" height="22" decoding="async" draggable={false} /><span className="topbar-tool-text">발주오라</span><ArrowUpRight size={14} strokeWidth={2.5} className="topbar-tool-arrow" aria-hidden="true" /></a>
-          <Link to="/admin/settings" className="topbar-tool is-account" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><img className="topbar-tool-3d" src={icon3dSrc("shield")} alt="" width="22" height="22" decoding="async" draggable={false} /><span className="topbar-tool-text">{adminName}</span></Link>
-          <ThemeToggle look="3d" />
+          {/* 위 줄 버튼(2026-12-03 관리자 요청 "발주오라 / 마스터 관리자 / 달 순서로, 더 깔끔하게"): 같은 높이·모양의 칩(topbar-tools.css) — 2026-12-06부터 2D 선 아이콘 */}
+          <a className="topbar-tool is-baljuora" href={baljuoraHomeUrl()} target="_blank" rel="noopener noreferrer" title="발주오라 두고푸드 관리자 페이지(새 창)" aria-label="발주오라 두고푸드 관리자 페이지 새 창으로 열기"><Icon2D name="shopping-cart" size={18} className="topbar-tool-icon" /><span className="topbar-tool-text">발주오라</span><ArrowUpRight size={14} strokeWidth={2.5} className="topbar-tool-arrow" aria-hidden="true" /></a>
+          <Link to="/admin/settings" className="topbar-tool is-account" title="마이페이지 · 설정" aria-label={`${adminName} · 마이페이지 설정`}><Icon2D name="shield" size={18} className="topbar-tool-icon" /><span className="topbar-tool-text">{adminName}</span></Link>
+          <ThemeToggle look="chip" />
         </div></header>
-        <div className="admin-content" {...pageIconProps(ADMIN_ICONS[section].name, ADMIN_ICONS[section].tone)} ref={headingNotes.ref} onClick={headingNotes.onClick} onKeyDown={headingNotes.onKeyDown}>
+        <div className="admin-content">
           {loading ? <div className="admin-loading inline"><div className="spinner" /><span>데이터 불러오는 중…</span></div> : (
             <>
               {section === "home" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>운영 홈을 불러오는 중…</span></div>}><AdminHomeBoard overview={homeData} onRefresh={() => void refresh(true)} /></Suspense>}
@@ -1882,10 +1879,10 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
     <>
       <div className="admin-page-heading"><div><span>PRODUCT MANAGEMENT</span><h1>{sortOnly ? "상품 진열순서 설정" : "상품 리스트"}</h1><p>{sortOnly ? "전체·카테고리에서 공통으로 적용되는 노출 순서를 설정합니다." : "상품은 간결하게 노출하고 사이즈별 옵션과 가격은 한 화면에서 관리합니다."}</p></div><div className="admin-heading-actions">{!sortOnly && <><button className="display-order-action" type="button" onClick={openSortManager}><ArrowUp size={17} /> 노출순서 관리</button><button className="primary-action" onClick={() => startEdit()}><PackagePlus size={17} /> 신규 상품 등록</button><button className="display-order-action excel-bulk-action" type="button" onClick={() => fileInputRef.current?.click()} disabled={excelBusy} title="공급사 단가표·발주오라 엑셀로 가격 변경·신규 등록"><Upload size={17} /> 엑셀 대량 업로드</button></>}</div></div>
       <div className="admin-stat-grid">
-        <button type="button" className={`admin-stat-card featured ${statusFilter === "all" ? "selected" : ""}`} onClick={() => showProductStatus("all")}><div><span>등록 상품</span><strong>{(data.catalogTotals?.productCount ?? data.products.length).toLocaleString("ko-KR")}</strong><small>전체 상품 DB와 동일한 원본</small></div><Icon3D name="package" tone="page" className="stat-card-3d" /></button>
-        <button type="button" className={`admin-stat-card ${statusFilter === "visible" ? "selected" : ""}`} onClick={() => showProductStatus("visible")}><div><span>노출 상품</span><strong>{(data.catalogTotals?.visibleProductCount ?? data.products.filter((item) => item.isVisible).length).toLocaleString("ko-KR")}</strong><small>공개 단가표 상품 보기</small></div><Icon3D name="eyes" tone="blue" className="stat-card-3d" /></button>
-        <button type="button" className={`admin-stat-card ${statusFilter === "soldout" ? "selected" : ""}`} onClick={() => showProductStatus("soldout")}><div><span>품절 상품·옵션</span><strong>{(data.catalogTotals?.soldOutProductCount ?? (data.products.filter((item) => item.isSoldOut).length + data.products.reduce((total, item) => total + (item.options?.filter((option) => option.isSoldOut).length ?? 0), 0))).toLocaleString("ko-KR")}</strong><small>{hydrating ? "전체 상품 목록 준비 중…" : "판매 중지 상품 보기"}</small></div><Icon3D name="cross-mark" tone="rose" className="stat-card-3d" /></button>
-        <Link className="admin-stat-card" to="/admin/history"><div><span>최근 가격변동</span><strong>{(data.priceHistoryCount ?? data.priceHistory.length).toLocaleString("ko-KR")}</strong><small>변경 이력 바로가기</small></div><Icon3D name="mantelpiece-clock" tone="slate" className="stat-card-3d" /></Link>
+        <button type="button" className={`admin-stat-card has-stat-icon featured ${statusFilter === "all" ? "selected" : ""}`} onClick={() => showProductStatus("all")}><div><span>등록 상품</span><strong>{(data.catalogTotals?.productCount ?? data.products.length).toLocaleString("ko-KR")}</strong><small>전체 상품 DB와 동일한 원본</small></div><Icon3D name="package" tone="page" className="stat-card-3d" /></button>
+        <button type="button" className={`admin-stat-card has-stat-icon ${statusFilter === "visible" ? "selected" : ""}`} onClick={() => showProductStatus("visible")}><div><span>노출 상품</span><strong>{(data.catalogTotals?.visibleProductCount ?? data.products.filter((item) => item.isVisible).length).toLocaleString("ko-KR")}</strong><small>공개 단가표 상품 보기</small></div><Icon3D name="eyes" tone="blue" className="stat-card-3d" /></button>
+        <button type="button" className={`admin-stat-card has-stat-icon ${statusFilter === "soldout" ? "selected" : ""}`} onClick={() => showProductStatus("soldout")}><div><span>품절 상품·옵션</span><strong>{(data.catalogTotals?.soldOutProductCount ?? (data.products.filter((item) => item.isSoldOut).length + data.products.reduce((total, item) => total + (item.options?.filter((option) => option.isSoldOut).length ?? 0), 0))).toLocaleString("ko-KR")}</strong><small>{hydrating ? "전체 상품 목록 준비 중…" : "판매 중지 상품 보기"}</small></div><Icon3D name="cross-mark" tone="rose" className="stat-card-3d" /></button>
+        <Link className="admin-stat-card has-stat-icon" to="/admin/history"><div><span>최근 가격변동</span><strong>{(data.priceHistoryCount ?? data.priceHistory.length).toLocaleString("ko-KR")}</strong><small>변경 이력 바로가기</small></div><Icon3D name="mantelpiece-clock" tone="slate" className="stat-card-3d" /></Link>
       </div>
       <section className="admin-card">
         <div className="excel-sync-panel">
@@ -1974,7 +1971,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
               <Fragment key={product.id}>
                 <tr className={`${expanded ? "expanded " : ""}${rowStatus !== "on_sale" ? `is-unavailable is-${rowStatus}` : ""}`.trim()}>
                   <td className="product-select-cell" data-label="선택">{baljuoraNumber.has(product.id) && <span className="product-no" title="발주오라 번호(발주오라 상품 리스트 줄 앞 숫자와 같음)" aria-label={`발주오라 번호 ${baljuoraNumber.get(product.id)}`}>{baljuoraNumber.get(product.id)}</span>}<label className="product-select-control"><input type="checkbox" checked={selectedProductIds.has(product.id)} onChange={() => toggleProductSelection(product.id)} aria-label={`${product.name} 선택`} /><span>선택</span></label></td>
-                  <td className="admin-product-primary"><div className="admin-product-cell">{product.imageUrl ? <img src={product.imageUrl} alt="" /> : <span className="admin-image-placeholder"><img className="admin-image-placeholder-3d" src={icon3dSrc("package")} alt="" width="36" height="36" decoding="async" draggable={false} /></span>}<div className="admin-product-copy"><strong>{product.name}</strong><small>{product.productCode || product.id} · {product.origin || "-"}</small><GroupTag membership={groupTools.memberships[product.id]} auto={groupTools.auto[product.id]} excluded={groupTools.excluded.has(product.id)} />{options.length > 0 && <button type="button" className="admin-option-toggle" onClick={() => setExpandedProductId(expanded ? null : product.id)} aria-expanded={expanded}>{expanded ? "옵션 접기" : `옵션 ${options.length}개 보기`} <ChevronRight size={14} /></button>}</div></div>{optionPanel && <div className="admin-inline-options">{optionPanel}</div>}</td>
+                  <td className="admin-product-primary"><div className="admin-product-cell">{product.imageUrl ? <img src={product.imageUrl} alt="" /> : <span className="admin-image-placeholder"><Boxes size={24} aria-hidden="true" /></span>}<div className="admin-product-copy"><strong>{product.name}</strong><small>{product.productCode || product.id} · {product.origin || "-"}</small><GroupTag membership={groupTools.memberships[product.id]} auto={groupTools.auto[product.id]} excluded={groupTools.excluded.has(product.id)} />{options.length > 0 && <button type="button" className="admin-option-toggle" onClick={() => setExpandedProductId(expanded ? null : product.id)} aria-expanded={expanded}>{expanded ? "옵션 접기" : `옵션 ${options.length}개 보기`} <ChevronRight size={14} /></button>}</div></div>{optionPanel && <div className="admin-inline-options">{optionPanel}</div>}</td>
                   <td data-label="노출순서"><strong className="display-order-number">{productOrderMap.get(product.id) ?? "-"}</strong></td>
                   <td data-label="배송·카테고리"><strong>{product.shippingType === "domestic" ? "국내배송" : "해외배송"}</strong><small>{category?.name || "-"}</small>{(() => {
                     // 함께 넣은 카테고리(대표 카테고리 말고): '+N 카테고리'에 마우스를 올리면(휴대폰은 누르면) 경로

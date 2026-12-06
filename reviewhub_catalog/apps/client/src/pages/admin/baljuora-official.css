@@ -1,7 +1,9 @@
 /* 발주오라 대시보드 숫자 칸(2026-11-27, BaljuoraOfficialPanel.tsx): 판매 현황 화면(한 칸) · 운영 홈(2026-12-02부터 부분별 칸 4개 .bod-widget).
    2026-11-29 다시 그림: 칸 폭(컨테이너)에 맞춰 바뀝니다 — 넓으면 기간별 매출 | 매출처 TOP | 상품별 매출 세 칸, 좁으면 한 줄씩(휴대폰 360px까지 가로 넘침 없음).
-   2026-12-02 두 번째 요청 "기간별 매출·매출처 TOP도 최근 7일처럼 3D로 깔끔하게": 기간별 매출 = 큰 숫자 3D 카드 4개 + 실매출·실매입 내역 카드
-   (기간별 매출 칸 폭 컨테이너 bodp에 맞춰 넓으면 4칸·내역 2칸), 매출처 TOP·상품별 매출 = 줄마다 입체 카드 + 1~3등 3D 메달 + 1등 대비 막대(운영 홈 칸 색). */
+   2026-12-02 두 번째 요청 "기간별 매출·매출처 TOP도 최근 7일처럼 3D로 깔끔하게": 기간별 매출 = 큰 숫자 카드 4개 + 실매출·실매입 내역 카드
+   (기간별 매출 칸 폭 컨테이너 bodp에 맞춰 넓으면 4칸·내역 2칸), 매출처 TOP·상품별 매출 = 줄마다 카드 + 1~3등 번호 + 1등 대비 막대(운영 홈 칸 색).
+   2026-12-06 관리자 요청("3D로 바꾸고 나서 버벅거린다 — 메뉴만 3D, 나머지는 예전 2D로"): 그라데이션·겹친 그림자·drop-shadow를 모두 걷어내고
+   흰 카드 + 칸 색 테두리 + 2D 선 아이콘(색만 남김). */
 .bod-panel { display: grid; gap: 14px; min-width: 0; container-type: inline-size; container-name: bod; }
 .bod-panel.is-loading { opacity: .7; }
 .bod-panel .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -12,11 +14,11 @@
 .bod-head-text { display: grid; gap: 3px; min-width: 0; }
 .bod-head h2 { margin: 0; color: #151a12; font-size: 17px; font-weight: 850; line-height: 1.35; }
 .bod-head p { margin: 0; color: #6a6c6a; font-size: 12.5px; font-weight: 650; line-height: 1.45; }
-.bod-status { display: inline-flex; align-items: center; justify-self: start; gap: 6px; margin-top: 4px; padding: 5px 12px 5px 10px; border: 1px solid transparent; border-radius: 999px; font-size: 12.5px; font-weight: 850; line-height: 1.35; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), 0 4px 10px -7px rgba(16, 24, 40, .35); }
-.bod-status.is-same { border-color: #bfe8d0; color: #0b6b48; background: linear-gradient(180deg, #f1fcf6 0%, #daf3e5 100%); }
-.bod-status.is-diff { border-color: #f6d09c; color: #9a4a00; background: linear-gradient(180deg, #fff9ef 0%, #ffe7c6 100%); }
-.bod-refresh { display: inline-grid; place-items: center; width: 38px; height: 38px; border: 1px solid #dde4d8; border-radius: 12px; color: #3d4a37; background: linear-gradient(180deg, #ffffff 0%, #eff4ec 100%); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(16, 24, 40, .08), 0 6px 12px -8px rgba(16, 24, 40, .35); cursor: pointer; transition: transform .12s ease, box-shadow .12s ease; }
-.bod-refresh:hover:not(:disabled) { transform: translateY(-1px); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(16, 24, 40, .08), 0 9px 16px -9px rgba(16, 24, 40, .4); }
+.bod-status { display: inline-flex; align-items: center; justify-self: start; gap: 6px; margin-top: 4px; padding: 5px 12px 5px 10px; border: 1px solid transparent; border-radius: 999px; font-size: 12.5px; font-weight: 850; line-height: 1.35; box-shadow: none; }
+.bod-status.is-same { border-color: #bfe8d0; color: #0b6b48; background: #daf3e5; }
+.bod-status.is-diff { border-color: #f6d09c; color: #9a4a00; background: #ffe7c6; }
+.bod-refresh { display: inline-grid; place-items: center; width: 38px; height: 38px; border: 1px solid #dde4d8; border-radius: 12px; color: #3d4a37; background: #eff4ec; box-shadow: none; cursor: pointer; transition: transform .12s ease, box-shadow .12s ease; }
+.bod-refresh:hover:not(:disabled) { background: #e6eee1; }
 .bod-refresh:active:not(:disabled) { transform: translateY(0); }
 .bod-refresh:disabled { opacity: .6; cursor: default; }
 .bod-refresh .is-spinning { animation: bod-spin 1s linear infinite; }
@@ -44,27 +46,26 @@
 .bod-check.is-diff { padding: 1px 6px; border-radius: 6px; color: #9a4a00; background: #fff1dd; font-variant-numeric: tabular-nums; }
 .bod-check.is-muted { color: #8a918a; font-weight: 700; }
 
-/* 최근 7일간 주문 현황: 누르면 주문 목록 (2026-12-02 입체 카드 · 상태마다 색 · 3D 그림 · ✓는 오른쪽 위 둥근 초록 배지) */
-.bod-recent { gap: 12px; padding: 14px; border: 1px solid #e0e8da; border-radius: 18px; background: linear-gradient(180deg, #fbfdf9 0%, #f2f7ee 100%); box-shadow: inset 0 1px 0 #fff, 0 12px 26px -22px rgba(16, 24, 14, .45); }
+/* 최근 7일간 주문 현황: 누르면 주문 목록 (2026-12-02 상태마다 색 · ✓는 오른쪽 위 둥근 초록 배지 — 2026-12-06 입체 카드·3D 그림 → 흰 카드·2D 아이콘) */
+.bod-recent { gap: 12px; padding: 14px; border: 1px solid #e0e8da; border-radius: 18px; background: #fff; box-shadow: none; }
 .bod-tiles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
 .bod-tile {
   --t-ink: #166534; --t-soft: #effaf2; --t-line: #cfeed9; --t-glow: rgba(22, 163, 74, .3); --t-icon: #ddf4e4;
   position: relative; display: grid; align-content: start; justify-items: start; gap: 1px; min-width: 0; min-height: 100px;
   padding: 10px 10px 11px 11px; border: 1px solid var(--t-line); border-radius: 16px; color: inherit;
-  background: linear-gradient(180deg, #ffffff 0%, var(--t-soft) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), 0 1px 2px rgba(16, 24, 40, .05), 0 10px 18px -14px var(--t-glow);
+  background: #fff;
+  box-shadow: none;
   font: inherit; text-align: left; cursor: pointer;
   transition: transform .14s ease, box-shadow .14s ease;
 }
-.bod-tile:hover { transform: translateY(-2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), 0 1px 2px rgba(16, 24, 40, .05), 0 16px 26px -14px var(--t-glow); }
-.bod-tile:active { transform: translateY(0); }
+.bod-tile:hover { background: var(--t-soft); }
 .bod-tile:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2px; }
-.bod-tile-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 36px; height: 36px; margin-bottom: 5px; border-radius: 12px; background: linear-gradient(180deg, #ffffff 0%, var(--t-icon) 100%); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .05), 0 4px 10px -5px var(--t-glow); }
-.bod-3d { display: block; object-fit: contain; pointer-events: none; }
-.bod-tile-icon .bod-3d { width: 24px; height: 24px; }
+.bod-tile-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 36px; height: 36px; margin-bottom: 5px; border-radius: 12px; color: var(--t-ink); background: var(--t-icon); }
+.bod-ic { display: block; flex: 0 0 auto; pointer-events: none; }
+.bod-tile-icon .bod-ic { width: 18px; height: 18px; }
 .bod-tile em { max-width: 100%; overflow: hidden; color: var(--t-ink); font-size: 12px; font-style: normal; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
 .bod-tile b { color: #14210f; font-size: 21px; font-weight: 900; letter-spacing: -.01em; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.bod-tile .bod-check.is-same { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: #fff; background: linear-gradient(180deg, #34d399 0%, #059669 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 3px 7px -2px rgba(5, 150, 105, .55); }
+.bod-tile .bod-check.is-same { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: #fff; background: #059669; box-shadow: none; }
 .bod-tile .bod-check.is-same svg { width: 15px; height: 15px; stroke-width: 3; }
 .bod-tile .bod-check.is-same svg circle { display: none; }
 .bod-tile .bod-check.is-diff { margin-top: 2px; }
@@ -75,28 +76,28 @@
 .bod-tile.is-preparing { --t-ink: #9a3412; --t-soft: #fff3ec; --t-line: #fad7c2; --t-glow: rgba(234, 88, 12, .28); --t-icon: #ffe7d8; }
 .bod-tile.is-shipping { --t-ink: #115e59; --t-soft: #ebfaf7; --t-line: #c6ebe4; --t-glow: rgba(13, 148, 136, .3); --t-icon: #d9f4ef; }
 .bod-tile.is-delivered { --t-ink: #166534; --t-soft: #effaf2; --t-line: #cfeed9; --t-glow: rgba(22, 163, 74, .3); --t-icon: #ddf4e4; }
-.bod-tile.is-total { --t-ink: #163300; --t-soft: #def4c8; --t-line: #c3e4a4; --t-glow: rgba(77, 154, 31, .38); --t-icon: #f0fbe6; background: linear-gradient(135deg, #f7fdf0 0%, #ddf3c6 100%); }
+.bod-tile.is-total { --t-ink: #163300; --t-soft: #def4c8; --t-line: #c3e4a4; --t-glow: rgba(77, 154, 31, .38); --t-icon: #f0fbe6; background: #ddf3c6; }
 .bod-tile.is-total .bod-tile-icon { width: 40px; height: 40px; }
-.bod-tile.is-total .bod-tile-icon .bod-3d { width: 30px; height: 30px; }
+.bod-tile.is-total .bod-tile-icon .bod-ic { width: 22px; height: 22px; }
 .bod-tile.is-total b { color: #163300; }
 .bod-cs { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .bod-cs-title { color: #8a3b12; font-size: 12px; font-weight: 850; }
-.bod-cs-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 12px 0 8px; border: 1px solid #f6d3b4; border-radius: 999px; color: #8a3b12; background: linear-gradient(180deg, #fffaf5 0%, #ffecdc 100%); box-shadow: inset 0 1px 0 #fff, 0 5px 10px -8px rgba(194, 65, 12, .55); font: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer; transition: transform .12s ease, box-shadow .12s ease; }
-.bod-cs-chip .bod-3d { width: 16px; height: 16px; }
+.bod-cs-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 12px 0 8px; border: 1px solid #f6d3b4; border-radius: 999px; color: #8a3b12; background: #ffecdc; box-shadow: none; font: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer; transition: transform .12s ease, box-shadow .12s ease; }
+.bod-cs-chip .bod-ic { width: 15px; height: 15px; }
 .bod-cs-chip b { font-size: 14.5px; font-weight: 900; font-variant-numeric: tabular-nums; }
-.bod-cs-chip:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 #fff, 0 8px 14px -9px rgba(194, 65, 12, .6); }
+.bod-cs-chip:hover { border-color: #eeb98f; }
 .bod-cs-chip:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2px; }
 .bod-cs-ours { color: #8a918a; font-size: 11.5px; font-weight: 700; }
 
 /* 세 칸 */
 .bod-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.bod-block { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px; border: 1px solid #e2e9dd; border-radius: 18px; background: linear-gradient(180deg, #ffffff 0%, #f9fbf7 100%); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(16, 24, 40, .04), 0 14px 28px -24px rgba(16, 24, 14, .5); }
+.bod-block { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px; border: 1px solid #e2e9dd; border-radius: 18px; background: #fff; box-shadow: none; }
 
 /* 기간별 매출: 기간 탭 + 날짜 + 큰 숫자 카드 + 내역. 칸 폭(bodp)에 맞춰 카드 4칸/2칸, 내역 2칸/1칸 */
 .bod-periods-view { display: grid; gap: 10px; min-width: 0; container: bodp / inline-size; }
-.bod-period-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 13px; background: linear-gradient(180deg, #ebf0e7 0%, #e4eadf 100%); box-shadow: inset 0 1px 2px rgba(16, 24, 14, .1); }
+.bod-period-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 13px; background: #e4eadf; box-shadow: none; }
 .bod-period-tab { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 34px; padding: 0 6px; border: 0; border-radius: 9px; color: #4b5448; background: transparent; font: inherit; font-size: 13px; font-weight: 800; white-space: nowrap; cursor: pointer; }
-.bod-period-tab.is-active { color: #151a12; background: linear-gradient(180deg, #ffffff 0%, #f5f8f2 100%); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(20, 30, 15, .06), 0 3px 8px -3px rgba(20, 30, 15, .3); }
+.bod-period-tab.is-active { color: #151a12; background: #f5f8f2; box-shadow: none; }
 .bod-period-tab:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 1px; }
 .bod-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
 .bod-dot.is-same { background: #159565; }
@@ -108,20 +109,20 @@
 .bod-period-range span { color: #6b6fa8; font-size: 11.5px; font-weight: 700; }
 .bod-stmt { display: grid; gap: 10px; min-width: 0; }
 
-/* 큰 숫자 카드(최근 7일 상태 칸과 같은 입체 카드 · 색 · 3D 그림 · ✓ 오른쪽 위 초록 배지) */
+/* 큰 숫자 카드(최근 7일 상태 칸과 같은 카드 · 색 · 2D 아이콘 · ✓ 오른쪽 위 초록 배지) */
 .bod-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .bod-kpi {
   --k-ink: #1e40af; --k-soft: #eef4ff; --k-line: #d3e1fb; --k-glow: rgba(37, 99, 235, .28); --k-icon: #e1ebff;
   position: relative; display: grid; align-content: start; justify-items: start; gap: 1px; min-width: 0;
   padding: 11px 11px 12px 12px; border: 1px solid var(--k-line); border-radius: 16px;
-  background: linear-gradient(180deg, #ffffff 0%, var(--k-soft) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), 0 1px 2px rgba(16, 24, 40, .05), 0 10px 18px -14px var(--k-glow);
+  background: #fff;
+  box-shadow: none;
 }
-.bod-kpi-icon { display: inline-grid; place-items: center; width: 34px; height: 34px; margin-bottom: 5px; border-radius: 11px; background: linear-gradient(180deg, #ffffff 0%, var(--k-icon) 100%); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .05), 0 4px 10px -5px var(--k-glow); }
-.bod-kpi-icon .bod-3d { width: 22px; height: 22px; }
+.bod-kpi-icon { display: inline-grid; place-items: center; width: 34px; height: 34px; margin-bottom: 5px; border-radius: 11px; color: var(--k-ink); background: var(--k-icon); }
+.bod-kpi-icon .bod-ic { width: 18px; height: 18px; }
 .bod-kpi em { max-width: 100%; overflow: hidden; color: var(--k-ink); font-size: 12px; font-style: normal; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
 .bod-kpi > b { max-width: 100%; color: #14210f; font-size: 19px; font-weight: 900; letter-spacing: -.01em; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.bod-kpi > .bod-check.is-same { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: #fff; background: linear-gradient(180deg, #34d399 0%, #059669 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 3px 7px -2px rgba(5, 150, 105, .55); }
+.bod-kpi > .bod-check.is-same { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: #fff; background: #059669; box-shadow: none; }
 .bod-kpi > .bod-check.is-same svg { width: 15px; height: 15px; stroke-width: 3; }
 .bod-kpi > .bod-check.is-same svg circle { display: none; }
 .bod-kpi > .bod-check.is-diff { margin-top: 3px; }
@@ -129,15 +130,15 @@
 .bod-kpi-sub b { color: #14210f; font-weight: 850; font-variant-numeric: tabular-nums; }
 .bod-kpi.is-sales { --k-ink: #166534; --k-soft: #effaf2; --k-line: #cfeed9; --k-glow: rgba(22, 163, 74, .3); --k-icon: #ddf4e4; }
 .bod-kpi.is-purchase { --k-ink: #9a3412; --k-soft: #fff3ec; --k-line: #fad7c2; --k-glow: rgba(234, 88, 12, .28); --k-icon: #ffe7d8; }
-.bod-kpi.is-margin { --k-ink: #163300; --k-soft: #def4c8; --k-line: #c3e4a4; --k-glow: rgba(77, 154, 31, .38); --k-icon: #f0fbe6; background: linear-gradient(135deg, #f7fdf0 0%, #ddf3c6 100%); }
+.bod-kpi.is-margin { --k-ink: #163300; --k-soft: #def4c8; --k-line: #c3e4a4; --k-glow: rgba(77, 154, 31, .38); --k-icon: #f0fbe6; background: #ddf3c6; }
 .bod-kpi.is-margin > b { color: #163300; }
 
 /* 실매출·실매입 내역(발주오라 월별 통계 줄) */
 .bod-breakdown { display: grid; gap: 10px; }
-.bod-breakdown-card { display: grid; align-content: start; gap: 2px; min-width: 0; padding: 10px 12px 8px; border: 1px solid #e3eadf; border-radius: 14px; background: linear-gradient(180deg, #ffffff 0%, #f8faf6 100%); box-shadow: inset 0 1px 0 #fff, 0 6px 14px -12px rgba(16, 24, 14, .4); }
+.bod-breakdown-card { display: grid; align-content: start; gap: 2px; min-width: 0; padding: 10px 12px 8px; border: 1px solid #e3eadf; border-radius: 14px; background: #fff; box-shadow: none; }
 .bod-breakdown-card h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; color: #3d4a37; font-size: 12.5px; font-weight: 850; }
-.bod-breakdown-card h4::before { content: ""; flex: 0 0 auto; width: 8px; height: 8px; border-radius: 3px; background: linear-gradient(180deg, #4ade80, #16a34a); }
-.bod-breakdown-card.is-purchase h4::before { background: linear-gradient(180deg, #fb923c, #ea580c); }
+.bod-breakdown-card h4::before { content: ""; flex: 0 0 auto; width: 8px; height: 8px; border-radius: 3px; background: #16a34a; }
+.bod-breakdown-card.is-purchase h4::before { background: #ea580c; }
 .bod-breakdown-card dl { display: grid; gap: 1px; margin: 0; }
 /* 이름은 한 줄(부호와 같이), 자리가 모자라면 숫자 옆 DB센터 표시가 아래 줄로(휴대폰 360px) */
 .bod-stmt-row { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); align-items: center; gap: 2px 10px; min-height: 28px; }
@@ -147,33 +148,35 @@
 .bod-stmt-row dd { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 6px; min-width: 0; margin: 0; text-align: right; }
 .bod-stmt-row dd b { color: #1f2a1b; font-size: 13.5px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* 매출처 TOP · 상품별 매출: 줄마다 입체 카드 + 1~3등 3D 메달(금·은·동 빛 카드) + 1등 대비 막대 */
+/* 매출처 TOP · 상품별 매출: 줄마다 카드 + 1~3등 금·은·동 번호(2026-12-06 3D 메달 → 2D) + 1등 대비 막대 */
 .bod-rank { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .bod-rank li {
   position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 10px; min-width: 0;
   padding: 10px 12px; border: 1px solid #e5ebe1; border-radius: 14px;
-  background: linear-gradient(180deg, #ffffff 0%, #f8faf6 100%);
-  box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(16, 24, 40, .04), 0 8px 16px -14px rgba(16, 24, 14, .45);
+  background: #fff;
+  box-shadow: none;
 }
-.bod-rank li.is-top-1 { border-color: #f0dc95; background: linear-gradient(180deg, #fffdf3 0%, #fff3cc 100%); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(16, 24, 40, .04), 0 10px 18px -14px rgba(201, 145, 0, .6); }
-.bod-rank li.is-top-2 { border-color: #dce2ea; background: linear-gradient(180deg, #fcfdfe 0%, #edf0f5 100%); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(16, 24, 40, .04), 0 10px 18px -14px rgba(90, 100, 115, .5); }
-.bod-rank li.is-top-3 { border-color: #f0d5ba; background: linear-gradient(180deg, #fffaf5 0%, #fdead7 100%); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(16, 24, 40, .04), 0 10px 18px -14px rgba(170, 90, 30, .5); }
-.bod-no { display: inline-grid; place-items: center; justify-self: center; width: 28px; height: 28px; border-radius: 50%; color: #163300; background: linear-gradient(180deg, #f0fbe6 0%, #d6efc0 100%); box-shadow: inset 0 1px 0 #fff, 0 3px 6px -2px rgba(22, 51, 0, .4); font-size: 12.5px; font-weight: 850; font-variant-numeric: tabular-nums; }
-.bod-no.is-medal { width: 34px; height: 34px; border-radius: 0; background: none; box-shadow: none; }
-.bod-no.is-medal .bod-3d { width: 32px; height: 32px; filter: drop-shadow(0 3px 3px rgba(14, 15, 12, .22)); }
+.bod-rank li.is-top-1 { border-color: #f0dc95; }
+.bod-rank li.is-top-2 { border-color: #dce2ea; }
+.bod-rank li.is-top-3 { border-color: #f0d5ba; }
+.bod-no { display: inline-grid; place-items: center; justify-self: center; width: 28px; height: 28px; border-radius: 50%; color: #163300; background: #d6efc0; box-shadow: none; font-size: 12.5px; font-weight: 850; font-variant-numeric: tabular-nums; }
+.bod-no.is-top { font-weight: 900; }
+.bod-no.is-1 { color: #6b4a00; background: #ffe7a3; }
+.bod-no.is-2 { color: #3b4656; background: #e3e8ef; }
+.bod-no.is-3 { color: #7c3d0c; background: #fbd9bb; }
 .bod-rank-body { display: grid; gap: 3px; min-width: 0; }
 .bod-rank strong { min-width: 0; color: #151a12; font-size: 13.5px; font-weight: 800; line-height: 1.4; overflow-wrap: anywhere; }
 .bod-rank-nums { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 10px; min-width: 0; }
 /* 상품별 매출: 메달/순위 · 썸네일 · 이름/숫자(2026-11-30, 오늘 잘 팔린 상품과 같은 사진 칸 — 연결 상품이 없으면 상자 그림) */
 .bod-rank.is-products li { grid-template-columns: 34px 42px minmax(0, 1fr); }
-.bod-rank.is-products .sa-thumb { width: 42px !important; height: 42px !important; border-radius: 11px; background: #fff; box-shadow: inset 0 0 0 1px rgba(14, 15, 12, .06), 0 6px 12px -8px rgba(14, 15, 12, .45); }
+.bod-rank.is-products .sa-thumb { width: 42px !important; height: 42px !important; border-radius: 11px; background: #fff; box-shadow: inset 0 0 0 1px rgba(14, 15, 12, .06); }
 .bod-num { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; min-width: 0; color: #6a6c6a; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .bod-num em { font-style: normal; }
 .bod-num b { color: #163300; font-weight: 850; white-space: nowrap; }
 .bod-num.is-amount { justify-content: flex-end; margin-left: auto; }
 .bod-num.is-amount b { color: #151a12; font-size: 14.5px; font-weight: 900; }
 .bod-share { display: block; height: 5px; margin-top: 3px; overflow: hidden; border-radius: 999px; background: rgba(14, 15, 12, .07); }
-.bod-share i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--ahb-tone, #4b9a2f) 0%, var(--ahb-line, rgba(75, 154, 47, .45)) 100%); }
+.bod-share i { display: block; height: 100%; border-radius: inherit; background: var(--ahb-tone, #4b9a2f); }
 
 .bod-cs-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 10px; border-radius: 10px; color: #8a4b00; background: #fff6e5; font-size: 12px; font-weight: 700; line-height: 1.5; }
 .bod-cs-note svg { flex: 0 0 auto; margin-top: 2px; }
@@ -197,7 +200,7 @@
   .bod-tiles { gap: 8px; }
   .bod-tile:not(.is-total) { min-height: 96px; padding: 9px 8px 10px 9px; }
   .bod-tile:not(.is-total) .bod-tile-icon { width: 32px; height: 32px; border-radius: 11px; }
-  .bod-tile:not(.is-total) .bod-tile-icon .bod-3d { width: 22px; height: 22px; }
+  .bod-tile:not(.is-total) .bod-tile-icon .bod-ic { width: 17px; height: 17px; }
 }
 @container bod (max-width: 640px) {
   .bod-grid { grid-template-columns: minmax(0, 1fr); }
@@ -214,8 +217,6 @@
   .bod-rank li { gap: 8px; padding: 9px 10px; }
   .bod-rank.is-products li { grid-template-columns: 30px 38px minmax(0, 1fr); }
   .bod-rank.is-products .sa-thumb { width: 38px !important; height: 38px !important; }
-  .bod-no.is-medal { width: 30px; height: 30px; }
-  .bod-no.is-medal .bod-3d { width: 28px; height: 28px; }
 }
 /* 기간별 매출 칸이 넓으면(운영 홈 한 줄 전체·판매 현황에서 칸이 하나뿐) 숫자 카드 4칸 · 내역 2칸 나란히 */
 @container bodp (min-width: 600px) {
@@ -234,7 +235,7 @@
   .bod-kpi > b { font-size: 17px; }
   .bod-kpi > .bod-check.is-same { top: 8px; right: 8px; width: 18px; height: 18px; }
   .bod-kpi-icon { width: 30px; height: 30px; }
-  .bod-kpi-icon .bod-3d { width: 20px; height: 20px; }
+  .bod-kpi-icon .bod-ic { width: 17px; height: 17px; }
   .bod-stmt-row dt { font-size: 12px; }
 }
 
@@ -248,51 +249,52 @@
 }
 
 /* 다크 모드(2026-12-02 입체 카드): 자동 다크 규칙이 색 값을 어둡게만 바꿔 탁해지지 않게 손으로 맞춤 */
-html[data-theme="dark"] .bod-recent { border-color: #243041; background: linear-gradient(180deg, #151d29 0%, #111823 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .03), 0 12px 26px -20px rgba(0, 0, 0, .8); }
-html[data-theme="dark"] .bod-tile { --t-ink: #86efac; --t-soft: #15231c; --t-line: rgba(74, 222, 128, .26); --t-glow: rgba(0, 0, 0, .65); --t-icon: rgba(255, 255, 255, .1); background: linear-gradient(180deg, #1b2533 0%, #151d29 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 10px 18px -12px rgba(0, 0, 0, .75); }
-html[data-theme="dark"] .bod-tile:hover { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 16px 26px -12px rgba(0, 0, 0, .85); }
+html[data-theme="dark"] .bod-recent { border-color: #243041; background: #111823; box-shadow: none; }
+html[data-theme="dark"] .bod-tile { --t-ink: #86efac; --t-soft: #15231c; --t-line: rgba(74, 222, 128, .26); --t-glow: rgba(0, 0, 0, .65); --t-icon: rgba(255, 255, 255, .1); background: #151d29; box-shadow: none; }
+html[data-theme="dark"] .bod-tile:hover { background: #1b2533; }
 html[data-theme="dark"] .bod-tile.is-pending { --t-ink: #fcd34d; --t-line: rgba(251, 191, 36, .3); }
 html[data-theme="dark"] .bod-tile.is-accepted { --t-ink: #93c5fd; --t-line: rgba(96, 165, 250, .32); }
 html[data-theme="dark"] .bod-tile.is-purchased { --t-ink: #c4b5fd; --t-line: rgba(167, 139, 250, .32); }
 html[data-theme="dark"] .bod-tile.is-preparing { --t-ink: #fdba74; --t-line: rgba(251, 146, 60, .32); }
 html[data-theme="dark"] .bod-tile.is-shipping { --t-ink: #5eead4; --t-line: rgba(45, 212, 191, .3); }
 html[data-theme="dark"] .bod-tile.is-delivered { --t-ink: #86efac; --t-line: rgba(74, 222, 128, .28); }
-html[data-theme="dark"] .bod-tile.is-total { --t-ink: #c6f6a3; --t-line: rgba(159, 232, 112, .34); background: linear-gradient(135deg, #1f3320 0%, #182a1a 100%); }
+html[data-theme="dark"] .bod-tile.is-total { --t-ink: #c6f6a3; --t-line: rgba(159, 232, 112, .34); background: #182a1a; }
 html[data-theme="dark"] .bod-tile b, html[data-theme="dark"] .bod-tile.is-total b { color: #f1f5f9; }
-html[data-theme="dark"] .bod-tile-icon { background: linear-gradient(180deg, rgba(255, 255, 255, .14) 0%, rgba(255, 255, 255, .06) 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 4px 10px -6px rgba(0, 0, 0, .7); }
+html[data-theme="dark"] .bod-tile-icon { background: rgba(255, 255, 255, .06); box-shadow: none; }
 html[data-theme="dark"] .bod-cs-title { color: #fdba74; }
-html[data-theme="dark"] .bod-cs-chip { border-color: rgba(251, 146, 60, .32); color: #fed7aa; background: linear-gradient(180deg, #2a1f18 0%, #231912 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04), 0 6px 12px -9px rgba(0, 0, 0, .8); }
-html[data-theme="dark"] .bod-status.is-same { border-color: rgba(52, 211, 153, .32); color: #6ee7b7; background: linear-gradient(180deg, #13281f 0%, #0f2119 100%); box-shadow: none; }
-html[data-theme="dark"] .bod-status.is-diff { border-color: rgba(251, 191, 36, .32); color: #fcd34d; background: linear-gradient(180deg, #2b2213 0%, #241b0e 100%); box-shadow: none; }
-html[data-theme="dark"] .bod-refresh { border-color: #2a3548; color: #cbd5e1; background: linear-gradient(180deg, #1d2839 0%, #172131 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 6px 12px -8px rgba(0, 0, 0, .8); }
-html[data-theme="dark"] .bod-block { border-color: #243041; background: linear-gradient(180deg, #161e2b 0%, #131a26 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .03), 0 14px 28px -22px rgba(0, 0, 0, .85); }
-html[data-theme="dark"] .bod-period-tabs { background: linear-gradient(180deg, #0f1621 0%, #0d131d 100%); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .5); }
-html[data-theme="dark"] .bod-period-tab.is-active { color: #f1f5f9; background: linear-gradient(180deg, #243044 0%, #1d2839 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 3px 8px -3px rgba(0, 0, 0, .7); }
-html[data-theme="dark"] .bod-no { color: #c6f6a3; background: linear-gradient(180deg, #24361f 0%, #1c2c18 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); }
-html[data-theme="dark"] .bod-no.is-medal { background: none; box-shadow: none; }
-html[data-theme="dark"] .bod-no.is-medal .bod-3d { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .5)); }
+html[data-theme="dark"] .bod-cs-chip { border-color: rgba(251, 146, 60, .32); color: #fed7aa; background: #231912; box-shadow: none; }
+html[data-theme="dark"] .bod-status.is-same { border-color: rgba(52, 211, 153, .32); color: #6ee7b7; background: #0f2119; box-shadow: none; }
+html[data-theme="dark"] .bod-status.is-diff { border-color: rgba(251, 191, 36, .32); color: #fcd34d; background: #241b0e; box-shadow: none; }
+html[data-theme="dark"] .bod-refresh { border-color: #2a3548; color: #cbd5e1; background: #172131; box-shadow: none; }
+html[data-theme="dark"] .bod-block { border-color: #243041; background: #131a26; box-shadow: none; }
+html[data-theme="dark"] .bod-period-tabs { background: #0d131d; box-shadow: none; }
+html[data-theme="dark"] .bod-period-tab.is-active { color: #f1f5f9; background: #1d2839; box-shadow: none; }
+html[data-theme="dark"] .bod-no { color: #c6f6a3; background: #1c2c18; box-shadow: none; }
+html[data-theme="dark"] .bod-no.is-1 { color: #fde68a; background: #3a3016; }
+html[data-theme="dark"] .bod-no.is-2 { color: #e2e8f0; background: #2b3340; }
+html[data-theme="dark"] .bod-no.is-3 { color: #fed7aa; background: #3a2617; }
 html[data-theme="dark"] .bod-widget > .bod-head { border-bottom-color: var(--ahb-rule, #243041); }
 html[data-theme="dark"] .bod-updated { color: #8b97a8; }
-html[data-theme="dark"] .bod-kpi { --k-ink: #93c5fd; --k-line: rgba(96, 165, 250, .32); --k-glow: rgba(0, 0, 0, .65); --k-icon: rgba(255, 255, 255, .1); background: linear-gradient(180deg, #1b2533 0%, #151d29 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 10px 18px -12px rgba(0, 0, 0, .75); }
+html[data-theme="dark"] .bod-kpi { --k-ink: #93c5fd; --k-line: rgba(96, 165, 250, .32); --k-glow: rgba(0, 0, 0, .65); --k-icon: rgba(255, 255, 255, .1); background: #151d29; box-shadow: none; }
 html[data-theme="dark"] .bod-kpi.is-sales { --k-ink: #86efac; --k-line: rgba(74, 222, 128, .3); }
 html[data-theme="dark"] .bod-kpi.is-purchase { --k-ink: #fdba74; --k-line: rgba(251, 146, 60, .32); }
-html[data-theme="dark"] .bod-kpi.is-margin { --k-ink: #c6f6a3; --k-line: rgba(159, 232, 112, .34); background: linear-gradient(135deg, #1f3320 0%, #182a1a 100%); }
+html[data-theme="dark"] .bod-kpi.is-margin { --k-ink: #c6f6a3; --k-line: rgba(159, 232, 112, .34); background: #182a1a; }
 html[data-theme="dark"] .bod-kpi > b, html[data-theme="dark"] .bod-kpi.is-margin > b, html[data-theme="dark"] .bod-kpi-sub b { color: #f1f5f9; }
-html[data-theme="dark"] .bod-kpi-icon { background: linear-gradient(180deg, rgba(255, 255, 255, .14) 0%, rgba(255, 255, 255, .06) 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 4px 10px -6px rgba(0, 0, 0, .7); }
+html[data-theme="dark"] .bod-kpi-icon { background: rgba(255, 255, 255, .06); box-shadow: none; }
 html[data-theme="dark"] .bod-kpi-sub { background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px var(--k-line); }
-html[data-theme="dark"] .bod-breakdown-card { border-color: #263244; background: linear-gradient(180deg, #182131 0%, #141c28 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .03), 0 8px 16px -12px rgba(0, 0, 0, .8); }
+html[data-theme="dark"] .bod-breakdown-card { border-color: #263244; background: #141c28; box-shadow: none; }
 html[data-theme="dark"] .bod-breakdown-card h4 { color: #cbd5e1; }
 html[data-theme="dark"] .bod-stmt-row dt { color: #9aa6b6; }
 html[data-theme="dark"] .bod-stmt-row dd b { color: #e5e9f0; }
-html[data-theme="dark"] .bod-rank li { border-color: #263244; background: linear-gradient(180deg, #182131 0%, #141c28 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .03), 0 8px 16px -12px rgba(0, 0, 0, .8); }
-html[data-theme="dark"] .bod-rank li.is-top-1 { border-color: rgba(250, 204, 21, .32); background: linear-gradient(180deg, #2a2616 0%, #211d11 100%); }
-html[data-theme="dark"] .bod-rank li.is-top-2 { border-color: rgba(203, 213, 225, .26); background: linear-gradient(180deg, #222833 0%, #1b2029 100%); }
-html[data-theme="dark"] .bod-rank li.is-top-3 { border-color: rgba(251, 146, 60, .3); background: linear-gradient(180deg, #2a1f18 0%, #221912 100%); }
+html[data-theme="dark"] .bod-rank li { border-color: #263244; background: #141c28; box-shadow: none; }
+html[data-theme="dark"] .bod-rank li.is-top-1 { border-color: rgba(250, 204, 21, .32); background: #211d11; }
+html[data-theme="dark"] .bod-rank li.is-top-2 { border-color: rgba(203, 213, 225, .26); background: #1b2029; }
+html[data-theme="dark"] .bod-rank li.is-top-3 { border-color: rgba(251, 146, 60, .3); background: #221912; }
 html[data-theme="dark"] .bod-rank strong, html[data-theme="dark"] .bod-num.is-amount b { color: #eef2f7; }
 html[data-theme="dark"] .bod-num { color: #9aa6b6; }
 html[data-theme="dark"] .bod-num b { color: #c6f6a3; }
 html[data-theme="dark"] .bod-share { background: rgba(255, 255, 255, .08); }
-html[data-theme="dark"] .bod-share i { background: linear-gradient(90deg, var(--ahb-tone, #7cc94a) 0%, var(--ahb-line, rgba(124, 201, 74, .4)) 100%); }
+html[data-theme="dark"] .bod-share i { background: var(--ahb-tone, #7cc94a); }
 html[data-theme="dark"] .bod-rank.is-products .sa-thumb { background: #1d2635; }
 
 @media (prefers-reduced-motion: reduce) {

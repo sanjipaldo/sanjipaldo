@@ -1,168 +1,67 @@
-/* 관리자·공급사 센터 공용 3D 아이콘(2026-12-03 관리자 요청 "메인 홈처럼 각 메뉴도 통일성 있게 3D로") — Icon3D.tsx
- * 받침은 운영 홈 칸 아이콘(.ahb-icon3d)과 같은 모양: 흰색 → 옅은 칸 색 그라데이션 + 위 밝은 선 + 아래 옅은 그늘 + 칸 색 그림자.
- * 색(tone)은 메뉴 묶음 색: 홈 초록 · 상품 관리 주황 · 발주오라 도매몰 파랑 · 공급사·입점 보라 · 공지·운영 청록 · 설정 회색(+ 빨강).
- * 자동 다크 규칙(postcss-doogo-dark)이 규칙마다 만든 다크 규칙보다 아래 html[data-theme="dark"] 규칙이 뒤에 있어 이 값이 쓰입니다. */
+/* 관리자·공급사 센터 공용 아이콘 칸 — Icon3D.tsx
+ * 2026-12-06 관리자 요청("3D로 바꾸고 나서 버벅거린다 — 메뉴만 3D, 나머지는 예전 2D로")으로 2D 선 아이콘 + 옅은 색 칸 하나입니다.
+ * 그라데이션·겹친 그림자·필터·:has() 규칙을 쓰지 않습니다(휴대폰에서 화면 그리기·스타일 계산이 무거웠음).
+ * 색(tone)은 메뉴 묶음 색: 홈 초록 · 상품 관리 주황 · 발주오라 도매몰 파랑 · 공급사·입점 보라 · 공지·운영 청록 · 설정 회색(+ 빨강). */
 .icon3d {
-  --i3-soft: #dff2d0; --i3-line: rgba(75, 154, 47, .34); --i3-glow: rgba(75, 154, 47, .3); --i3-soft-dark: #1d3a31;
+  --i2-bg: #ebf6e4; --i2-fg: #2f6b1f; --i2-bg-dark: rgba(159, 232, 112, .14); --i2-fg-dark: #b7ee93;
   display: inline-grid; flex: 0 0 auto; place-items: center;
-  width: 44px; height: 44px; border-radius: 14px;
-  background: linear-gradient(150deg, #fff 0%, var(--i3-soft) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -3px 0 rgba(14, 15, 12, .05), 0 0 0 1px var(--i3-line), 0 8px 16px -8px var(--i3-glow);
+  width: 40px; height: 40px; border-radius: 12px;
+  color: var(--i2-fg); background: var(--i2-bg);
 }
-.icon3d img { display: block; width: 30px; height: 30px; object-fit: contain; filter: drop-shadow(0 3px 3px rgba(14, 15, 12, .2)); pointer-events: none; user-select: none; -webkit-user-drag: none; }
-.icon3d.is-sm { width: 34px; height: 34px; border-radius: 11px; }
-.icon3d.is-sm img { width: 22px; height: 22px; }
-.icon3d.is-lg { width: 56px; height: 56px; border-radius: 18px; }
-.icon3d.is-lg img { width: 38px; height: 38px; }
-.icon3d.is-bare { width: auto; height: auto; border-radius: 0; background: none; box-shadow: none; }
-.icon3d.is-bare img { filter: drop-shadow(0 2px 2px rgba(14, 15, 12, .18)); }
-.icon3d.tone-amber { --i3-soft: #fdeed6; --i3-line: rgba(214, 138, 12, .36); --i3-glow: rgba(214, 138, 12, .3); --i3-soft-dark: #473f26; }
-.icon3d.tone-blue { --i3-soft: #e0ebfd; --i3-line: rgba(47, 111, 228, .32); --i3-glow: rgba(47, 111, 228, .28); --i3-soft-dark: #2a3a56; }
-.icon3d.tone-violet { --i3-soft: #ede5fe; --i3-line: rgba(139, 92, 246, .32); --i3-glow: rgba(139, 92, 246, .28); --i3-soft-dark: #3b3d55; }
-.icon3d.tone-teal { --i3-soft: #d9f2ee; --i3-line: rgba(15, 155, 142, .32); --i3-glow: rgba(15, 155, 142, .28); --i3-soft-dark: #1a4448; }
-.icon3d.tone-rose { --i3-soft: #fde3ea; --i3-line: rgba(225, 29, 72, .3); --i3-glow: rgba(225, 29, 72, .26); --i3-soft-dark: #4a2d3a; }
-.icon3d.tone-slate { --i3-soft: #e6ebf1; --i3-line: rgba(71, 85, 105, .28); --i3-glow: rgba(71, 85, 105, .24); --i3-soft-dark: #2f3a4b; }
-/* 지금 화면 색(페이지 제목 받침과 같은 색) — 화면 밖에서 쓰면 초록 */
-.icon3d.tone-page { --i3-soft: var(--pg-soft, #dff2d0); --i3-line: var(--pg-line, rgba(75, 154, 47, .34)); --i3-glow: var(--pg-glow, rgba(75, 154, 47, .3)); --i3-soft-dark: var(--pg-soft-dark, #1d3a31); }
-html[data-theme="dark"] .icon3d { background: linear-gradient(150deg, var(--i3-soft-dark) 0%, #101722 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 -3px 0 rgba(0, 0, 0, .25), 0 0 0 1px var(--i3-line), 0 8px 18px -8px var(--i3-glow); }
-html[data-theme="dark"] .icon3d.is-bare { background: none; box-shadow: none; }
-html[data-theme="dark"] .icon3d img { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .45)); }
+.icon3d svg { display: block; pointer-events: none; }
+.icon3d.is-sm { width: 32px; height: 32px; border-radius: 10px; }
+.icon3d.is-lg { width: 48px; height: 48px; border-radius: 14px; }
+.icon3d.is-bare { width: auto; height: auto; border-radius: 0; background: none; }
+.icon3d.tone-amber { --i2-bg: #fdf1dc; --i2-fg: #a35f00; --i2-bg-dark: rgba(245, 166, 35, .16); --i2-fg-dark: #f8c977; }
+.icon3d.tone-blue { --i2-bg: #e6eefc; --i2-fg: #2a5fc4; --i2-bg-dark: rgba(96, 148, 245, .16); --i2-fg-dark: #a9c4fb; }
+.icon3d.tone-violet { --i2-bg: #efe9fd; --i2-fg: #6d45d6; --i2-bg-dark: rgba(150, 120, 245, .16); --i2-fg-dark: #c8b5fb; }
+.icon3d.tone-teal { --i2-bg: #e0f3f0; --i2-fg: #0b7d73; --i2-bg-dark: rgba(45, 190, 175, .16); --i2-fg-dark: #8fe0d6; }
+.icon3d.tone-rose { --i2-bg: #fde7ec; --i2-fg: #c0153f; --i2-bg-dark: rgba(240, 90, 120, .16); --i2-fg-dark: #f7a8ba; }
+.icon3d.tone-slate { --i2-bg: #edf0f4; --i2-fg: #475569; --i2-bg-dark: rgba(148, 163, 184, .16); --i2-fg-dark: #cbd5e1; }
+html[data-theme="dark"] .icon3d { color: var(--i2-fg-dark); background: var(--i2-bg-dark); }
+html[data-theme="dark"] .icon3d.is-bare { background: none; }
 @media (max-width: 720px) {
-  .icon3d { width: 40px; height: 40px; border-radius: 13px; }
-  .icon3d img { width: 27px; height: 27px; }
-  .icon3d.is-lg { width: 48px; height: 48px; border-radius: 16px; }
-  .icon3d.is-lg img { width: 32px; height: 32px; }
-  .icon3d.is-sm { width: 32px; height: 32px; border-radius: 10px; }
-  .icon3d.is-sm img { width: 21px; height: 21px; }
+  .icon3d { width: 36px; height: 36px; border-radius: 11px; }
+  .icon3d.is-lg { width: 44px; height: 44px; border-radius: 13px; }
+  .icon3d.is-sm { width: 30px; height: 30px; border-radius: 9px; }
   .icon3d.is-bare { width: auto; height: auto; }
 }
 
-/* ── 페이지 제목 3D 그림(관리자·공급사 센터 모든 메뉴) ─────────────────────────────
- * 본문 칸(.admin-content)에 pageIconProps(그림, 색) → --page-icon · data-page-tone. 그 안의 모든 '.admin-page-heading' 글자 묶음 왼쪽에
- * 받침(::before) + 그림(::after)을 그립니다(제목 줄 모양·버튼 자리는 그대로, 글자만 오른쪽으로). */
-.admin-content[data-page-tone] {
-  --pg-soft: #dff2d0; --pg-line: rgba(75, 154, 47, .34); --pg-glow: rgba(75, 154, 47, .3); --pg-soft-dark: #1d3a31;
-}
-.admin-content[data-page-tone="amber"] { --pg-soft: #fdeed6; --pg-line: rgba(214, 138, 12, .36); --pg-glow: rgba(214, 138, 12, .3); --pg-soft-dark: #473f26; }
-.admin-content[data-page-tone="blue"] { --pg-soft: #e0ebfd; --pg-line: rgba(47, 111, 228, .32); --pg-glow: rgba(47, 111, 228, .28); --pg-soft-dark: #2a3a56; }
-.admin-content[data-page-tone="violet"] { --pg-soft: #ede5fe; --pg-line: rgba(139, 92, 246, .32); --pg-glow: rgba(139, 92, 246, .28); --pg-soft-dark: #3b3d55; }
-.admin-content[data-page-tone="teal"] { --pg-soft: #d9f2ee; --pg-line: rgba(15, 155, 142, .32); --pg-glow: rgba(15, 155, 142, .28); --pg-soft-dark: #1a4448; }
-.admin-content[data-page-tone="rose"] { --pg-soft: #fde3ea; --pg-line: rgba(225, 29, 72, .3); --pg-glow: rgba(225, 29, 72, .26); --pg-soft-dark: #4a2d3a; }
-.admin-content[data-page-tone="slate"] { --pg-soft: #e6ebf1; --pg-line: rgba(71, 85, 105, .28); --pg-glow: rgba(71, 85, 105, .24); --pg-soft-dark: #2f3a4b; }
-.admin-content[data-page-tone] .admin-page-heading > div:first-child { position: relative; min-height: 56px; padding-left: 72px; }
-.admin-content[data-page-tone] .admin-page-heading > div:first-child::before {
-  content: ""; position: absolute; top: 0; left: 0; width: 56px; height: 56px; border-radius: 18px;
-  background: linear-gradient(150deg, #fff 0%, var(--pg-soft) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -3px 0 rgba(14, 15, 12, .05), 0 0 0 1px var(--pg-line), 0 10px 20px -10px var(--pg-glow);
-}
-.admin-content[data-page-tone] .admin-page-heading > div:first-child::after {
-  content: ""; position: absolute; top: 9px; left: 9px; width: 38px; height: 38px;
-  background: var(--page-icon) center / contain no-repeat;
-  filter: drop-shadow(0 3px 3px rgba(14, 15, 12, .2)); pointer-events: none;
-}
-html[data-theme="dark"] .admin-content[data-page-tone] .admin-page-heading > div:first-child::before {
-  background: linear-gradient(150deg, var(--pg-soft-dark) 0%, #101722 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 -3px 0 rgba(0, 0, 0, .25), 0 0 0 1px var(--pg-line), 0 10px 22px -10px var(--pg-glow);
-}
-html[data-theme="dark"] .admin-content[data-page-tone] .admin-page-heading > div:first-child::after { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .45)); }
-@media (max-width: 720px) {
-  .admin-content[data-page-tone] .admin-page-heading > div:first-child { min-height: 48px; padding-left: 60px; }
-  .admin-content[data-page-tone] .admin-page-heading > div:first-child::before { width: 48px; height: 48px; border-radius: 16px; }
-  .admin-content[data-page-tone] .admin-page-heading > div:first-child::after { top: 8px; left: 8px; width: 32px; height: 32px; }
-}
-
-/* ── 빈 화면 3D 그림(관리자·공급사 센터 '…이 없어요'·'불러오지 못했어요' 칸) ─────────────
- * 칸마다 들어 있는 선 아이콘(lucide)의 이름으로 같은 뜻의 3D 그림을 고릅니다(그 선 아이콘은 숨김). 받침은 회색 큰 칸. */
-.admin-content .empty-state:has(> svg.lucide)::before {
-  content: ""; display: block; width: 64px; height: 64px; margin: 0 auto 4px; border-radius: 20px;
-  background: url("/assets/icons3d/inbox-tray.webp") center / 40px 40px no-repeat, linear-gradient(150deg, #fff 0%, #e9eef0 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -3px 0 rgba(14, 15, 12, .05), 0 0 0 1px rgba(71, 85, 105, .16), 0 10px 20px -12px rgba(71, 85, 105, .3);
-}
-.admin-content .empty-state:has(> svg.lucide) > svg.lucide { display: none; }
-.admin-content .empty-state:has(> svg.lucide-circle-alert)::before,
-.admin-content .empty-state:has(> svg.lucide-shield-alert)::before,
-.admin-content .empty-state:has(> svg.lucide-triangle-alert)::before { background-image: url("/assets/icons3d/warning.webp"), linear-gradient(150deg, #fff 0%, #fdf0d6 100%); }
-.admin-content .empty-state:has(> svg.lucide-search)::before,
-.admin-content .empty-state:has(> svg.lucide-package-search)::before { background-image: url("/assets/icons3d/magnifying-glass.webp"), linear-gradient(150deg, #fff 0%, #e0ebfd 100%); }
-.admin-content .empty-state:has(> svg.lucide-clipboard-list)::before { background-image: url("/assets/icons3d/clipboard.webp"), linear-gradient(150deg, #fff 0%, #ede5fe 100%); }
-.admin-content .empty-state:has(> svg.lucide-boxes)::before,
-.admin-content .empty-state:has(> svg.lucide-package)::before,
-.admin-content .empty-state:has(> svg.lucide-package-plus)::before { background-image: url("/assets/icons3d/package.webp"), linear-gradient(150deg, #fff 0%, #fdeed6 100%); }
-.admin-content .empty-state:has(> svg.lucide-store)::before { background-image: url("/assets/icons3d/convenience-store.webp"), linear-gradient(150deg, #fff 0%, #e0ebfd 100%); }
-.admin-content .empty-state:has(> svg.lucide-database-backup)::before { background-image: url("/assets/icons3d/floppy-disk.webp"), linear-gradient(150deg, #fff 0%, #d9f2ee 100%); }
-.admin-content .empty-state:has(> svg.lucide-calendar-days)::before { background-image: url("/assets/icons3d/calendar.webp"), linear-gradient(150deg, #fff 0%, #ede5fe 100%); }
-html[data-theme="dark"] .admin-content .empty-state:has(> svg.lucide)::before {
-  background-color: transparent;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 -3px 0 rgba(0, 0, 0, .25), 0 0 0 1px rgba(148, 163, 184, .22), 0 10px 22px -12px rgba(0, 0, 0, .6);
-}
-
-/* ── 카드 제목·숫자 카드 3D 칸 자리(2026-12-03) ───────────────────────────────
- * 카드 제목(.card-heading)은 운영 홈 칸 제목처럼 3D 칸(작게) + 제목, 숫자 카드(.admin-stat-card)는 숫자 오른쪽(휴대폰은 오른쪽 위). */
+/* ── 카드 제목·숫자 카드 아이콘 칸 자리 ───────────────────────────────
+ * 카드 제목(.card-heading)은 아이콘 칸(작게) + 제목, 숫자 카드(.admin-stat-card)는 숫자 오른쪽(휴대폰은 오른쪽 위).
+ * 아이콘 칸이 든 숫자 카드는 화면 코드가 has-stat-icon을 붙입니다(예전 :has() 규칙 대신 — 스타일 계산이 가벼움). */
 .card-heading > .card-heading-3d { flex: 0 0 auto; align-self: flex-start; }
 .admin-stat-card > .stat-card-3d { flex: 0 0 auto; }
 @media (max-width: 720px) {
-  /* 두 칸은 화면 폭을 넘지 않게(320px 휴대폰에서 3D 칸 자리만큼 카드가 넓어져 화면이 13px 가로로 밀리던 것) */
+  /* 두 칸은 화면 폭을 넘지 않게(320px 휴대폰에서 아이콘 칸 자리만큼 카드가 넓어져 화면이 가로로 밀리던 것) */
   .admin-content .admin-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .admin-stat-card:has(> .stat-card-3d) { position: relative; padding-right: 54px; }
-  .admin-stat-card > .stat-card-3d { position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 12px; }
-  .admin-stat-card > .stat-card-3d img { width: 24px; height: 24px; }
+  .admin-stat-card.has-stat-icon { position: relative; padding-right: 54px; }
+  .admin-stat-card > .stat-card-3d { position: absolute; top: 12px; right: 12px; width: 32px; height: 32px; border-radius: 10px; }
 }
 @media (max-width: 359px) {
-  .admin-stat-card:has(> .stat-card-3d) { padding-left: 14px; padding-right: 46px; }
-  .admin-stat-card > .stat-card-3d { top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 11px; }
-  .admin-stat-card > .stat-card-3d img { width: 21px; height: 21px; }
+  .admin-stat-card.has-stat-icon { padding-left: 14px; padding-right: 46px; }
+  .admin-stat-card > .stat-card-3d { top: 10px; right: 10px; width: 28px; height: 28px; border-radius: 9px; }
 }
-/* 공급사 대시보드 숫자 카드(.admin-home-stat): 3D 칸은 오른쪽 위.
-   2026-12-05 관리자 신고 "172,200 / 원이 두 줄로 내려간다": 예전에는 3D 칸 자리(오른쪽 70px)를 카드 전체에서 비워 큰 숫자 줄이 좁았습니다.
-   이제 3D 칸 자리는 제목 줄(첫 칸 — 3D 칸도 span이라 :first-child로 가림)만 비우고(제목 칸 높이 = 3D 칸 아래 끝까지) 큰 숫자·아래 작은 글씨는 카드 폭 전체를 씁니다.
-   큰 숫자(.stat-fit)는 한 줄 — 화면이 넘긴 글자 폭(--stat-fit, em)이 카드보다 넓으면 카드 폭(cqi)에 맞춰 글자를 줄입니다. */
-.admin-home-stat:has(> .stat-card-3d) { position: relative; container-type: inline-size; }
+/* 공급사 대시보드 숫자 카드(.admin-home-stat): 아이콘 칸은 오른쪽 위, 제목 줄만 그 자리를 비우고 큰 숫자는 카드 폭 전체를 씀.
+   큰 숫자(.stat-fit)는 한 줄 — 화면이 넘긴 글자 폭(--stat-fit, em)이 카드보다 넓으면 카드 폭(cqi)에 맞춰 글자를 줄입니다(2026-12-05 '원' 줄바꿈). */
+.admin-home-stat.has-stat-icon { position: relative; container-type: inline-size; }
 .admin-home-stat > .stat-card-3d { position: absolute; top: 16px; right: 16px; }
-.admin-home-stat:has(> .stat-card-3d) > span:first-child { min-height: 40px; padding-right: 54px; }
-.admin-home-stat:has(> .stat-card-3d) > strong.stat-fit { white-space: nowrap; font-size: min(32px, calc(100cqi / var(--stat-fit, 5))); }
+.admin-home-stat.has-stat-icon > span:first-child { min-height: 40px; padding-right: 54px; }
+.admin-home-stat.has-stat-icon > strong.stat-fit { white-space: nowrap; font-size: min(32px, calc(100cqi / var(--stat-fit, 5))); }
 @media (max-width: 720px) {
-  .admin-home-stat > .stat-card-3d { top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 12px; }
-  .admin-home-stat > .stat-card-3d img { width: 24px; height: 24px; }
-  .admin-home-stat:has(> .stat-card-3d) > span:first-child { min-height: 32px; padding-right: 42px; }
-  .admin-home-stat:has(> .stat-card-3d) > strong.stat-fit { font-size: min(27px, calc(100cqi / var(--stat-fit, 5))); }
+  .admin-home-stat > .stat-card-3d { top: 12px; right: 12px; width: 32px; height: 32px; border-radius: 10px; }
+  .admin-home-stat.has-stat-icon > span:first-child { min-height: 32px; padding-right: 42px; }
+  .admin-home-stat.has-stat-icon > strong.stat-fit { font-size: min(27px, calc(100cqi / var(--stat-fit, 5))); }
 }
 
-/* ── 콤팩트(2026-12-05 관리자 요청 "각 메뉴에 들어가서 조금 더 콤팩트하게, 복잡하지 않게 — 3D와 2D가 어울리게") ─────
- * 페이지 제목: PC는 제목 글자를 조금 줄이고 아래 간격을 20px로 맞춤(칸 사이 간격(gap)이 있는 화면은 그만큼 빼서 — 예전 24 + 16 = 40px).
- * 휴대폰(720px 이하): 영어 작은 제목(예: PRODUCT MANAGEMENT)은 숨기고 3D 칸 옆에 제목 한 줄, 설명은 화면 폭 전체로 두 줄까지
- * (잘렸으면 눌러서 펼침 — lib/heading-notes.ts가 data-clamped·data-open을 붙임), 제목 줄 버튼은 낮게 한 줄로 흘러가게.
- * 숫자 카드(.admin-stat-card · .admin-home-stat)와 카드형 표(.stackable-table) 칸 여백도 줄였습니다. */
-.admin-content[data-page-tone] .admin-page-heading { margin-bottom: 20px; }
-.admin-content[data-page-tone] .admin-page-heading h1 { margin: 6px 0 5px; font-size: 30px; }
-.admin-content[data-page-tone] :is(.sa-page, .bj-sync, .smh-page) > .admin-page-heading { margin-bottom: 4px; }
+/* ── 숫자 카드·카드형 표 여백(2026-12-05 '콤팩트' 중 2D와 상관없는 여백 줄이기만 남김) ───── */
 @media (max-width: 720px) {
-  .admin-content[data-page-tone] .admin-page-heading { gap: 10px; margin-bottom: 14px; }
-  .admin-content[data-page-tone] :is(.sa-page, .bj-sync, .smh-page) > .admin-page-heading { margin-bottom: 0; }
-  .admin-content[data-page-tone] .admin-page-heading > div:first-child { padding-left: 0; }
-  .admin-content[data-page-tone] .admin-page-heading > div:first-child > span:first-child:not(:only-child) { display: none; }
-  .admin-content[data-page-tone] .admin-page-heading h1 { display: flex; align-items: center; min-height: 48px; margin: 0; padding-left: 60px; font-size: 23px; line-height: 1.25; }
-  .admin-content[data-page-tone] .admin-page-heading > div:first-child > p {
-    display: -webkit-box; margin: 6px 0 0; overflow: hidden; font-size: 13px; line-height: 1.55;
-    -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
-  }
-  .admin-content[data-page-tone] .admin-page-heading > div:first-child > p[data-clamped] { cursor: pointer; }
-  .admin-content[data-page-tone] .admin-page-heading > div:first-child > p[data-open] { display: block; overflow: visible; -webkit-line-clamp: none; line-clamp: none; }
-  .admin-content[data-page-tone] .admin-page-heading > div:first-child > p:focus-visible { border-radius: 6px; outline: 2px solid #2f6b1f; outline-offset: 2px; }
-  /* 제목 줄 버튼 묶음: 두 칸 꽉 찬 버튼 대신 낮은 버튼이 한 줄로(넘치면 다음 줄) */
-  .admin-content[data-page-tone] .admin-heading-actions { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
-  .admin-content[data-page-tone] .admin-heading-actions > :is(button, a) { flex: 0 1 auto; width: auto; min-height: 38px; padding: 0 12px; font-size: 13px; }
-  .admin-content[data-page-tone] .admin-heading-actions > :is(button, a) svg { width: 15px; height: 15px; }
-  .admin-content[data-page-tone] .admin-page-heading .outline-button { min-height: 38px; padding: 0 14px; font-size: 13px; }
-
-  /* 숫자 카드: 여백·글자를 줄여 두 줄 카드 높이를 낮춤(3D 칸은 오른쪽 위 그대로) */
   .admin-content .admin-stat-card { gap: 4px; min-height: 0; padding-top: 14px; padding-bottom: 13px; }
-  .admin-content .admin-stat-card:has(> .stat-card-3d) { padding-left: 15px; }
+  .admin-content .admin-stat-card.has-stat-icon { padding-left: 15px; }
   .admin-content .admin-stat-grid { gap: 10px; }
   .admin-content .admin-stat-grid strong { font-size: 24px; line-height: 1.2; }
   .admin-content .admin-stat-card small { line-height: 1.4; }
   .admin-content .admin-home-stat { padding: 14px; }
-
-  /* 카드형 표(공급사 관리·요청 목록 등): 칸 여백·글자 한 단계 작게 */
   .admin-content .stackable-table tbody td { gap: 2px; padding: 8px 12px !important; font-size: 14px !important; }
   .admin-content .stackable-table tbody td[data-label]::before { font-size: 11.5px; }
 }

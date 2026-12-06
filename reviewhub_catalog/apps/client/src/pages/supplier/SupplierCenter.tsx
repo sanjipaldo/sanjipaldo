@@ -42,8 +42,7 @@ import { SupplierGuideButton } from "./supplier-guide";
 import { AppInstallCard, AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
-import { Icon3D, icon3dSrc, pageIconProps } from "@/components/icon3d/Icon3D";
-import { useHeadingNotes } from "@/lib/heading-notes";
+import { Icon2D, Icon3D, icon3dSrc } from "@/components/icon3d/Icon3D";
 import { SUPPLIER_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
 import "@/components/navigation/topbar-tools.css";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
@@ -305,8 +304,6 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
   const [createOpen, setCreateOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
-  // 휴대폰 페이지 제목 설명 글: 두 줄까지만 · 누르면 펼치기(2026-12-05 콤팩트)
-  const headingNotes = useHeadingNotes(section);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -374,11 +371,11 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
           <div className="admin-topbar-tools">
             <AppInstallChip area="supplier" />
             <SupplierGuideButton />
-            <Link to="/supplier/account" className="topbar-tool is-account sup-chip" title="내 정보" aria-label={`${profile.supplier.name} · 내 정보`}><img className="topbar-tool-3d" src={icon3dSrc("convenience-store")} alt="" width="22" height="22" decoding="async" draggable={false} /><span className="topbar-tool-text sup-chip-name">{profile.supplier.name}</span></Link>
-            <ThemeToggle look="3d" />
+            <Link to="/supplier/account" className="topbar-tool is-account sup-chip" title="내 정보" aria-label={`${profile.supplier.name} · 내 정보`}><Icon2D name="convenience-store" size={18} className="topbar-tool-icon" /><span className="topbar-tool-text sup-chip-name">{profile.supplier.name}</span></Link>
+            <ThemeToggle look="chip" />
           </div>
         </header>
-        <div className="admin-content" {...pageIconProps(SUPPLIER_ICONS[section].name, SUPPLIER_ICONS[section].tone)} ref={headingNotes.ref} onClick={headingNotes.onClick} onKeyDown={headingNotes.onKeyDown}>
+        <div className="admin-content">
           {section === "home" && <SupplierHome profile={profile} reloadKey={reloadKey} onCreate={openCreate} />}
           {section === "products" && <SupplierProducts reloadKey={reloadKey} onCreate={openCreate} onChanged={changed} />}
           {section === "requests" && <SupplierRequests reloadKey={reloadKey} onChanged={changed} />}

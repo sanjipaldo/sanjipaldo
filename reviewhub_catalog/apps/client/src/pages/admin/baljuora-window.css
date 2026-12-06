@@ -87,7 +87,7 @@
 /* 운영 홈 '이 기기에서 동기화 준비'(2026-11-29) — 준비된 기기에서는 그리지 않음 */
 .bjw-home { display: grid; gap: 12px; min-width: 0; padding: 16px 18px; border: 1px solid #cfe3c4; border-radius: 16px; background: #fbfdf8; box-shadow: 0 1px 2px rgba(22, 51, 0, .05); }
 .bjw-home-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
-.bjw-home-icon { flex: 0 0 auto; } /* 3D 그림 칸(Icon3D, 2026-12-03) */
+.bjw-home-icon { flex: 0 0 auto; } /* 아이콘 칸(Icon3D — 2026-12-06부터 2D 선 아이콘) */
 .bjw-home-title { flex: 1 1 auto; min-width: 0; }
 .bjw-home-title h2 { margin: 0; color: #163300; font-size: 16px; font-weight: 800; line-height: 1.35; }
 .bjw-home-title p { margin: 3px 0 0; color: #4f5d4c; font-size: 13px; line-height: 1.55; }
@@ -116,7 +116,7 @@
   .bjw-home-code { flex-direction: column; }
   .bjw-home-code .primary-action { width: 100%; }
   .bjw-home-toggle { justify-self: stretch; justify-content: center; }
-  /* 콤팩트(2026-12-05): 설명 글은 3D 그림·'숨기기' 사이 좁은 기둥 대신 칸 폭 전체로(제목 줄 = 그림 · 제목 · 숨기기) */
+  /* 콤팩트(2026-12-05): 설명 글은 아이콘·'숨기기' 사이 좁은 기둥 대신 칸 폭 전체로(제목 줄 = 아이콘 · 제목 · 숨기기) */
   .bjw-home-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "icon title hide" "text text text"; align-items: center; gap: 4px 10px; }
   .bjw-home-icon { grid-area: icon; }
   .bjw-home-title { display: contents; }

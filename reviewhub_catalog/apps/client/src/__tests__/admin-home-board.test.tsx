@@ -307,10 +307,11 @@ describe("운영 홈 발주오라 대시보드 부분별 칸(2026-12-02)", () =>
     expect(within(periods).getByText("40건")).toBeTruthy();
     expect(Array.from(periods.querySelectorAll(".bod-breakdown-card h4")).map((node) => node.textContent)).toEqual(["실매출 내역", "실매입 내역"]);
     expect(within(periods).getByText(/DB센터 계산 기준: 배송비 포함/)).toBeTruthy();
-    // 매출처 TOP: 1·2등 3D 메달 · 티젠아이 주문 DB센터 7(다름)
+    // 매출처 TOP: 1·2등 금·은 번호(2026-12-06 3D 메달 → 2D) · 티젠아이 주문 DB센터 7(다름)
     const sellers = part("baljuora-sellers");
     expect(within(sellers).getByRole("heading", { name: "매출처 TOP 2" })).toBeTruthy();
-    expect(Array.from(sellers.querySelectorAll(".bod-no.is-medal img")).map((node) => node.getAttribute("src"))).toEqual(["/assets/icons3d/medal-1.webp", "/assets/icons3d/medal-2.webp"]);
+    expect(Array.from(sellers.querySelectorAll(".bod-no.is-top")).map((node) => [node.className, node.textContent])).toEqual([["bod-no is-top is-1", "1"], ["bod-no is-top is-2", "2"]]);
+    expect(sellers.querySelector(".bod-no img")).toBeNull();
     expect(within(sellers).getByText("DB센터 7")).toBeTruthy();
     expect(within(sellers).getByText(/1칸이 DB센터와 달라요/)).toBeTruthy();
     // 상품별 매출: 주문 9건 · 사진 없으면 상자 그림

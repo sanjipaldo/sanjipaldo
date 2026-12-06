@@ -303,14 +303,14 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
       {/* 입금 완료한 기간의 물품 대금 세금계산서(2026-11-30): 발행 대기·두고푸드 확인 중인 것만 */}
       <GoodsInvoiceTodoCard items={data.goodsInvoiceTodo ?? []} />
       <section className="admin-home-stat-grid">
-        <Link to="/supplier/sales" className="admin-home-stat featured"><span>{monthLabel(data.month)} {amountLabel}</span><StatValue text={won(sales.totals.netAmount)} /><small>{commission ? "판매" : "공급"} {won(sales.totals.saleAmount)} · 반품 {won(sales.totals.returnAmount)}</small><Icon3D name="money-bag" tone="green" className="stat-card-3d" /></Link>
-        <Link to="/supplier/sales" className="admin-home-stat"><span>{upcomingPaid !== null ? (daily ? "오늘 입금" : "이번 정산 입금") : daily ? "오늘 입금 예정" : "다음 정산 입금"}</span><StatValue text={won(upcomingPaid ?? upcoming.payoutAmount)} /><small>{formatPayoutLabel(upcoming)} · <PayoutStatus state={upcoming.state} /></small><Icon3D name="bank" tone="violet" className="stat-card-3d" /></Link>
+        <Link to="/supplier/sales" className="admin-home-stat featured has-stat-icon"><span>{monthLabel(data.month)} {amountLabel}</span><StatValue text={won(sales.totals.netAmount)} /><small>{commission ? "판매" : "공급"} {won(sales.totals.saleAmount)} · 반품 {won(sales.totals.returnAmount)}</small><Icon3D name="money-bag" tone="green" className="stat-card-3d" /></Link>
+        <Link to="/supplier/sales" className="admin-home-stat has-stat-icon"><span>{upcomingPaid !== null ? (daily ? "오늘 입금" : "이번 정산 입금") : daily ? "오늘 입금 예정" : "다음 정산 입금"}</span><StatValue text={won(upcomingPaid ?? upcoming.payoutAmount)} /><small>{formatPayoutLabel(upcoming)} · <PayoutStatus state={upcoming.state} /></small><Icon3D name="bank" tone="violet" className="stat-card-3d" /></Link>
         {commission ? (
-          <Link to="/supplier/sales" className="admin-home-stat"><span>{monthLabel(data.month)} 판매 수수료</span><StatValue text={won(thisMonthFee?.commission ?? sales.totals.commission)} /><small>{settings.commissionRate}% · {nextMonthKey(data.month).slice(5).replace(/^0/, "")}월 1~3일 두고푸드로 · {COMMISSION_INVOICE_ITEM} 세금계산서</small><Icon3D name="receipt" tone="violet" className="stat-card-3d" /></Link>
+          <Link to="/supplier/sales" className="admin-home-stat has-stat-icon"><span>{monthLabel(data.month)} 판매 수수료</span><StatValue text={won(thisMonthFee?.commission ?? sales.totals.commission)} /><small>{settings.commissionRate}% · {nextMonthKey(data.month).slice(5).replace(/^0/, "")}월 1~3일 두고푸드로 · {COMMISSION_INVOICE_ITEM} 세금계산서</small><Icon3D name="receipt" tone="violet" className="stat-card-3d" /></Link>
         ) : (
-          <Link to="/supplier/account" className="admin-home-stat"><span>정산 방식</span><strong className="is-text">일반 도매(매입)</strong><small>공급가 × 판매 수량 · 판매 수수료 없음</small><Icon3D name="handshake" tone="violet" className="stat-card-3d" /></Link>
+          <Link to="/supplier/account" className="admin-home-stat has-stat-icon"><span>정산 방식</span><strong className="is-text">일반 도매(매입)</strong><small>공급가 × 판매 수량 · 판매 수수료 없음</small><Icon3D name="handshake" tone="violet" className="stat-card-3d" /></Link>
         )}
-        <Link to="/supplier/products" className="admin-home-stat"><span>판매 중인 상품</span><StatValue text={count(onSale)} /><small>내 상품 {count(products.total)} · 품절 {count(products.soldOut)} · 승인 대기 {count(requests.pending, "건")}</small><Icon3D name="package" tone="amber" className="stat-card-3d" /></Link>
+        <Link to="/supplier/products" className="admin-home-stat has-stat-icon"><span>판매 중인 상품</span><StatValue text={count(onSale)} /><small>내 상품 {count(products.total)} · 품절 {count(products.soldOut)} · 승인 대기 {count(requests.pending, "건")}</small><Icon3D name="package" tone="amber" className="stat-card-3d" /></Link>
       </section>
 
       <div className="sup-dash-sales">

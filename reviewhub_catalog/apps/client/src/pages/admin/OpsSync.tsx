@@ -22,7 +22,7 @@ import { AdminSheetModal } from "./admin-sheet-modal";
 import { SalesOrdersModal, salesOrderTabFor, type SalesOrderTab } from "./sales-orders-modal";
 import { BaljuoraRunnerHint, BaljuoraWindowLink, useBaljuoraOpener } from "./baljuora-window-ui";
 import { BaljuoraJobCode, type ReissuedJobCode } from "./BaljuoraJobCode";
-import { Icon3D, icon3dSrc, type Icon3DName } from "@/components/icon3d/Icon3D";
+import { Icon2D, Icon3D, type Icon3DName } from "@/components/icon3d/Icon3D";
 import "./ops-sync.css";
 
 type JobStatus = "waiting" | "running" | "done" | "failed" | "expired" | "cancelled";
@@ -589,15 +589,15 @@ const FULL_PHASE_TEXT: Partial<Record<FullPhase, string>> = {
 };
 
 // 버튼 밑 한 줄(버튼 폭 안 — 2026-11-30 "여기 여백 없애줘"): 진행 중이면 할 일, 아니면 마지막 동기화(시계 + 짧은 시각 · N분 전)
-// 동기화 버튼·칸 3D 그림(2026-12-03 관리자 요청 "메인 홈에서 이 부분만 3D가 아니다 — 3D로 더 깔끔하게"):
-// 전체 동기화 🔄 · 주문 동기화 🧾 · 상품 동기화 📦 (운영 홈 칸과 같은 Fluent 3D, ops-sync.css). 도는 중에는 그림 대신 도는 표시.
+// 동기화 버튼·칸 아이콘: 전체 동기화 🔄 · 주문 동기화 🧾 · 상품 동기화 📦 — 2026-12-03 3D 그림이었다가 2026-12-06 관리자 요청
+// ("3D로 바꾸고 나서 버벅거린다 — 메뉴만 3D, 나머지는 예전 2D로")으로 2D 선 아이콘(Icon2D). 도는 중에는 아이콘 대신 도는 표시.
 const SYNC_ICONS = { full: "arrows-cycle", orders: "receipt", products: "package" } as const satisfies Record<string, Icon3DName>;
 
 // 2026-12-05: 발주오라 창에서 시작을 기다리는 동안에는 돌지 않고 모래시계(⌛)를 보여 줍니다 — 예전에는 기다리기만 해도 30분 동안 돌아
 // "동기화가 계속 돌아가는데 완료가 안 된다"로 보였습니다. 실제로 읽거나·반영하거나·보내는 동안만 돕니다.
 function SyncButtonIcon({ name, spinning, waiting = false }: { name: Icon3DName; spinning: boolean; waiting?: boolean }) {
   if (spinning) return <span className="osync-icon is-spinning" aria-hidden="true"><Loader2 className="osync-spin" size={20} /></span>;
-  return <span className={`osync-icon${waiting ? " is-waiting" : ""}`} aria-hidden="true"><img src={icon3dSrc(waiting ? "hourglass" : name)} alt="" width="28" height="28" decoding="async" draggable={false} /></span>;
+  return <span className={`osync-icon${waiting ? " is-waiting" : ""}`} aria-hidden="true"><Icon2D name={waiting ? "hourglass" : name} size={20} /></span>;
 }
 
 function SyncWhen({ active, activeText, lastAt, ready, attention = false }: { active: boolean; activeText: string; lastAt: string | null; ready: boolean; attention?: boolean }) {

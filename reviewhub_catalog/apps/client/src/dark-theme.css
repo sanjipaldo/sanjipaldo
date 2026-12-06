@@ -95,15 +95,16 @@ html[data-theme="dark"]:root ::-webkit-scrollbar-thumb { background: #2a3546; }
 html[data-theme="dark"]:root ::-webkit-scrollbar-track { background: transparent; }
 
 /* 운영 홈 동기화 버튼·주 버튼은 다크 모드에서도 밝은 색 그대로(눈에 띄게, Sellio의 파란 버튼처럼) */
-/* 2026-12-03 3D 버튼(ops-sync.css)과 같은 면 — 위 밝은 선·아래 그늘·색 그림자 */
-html[data-theme="dark"]:root .osync-button.is-full { color: #2b2100; border-color: #e9b70c; background: linear-gradient(180deg, #ffe680 0%, #ffd43b 52%, #f7c51a 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -3px 0 rgba(150, 105, 0, .18), 0 10px 22px -10px rgba(255, 212, 59, .55); }
-html[data-theme="dark"]:root .osync-button.is-full svg { color: #6b4e00; }
-html[data-theme="dark"]:root .osync-button.is-orders { color: #0b1a05; border-color: #86d258; background: linear-gradient(180deg, #c3f6a0 0%, #9fe870 52%, #8ddc5c 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -3px 0 rgba(40, 100, 10, .16), 0 10px 22px -10px rgba(159, 232, 112, .5); }
-html[data-theme="dark"]:root .osync-button.is-orders svg { color: #1f4d0c; }
-html[data-theme="dark"]:root .osync-button.is-products { color: #fff; border-color: rgba(159, 232, 112, .35); background: linear-gradient(180deg, #3e7a1f 0%, #2a5c12 50%, #1f4a0b 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), inset 0 -3px 0 rgba(0, 0, 0, .28), 0 10px 22px -10px rgba(0, 0, 0, .8); }
-html[data-theme="dark"]:root .osync-button.is-working.is-full { background: linear-gradient(180deg, #f1d566 0%, #e9c93a 100%); }
-html[data-theme="dark"]:root .osync-button.is-working.is-orders { background: linear-gradient(180deg, #a3dc7e 0%, #86c95e 100%); }
-html[data-theme="dark"]:root .osync-button.is-working.is-products { background: linear-gradient(180deg, #4b6e33 0%, #3b5a24 100%); }
+/* 2026-12-06 단색 알약(ops-sync.css 2D와 같음 — 3D 그라데이션·겹친 그림자를 뺌) */
+html[data-theme="dark"]:root .osync-button.is-full { color: #2b2100; background: #ffd43b; box-shadow: none; }
+html[data-theme="dark"]:root .osync-button.is-full .osync-icon { color: #6b4e00; }
+html[data-theme="dark"]:root .osync-button.is-full:hover:not(:disabled) { background: #ffcb16; }
+html[data-theme="dark"]:root .osync-button.is-orders { color: #0b1a05; background: #9fe870; box-shadow: none; }
+html[data-theme="dark"]:root .osync-button.is-orders .osync-icon { color: #1f4d0c; }
+html[data-theme="dark"]:root .osync-button.is-products { color: #fff; background: #2a5c12; box-shadow: none; }
+html[data-theme="dark"]:root .osync-button.is-working.is-full { background: #e9c93a; }
+html[data-theme="dark"]:root .osync-button.is-working.is-orders { background: #86c95e; }
+html[data-theme="dark"]:root .osync-button.is-working.is-products { background: #3b5a24; }
 html[data-theme="dark"]:root .primary-action:not(:disabled) { color: #0b1a05 !important; background: #8fe06a !important; }
 html[data-theme="dark"]:root .primary-action:not(:disabled):hover { background: #a3ea80 !important; }
 html[data-theme="dark"]:root .primary-action:not(:disabled) svg { color: #0b1a05; }

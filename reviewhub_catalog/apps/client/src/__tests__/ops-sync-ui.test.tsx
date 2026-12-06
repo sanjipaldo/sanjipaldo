@@ -421,7 +421,7 @@ describe("발주오라 창이 작업을 받았는지(기다리는 동안)", () =
     const fullButton = document.querySelector(".osync-button.is-full") as HTMLButtonElement;
     expect(fullButton.className).toContain("is-waiting");
     expect(fullButton.querySelector(".osync-icon.is-spinning")).toBeNull();
-    expect(fullButton.querySelector(".osync-icon.is-waiting img")?.getAttribute("src")).toContain("hourglass");
+    expect(fullButton.querySelector(".osync-icon.is-waiting svg")?.getAttribute("class")).toContain("lucide-hourglass");
     expect(document.querySelector(".osync-item.is-full .osync-last")?.textContent).toMatch(/^발주오라 창에서 책갈피를 눌러 주세요 · 0:0\d$/);
     expect(document.querySelector(".osync-wait-line time")?.textContent).toMatch(/^0:0\d$/);
     expect(document.querySelector(".osync-wait-card")).toBeNull();

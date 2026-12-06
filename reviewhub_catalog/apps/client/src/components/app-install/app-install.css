@@ -28,7 +28,7 @@
    359px 이하는 설치 칩을 앱 그림만(글자는 화면 읽기 이름으로 남음) 보여 한 줄에 맞춥니다. */
 @media (max-width: 579px) {
   .admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account { width: 38px; padding: 0; }
-  .admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account .topbar-tool-3d { display: block; }
+  .admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account .topbar-tool-icon { display: block; }
   .admin-topbar .admin-topbar-tools:has(.app-install-chip) .topbar-tool.is-account .topbar-tool-text { display: none; }
 }
 @media (max-width: 479px) {

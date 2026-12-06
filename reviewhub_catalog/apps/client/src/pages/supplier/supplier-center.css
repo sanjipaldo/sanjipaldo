@@ -554,7 +554,7 @@
   .sup-cal-fee { padding: 1px 4px; font-size: 9px; }
 }
 
-/* ---------- 위 줄 "공급사 안내" 버튼(설명서 PDF, 2026-11-26) — 2026-12-03부터 관리자 위 줄과 같은 3D 칩(components/navigation/topbar-tools.css) ---------- */
+/* ---------- 위 줄 "공급사 안내" 버튼(설명서 PDF, 2026-11-26) — 2026-12-03부터 관리자 위 줄과 같은 칩(components/navigation/topbar-tools.css, 2026-12-06부터 2D) ---------- */
 
 /* 사업자등록번호 · 정산 계좌(2026-11-27): 로그인 직후 닫을 수 없는 입력 팝업 + 내 정보 칸 */
 .sup-payout-overlay { position: fixed; z-index: 80; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px 16px; overflow-y: auto; background: rgba(14, 26, 10, .58); backdrop-filter: blur(3px); }
