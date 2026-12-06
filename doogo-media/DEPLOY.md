@@ -20,8 +20,7 @@ vercel link --yes --scope sanjipaldo --project doogo-media
 ## 2. 배포 명령
 
 ```bash
-vercel                   # 미리보기 배포 (로그인한 팀원만 볼 수 있어요)
-vercel --prod            # 운영 배포
+vercel --prod            # 운영 배포 (미리보기 배포는 꺼 두었어요 → 아래 8번)
 vercel ls doogo-media    # 배포 목록
 vercel logs doogo-media.vercel.app   # 운영 로그 보기
 vercel rollback          # 문제가 생기면 바로 이전 운영 배포로 되돌리기
@@ -123,3 +122,22 @@ vercel domains inspect 새도메인.com     # 넣어야 할 DNS 값 확인
 - [ ] 1:1 문의 남기기 → 관리자에서 답변 → 고객 메일 도착 확인
 - [ ] 도메인 연결 → `SITE_URL` 변경 → 재배포
 - [ ] 구글·네이버 인증 코드 넣고 사이트맵 제출
+
+## 8. 다른 브랜치의 "Preview deployment failed" 메일
+
+이 저장소에는 두고미디어 말고 다른 서비스(두고푸드 등)의 작업 브랜치도 함께 올라와요.
+Vercel `doogo-media` 프로젝트가 이 저장소에 연결돼 있어서, 예전에는 **어느 브랜치에 올려도** 두고미디어 미리보기 빌드가 돌았어요.
+`doogo-media` 폴더가 없는 브랜치에서는 아래 오류로 실패하고 메일이 왔어요. 운영 사이트에는 영향이 없어요.
+
+```
+The specified Root Directory "doogo-media" does not exist.
+```
+
+그래서 `doogo-media` 프로젝트의 **미리보기(Preview) 배포를 꺼 두었어요** (2026-12-06).
+운영 배포는 지금처럼 `vercel --prod` 또는 관리 도구로 직접 올리면 그대로 돼요.
+
+- 미리보기가 다시 필요하면: Vercel → doogo-media → Settings → Environments → Preview에서 다시 켤 수 있어요.
+  다시 켜면 다른 브랜치에서 같은 실패 메일이 또 올 수 있어요.
+- 혹시 "**Production** deployment failed" 메일이 같은 오류로 오면, 저장소 기본 브랜치(다른 서비스 브랜치)에 올린 커밋이 원인이에요.
+  운영 사이트는 그대로예요. Settings → Environments → Production에서 브랜치 자동 배포(Branch Tracking)를 끄면 더 오지 않아요.
+
