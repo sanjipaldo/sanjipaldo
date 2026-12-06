@@ -167,8 +167,9 @@ describe("무거운 화면 효과 없음(휴대폰 멈춤 방지)", () => {
 });
 
 // 2026-12-06 관리자 신고("어떤 버튼을 누르면 그다음부터 관리자가 아무것도 안 눌린다"): 휴대폰(삼성 인터넷)에서 운영 홈·판매 칸에 숫자가 들어오는 순간
-// 화면 배치 계산이 수 초씩 되풀이되어 멈춘 원인은 컨테이너 쿼리(container-type · @container · cqi 같은 cq 단위)였습니다(로컬 휴대폰 흉내: 켜면 한 번에 0.8~4초,
+// 화면 배치 계산이 수 초씩 되풀이되어 멈춘 원인은 컨테이너 쿼리(container-type · 컨테이너 규칙 · cqi 같은 cq 단위)였습니다(로컬 휴대폰 흉내: 켜면 한 번에 0.8~4초,
 // 모두 끄면 0.4초 아래). 그래서 클라이언트 어디에도 컨테이너 쿼리를 쓰지 않고, 칸 크기 class(size-half)·화면 폭(@media)·auto-fit·flex-wrap으로 맞춥니다.
+const AT_CONTAINER = "@" + "container";
 const sourceFiles = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const full = path.join(dir, entry.name);
   if (entry.isDirectory()) return entry.name === "__tests__" || entry.name === "node_modules" ? [] : sourceFiles(full);
@@ -177,7 +178,8 @@ const sourceFiles = (dir: string): string[] => readdirSync(dir, { withFileTypes:
 const withoutComments = (text: string, css: boolean) => css ? text.replace(/\/\*[\s\S]*?\*\//g, "") : text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
 
 describe("컨테이너 쿼리 없음(휴대폰 멈춤 원인, 2026-12-06)", () => {
-  it("클라이언트 CSS·화면 코드 어디에도 container-type · container: · @container · cq 단위(cqi·cqw…)·Tailwind @container 변형이 없어요", () => {
+  // 검사 글자 "@" + "container"는 나눠 씁니다 — 이 파일에 그 글자가 그대로 있으면 Tailwind가 쓰이지 않는 컨테이너 class를 만들어 둠
+  it("클라이언트 CSS·화면 코드 어디에도 container-type · container: · 컨테이너 규칙 · cq 단위(cqi·cqw…)·Tailwind 컨테이너 변형이 없어요", () => {
     const files = sourceFiles(root);
     expect(files.length).toBeGreaterThan(50);
     const found: string[] = [];
@@ -185,8 +187,8 @@ describe("컨테이너 쿼리 없음(휴대폰 멈춤 원인, 2026-12-06)", () =
       const css = file.endsWith(".css");
       const text = withoutComments(readFileSync(file, "utf8"), css);
       const patterns = css
-        ? [/(^|[;{\s])container(-type|-name)?\s*:/m, /@container\b/, /\d(\.\d+)?cq(i|w|h|b|min|max)\b/]
-        : [/container-?[Tt]ype\s*:/, /["'`\s]@container\b/, /["'`\s]@(xs|sm|md|lg|xl|[2-7]xl|\[[^\]]+\])(\/[\w-]+)?:/, /\d(\.\d+)?cq(i|w|h|b|min|max)\b/];
+        ? [/(^|[;{\s])container(-type|-name)?\s*:/m, new RegExp(`${AT_CONTAINER}\\b`), /\d(\.\d+)?cq(i|w|h|b|min|max)\b/]
+        : [/container-?[Tt]ype\s*:/, new RegExp(`["'\`\\s]${AT_CONTAINER}\\b`), /["'`\s]@(xs|sm|md|lg|xl|[2-7]xl|\[[^\]]+\])(\/[\w-]+)?:/, /\d(\.\d+)?cq(i|w|h|b|min|max)\b/];
       for (const pattern of patterns) if (pattern.test(text)) found.push(`${path.relative(root, file)} — ${pattern}`);
     }
     expect(found).toEqual([]);
