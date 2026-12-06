@@ -8,8 +8,6 @@ import { AdminLoginPage, CatalogAdmin } from "./pages/admin/CatalogAdmin";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { appAreaOf, applyAppHead, registerAppServiceWorker } from "./lib/app-install";
 import { CatalogHome, GuidePage, NewProductsPage, NoticesPage, PageFrame, SoldOutIssuesPage, SourcingPage } from "./pages/catalog/PublicCatalog";
-import { SellerGuidePage, SupplierGuidePage } from "./pages/catalog/UsageGuide";
-import { GuideDemoRender } from "./pages/catalog/GuideDemo";
 
 const queryClient = new QueryClient();
 
@@ -25,6 +23,10 @@ const HealthIngredientsPage = lazy(() => import("./pages/catalog/HealthEncyclope
 const HealthIngredientPage = lazy(() => import("./pages/catalog/HealthEncyclopedia").then((module) => ({ default: module.HealthIngredientPage })));
 const HealthGuidePage = lazy(() => import("./pages/catalog/HealthEncyclopedia").then((module) => ({ default: module.HealthGuidePage })));
 const MarginCalculatorPage = lazy(() => import("./pages/catalog/MarginCalculator").then((module) => ({ default: module.MarginCalculatorPage })));
+// 사용방법(공급사·셀러 안내 + 데모 화면, 약 330KB)은 들어갈 때 따로 불러옵니다 — 관리자·공개 단가표 첫 화면이 읽을 앱 파일을 줄이려고(2026-12-06 관리자 속도 개선).
+const SupplierGuidePage = lazy(() => import("./pages/catalog/UsageGuide").then((module) => ({ default: module.SupplierGuidePage })));
+const SellerGuidePage = lazy(() => import("./pages/catalog/UsageGuide").then((module) => ({ default: module.SellerGuidePage })));
+const GuideDemoRender = lazy(() => import("./pages/catalog/GuideDemo").then((module) => ({ default: module.GuideDemoRender })));
 // 공급사 센터(/supplier)는 공급사만 쓰므로 들어갈 때 따로 불러옵니다.
 const SupplierLoginPage = lazy(() => import("./pages/supplier/SupplierCenter").then((module) => ({ default: module.SupplierLoginPage })));
 const SupplierCenterRoute = lazy(() => import("./pages/supplier/SupplierCenter").then((module) => ({ default: module.SupplierCenterRoute })));
@@ -75,8 +77,8 @@ const App = () => (
           <Route path="/encyclopedia/health/ingredient/:id" element={<LazyPage><HealthIngredientPage /></LazyPage>} />
           <Route path="/encyclopedia/:id" element={<LazyPage><EncyclopediaDetailPage /></LazyPage>} />
           <Route path="/how-to" element={<Navigate to="/how-to/supplier" replace />} />
-          <Route path="/how-to/supplier" element={<SupplierGuidePage />} />
-          <Route path="/how-to/seller" element={<SellerGuidePage />} />
+          <Route path="/how-to/supplier" element={<LazyPage><SupplierGuidePage /></LazyPage>} />
+          <Route path="/how-to/seller" element={<LazyPage><SellerGuidePage /></LazyPage>} />
           <Route path="/sourcing" element={<SourcingPage />} />
           <Route path="/margin" element={<LazyPage><MarginCalculatorPage /></LazyPage>} />
           <Route path="/auth" element={<AdminLoginPage />} />
@@ -111,7 +113,7 @@ const App = () => (
           <Route path="/supplier" element={<LazySupplierPage><SupplierLoginPage /></LazySupplierPage>} />
           <Route path="/supplier/:section" element={<LazySupplierPage><SupplierCenterRoute /></LazySupplierPage>} />
           {/* 개발 서버 전용: 사용법 안내 영상을 mp4로 뽑을 때 쓰는 화면(scripts/render-guide-videos.mjs) */}
-          {import.meta.env.DEV && <Route path="/dev/guide-demo/:id" element={<GuideDemoRender />} />}
+          {import.meta.env.DEV && <Route path="/dev/guide-demo/:id" element={<LazyPage><GuideDemoRender /></LazyPage>} />}
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
         </Routes>

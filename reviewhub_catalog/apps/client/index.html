@@ -84,6 +84,53 @@
       }
     </script>
     <script src="/app-config.js"></script>
+    <script>
+      // 관리자 화면 첫 요청 미리 보내기(2026-12-06 관리자 요청 "관리자 페이지 로딩이 느리다"): 앱 파일(약 2.4MB)을 받고 읽는 동안
+      // 로그인 확인·관리자 확인·운영 홈 배치·칸 자료를 한꺼번에 보내 둡니다. 화면이 같은 주소의 응답을 한 번만 꺼내 씁니다(src/lib/prefetch-bag.ts).
+      // 로그인 표가 있을 때만 보내고, 권한 확인은 서버가 요청마다 그대로 합니다. 운영 홈 칸 자료는 운영 홈이 적어 둔 것(doogo:admin-home-prefetch)을 따릅니다.
+      (function () {
+        try {
+          var path = location.pathname;
+          if (!/^\/admin\/[A-Za-z]/.test(path) || /[?&]login_token=/.test(location.search)) return;
+          var token = localStorage.getItem("better-auth-token");
+          if (!token) return;
+          var config = window.__SKYBASE_APP_CONFIG__ || {};
+          var base = String(config.apiBaseUrl || location.origin).replace(/\/+$/, "");
+          var bag = (window.__doogoPrefetch = { at: Date.now(), items: {} });
+          var send = function (apiPath) {
+            var url = base + "/api" + apiPath;
+            var request = fetch(url, { headers: { Authorization: "Bearer " + token } });
+            request.catch(function () {});
+            bag.items[url] = request;
+          };
+          send("/auth/get-session");
+          send("/me/profile");
+          send("/catalog/admin/supplier-requests/summary");
+          if (!/^\/admin\/home\/?$/.test(path)) return;
+          send("/catalog/admin/home-layout");
+          send("/baljuora/admin/ops-sync");
+          var hint = null;
+          try { hint = JSON.parse(localStorage.getItem("doogo:admin-home-prefetch") || "null"); } catch (error) {}
+          if (!hint || typeof hint !== "object") hint = { official: true, sales: true };
+          if (hint.official) send("/baljuora/admin/sales/official");
+          if (hint.overview) send("/catalog/admin/overview");
+          if (hint.members) send("/catalog/admin/member-stats");
+          if (hint.sales) {
+            // 같은 규칙: src/pages/admin/sales-widgets.tsx salesRangeFor(오늘·이번 주(월요일부터)·이번 달), 날짜는 한국 시각
+            var today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+            var period = localStorage.getItem("doogo:admin-home-period");
+            var from = today.slice(0, 8) + "01";
+            if (period === "today") from = today;
+            else if (period === "week") {
+              var day = new Date(today + "T00:00:00Z");
+              day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+              from = day.toISOString().slice(0, 10);
+            }
+            send("/baljuora/admin/sales/summary?from=" + from + "&to=" + today);
+          }
+        } catch (error) {}
+      })();
+    </script>
   </head>
 
   <body>

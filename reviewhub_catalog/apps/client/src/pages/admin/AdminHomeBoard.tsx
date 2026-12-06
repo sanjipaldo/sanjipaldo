@@ -13,6 +13,10 @@
 //   기본 배치는 머리의 동기화 버튼 칸 + '최근 7일간 주문 현황' 하나입니다. 다른 칸은 '화면 편집' → '+ 칸 추가'로 넣을 수 있고, 넣은 칸만 자료를 부릅니다
 //   (판매 칸이 없으면 판매 요약·기간 버튼도 부르지 않음). 이 요청 전에 저장한 배치는 한 번 새 기본으로 바꿉니다 — 새로 저장한 배치는
 //   known에 표시(HOME_LAYOUT_MARK)가 있어 그대로 둡니다(서버는 visible·known·sizes만 저장해 따로 칸을 만들지 않음).
+// - 기본 3칸(2026-12-06 네 번째 요청 "모바일·PC 모두 주문현황 / 기간별매출 / 상품판매 TOP 10만 — 나머지는 나중에 추가할 수 있게, 속도가 느리니
+//   3개만 무조건 켜지게"): 기본 배치 = 최근 7일간 주문 현황 · 기간별 매출 · 상품 판매 TOP 10. 예전에 저장한 배치(표시 'home-v2'까지)는 모두 한 번
+//   이 기본으로 바꿉니다(표시 'home-v3'). 속도: 운영 홈은 더 이상 상품 현황 숫자(overview)를 기다렸다 그리지 않고, 보이는 칸이 쓸 때만 부릅니다.
+//   앱이 켜질 때 index.html 첫 스크립트가 배치·칸 자료를 미리 보내 두면(lib/admin-prefetch.ts) 그 응답을 한 번 받아 씁니다.
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -22,6 +26,7 @@ import {
 import { seoulDateKey } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
 import { authClient } from "@/lib/auth";
+import { apiFetchPrefetched, writeAdminHomePrefetchHint } from "@/lib/admin-prefetch";
 import type { AdminHomeData } from "@/pages/catalog/types";
 import { jsonInit, readData, won } from "./sales-admin-shared";
 import {
@@ -92,11 +97,11 @@ export function HomeIcon({ name, small = false }: { name: HomeIconName; small?: 
 }
 
 const widgetIcon = (id: WidgetId) => <HomeIcon name={HOME_WIDGET_ICONS[id]} />;
-// 기본 배치(2026-12-06 관리자 요청 "홈 화면에서는 동기화 + 최근 7일간 주문 현황 2개 블럭만"): 동기화 버튼은 머리에 늘 있고 칸은 최근 7일 하나.
-// 예전 기본(판매 요약 · 발주오라 대시보드 4칸 · 매출처·공급사 · 상품 현황 · 판매 칸들 · 요청 · 공지 — 14칸)은 '+ 칸 추가'에 그대로 있습니다.
-export const DEFAULT_HOME_LAYOUT: WidgetId[] = ["baljuora-recent"];
-/** 2026-12-06 새 기본 뒤에 저장한 배치 표시(known에 넣음). 없으면 그 전 배치라 한 번 새 기본으로 바꿉니다. 서버 칸 이름 규칙(영문 소문자·숫자·-)에 맞춤. */
-export const HOME_LAYOUT_MARK = "home-v2";
+// 기본 배치(2026-12-06 네 번째 요청 "주문현황 / 기간별매출 / 상품판매 TOP 10만 — 3개만 무조건 켜지게"): 동기화 버튼은 머리에 늘 있고
+// 칸은 최근 7일간 주문 현황 · 기간별 매출 · 상품 판매 TOP 10(PC·휴대폰 같음). 그 밖의 칸은 '+ 칸 추가'에 그대로 있습니다.
+export const DEFAULT_HOME_LAYOUT: WidgetId[] = ["baljuora-recent", "baljuora-periods", "sales-top10"];
+/** 지금 기본(3칸) 뒤에 저장한 배치 표시(known에 넣음). 없으면(예전 'home-v2'·그 전 배치) 한 번 새 기본으로 바꿉니다. 서버 칸 이름 규칙(영문 소문자·숫자·-)에 맞춤. */
+export const HOME_LAYOUT_MARK = "home-v3";
 // 예전 칸 → 나눈 칸(2026-12-02): 저장한 배치에 예전 칸이 있으면 그 자리에 나눈 칸들을 넣고, 예전 칸을 알던 배치는 나눈 칸도 아는 것으로 봅니다.
 const SPLIT_WIDGETS = new Map<string, WidgetId[]>([["baljuora-dashboard", ["baljuora-recent", "baljuora-periods", "baljuora-sellers", "baljuora-products"]]]);
 const ALL_IDS = HOME_WIDGETS.map((widget) => widget.id);
@@ -116,7 +121,7 @@ const count = (value: number) => value.toLocaleString("ko-KR");
 
 // 서버에 저장한 배치 → 화면 배치. 저장한 뒤 새로 생긴 칸(known에 없는 기본 칸)은 끝에 붙여 보여 줍니다.
 // 예전 한 칸 '발주오라 대시보드'는 그 자리에 부분별 칸 4개로(SPLIT_WIDGETS) — 빼 두었던 배치는 4칸도 빼 둔 그대로.
-// 2026-12-06 새 기본(2칸) 전에 저장한 배치(known에 HOME_LAYOUT_MARK 없음)는 한 번 새 기본으로 — 그 뒤 '화면 편집'으로 바꾸면 그 배치를 그대로 씁니다.
+// 지금 기본(3칸, 2026-12-06 네 번째 요청) 전에 저장한 배치(known에 HOME_LAYOUT_MARK 'home-v3' 없음)는 한 번 새 기본으로 — 그 뒤 '화면 편집'으로 바꾸면 그 배치를 그대로 씁니다.
 export function normalizeHomeLayout(stored: StoredLayout | null | undefined): LayoutState {
   if (!stored || !Array.isArray(stored.visible)) return { visible: [...DEFAULT_HOME_LAYOUT], sizes: {} };
   if (!Array.isArray(stored.known) || !stored.known.includes(HOME_LAYOUT_MARK)) return { visible: [...DEFAULT_HOME_LAYOUT], sizes: {} };
@@ -300,8 +305,12 @@ function SalesCard({ icon, title, subtitle, link, children }: { icon: ReactNode;
 
 // ── 운영 홈 ──────────────────────────────────────────────────────────
 
-// onRefresh: 운영 홈 숫자(상품 현황·요청 등)를 다시 불러옵니다(아침 동기화가 끝났을 때).
-export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeData | null; onRefresh?: () => void }) {
+// 상품 현황·입점·소싱 요청·발주오라 동기화·최근 공지 칸이 쓰는 운영 홈 숫자(overview): 한 번 받은 것을 기억해 두었다가 다음에 바로 그리고 새로 고칩니다.
+let overviewCache: AdminHomeData | null = null;
+
+// overview: 처음 그릴 운영 홈 숫자(없으면 그 칸이 화면에 있을 때만 이 화면이 부름 — 2026-12-06 속도 개선 전에는 관리자 틀이 늘 먼저 불러 기다렸음).
+// onRefresh: 동기화가 끝났을 때 관리자 틀에 알립니다.
+export function AdminHomeBoard({ overview: initialOverview = null, onRefresh }: { overview?: AdminHomeData | null; onRefresh?: () => void }) {
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const userId = session?.user?.id;
   const [layout, setLayout] = useState<LayoutState>(() => readCachedLayout(userId) ?? { visible: [...DEFAULT_HOME_LAYOUT], sizes: {} });
@@ -315,6 +324,9 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
   const [salesLoading, setSalesLoading] = useState(false);
   const [members, setMembers] = useState<MemberStats | null>(null);
   const [membersError, setMembersError] = useState<string | null>(null);
+  const [overview, setOverview] = useState<AdminHomeData | null>(() => initialOverview ?? overviewCache);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const overviewRequested = useRef(false);
   const [dragId, setDragId] = useState<WidgetId | null>(null);
   const [dropHint, setDropHint] = useState<{ id: WidgetId; side: "before" | "after" } | null>(null);
   const saveTimer = useRef<number | undefined>(undefined);
@@ -324,6 +336,7 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
   const range = salesRangeFor(period, today);
   const needsSales = layout.visible.some((id) => WIDGET_BY_ID.get(id)?.needs === "sales");
   const needsMembers = layout.visible.includes("members");
+  const needsOverview = layout.visible.some((id) => WIDGET_BY_ID.get(id)?.needs === "overview");
   const hidden = useMemo(() => HOME_WIDGETS.filter((widget) => !layout.visible.includes(widget.id)), [layout.visible]);
 
   // 이 아이디의 배치(서버). 이 기기에 기억한 배치가 있으면 먼저 그 배치로 그립니다.
@@ -335,7 +348,7 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
       setLayout(cached);
       setLayoutReady(true);
     }
-    void apiFetch("/catalog/admin/home-layout", { silent: true })
+    void apiFetchPrefetched("/catalog/admin/home-layout", { silent: true })
       .then((response) => readData<{ layout: StoredLayout | null }>(response))
       .then((data) => {
         if (!active) return;
@@ -354,7 +367,7 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
     setSalesLoading(true);
     setSalesError(null);
     try {
-      setSales(await readData<SalesSummary>(await apiFetch(`/baljuora/admin/sales/summary?from=${range.from}&to=${range.to}`, { silent: true })));
+      setSales(await readData<SalesSummary>(await apiFetchPrefetched(`/baljuora/admin/sales/summary?from=${range.from}&to=${range.to}`, { silent: true })));
     } catch (error) {
       setSalesError(error instanceof Error ? error.message : "판매 현황을 불러오지 못했어요.");
     } finally {
@@ -365,11 +378,29 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
   const loadMembers = useCallback(async () => {
     setMembersError(null);
     try {
-      setMembers(await readData<MemberStats>(await apiFetch("/catalog/admin/member-stats", { silent: true })));
+      setMembers(await readData<MemberStats>(await apiFetchPrefetched("/catalog/admin/member-stats", { silent: true })));
     } catch (error) {
       setMembersError(error instanceof Error ? error.message : "매출처·공급사 수를 불러오지 못했어요.");
     }
   }, []);
+
+  const loadOverview = useCallback(async () => {
+    setOverviewError(null);
+    try {
+      const next = await readData<AdminHomeData>(await apiFetchPrefetched("/catalog/admin/overview", { silent: true }));
+      overviewCache = next;
+      setOverview(next);
+    } catch (error) {
+      setOverviewError(error instanceof Error ? error.message : "운영 홈 숫자를 불러오지 못했어요.");
+    }
+  }, []);
+  // 운영 홈 숫자는 그 숫자를 쓰는 칸(상품 현황·입점·소싱 요청·발주오라 동기화·최근 공지)이 화면에 있을 때만, 배치를 받은 뒤 한 번 부릅니다
+  // (기억해 둔 숫자가 있으면 먼저 그리고 새로 고침, 처음 그릴 숫자를 받았으면 부르지 않음).
+  useEffect(() => {
+    if (!layoutReady || !needsOverview || overviewRequested.current) return;
+    overviewRequested.current = true;
+    if (!initialOverview) void loadOverview();
+  }, [layoutReady, needsOverview, initialOverview, loadOverview]);
 
   useEffect(() => { if (needsSales) void loadSales(); }, [needsSales, loadSales]);
   // 주문 동기화·상품 동기화(2026-11-27, 예전 아침 동기화 자리): 끝나면 판매·매출처·상품 숫자를 새로 불러옵니다.
@@ -379,11 +410,17 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
   const needsOfficial = layout.visible.some((id) => WIDGET_BY_ID.get(id)?.needs === "official");
   const official = useOfficialDashboard(officialStamp, layoutReady && needsOfficial);
   const ops = useOpsSync(() => {
-    void loadSales();
-    void loadMembers();
+    if (needsSales) void loadSales();
+    if (needsMembers) void loadMembers();
+    if (needsOverview) void loadOverview();
     setOfficialStamp((value) => value + 1);
     onRefresh?.();
   });
+  // 다음에 운영 홈을 열 때 index.html 첫 스크립트가 지금 배치에 필요한 자료만 미리 보내도록 적어 둡니다(이 기기에만).
+  useEffect(() => {
+    if (!layoutReady) return;
+    writeAdminHomePrefetchHint({ official: needsOfficial, sales: needsSales, overview: needsOverview, members: needsMembers });
+  }, [layoutReady, needsOfficial, needsSales, needsOverview, needsMembers]);
   useEffect(() => { if (needsMembers && !members) void loadMembers(); }, [needsMembers, members, loadMembers]);
   useEffect(() => () => window.clearTimeout(saveTimer.current), []);
 
@@ -472,6 +509,13 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
     return <div className={salesLoading ? "sa-dim" : undefined}>{content(sales)}</div>;
   };
 
+  // 운영 홈 숫자를 쓰는 칸: 받기 전에는 불러오는 중, 못 받았으면 다시 불러오기
+  const overviewGate = (loadingText: string, content: (data: AdminHomeData) => ReactNode) => {
+    if (overview) return content(overview);
+    if (overviewError) return <WidgetMessage text={overviewError} onRetry={() => void loadOverview()} />;
+    return <WidgetLoading text={loadingText} />;
+  };
+
   const renderWidget = (id: WidgetId): ReactNode => {
     switch (id) {
       case "sales-kpi":
@@ -495,12 +539,12 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
           </div>
         );
       case "catalog-stats":
-        return overview ? (
+        return overviewGate("상품 현황을 불러오는 중…", (data) => (
           <div className="ahb-block">
             <div className="ahb-block-head">{widgetIcon("catalog-stats")}<h2>상품 현황</h2><span>DB센터 상품</span><Link to="/admin/products">상품 리스트 <ChevronRight size={14} /></Link></div>
-            <CatalogStatsWidget data={overview} />
+            <CatalogStatsWidget data={data} />
           </div>
-        ) : <WidgetLoading text="상품 현황을 불러오는 중…" />;
+        ));
       case "sales-today":
         return <SalesCard icon={widgetIcon("sales-today")} title="오늘 잘 팔린 상품" subtitle={sales ? `${sales.today} · 판매 ${won(sales.todaySales.totals.amount)} · 주문 ${count(sales.todaySales.totals.orders)}건` : today}>{salesGate((summary) => <TodayTopList summary={summary} />)}</SalesCard>;
       case "sales-daily":
@@ -522,11 +566,11 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
       case "rank-categories":
         return <SalesCard icon={widgetIcon("rank-categories")} title="카테고리 순위" subtitle={`DB센터 1차 카테고리 · ${salesSubtitle}`}>{salesGate((summary) => <CategoryRankList summary={summary} />)}</SalesCard>;
       case "sourcing":
-        return overview ? <SourcingWidget data={overview} /> : <WidgetLoading text="불러오는 중…" />;
+        return overviewGate("불러오는 중…", (data) => <SourcingWidget data={data} />);
       case "baljuora":
-        return overview ? <BaljuoraWidget data={overview} /> : <WidgetLoading text="불러오는 중…" />;
+        return overviewGate("불러오는 중…", (data) => <BaljuoraWidget data={data} />);
       case "notices":
-        return overview ? <NoticesWidget data={overview} /> : <WidgetLoading text="불러오는 중…" />;
+        return overviewGate("불러오는 중…", (data) => <NoticesWidget data={data} />);
       default:
         return null;
     }
@@ -538,7 +582,7 @@ export function AdminHomeBoard({ overview, onRefresh }: { overview: AdminHomeDat
         <div>
           <span>DOOGO FOOD DATA CENTER</span>
           <h1>운영 홈</h1>
-          <p>기본은 동기화와 최근 7일간 주문 현황만 보여요. 다른 칸은 &lsquo;화면 편집&rsquo; → &lsquo;+ 칸 추가&rsquo;로 넣을 수 있어요(넣은 칸만 불러와요).</p>
+          <p>기본은 동기화와 주문 현황 · 기간별 매출 · 상품 판매 TOP 10만 보여요. 다른 칸은 &lsquo;화면 편집&rsquo; → &lsquo;+ 칸 추가&rsquo;로 넣을 수 있어요(넣은 칸만 불러와요).</p>
         </div>
         <div className="ahb-side">
           <OpsSyncButtons state={ops} />

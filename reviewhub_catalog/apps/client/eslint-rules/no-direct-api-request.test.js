@@ -21,6 +21,10 @@ ruleTester.run("no-direct-api-request", rule, {
       filename: "/repo/apps/client/src/lib/api.ts"
     },
     {
+      code: 'fetch(input, init);',
+      filename: "/repo/apps/client/src/lib/prefetch-bag.ts"
+    },
+    {
       code: 'fetch("/api/todos");',
       filename: "/repo/apps/client/src/pages/home/Index.test.tsx"
     },

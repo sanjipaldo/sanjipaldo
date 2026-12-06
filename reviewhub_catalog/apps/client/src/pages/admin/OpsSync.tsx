@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { BALJUORA_FIELD_SHORT_LABELS, BALJUORA_RUNNER_SILENT_MS, baljuoraWaitingStage, type BaljuoraJobProgress, type BaljuoraSyncField, type BaljuoraWaitingStage } from "@repo/shared/baljuora-sync";
 import { DEFAULT_FULL_SYNC_OPTIONS, FULL_SYNC_IMPORT_LABELS, FULL_SYNC_INITIAL_LABELS, type FullSyncApplyStep, type FullSyncApplyTotals, type FullSyncImportVisibility, type FullSyncInitialPolicy, type FullSyncOptions } from "@repo/shared/baljuora-full-sync";
 import { apiFetch } from "@/lib/api";
+import { apiFetchPrefetched } from "@/lib/admin-prefetch";
 import { clearJobCode, loadJobCode, saveJobCode } from "@/lib/baljuora-job-code";
 import { forgetBaljuoraRunner, runnerOpenMessage, useBaljuoraOpenedAt, useBaljuoraRunner } from "@/lib/baljuora-window";
 import { detectInstallPlatform } from "@/lib/app-install";
@@ -260,7 +261,8 @@ export function useOpsSync(onFinished?: () => void) {
   onFinishedRef.current = onFinished;
 
   const load = useCallback(async () => {
-    const next = await readData<OpsStatus>(await apiFetch("/baljuora/admin/ops-sync", { silent: true }));
+    // 운영 홈을 열 때 index.html 첫 스크립트가 미리 보낸 응답이 있으면 처음 한 번은 그것을 씁니다(2026-12-06 속도 개선, lib/admin-prefetch.ts).
+    const next = await readData<OpsStatus>(await apiFetchPrefetched("/baljuora/admin/ops-sync", { silent: true }));
     // 모양이 다른 응답(예전 서버·오류)이면 그리지 않고 빈 상태로(아래 catch)
     if (!next || !next.orders || !next.products) throw new Error("동기화 상태를 읽지 못했어요.");
     const before = previous.current;

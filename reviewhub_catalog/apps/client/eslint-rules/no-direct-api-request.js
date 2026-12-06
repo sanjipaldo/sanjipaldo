@@ -9,6 +9,8 @@ function isAllowedFile(filename) {
 
   return (
     normalized.endsWith("/apps/client/src/lib/api.ts") ||
+    // 로그인 확인(better-auth) 요청 통로: 미리 보낸 응답이 없으면 better-auth가 하던 fetch를 그대로 넘김(2026-12-06 관리자 속도 개선)
+    normalized.endsWith("/apps/client/src/lib/prefetch-bag.ts") ||
     /(?:^|\/)__tests__\//.test(normalized) ||
     /(?:^|\/)__mocks__\//.test(normalized) ||
     /(?:^|\/)mocks?\//.test(normalized) ||

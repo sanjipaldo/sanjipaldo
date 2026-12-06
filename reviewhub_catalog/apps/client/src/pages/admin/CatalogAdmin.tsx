@@ -46,14 +46,12 @@ import {
 import { toast } from "sonner";
 import { PageSizeInput, readStoredPageSize } from "@/components/PageSizeInput";
 import { apiFetch } from "@/lib/api";
+import { apiFetchPrefetched } from "@/lib/admin-prefetch";
 import { startVisibleInterval } from "@/lib/visible-interval";
 import { baljuoraPriceCells, isLegacyBaljuoraRecord, type BaljuoraProductPrices } from "@/lib/baljuora-editor-prices";
-import { EncyclopediaSearchAdmin } from "./EncyclopediaSearchAdmin";
-import { CategoriesAdmin } from "./CategoriesAdmin";
 import type { SupplierAccountView } from "./SupplierPortalAdmin";
 import { SettlementBadge, SupplierSettlementFields, parseSettlementDraft, saveSupplierSettlement, settlementDraft, type SettlementDraft, type SupplierSettlementView } from "./SupplierSettlementFields";
-import { PartnerSupplierPanel } from "./PartnerSupplierPanel";
-import { ProductExtrasSection, type ProductExtrasStatus } from "./ProductExtrasSection";
+import type { ProductExtrasStatus } from "./ProductExtrasSection";
 import { COURIER_SUGGESTIONS, DOMESTIC_REGIONS, ORIGIN_KINDS, emptyProductExtras, hasProductExtras, type ProductExtras } from "@repo/shared/product-extras";
 import { isSupplierAccount } from "@/components/auth/AdminGuard";
 import { AppInstallChip } from "@/components/app-install/AppInstall";
@@ -68,7 +66,6 @@ import { openAdminAfterLogin, takeAdminLoginNotice } from "@/lib/admin-login-han
 import { startFreezeWatch } from "@/lib/freeze-watch";
 import { SUPPLY_STATUS_LABELS, supplyStatus, type SupplyStatus } from "@/lib/supply-status";
 import { GroupTag, ProductGroupField, SINGLE_GROUP_VALUE, suggestGroupFor, useGroupMemberships } from "./product-group-tools";
-import { BulkPriceExcelModal } from "./bulk-price-excel";
 import { PARTNER_CONTRACT_LABELS, PARTNER_CONTRACT_TYPES, PARTNER_STAGES, PARTNER_STAGE_LABELS, partnerContractSummary, type PartnerContractType, type PartnerStage } from "@repo/shared/partner-deal";
 import { DEFAULT_SUPPLIER_GUIDE, SUPPLIER_GUIDE_SETTING_KEY, SUPPLIER_TERM_LABELS, SUPPLIER_VIDEO_GROUPS, hasSupplierDemo, parseSupplierGuide, supplierVideoEmbed, type SupplierGuideSettings, type SupplierGuideTerms, type SupplierGuideVideo } from "@repo/shared/supplier-guide";
 import { SELLER_GUIDE_SETTING_KEY, SELLER_VIDEO_GROUPS, hasSellerDemo, parseSellerGuide, type SellerGuideSettings } from "@repo/shared/seller-guide";
@@ -77,13 +74,12 @@ import { catalogCategoryTree, categoryTreeOptions, extraCategoryPaths, linkedRoo
 import { editorCategoryChips, linksFromEditorChips } from "@repo/shared/category-tree";
 import { DEFAULT_MARKUP, costMarkupPrice, isValidMarkupPercent, markupPercentOf } from "@repo/shared/price-markup";
 import { ProductCategoryLinksField } from "./product-category-links";
-import { AutoDisplayOrderCard } from "./AutoDisplayOrderCard";
 import { baljuoraHomeUrl, listenBaljuoraRunner, whenBookmarkletTested } from "@/lib/baljuora-window";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
 import "@/components/navigation/topbar-tools.css";
 import { NEW_PRODUCT_DEFAULT_DAYS, NEW_PRODUCT_MAX_DAYS, NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, seoulDayKey, shortDayLabel } from "@/lib/new-products";
-import type { AdminCatalogData, AdminHomeData, Category, GuideContent, Notice, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
+import type { AdminCatalogData, Category, GuideContent, Notice, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
 
 type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "buyers" | "taxInvoices" | "settlements" | "settlementMails" | "admins" | "settings";
 
@@ -102,8 +98,20 @@ const TaxInvoiceAdmin = lazy(() => import("./TaxInvoiceAdmin").then((module) => 
 const SupplierSettlementsAdmin = lazy(() => import("./SupplierSettlementsAdmin").then((module) => ({ default: module.SupplierSettlementsAdmin })));
 const SettlementMailHistoryAdmin = lazy(() => import("./SettlementMailHistoryAdmin").then((module) => ({ default: module.SettlementMailHistoryAdmin })));
 // 운영 홈(2026-11-24: 판매 요약·매출처·공급사·칸 편집)과 관리자 계정(서브 마스터)은 처음 열 때 불러옵니다.
-const AdminHomeBoard = lazy(() => import("./AdminHomeBoard"));
+const loadAdminHomeBoard = () => import("./AdminHomeBoard");
+const AdminHomeBoard = lazy(loadAdminHomeBoard);
+// 운영 홈 주소로 열면 운영 홈 화면 코드도 로그인 확인과 함께 바로 받기 시작합니다(2026-12-06 속도 개선 — 예전에는 로그인 확인 → 운영 홈 숫자를 다 받은 뒤에야 받기 시작).
+if (typeof window !== "undefined" && /^\/admin\/home\/?$/.test(window.location.pathname)) void loadAdminHomeBoard().catch(() => undefined);
 const AdminAccountsAdmin = lazy(() => import("./AdminAccountsAdmin").then((module) => ({ default: module.AdminAccountsAdmin })));
+// 운영 홈에서 쓰지 않는 무거운 칸(상품 카테고리·백과사전 검색·자동 진열·상품 정보 칸·입점 공급사 등록·가격 엑셀 창, 합쳐 약 300KB)은
+// 처음 열 때 불러옵니다 — 관리자 화면을 열 때마다 읽는 앱 파일을 줄이려고(2026-12-06 관리자 속도 개선).
+const CategoriesAdmin = lazy(() => import("./CategoriesAdmin").then((module) => ({ default: module.CategoriesAdmin })));
+const EncyclopediaSearchAdmin = lazy(() => import("./EncyclopediaSearchAdmin").then((module) => ({ default: module.EncyclopediaSearchAdmin })));
+const AutoDisplayOrderCard = lazy(() => import("./AutoDisplayOrderCard").then((module) => ({ default: module.AutoDisplayOrderCard })));
+const loadProductExtrasSection = () => import("./ProductExtrasSection").then((module) => ({ default: module.ProductExtrasSection }));
+const ProductExtrasSection = lazy(loadProductExtrasSection);
+const PartnerSupplierPanel = lazy(() => import("./PartnerSupplierPanel").then((module) => ({ default: module.PartnerSupplierPanel })));
+const BulkPriceExcelModal = lazy(() => import("./bulk-price-excel").then((module) => ({ default: module.BulkPriceExcelModal })));
 type ProductOptionDraft = Pick<ProductOption, "id" | "name" | "costPrice" | "aPrice" | "generalPrice" | "salePrice" | "salePriceMode" | "isSoldOut" | "sortOrder">;
 type BulkWorkbookPreview = {
   totalRows: number;
@@ -214,7 +222,6 @@ const emptyData: AdminCatalogData = { categories: [], products: [], notices: [],
 // revisited list can render immediately instead of showing the full-page
 // loader again.
 const adminDataCache = new Map<AdminSection, AdminCatalogData>();
-let adminHomeCache: AdminHomeData | null = null;
 const fallbackGuide: GuideContent = {
   highlights: [
     "두고푸드 상품은 상품별 마감시간을 기준으로 순차 출고됩니다.",
@@ -776,8 +783,8 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
   const isPrimaryAdmin = adminSession?.user?.id === "reviewhub-master-admin";
   const cachedData = adminDataCache.get(section);
   const [data, setData] = useState<AdminCatalogData>(cachedData ?? emptyData);
-  const [homeData, setHomeData] = useState<AdminHomeData | null>(section === "home" ? adminHomeCache : null);
-  const [loading, setLoading] = useState(() => section === "home" ? !adminHomeCache : !cachedData);
+  // 운영 홈은 자기 칸 자료를 스스로 부르므로(AdminHomeBoard) 이 틀이 기다리지 않습니다(2026-12-06 속도 개선).
+  const [loading, setLoading] = useState(() => section === "home" ? false : !cachedData);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // 공급사 변경 요청 중 승인 대기 건수(왼쪽 메뉴 "변경 요청" 옆 숫자, 1분마다 새로 확인)
   const [supplierPending, setSupplierPending] = useState(0);
@@ -826,7 +833,8 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     // Bundles load only their group payload on demand. Fetching the complete
     // 2,347-product catalog here made the bundle list wait for data it never
     // renders.
-    const childOwnsData = new Set<AdminSection>(["bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "buyers", "taxInvoices", "settlements", "settlementMails", "admins", "settings"]);
+    // 운영 홈(home)도 자기 칸 자료를 스스로 부릅니다 — 예전에는 여기서 운영 홈 숫자(overview)를 다 받을 때까지 화면 전체가 '데이터 불러오는 중'이었음(2026-12-06).
+    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "buyers", "taxInvoices", "settlements", "settlementMails", "admins", "settings"]);
     if (childOwnsData.has(section)) {
       if (!silent) setLoading(false);
       return;
@@ -840,35 +848,27 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
             ? "/catalog/admin/categories/summary"
         : section === "notices" || section === "usageGuide"
           ? "/catalog/admin/notices"
-          : section === "home"
-            ? "/catalog/admin/overview"
-            : section === "history"
-              ? "/catalog/admin/history"
-              : section === "sourcing"
-                ? "/catalog/admin/sourcing"
-            : "/catalog/admin";
+          : section === "history"
+            ? "/catalog/admin/history"
+            : section === "sourcing"
+              ? "/catalog/admin/sourcing"
+              : "/catalog/admin";
       const response = await apiFetch(endpoint);
-      if (section === "home") {
-        const nextHome = await readData<AdminHomeData>(response);
-        adminHomeCache = nextHome;
-        setHomeData(nextHome);
+      let next = await readData<AdminCatalogData | { categories: Category[] }>(response);
+      if (section === "products" && "products" in next && next.products.length === 0 && next.catalogTotals?.productCount) {
+        const fallbackResponse = await apiFetch("/catalog/admin", { silent: true });
+        if (fallbackResponse.ok) {
+          next = await readData<AdminCatalogData>(fallbackResponse);
+        }
+      }
+      if (section === "categories") {
+        const nextData = { ...data, categories: (next as { categories: Category[] }).categories };
+        adminDataCache.set(section, nextData);
+        setData(nextData);
       } else {
-        let next = await readData<AdminCatalogData | { categories: Category[] }>(response);
-        if (section === "products" && "products" in next && next.products.length === 0 && next.catalogTotals?.productCount) {
-          const fallbackResponse = await apiFetch("/catalog/admin", { silent: true });
-          if (fallbackResponse.ok) {
-            next = await readData<AdminCatalogData>(fallbackResponse);
-          }
-        }
-        if (section === "categories") {
-          const nextData = { ...data, categories: (next as { categories: Category[] }).categories };
-          adminDataCache.set(section, nextData);
-          setData(nextData);
-        } else {
-          const nextData = next as AdminCatalogData;
-          adminDataCache.set(section, nextData);
-          setData(nextData);
-        }
+        const nextData = next as AdminCatalogData;
+        adminDataCache.set(section, nextData);
+        setData(nextData);
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "관리 데이터를 불러오지 못했습니다.");
@@ -879,11 +879,9 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
 
   useEffect(() => {
     const nextCachedData = adminDataCache.get(section);
-    const hasCachedHome = section === "home" && adminHomeCache !== null;
-    if (section === "home") setHomeData(adminHomeCache);
-    else setData(nextCachedData ?? emptyData);
-    setLoading(section === "home" ? !hasCachedHome : !nextCachedData && section !== "bundles");
-    void refresh(Boolean(hasCachedHome || nextCachedData || section === "bundles"));
+    if (section !== "home") setData(nextCachedData ?? emptyData);
+    setLoading(section === "home" ? false : !nextCachedData && section !== "bundles");
+    void refresh(Boolean(section === "home" || nextCachedData || section === "bundles"));
   }, [refresh, section]);
 
   useEffect(() => {
@@ -925,7 +923,8 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
 
   const refreshSupplierPending = useCallback(async () => {
     try {
-      const response = await apiFetch("/catalog/admin/supplier-requests/summary", { silent: true });
+      // 관리자 화면을 열 때 index.html 첫 스크립트가 미리 보낸 응답이 있으면 처음 한 번은 그것을(2026-12-06 속도 개선)
+      const response = await apiFetchPrefetched("/catalog/admin/supplier-requests/summary", { silent: true });
       if (!response.ok) return;
       const payload = (await response.json()) as { ok?: boolean; data?: { pending?: number; profileChanges?: number } };
       if (payload.ok) {
@@ -998,18 +997,18 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
         <div className="admin-content">
           {loading ? <div className="admin-loading inline"><div className="spinner" /><span>데이터 불러오는 중…</span></div> : (
             <>
-              {section === "home" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>운영 홈을 불러오는 중…</span></div>}><AdminHomeBoard overview={homeData} onRefresh={() => void refresh(true)} /></Suspense>}
+              {section === "home" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>운영 홈을 불러오는 중…</span></div>}><AdminHomeBoard /></Suspense>}
               {section === "products" && <ProductsAdmin data={data} refresh={refresh} updateData={setData} />}
               {section === "bundles" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>옵션 묶음을 불러오는 중…</span></div>}><ProductGroupsAdmin /></Suspense>}
               {section === "newProducts" && <NewProductsAdmin data={data} refresh={refresh} />}
               {section === "sort" && <ProductsAdmin data={data} refresh={refresh} updateData={setData} sortOnly />}
-              {section === "categories" && <CategoriesAdmin data={data} refresh={refresh} />}
+              {section === "categories" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>상품 카테고리를 불러오는 중…</span></div>}><CategoriesAdmin data={data} refresh={refresh} /></Suspense>}
               {section === "shippingPolicies" && <ShippingPoliciesAdmin />}
               {section === "suppliers" && <SuppliersAdmin onProfileChecked={() => void refreshSupplierPending()} />}
               {section === "supplierRequests" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>변경 요청을 불러오는 중…</span></div>}><SupplierRequestsAdmin onChanged={() => void refreshSupplierPending()} /></Suspense>}
               {section === "notices" && <NoticesAdmin data={data} refresh={refresh} />}
               {section === "usageGuide" && <UsageGuideAdmin data={data} refresh={refresh} />}
-              {section === "encyclopedia" && <EncyclopediaSearchAdmin />}
+              {section === "encyclopedia" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>백과사전 검색을 불러오는 중…</span></div>}><EncyclopediaSearchAdmin /></Suspense>}
               {section === "history" && <HistoryAdmin data={data} />}
               {section === "sourcing" && <SourcingAdmin data={data} refresh={refresh} />}
               {section === "sync" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>발주오라 동기화를 불러오는 중…</span></div>}><BaljuoraSyncAdmin /></Suspense>}
@@ -1060,6 +1059,12 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
   const [shippingFilter, setShippingFilter] = useState<"all" | ShippingType>("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const currentMonth = seoulCurrentMonth();
+  // 상품 창의 '발주오라 상품 정보' 칸은 따로 받는 파일이라(2026-12-06 속도 개선), 상품 리스트가 뜬 뒤 미리 받아 두어 상품 창을 열 때 기다리지 않게 합니다.
+  useEffect(() => {
+    if (sortOnly) return;
+    const timer = window.setTimeout(() => void loadProductExtrasSection().catch(() => undefined), 1500);
+    return () => window.clearTimeout(timer);
+  }, [sortOnly]);
   // 카테고리 트리(1차 > 2차 > 3차)와 상품 여러 카테고리(migration 040): 거르기는 대표 카테고리 또는 함께 넣은 카테고리(그 위 칸 포함), 목록에는 상품 한 번
   const categoryTree = useMemo(() => catalogCategoryTree(data.categories, data.subcategories), [data.categories, data.subcategories]);
   const linkedRoots = useMemo(() => linkedRootsByShipping(categoryTree, data.products), [categoryTree, data.products]);
@@ -1866,7 +1871,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
     return (
       <>
         <div className="admin-page-heading"><div><span>DISPLAY ORDER</span><h1>상품 진열순서 설정</h1><p>⋮⋮ 손잡이를 끌거나 맨 위·↑·↓ 버튼으로 순서를 바꾼 뒤 저장하세요. 전체 단가표와 각 카테고리에 같은 순서로 적용됩니다.</p></div></div>
-        <AutoDisplayOrderCard onApplied={async () => { await refresh(); setSortNeedsInit(true); }} />
+        <Suspense fallback={null}><AutoDisplayOrderCard onApplied={async () => { await refresh(); setSortNeedsInit(true); }} /></Suspense>
         <section className="admin-card display-order-page">
           {sortEditorBody}
           <div className="editor-footer"><button type="button" onClick={() => setSortNeedsInit(true)} disabled={sortSaving}>변경 취소</button><button className="primary-action" type="button" onClick={() => void saveDisplayOrder()} disabled={sortSaving}><Save size={16} /> {sortSaving ? "저장 중…" : "노출순서 저장"}</button></div>
@@ -2156,13 +2161,15 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
         <label>택배사<input value={editing.courier} list="product-courier-suggestions" onChange={(event) => setEditing({ ...editing, courier: event.target.value })} /><datalist id="product-courier-suggestions">{COURIER_SUGGESTIONS.map((option) => <option key={option} value={option} />)}</datalist></label>
         <label>포장방법<input value={editing.packaging} onChange={(event) => setEditing({ ...editing, packaging: event.target.value })} /></label>
         <label className="full">참고사항<textarea rows={4} value={editing.notes} onChange={(event) => setEditing({ ...editing, notes: event.target.value })} /></label>
-        <ProductExtrasSection
-          value={editingExtras?.value ?? emptyProductExtras()}
-          status={editingExtras?.status ?? "loading"}
-          taxableDefault={editingHealthProduct}
-          baljuora={editingBaljuora ? { extra: editingBaljuora.extra ?? null, isTaxable: editingBaljuora.isTaxable ?? null } : null}
-          onChange={(next) => setExtrasState((state) => state ? { ...state, value: next, touched: true } : state)}
-        />
+        <Suspense fallback={<div className="full admin-loading inline"><div className="spinner" /><span>발주오라 상품 정보 칸을 여는 중…</span></div>}>
+          <ProductExtrasSection
+            value={editingExtras?.value ?? emptyProductExtras()}
+            status={editingExtras?.status ?? "loading"}
+            taxableDefault={editingHealthProduct}
+            baljuora={editingBaljuora ? { extra: editingBaljuora.extra ?? null, isTaxable: editingBaljuora.isTaxable ?? null } : null}
+            onChange={(next) => setExtrasState((state) => state ? { ...state, value: next, touched: true } : state)}
+          />
+        </Suspense>
         {groupTools.ready && <ProductGroupField value={editingGroupId} onChange={setEditingGroupId} groups={groupTools.groups} suggestion={suggestGroupFor(editing, data.products.filter((product) => product.id !== editing.id), groupTools.memberships)} autoMembership={editing.id ? groupTools.auto[editing.id] : undefined} isNew={!editing.id} />}
       </div><div className="editor-footer">{editing.id && <button type="button" className="editor-copy-button" onClick={copyEditing} disabled={saving} title="지금 입력한 값 그대로 새 상품으로 복사합니다(원본은 바뀌지 않음)"><Copy size={16} /> 복사</button>}<button type="button" onClick={closeEditor} disabled={saving}>취소</button><button className="primary-action" type="submit" disabled={saving}><Save size={16} /> {saving ? "빠르게 저장 중…" : copySource && !editing.id ? "복사본 저장하기" : "저장하기"}</button></div></form></div>}
       {groupSelectionOpen && (
@@ -2180,14 +2187,14 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
       )}
       {priceExcelOpen && selectedProductIds.size > 0 && (() => {
         const chosen = data.products.filter((product) => selectedProductIds.has(product.id));
-        return <BulkPriceExcelModal
+        return <Suspense fallback={null}><BulkPriceExcelModal
           productCount={selectedProductIds.size}
           rowCount={chosen.reduce((sum, product) => sum + 1 + (product.options?.length ?? 0), 0) + Math.max(0, selectedProductIds.size - chosen.length)}
           busy={excelBusy}
           onDownload={downloadSelectedBulkWorkbook}
           onUpload={() => { setPriceExcelOpen(false); fileInputRef.current?.click(); }}
           onClose={() => setPriceExcelOpen(false)}
-        />;
+        /></Suspense>;
       })()}
       {bulkEditOpen && <BulkEditModal ids={Array.from(selectedProductIds)} products={data.products.filter((product) => selectedProductIds.has(product.id))} categories={data.categories} shippingPolicies={shippingPolicies} suppliers={suppliers} preset={bulkEditOpen === "seasonInfo" || bulkEditOpen === "pricing" ? bulkEditOpen : undefined} onClose={() => setBulkEditOpen(false)} onDone={() => { setBulkEditOpen(false); setSelectedProductIds(new Set()); void refresh(true); }} />}
       {bulkPreview && <div className="editor-overlay"><section className="excel-preview-panel"><div className="editor-header"><div><span>EXCEL PREVIEW</span><h2>상품 일괄변경 미리보기</h2></div><button type="button" onClick={() => { setBulkPreview(null); setBulkFile(null); }} aria-label="닫기"><X size={21} /></button></div>
@@ -3216,11 +3223,13 @@ function SourcingAdmin({ data, refresh }: { data: AdminCatalogData; refresh: () 
                   onSaved={async (next) => { setSelectedRequest(next); await loadSourcing(); }}
                 />
                 {/* 입점 성공 → 공급사 등록·정산 방식·계정(2026-11-25) */}
-                <PartnerSupplierPanel
-                  key={`${selectedRequest.id}-supplier-${selectedRequest.supplierLink?.supplierId ?? "none"}-${selectedRequest.deal?.updatedAt ?? "new"}`}
-                  request={selectedRequest}
-                  onSaved={async (next) => { setSelectedRequest(next); await loadSourcing(); }}
-                />
+                <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>공급사 등록 칸을 여는 중…</span></div>}>
+                  <PartnerSupplierPanel
+                    key={`${selectedRequest.id}-supplier-${selectedRequest.supplierLink?.supplierId ?? "none"}-${selectedRequest.deal?.updatedAt ?? "new"}`}
+                    request={selectedRequest}
+                    onSaved={async (next) => { setSelectedRequest(next); await loadSourcing(); }}
+                  />
+                </Suspense>
               </>
             ) : (
               <div className="request-detail-actions">

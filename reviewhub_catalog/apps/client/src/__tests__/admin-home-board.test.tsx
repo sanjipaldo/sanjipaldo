@@ -1,8 +1,9 @@
 // 관리자 운영 홈(2026-11-24): 판매 요약·매출처·공급사 증감·상품 현황 등 칸(위젯), 칸 빼기·넣기·순서 바꾸기(아이디마다 서버 저장),
 // 날짜별 판매 막대 금액 말풍선, 잘 팔린 상품 썸네일.
-// 2026-12-06 관리자 요청 "홈 화면에서는 동기화 + 최근 7일간 주문 현황 2개 블럭만": 기본 배치는 '최근 7일간 주문 현황' 한 칸(동기화 버튼은 머리),
-// 그 전에 저장한 배치는 한 번 새 기본으로(known에 HOME_LAYOUT_MARK가 있는 배치만 그대로). 아래 시험 대부분은 예전 기본 14칸(FULL_LAYOUT)을
-// 저장해 둔 아이디로 칸 내용을 봅니다.
+// 2026-12-06 네 번째 요청 "모바일·PC 모두 주문현황 / 기간별매출 / 상품판매 TOP 10만 — 3개만 무조건 켜지게": 기본 배치는
+// 최근 7일간 주문 현황 · 기간별 매출 · 상품 판매 TOP 10(동기화 버튼은 머리), 그 전에 저장한 배치(표시 'home-v2'까지)는 한 번 새 기본으로
+// (known에 HOME_LAYOUT_MARK 'home-v3'가 있는 배치만 그대로). 아래 시험 대부분은 예전 기본 14칸(FULL_LAYOUT)을 저장해 둔 아이디로 칸 내용을 봅니다.
+// 같은 날 속도 개선: 운영 홈 숫자(overview)는 그 숫자를 쓰는 칸이 화면에 있을 때만 부르고, 다음에 열 때 미리 보낼 자료를 이 기기에 적어 둡니다.
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -127,12 +128,17 @@ function widgetOrder(container: HTMLElement) {
 }
 
 describe("운영 홈 배치 규칙", () => {
-  it("기본 배치는 '최근 7일간 주문 현황' 한 칸(2026-12-06) — 그 전에 저장한 배치(표시 없음)는 한 번 새 기본으로, 표시가 있으면 그대로", () => {
-    expect(DEFAULT_HOME_LAYOUT).toEqual(["baljuora-recent"]);
-    expect(normalizeHomeLayout(null)).toEqual({ visible: ["baljuora-recent"], sizes: {} });
+  it("기본 배치는 주문 현황·기간별 매출·상품 판매 TOP 10 세 칸(2026-12-06 네 번째) — 그 전에 저장한 배치(표시 없음·'home-v2')는 한 번 새 기본으로, 표시가 있으면 그대로", () => {
+    const three = ["baljuora-recent", "baljuora-periods", "sales-top10"];
+    expect(DEFAULT_HOME_LAYOUT).toEqual(three);
+    expect(HOME_LAYOUT_MARK).toBe("home-v3");
+    expect(normalizeHomeLayout(null)).toEqual({ visible: three, sizes: {} });
     // 예전 14칸·예전에 고쳐 둔 배치 모두(known에 표시 없음) → 새 기본
-    expect(normalizeHomeLayout({ visible: FULL_LAYOUT, known: ALL_WIDGET_IDS, sizes: { notices: "full" } })).toEqual({ visible: ["baljuora-recent"], sizes: {} });
-    expect(normalizeHomeLayout({ visible: ["notices"], known: [] as string[], sizes: {} }).visible).toEqual(["baljuora-recent"]);
+    expect(normalizeHomeLayout({ visible: FULL_LAYOUT, known: ALL_WIDGET_IDS, sizes: { notices: "full" } })).toEqual({ visible: three, sizes: {} });
+    expect(normalizeHomeLayout({ visible: ["notices"], known: [] as string[], sizes: {} }).visible).toEqual(three);
+    // 바로 앞 기본(2칸, 표시 'home-v2') 때 저장한 배치도 한 번 새 기본으로 — "3개만 무조건 켜지게"
+    expect(normalizeHomeLayout({ visible: ["baljuora-recent"], known: [...ALL_WIDGET_IDS, "home-v2"], sizes: {} })).toEqual({ visible: three, sizes: {} });
+    expect(normalizeHomeLayout({ visible: FULL_LAYOUT, known: [...ALL_WIDGET_IDS, "home-v2"], sizes: { notices: "full" } })).toEqual({ visible: three, sizes: {} });
     // 새 기본 뒤에 '화면 편집'으로 저장한 배치는 그대로(칸을 다 뺀 배치도)
     expect(normalizeHomeLayout(marked(FULL_LAYOUT, { notices: "full" }))).toEqual({ visible: FULL_LAYOUT, sizes: { notices: "full" } });
     expect(normalizeHomeLayout(marked([])).visible).toEqual([]);
@@ -141,7 +147,7 @@ describe("운영 홈 배치 규칙", () => {
 
   it("표시가 있는 배치: 모르는 칸은 빼고, 저장 뒤 새로 생긴 기본 칸은 끝에 붙입니다", () => {
     const next = normalizeHomeLayout({ visible: ["notices", "unknown-widget", "sales-kpi", "notices"], known: ["notices", "sales-kpi", "members", HOME_LAYOUT_MARK], sizes: { notices: "full", "sales-kpi": "tiny" } });
-    expect(next.visible).toEqual(["notices", "sales-kpi", "baljuora-recent"]);
+    expect(next.visible).toEqual(["notices", "sales-kpi", "baljuora-recent", "baljuora-periods", "sales-top10"]);
     expect(next.sizes).toEqual({ notices: "full" });
   });
 
@@ -160,27 +166,49 @@ describe("운영 홈 배치 규칙", () => {
 });
 
 describe("운영 홈", () => {
-  it("기본(2026-12-06): 머리의 동기화 버튼 칸 + '최근 7일간 주문 현황' 한 칸 — 판매 요약·매출처 수·판매 기간 버튼은 부르지도 그리지도 않고, '+ 칸 추가'로 예전 칸을 넣을 수 있어요", async () => {
-    const { container } = renderBoard();
+  it("기본(2026-12-06 네 번째): 머리의 동기화 버튼 칸 + 주문 현황·기간별 매출·상품 판매 TOP 10 — 매출처 수·운영 홈 숫자는 부르지 않고, '+ 칸 추가'로 다른 칸을 넣을 수 있어요", async () => {
+    const { container } = render(<MemoryRouter><AdminHomeBoard /></MemoryRouter>);
     await waitFor(() => expect(apiFetch.mock.calls.some(([path]) => path === "/catalog/admin/home-layout")).toBe(true));
-    await waitFor(() => expect(widgetOrder(container)).toEqual(["baljuora-recent"]));
-    expect(container.querySelector('[data-widget="baljuora-recent"]')?.className).toContain("size-full");
-    expect(screen.queryByRole("group", { name: "판매 기간" })).toBeNull();
-    expect(screen.getByText(/기본은 동기화와 최근 7일간 주문 현황만 보여요/)).toBeTruthy();
+    await waitFor(() => expect(widgetOrder(container)).toEqual(["baljuora-recent", "baljuora-periods", "sales-top10"]));
+    for (const id of ["baljuora-recent", "baljuora-periods", "sales-top10"]) expect(container.querySelector(`[data-widget="${id}"]`)?.className).toContain("size-full");
+    // 상품 판매 TOP 10이 판매 칸이라 판매 기간 버튼이 보이고, 이번 달 판매를 한 번 부릅니다.
+    expect(screen.getByRole("group", { name: "판매 기간" })).toBeTruthy();
+    expect(screen.getByText(/기본은 동기화와 주문 현황 · 기간별 매출 · 상품 판매 TOP 10만 보여요/)).toBeTruthy();
+    expect((await screen.findAllByText("지리산 도라지 진액 30포")).length).toBeGreaterThan(0);
     await new Promise((resolve) => setTimeout(resolve, 30));
     const paths = apiFetch.mock.calls.map(([path]) => String(path));
-    expect(paths.some((path) => path.startsWith("/baljuora/admin/sales/summary"))).toBe(false);
+    expect(paths.filter((path) => path.startsWith("/baljuora/admin/sales/summary"))).toEqual([`/baljuora/admin/sales/summary?from=${monthStart}&to=${today}`]);
     expect(paths).not.toContain("/catalog/admin/member-stats");
+    // 속도 개선: 보이는 칸이 쓰지 않는 운영 홈 숫자(상품 현황·요청·공지)는 부르지 않음 · 발주오라 숫자는 두 칸이 한 번만 불러 나눠 씀
+    expect(paths).not.toContain("/catalog/admin/overview");
     expect(paths.filter((path) => path === "/baljuora/admin/sales/official")).toHaveLength(1);
-    // 예전 칸은 '+ 칸 추가'에 그대로 — 판매 요약을 넣으면 그때 판매를 부르고 기간 버튼이 보임 · 저장한 배치에 새 기본 표시
-    fireEvent.click(screen.getByRole("button", { name: `칸 추가 (${HOME_WIDGETS.length - 1})` }));
-    fireEvent.click(within(screen.getByText("판매 요약", { selector: ".ahb-add-list strong" }).closest("li")!).getByRole("button", { name: /넣기/ }));
-    expect(widgetOrder(container)).toEqual(["baljuora-recent", "sales-kpi"]);
-    expect(await screen.findByText("9,921,066원")).toBeTruthy();
-    expect(screen.getByRole("group", { name: "판매 기간" })).toBeTruthy();
+    // 다음에 열 때 index.html 첫 스크립트가 미리 보낼 자료(이 기기에만)
+    expect(JSON.parse(window.localStorage.getItem("doogo:admin-home-prefetch") ?? "null")).toEqual({ official: true, sales: true, overview: false, members: false });
+    // 다른 칸은 '+ 칸 추가'에 그대로 — 상품 현황을 넣으면 그때 운영 홈 숫자를 한 번 부름 · 저장한 배치에 새 기본 표시
+    fireEvent.click(screen.getByRole("button", { name: `칸 추가 (${HOME_WIDGETS.length - 3})` }));
+    fireEvent.click(within(screen.getByText("상품 현황", { selector: ".ahb-add-list strong" }).closest("li")!).getByRole("button", { name: /넣기/ }));
+    expect(widgetOrder(container)).toEqual(["baljuora-recent", "baljuora-periods", "sales-top10", "catalog-stats"]);
+    await waitFor(() => expect(apiFetch.mock.calls.filter(([path]) => path === "/catalog/admin/overview")).toHaveLength(1));
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem("doogo:admin-home-prefetch") ?? "null")?.overview).toBe(true));
     await waitFor(() => expect(puts.length).toBeGreaterThan(0), { timeout: 2000 });
-    expect(puts.at(-1)?.visible).toEqual(["baljuora-recent", "sales-kpi"]);
+    expect(puts.at(-1)?.visible).toEqual(["baljuora-recent", "baljuora-periods", "sales-top10", "catalog-stats"]);
     expect((puts.at(-1) as { known?: string[] } | undefined)?.known).toContain(HOME_LAYOUT_MARK);
+  });
+
+  it("상품 현황 칸이 있으면 운영 홈 숫자를 직접 불러 보여 주고, 못 받으면 '다시 불러오기'(2026-12-06 속도 개선 — 관리자 틀이 먼저 기다리지 않음)", async () => {
+    savedLayout = marked(["catalog-stats"]);
+    let fail = true;
+    const base = apiFetch.getMockImplementation()!;
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/catalog/admin/overview") return fail ? json({ message: "잠시 뒤 다시" }, 500) : json(overview);
+      return base(path, init);
+    });
+    render(<MemoryRouter><AdminHomeBoard /></MemoryRouter>);
+    const retry = await screen.findByRole("button", { name: "다시 불러오기" });
+    fail = false;
+    fireEvent.click(retry);
+    expect(await screen.findByText("2,076")).toBeTruthy();
+    expect(apiFetch.mock.calls.filter(([path]) => path === "/catalog/admin/overview")).toHaveLength(2);
   });
 
   it("판매 요약·매출처·공급사 증감·상품 현황·공지를 보여 주고 '데이터센터가 오늘도…' 띠는 없습니다(예전 14칸을 넣어 둔 아이디)", async () => {

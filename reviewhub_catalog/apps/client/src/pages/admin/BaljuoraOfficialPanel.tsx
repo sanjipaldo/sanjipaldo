@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, LayoutDashboard, RefreshCw } from "lucide-react";
 import type { BaljuoraDashboardView, DashboardCompare, DashboardPeriodKey, OfficialRankPeriod, SalesBasis } from "@repo/shared/baljuora-dashboard";
 import { addDays, seoulDateKey } from "@repo/shared/supplier-portal";
-import { apiFetch } from "@/lib/api";
+import { apiFetchPrefetched } from "@/lib/admin-prefetch";
 import { dashboardPeriodRange, displayRange, koreanDate, koreanRange } from "@/lib/date-range-text";
 import { formatDateTime, readData } from "./sales-admin-shared";
 import { Icon2D, type Icon3DName } from "@/components/icon3d/Icon3D";
@@ -96,7 +96,8 @@ export function useOfficialDashboard(stamp = 0, enabled = true) {
     setLoading(true);
     setError(null);
     try {
-      const next = await readData<OfficialDashboardData>(await apiFetch("/baljuora/admin/sales/official", { silent: true }));
+      // 운영 홈을 열 때 index.html 첫 스크립트가 미리 보낸 응답이 있으면 그것을 한 번 씁니다(2026-12-06 속도 개선, lib/admin-prefetch.ts).
+      const next = await readData<OfficialDashboardData>(await apiFetchPrefetched("/baljuora/admin/sales/official", { silent: true }));
       if (id === seq.current) setData(next);
     } catch (failure) {
       if (id === seq.current) setError(failure instanceof Error ? failure.message : "발주오라 대시보드 숫자를 불러오지 못했어요.");

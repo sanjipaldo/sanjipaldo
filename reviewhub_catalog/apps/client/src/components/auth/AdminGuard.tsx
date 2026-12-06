@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { apiFetch } from "@/lib/api";
+import { apiFetchPrefetched } from "@/lib/admin-prefetch";
 import { authClient, clearAuthToken } from "@/lib/auth";
 import { RequireAuth } from "./route-guards";
 
@@ -66,7 +67,9 @@ function RequireAdminRole({ children, forbiddenFallback }: Omit<AdminGuardProps,
     let active = true;
     setRole("checking");
 
-    void apiFetch("/me/profile")
+    // 관리자 화면을 열면 index.html 첫 스크립트가 앱 파일을 받는 동안 이 확인을 미리 보내 둡니다 — 그 응답을 한 번 씁니다
+    // (2026-12-06 속도 개선, lib/admin-prefetch.ts). 확인 내용·서버 권한 검사는 그대로입니다.
+    void apiFetchPrefetched("/me/profile")
       .then((response) => readApiData<{ profile: { role: "admin" | "user" } }>(response))
       .then(async (data) => {
         if (!active) {
