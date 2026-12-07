@@ -5,11 +5,18 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useSiteUI } from "./SiteUI";
 
+/** 4대 사업부 랜딩페이지 (사업 소개 메뉴에 펼쳐져요) */
+const BIZ = [
+  { href: "/production", en: "PRODUCTION", ko: "사진·영상 제작" },
+  { href: "/owned-media", en: "OWNED MEDIA", ko: "온드미디어·콘텐츠 광고" },
+  { href: "/brand-creative", en: "BRAND CREATIVE", ko: "브랜딩·디자인·웹 구축" },
+  { href: "/live-studio", en: "LIVE STUDIO", ko: "스튜디오·라이브 송출" },
+];
+
 const NAV = [
-  { href: "/#business", label: "사업 소개" },
   { href: "/#portfolio", label: "포트폴리오" },
-  { href: "/#media", label: "온드미디어" },
-  { href: "/#studio", label: "스튜디오·라이브" },
+  { href: "/owned-media", label: "온드미디어" },
+  { href: "/live-studio", label: "스튜디오·라이브" },
   { href: "/schedule", label: "촬영 일정" },
   { href: "/price", label: "견적표" },
   { href: "/#process", label: "진행 방식" },
@@ -18,12 +25,9 @@ const NAV = [
 
 /** 휴대폰 메뉴는 영상·사진 포트폴리오를 나눠서 보여줘요 */
 const MNAV = [
-  { href: "/#business", label: "사업 소개" },
   { href: "/portfolio/film", label: "영상 포트폴리오" },
   { href: "/portfolio/photo", label: "사진 포트폴리오" },
-  { href: "/#media", label: "온드미디어" },
   { href: "/#services", label: "서비스" },
-  { href: "/#studio", label: "스튜디오·라이브" },
   { href: "/schedule", label: "촬영 일정" },
   { href: "/price", label: "견적표" },
   { href: "/#faq", label: "자주 묻는 질문" },
@@ -41,14 +45,33 @@ export default function Header() {
 
   return (
     <>
-      <header className="hdr">
+      <header className="hdr" id="top">
         <div className="wrap">
           <Link href="/" className="logo" aria-label="DOOGO MEDIA 홈">
             <img src="/brand/logo.webp" alt="DOOGO MEDIA" width={87} height={34} />
           </Link>
           <nav className="gnb" aria-label="주 메뉴">
+            <div className="gnb-dd">
+              <Link href="/#business" className={BIZ.some((b) => b.href === pathname) ? "on" : ""}>
+                사업 소개
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+              </Link>
+              <div className="gnb-pop">
+                {BIZ.map((b, i) => (
+                  <Link key={b.href} href={b.href} className={pathname === b.href ? "on" : ""}>
+                    <em>0{i + 1}</em>
+                    <span>
+                      <b>{b.en}</b>
+                      <small>{b.ko}</small>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </div>
             {NAV.map((n) => (
-              <Link key={n.href} href={n.href}>
+              <Link key={n.href} href={n.href} className={pathname === n.href ? "on" : ""}>
                 {n.label}
               </Link>
             ))}
@@ -69,6 +92,16 @@ export default function Header() {
       </header>
       {open && (
         <nav className="mnav" aria-label="모바일 메뉴">
+          <p className="mgrp">사업 소개</p>
+          <div className="mbiz">
+            {BIZ.map((b, i) => (
+              <Link key={b.href} href={b.href} onClick={() => setOpen(false)}>
+                <em>0{i + 1}</em>
+                <b>{b.en}</b>
+                <small>{b.ko}</small>
+              </Link>
+            ))}
+          </div>
           {MNAV.map((n) => (
             <Link key={n.href} href={n.href} onClick={() => setOpen(false)}>
               {n.label}

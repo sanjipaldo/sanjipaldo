@@ -1,4 +1,5 @@
 import "server-only";
+import { pageLabel } from "./inquiry";
 import { all, one, parseJSON } from "./db";
 import { loadInquiryAttachments } from "./files";
 import { mailConfig, sendMail } from "./mail";
@@ -173,7 +174,7 @@ export async function notifyInquiry(id: number) {
           ["내용", inq.message],
           ["첨부 파일", atts.length ? atts.map((a) => a.filename).join(", ") : ""],
           ["광고 수신 동의", inq.consent_marketing ? "동의" : ""],
-          ["접수 화면", inq.page],
+          ["접수 화면", pageLabel(inq.page)],
         ],
       },
       ...(lines.length ? [{ type: "lines" as const, title: "견적 계산기 선택 내역", lines, total: inq.estimate_total || 0 }] : []),

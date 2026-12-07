@@ -194,6 +194,7 @@ export default async function HomePage() {
 
       {/* 통합 성장 프로세스 */}
       <section className="sec grow" id="growth">
+        <img className="grow-lens" src="/media/biz/lens.webp" alt="" aria-hidden="true" loading="lazy" />
         <div className="wrap">
           <div className="sec-head v4">
             <div className="t">

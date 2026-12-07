@@ -1,4 +1,5 @@
 import type { SiteSettings } from "./settings-shared";
+import { CHANNELS } from "./channels";
 
 /** 공개 주소 (도메인 연결 후 SITE_URL 환경 변수만 바꾸면 전체가 따라와요) */
 export function publicUrl(): string {
@@ -48,6 +49,10 @@ export const SEO = {
 /** 공개 페이지 목록 (사이트맵에 들어가요) */
 export const PUBLIC_PAGES: Array<{ path: string; priority: number; changeFrequency: "daily" | "weekly" | "monthly" | "yearly" }> = [
   { path: "/", priority: 1, changeFrequency: "weekly" },
+  { path: "/production", priority: 0.9, changeFrequency: "monthly" },
+  { path: "/owned-media", priority: 0.9, changeFrequency: "monthly" },
+  { path: "/brand-creative", priority: 0.9, changeFrequency: "monthly" },
+  { path: "/live-studio", priority: 0.9, changeFrequency: "monthly" },
   { path: "/portfolio/film", priority: 0.8, changeFrequency: "weekly" },
   { path: "/portfolio/photo", priority: 0.8, changeFrequency: "weekly" },
   { path: "/price", priority: 0.8, changeFrequency: "monthly" },
@@ -58,7 +63,7 @@ export const PUBLIC_PAGES: Array<{ path: string; priority: number; changeFrequen
 /** 검색엔진용 구조화 데이터 (회사·스튜디오·사이트 정보) */
 export function jsonLd(s: SiteSettings) {
   const url = publicUrl();
-  const sameAs = [s.instagram_url, s.youtube_url, s.map_url].filter((v) => /^https?:\/\//.test(v || ""));
+  const sameAs = [...new Set([s.instagram_url, s.youtube_url, s.map_url, ...CHANNELS.map((c) => c.href)])].filter((v) => /^https?:\/\//.test(v || ""));
   const org = {
     "@type": ["ProfessionalService", "LocalBusiness"],
     "@id": `${url}/#organization`,
@@ -83,7 +88,7 @@ export function jsonLd(s: SiteSettings) {
     geo: { "@type": "GeoCoordinates", latitude: 37.4829829, longitude: 126.8764634 },
     areaServed: { "@type": "Country", name: "대한민국" },
     priceRange: "₩₩",
-    knowsAbout: ["광고 사진", "제품 촬영", "모델 화보", "숏폼 영상", "브랜드 필름", "광고 영상 제작"],
+    knowsAbout: ["광고 사진", "제품 촬영", "모델 화보", "숏폼 영상", "브랜드 필름", "광고 영상 제작", "브랜딩 디자인", "패키지 디자인", "웹사이트 구축", "온드미디어", "유튜브 콘텐츠", "라이브 송출", "라이브커머스"],
     hasOfferCatalog: {
       "@type": "OfferCatalog",
       name: "촬영 서비스",

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { pageLabel } from "@/lib/inquiry";
 import { notFound } from "next/navigation";
 import { all, one, parseJSON } from "@/lib/db";
 import { mailConfig } from "@/lib/mail";
@@ -59,7 +60,7 @@ export default async function InquiryDetail({ params }: { params: Promise<{ id: 
           </h1>
           <p>
             <span className={`bdg ${q.status}`}>{INQUIRY_STATUS[q.status] || q.status}</span> &nbsp;접수 {kst(q.created_at, true)}
-            {q.page ? ` · ${q.page === "/" ? "메인 화면" : q.page}에서 접수` : ""}
+            {q.page ? ` · ${pageLabel(q.page)}에서 접수` : ""}
           </p>
         </div>
         <ConfirmForm action={deleteInquiry} id={q.id} label="문의 삭제" confirmText="이 문의를 삭제할까요? 첨부파일과 메일 기록도 함께 지워져요." />

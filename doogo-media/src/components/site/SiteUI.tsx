@@ -8,10 +8,14 @@ import Nudge from "./Nudge";
 export type RefWork = { title: string; thumb?: string; kind?: "film" | "photo" };
 export type QuoteOpen = { services?: string[]; ref?: RefWork | null; mode?: "quote" | "guide"; from?: string };
 
+/** 랜딩페이지처럼 화면마다 휴대폰 하단 버튼을 바꾸고 싶을 때 */
+export type PageCta = { label: string; onClick: () => void } | null;
+
 type Ctx = {
   openQuote: (o?: QuoteOpen) => void;
   openContact: (prefill?: { message?: string; category?: string }) => void;
   quoteOpen: boolean;
+  setPageCta: (c: PageCta) => void;
 };
 
 const SiteCtx = createContext<Ctx | null>(null);
@@ -25,6 +29,7 @@ export function useSiteUI(): Ctx {
 export default function SiteUI({ children }: { children: React.ReactNode }) {
   const [quote, setQuote] = useState<(QuoteOpen & { key: number }) | null>(null);
   const [contact, setContact] = useState<{ message?: string; category?: string; key: number } | null>(null);
+  const [pageCta, setPageCta] = useState<PageCta>(null);
 
   const openQuote = useCallback((o: QuoteOpen = {}) => {
     setContact(null);
@@ -35,14 +40,14 @@ export default function SiteUI({ children }: { children: React.ReactNode }) {
     setContact({ ...prefill, key: Date.now() });
   }, []);
 
-  const value = useMemo(() => ({ openQuote, openContact, quoteOpen: Boolean(quote || contact) }), [openQuote, openContact, quote, contact]);
+  const value = useMemo(() => ({ openQuote, openContact, quoteOpen: Boolean(quote || contact), setPageCta }), [openQuote, openContact, quote, contact]);
 
   return (
     <SiteCtx.Provider value={value}>
       {children}
       {quote && <QuoteModal key={quote.key} init={quote} onClose={() => setQuote(null)} />}
       {contact && <ContactModal key={contact.key} init={contact} onClose={() => setContact(null)} />}
-      <Nudge blocked={Boolean(quote || contact)} />
+      <Nudge blocked={Boolean(quote || contact || pageCta)} />
       <button type="button" className="fab" onClick={() => openContact()} aria-label="1:1 문의하기">
         <span className="dot" aria-hidden="true">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -58,8 +63,8 @@ export default function SiteUI({ children }: { children: React.ReactNode }) {
           </svg>
           1:1 문의
         </button>
-        <button type="button" className="go" onClick={() => openQuote({ from: "mbar" })}>
-          1분 견적 받기
+        <button type="button" className="go" onClick={() => (pageCta ? pageCta.onClick() : openQuote({ from: "mbar" }))}>
+          {pageCta ? pageCta.label : "1분 견적 받기"}
         </button>
       </div>
     </SiteCtx.Provider>
