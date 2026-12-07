@@ -19,6 +19,7 @@ import {
   isDateKey,
   monthRange,
   settlementStartClamp,
+  weekStartSuffix,
   weekdayOf,
   type SettlementRecordKind,
   type SupplierSettlementSettings,
@@ -287,7 +288,7 @@ export function invoicePayoutLabel(invoice: Pick<SupplierInvoice, "payoutStart" 
 /** "판매수수료 10% · 주 정산" · "판매수수료 10% · 주 정산(화~월)" · "일반 도매(매입) · 월 정산" */
 export function invoiceSettingsLabel(settings: SupplierSettlementSettings) {
   const type = settings.type === "commission" ? `${SUPPLIER_SETTLEMENT_TYPE_LABELS.commission} ${settings.commissionRate}%` : SUPPLIER_SETTLEMENT_TYPE_LABELS.wholesale;
-  const week = settings.cycle === "weekly" && settings.weekStart === "tue" ? "(화~월)" : "";
+  const week = weekStartSuffix(settings);
   return `${type} · ${SUPPLIER_CYCLE_LABELS[settings.cycle]}${week}`;
 }
 

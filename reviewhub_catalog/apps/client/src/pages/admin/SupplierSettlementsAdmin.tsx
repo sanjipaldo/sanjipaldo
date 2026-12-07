@@ -19,9 +19,11 @@
 // - 물품 대금 세금계산서(2026-11-30): 지급 완료 줄의 상태 칸에 발행 대기 → 공급사 발행 알림 → 발행 완료(supplier-goods-invoice-admin.tsx).
 // - 정산서 = 발주오라 매입처관리대장 · 정산서 수정(2026-12-04, supplier-settlement-adjust.tsx): 표 위 '정산서 금액 기준'(발주오라와 같게 / DB센터 계산 그대로),
 //   지급 합계 아래 '발주오라 매입 · 맞춤 · 수정', 줄마다 '정산서 수정'(물품 대금·배송비를 고치고 이유를 남김 → 거래명세서·공급사 센터·정산서 메일에 '정산 조정').
+// - 기간 직접 조회(2026-12-07, settlement-range.tsx): 머리의 '달력' 또는 '기간 직접 조회' 탭 → 달력으로 시작일~끝날을 골라 모든 공급사의 그 기간 지급 금액·날짜별 내역
+//   (대현에벤에셀 화~월 12.1~12.7처럼 정산 주가 다른 공급사 — 조회만, 지급 기록은 각 정산 탭). 주 정산 시작 요일은 월~일 · 화~월 · … · 일~토 7가지.
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, BadgePercent, BellRing, CalendarCheck, CalendarRange, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, HandCoins, PencilLine, Receipt, Send, Truck, Undo2, Wallet } from "lucide-react";
+import { AlertTriangle, BadgePercent, BellRing, CalendarCheck, CalendarDays, CalendarRange, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, HandCoins, PencilLine, Receipt, Send, Truck, Undo2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import {
   COMMISSION_INVOICE_ITEM,
@@ -30,8 +32,10 @@ import {
   SUPPLIER_CYCLE_LABELS,
   SUPPLIER_WEEK_START_LABELS,
   addDays,
+  SETTLEMENT_START_DATE,
   earliestSettlementPeriod,
   formatPayoutLabel,
+  monthRange,
   nextMonthKey,
   seoulDateKey,
   weekStartOf,
@@ -39,7 +43,8 @@ import {
   type SettlementRecordKind,
   type SupplierSettlementCycle,
   type SupplierSettlementStatus,
-  type SupplierSettlementType
+  type SupplierSettlementType,
+  type SupplierWeekStart
 } from "@repo/shared/supplier-portal";
 import type { SupplierBankAccount } from "@repo/shared/supplier-invoice";
 import { apiFetch } from "@/lib/api";
@@ -53,6 +58,7 @@ import { carryLabel, dayTitle, periodTitle, shortDay } from "./settlement-labels
 import { SettlementMailStrip } from "./settlement-mail-admin";
 import { CommissionAppliedTag, CommissionFeeHatch } from "@/components/settlement/CommissionFee";
 import { LedgerMatchLine, LedgerModeStrip, SettlementAdjustModal, type AdjustTarget, type LedgerMatch, type LedgerMode } from "./supplier-settlement-adjust";
+import { SettlementRangeView, rangeTitle, type SettlementRange } from "./settlement-range";
 import "./sales-admin.css";
 import { Icon3D } from "@/components/icon3d/Icon3D";
 
@@ -93,17 +99,17 @@ type Row = {
   carryMinus?: number;
   changedAfterRecord: boolean;
   /**
-   * 주 정산 기간(2026-12-02 공급사마다 월~일 / 화~월): 이 공급사의 기간 첫날·판매 기간·지급일 — 화~월 공급사는 고른 주의 다음 날(화요일)부터.
+   * 주 정산 기간(2026-12-02 공급사마다 월~일 / 화~월, 2026-12-07 수~화 … 일~토): 이 공급사의 기간 첫날·판매 기간·지급일 — 화~월 공급사는 고른 주의 다음 날(화요일)부터.
    * 상태·입금·거래명세서·세금계산서는 이 기간으로 저장합니다(예전 서버 응답이면 없음 → 화면 기간).
    */
-  weekStart?: "mon" | "tue";
+  weekStart?: SupplierWeekStart;
   period?: string;
   periodStart?: string;
   periodEnd?: string;
   payoutFrom?: string;
   payoutTo?: string;
-  /** 주 정산 기간을 바꾸기 전(월~일 ↔ 화~월) 같은 주에 남긴 지급 기록(이 기간 기록이 없을 때만) */
-  otherWeek?: { weekStart: "mon" | "tue"; period: string; status: SupplierSettlementStatus; paidAt: string | null } | null;
+  /** 주 정산 기간을 바꾸기 전(다른 시작 요일) 반 넘게 겹치는 기간에 남긴 지급 기록(이 기간 기록이 없을 때만) */
+  otherWeek?: { weekStart: SupplierWeekStart; period: string; status: SupplierSettlementStatus; paidAt: string | null } | null;
   /** 판매 수수료 탭: 세금계산서 발행 상태·금액(부가세 포함/별도)·공급받는자 정보 부족 */
   invoice?: { issued: boolean; issuedAt: string | null; amount: number | null } | null;
   invoiceAmounts?: { supply: number; tax: number; total: number } | null;
@@ -177,6 +183,14 @@ function defaultPeriod(kind: SettlementRecordKind, today = seoulDateKey()) {
   return kind === "weekly" ? weekStartOf(addDays(today, -7)) : nextMonthKey(today.slice(0, 7), -1);
 }
 
+/** '기간 직접 조회'를 처음 열 때 기간: 지금 탭이 보여 주는 판매 기간(정산 시작일 전·오늘 뒤는 자름) */
+function rangeFromTab(kind: SettlementRecordKind, period: string, view: { start: string; end: string } | null, today = seoulDateKey()): SettlementRange {
+  const raw = view ?? (kind === "daily" ? { start: period, end: period } : kind === "weekly" ? { start: period, end: addDays(period, 6) } : monthRange(period));
+  const from = raw.start < SETTLEMENT_START_DATE ? SETTLEMENT_START_DATE : raw.start > today ? today : raw.start;
+  const to = raw.end > today ? today : raw.end < from ? from : raw.end;
+  return { from, to };
+}
+
 /** 지금 진행 중인 기간 이름(빈 화면의 "진행 중인 ○○ 판매분 보기") */
 const CURRENT_NAME: Record<SettlementRecordKind, string> = { weekly: "이번 주", monthly: "이번 달", daily: "오늘", fee: "이번 달" };
 const MOVE_LABELS: Record<SettlementRecordKind, [string, string]> = { weekly: ["지난주", "다음 주"], monthly: ["이전 달", "다음 달"], daily: ["전날", "다음 날"], fee: ["이전 달", "다음 달"] };
@@ -248,6 +262,10 @@ export function SupplierSettlementsAdmin() {
   const [giFor, setGiFor] = useState<(GoodsInvoiceConfirmTarget & InvoiceTarget) | null>(null);
   // '정산서 수정' 창(발주오라 매입처관리대장과 맞추거나 직접 고침)
   const [adjustFor, setAdjustFor] = useState<AdjustTarget | null>(null);
+  // '기간 직접 조회'(2026-12-07): 달력으로 고른 기간 · 달력 칸 열림
+  const [rangeMode, setRangeMode] = useState(false);
+  const [range, setRange] = useState<SettlementRange>(() => rangeFromTab("weekly", defaultPeriod("weekly"), null));
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const today = seoulDateKey();
 
   const load = useCallback(async () => {
@@ -258,7 +276,8 @@ export function SupplierSettlementsAdmin() {
     }
   }, [kind, period]);
 
-  useEffect(() => { void load(); }, [load]);
+  // '기간 직접 조회' 중에는 탭 표를 다시 부르지 않아요(돌아오면 다시 불러옴).
+  useEffect(() => { if (!rangeMode) void load(); }, [load, rangeMode]);
 
   const loadDue = useCallback(async () => {
     try {
@@ -282,11 +301,35 @@ export function SupplierSettlementsAdmin() {
   };
 
   const switchKind = (next: SettlementRecordKind) => {
-    if (next === kind) return;
+    // '기간 직접 조회'에서 같은 탭을 누르면 그 탭(보던 기간)으로 돌아가요.
+    if (next === kind) {
+      setRangeMode(false);
+      return;
+    }
+    setRangeMode(false);
     setData(null);
     setMemoDraft({});
     setKind(next);
     setPeriod(defaultPeriod(next));
+  };
+
+  /** 머리의 '달력' · '기간 직접 조회' 탭: 지금 탭의 판매 기간으로 시작해 달력을 열어요. */
+  const openRange = (withCalendar = true) => {
+    if (!rangeMode) setRange(rangeFromTab(kind, period, view ? { start: view.start, end: view.end } : null));
+    setRangeMode(true);
+    if (withCalendar) setCalendarOpen(true);
+  };
+
+  /** 기간 직접 조회 줄의 '정산 탭에서 보기': 그 종류 탭 · 그 기간(주 정산은 월요일 묶음) */
+  const showRangePeriod = (target: SettlementRecordKind, targetPeriod: string) => {
+    setRangeMode(false);
+    setCalendarOpen(false);
+    const next = target === "weekly" ? weekStartOf(targetPeriod) : targetPeriod;
+    if (target === kind && next === period) return;
+    setData(null);
+    setMemoDraft({});
+    setKind(target);
+    setPeriod(next);
   };
 
   const move = (step: number) => {
@@ -306,7 +349,7 @@ export function SupplierSettlementsAdmin() {
   };
   const showCurrent = () => goTo(currentPeriod);
 
-  // 이 줄 공급사의 기간(주 정산 화~월 공급사는 화요일 기간 — 서버가 준 값, 없으면 화면 기간)
+  // 이 줄 공급사의 기간(주 정산 화~월 공급사는 화요일 기간, 수~화는 수요일 기간 … — 서버가 준 값, 없으면 화면 기간)
   const rowPeriod = (row: Row) => (kind === "weekly" && row.period ? row.period : period);
 
   const send = async (row: Row, status: SupplierSettlementStatus, memo?: string) => {
@@ -396,7 +439,8 @@ export function SupplierSettlementsAdmin() {
   const showDueItem = (item: DuePayoutItem) => {
     setDueOpen(false);
     setDueReturn(false);
-    // 주 정산 표는 월요일로 묶어 보여 줘요(화~월 공급사 건은 그 주 월요일 표에 화요일 기간으로 있음)
+    // 주 정산 표는 월요일로 묶어 보여 줘요(화~월 … 일~토 공급사 건은 그 주 월요일 표에 자기 기간으로 있음)
+    setRangeMode(false);
     const target = item.kind === "weekly" ? weekStartOf(item.period) : item.period;
     if (item.kind === kind && target === period) return;
     setData(null);
@@ -577,23 +621,36 @@ export function SupplierSettlementsAdmin() {
     <div className="sa-page ssa-page">
       <div className="admin-page-heading">
         <div><span>SETTLEMENT</span><h1>공급사 정산</h1><p>공급사 관리에서 정한 정산 방식(판매수수료 · 일반 도매)대로 지급할 금액과 받을 수수료를 자동으로 계산해요. 공급사 센터에서도 같은 상태가 보여요.</p></div>
-        <div className="sa-month" role="group" aria-label="정산 기간">
-          <button type="button" onClick={() => move(-1)} aria-label={MOVE_LABELS[kind][0]} disabled={prevDisabled} title={prevDisabled ? "정산은 2026년 11월 1일 판매분부터예요" : undefined}><ChevronLeft size={17} /></button>
-          <strong>{periodTitle(kind, period)}</strong>
-          <button type="button" onClick={() => move(1)} aria-label={MOVE_LABELS[kind][1]} disabled={nextDisabled}><ChevronRight size={17} /></button>
-          {kind === "daily" && period !== currentPeriod && <button type="button" className="ssa-today" onClick={showCurrent}>오늘</button>}
-        </div>
+        {rangeMode ? (
+          <div className="sa-month ssa-range-head" role="group" aria-label="정산 기간">
+            <strong>{rangeTitle(range)} 판매분</strong>
+            <button type="button" className="ssa-cal-open is-active" onClick={() => setCalendarOpen((current) => !current)} aria-expanded={calendarOpen} aria-label="달력으로 기간 고르기"><CalendarDays size={15} aria-hidden="true" /> 달력</button>
+          </div>
+        ) : (
+          <div className="sa-month" role="group" aria-label="정산 기간">
+            <button type="button" onClick={() => move(-1)} aria-label={MOVE_LABELS[kind][0]} disabled={prevDisabled} title={prevDisabled ? "정산은 2026년 11월 1일 판매분부터예요" : undefined}><ChevronLeft size={17} /></button>
+            <strong>{periodTitle(kind, period)}</strong>
+            <button type="button" onClick={() => move(1)} aria-label={MOVE_LABELS[kind][1]} disabled={nextDisabled}><ChevronRight size={17} /></button>
+            {kind === "daily" && period !== currentPeriod && <button type="button" className="ssa-today" onClick={showCurrent}>오늘</button>}
+            {/* 2026-12-07 MD 요청 "이 부분에 달력을 넣어 선택할 수 있게": 시작일~끝날을 골라 모든 공급사 그 기간 정산(기간 직접 조회) */}
+            <button type="button" className="ssa-cal-open" onClick={() => openRange(true)} aria-label="달력으로 기간 고르기" title="달력으로 시작일~끝날을 골라 모든 공급사의 그 기간 정산 금액을 봐요"><CalendarDays size={15} aria-hidden="true" /> 달력</button>
+          </div>
+        )}
       </div>
       <DuePayoutsBanner data={due} failed={dueFailed} onOpen={() => setDueOpen(true)} onRetry={() => void loadDue()} />
       <SettlementMailStrip />
       <div className="sa-period ssa-tabs" role="tablist" aria-label="정산 종류">
         {KIND_TABS.map((tab) => {
           const Icon = tab.icon;
-          return <button key={tab.kind} type="button" role="tab" aria-selected={kind === tab.kind} className={kind === tab.kind ? "is-active" : ""} onClick={() => switchKind(tab.kind)}><Icon size={15} aria-hidden="true" /> {tab.label}</button>;
+          const active = !rangeMode && kind === tab.kind;
+          return <button key={tab.kind} type="button" role="tab" aria-selected={active} className={active ? "is-active" : ""} onClick={() => switchKind(tab.kind)}><Icon size={15} aria-hidden="true" /> {tab.label}</button>;
         })}
+        <button type="button" role="tab" aria-selected={rangeMode} className={rangeMode ? "is-active" : ""} onClick={() => openRange(!rangeMode)}><CalendarDays size={15} aria-hidden="true" /> 기간 직접 조회</button>
       </div>
-      <SalesSyncCard sync={view?.sync ?? null} onDone={() => void load()} compact />
-      {!view ? (
+      <SalesSyncCard sync={view?.sync ?? null} onDone={() => void (rangeMode ? Promise.resolve() : load())} compact />
+      {rangeMode ? (
+        <SettlementRangeView range={range} onRange={(next) => { setRange(next); setCalendarOpen(false); }} calendarOpen={calendarOpen} onCalendarOpen={setCalendarOpen} onShowPeriod={showRangePeriod} />
+      ) : !view ? (
         <div className="admin-loading inline"><div className="spinner" /><span>공급사 정산을 불러오는 중…</span></div>
       ) : (
         <>
@@ -667,9 +724,9 @@ export function SupplierSettlementsAdmin() {
                         <tr key={row.supplierName} className={`is-${row.status}`}>
                           <td data-label="공급사" className="stack-wide ssa-supplier-cell">
                             <strong>{row.supplierName}</strong>
-                            <small><TypeBadge row={row} /> {SUPPLIER_CYCLE_LABELS[row.cycle]}{row.cycle === "weekly" && row.weekStart === "tue" ? `(${SUPPLIER_WEEK_START_LABELS.tue})` : ""}{row.registered ? (row.explicit ? "" : " · 기본값") : " · 공급사 목록에 없음"}{row.hasAccount ? " · 공급사 센터 계정" : ""}</small>
+                            <small><TypeBadge row={row} /> {SUPPLIER_CYCLE_LABELS[row.cycle]}{row.cycle === "weekly" && row.weekStart && row.weekStart !== "mon" ? `(${SUPPLIER_WEEK_START_LABELS[row.weekStart]})` : ""}{row.registered ? (row.explicit ? "" : " · 기본값") : " · 공급사 목록에 없음"}{row.hasAccount ? " · 공급사 센터 계정" : ""}</small>
                             {kind === "weekly" && row.period && row.period !== period && (
-                              <span className="ssa-own-week" title="이 공급사의 주 정산 기간(공급사 관리에서 월~일 / 화~월을 골라요)">
+                              <span className="ssa-own-week" title="이 공급사의 주 정산 기간(공급사 관리에서 월~일 · 화~월 · … · 일~토를 골라요)">
                                 <CalendarRange size={12} aria-hidden="true" /> {SUPPLIER_WEEK_START_LABELS[row.weekStart ?? "tue"]} · {periodTitle(kind, row.period).replace(/ 판매분$/, "")}{row.payoutFrom ? ` · ${formatPayoutLabel({ payoutStart: row.payoutFrom, payoutEnd: row.payoutTo ?? row.payoutFrom })} 지급` : ""}
                               </span>
                             )}
@@ -752,7 +809,7 @@ export function SupplierSettlementsAdmin() {
               <p className="sa-foot">
                 {isFee
                   ? <>판매 수수료 = 판매수수료 방식 공급사의 한 달 판매 대금(배송비 제외) × 수수료율. 달이 끝나면 <b>청구하기</b>(공급사 센터 달력에 1~3일 입금일·금액) → 공급사가 보내면 <b>입금 확인</b>(정산 완료) → 아래에서 <b>{COMMISSION_INVOICE_ITEM}</b> 세금계산서를 발행해요.</>
-                  : <>지급 금액 = 물품 대금(판매수수료 = 판매 금액 100%, 일반 도매 = 원가 × 판매 수량) + 배송비(100%). {kind === "daily" ? "그날 판매분을 그날 보내고(공급사는 입금을 확인한 뒤 출고)" : kind === "weekly" ? "월~일 판매분을 다음 주 월요일에(화~월 공급사는 화~월 판매분을 다음 주 화요일에) 보내고" : "1일~말일 판매분을 다음 달 1~3일에 보내고"} <b>지급 완료로</b>에서 실제로 보낸 금액·입금일을 적어요(계산과 다르면 차이를 남기고 다음 정산에 알려 줘요). 물품 대금 세금계산서(면세 상품은 계산서)는 공급사가 지급 금액으로 두고푸드에 발행해요. <b>판매수수료 적용</b> 공급사는 지급 합계(물품 대금 + 배송비)에서 판매 수수료를 빼지 않고 빗금 칸(판매 수수료 = 물품 대금만 × 수수료율)으로 보여 줘요 — {kind === "weekly" ? "주마다 쌓인 판매 수수료를 합산해 " : kind === "daily" ? "날마다 쌓인 판매 수수료를 한 달 치 합산해 " : ""}다음 달 1~3일에 '판매 수수료(영업 대행) 정산서'로 따로 받아요('판매 수수료 청구' 탭).</>}
+                  : <>지급 금액 = 물품 대금(판매수수료 = 판매 금액 100%, 일반 도매 = 원가 × 판매 수량) + 배송비(100%). {kind === "daily" ? "그날 판매분을 그날 보내고(공급사는 입금을 확인한 뒤 출고)" : kind === "weekly" ? "월~일 판매분을 다음 주 월요일에(화~월 · 수~화 … 공급사는 그 요일 기간 판매분을 다음 주 같은 요일에) 보내고" : "1일~말일 판매분을 다음 달 1~3일에 보내고"} <b>지급 완료로</b>에서 실제로 보낸 금액·입금일을 적어요(계산과 다르면 차이를 남기고 다음 정산에 알려 줘요). 물품 대금 세금계산서(면세 상품은 계산서)는 공급사가 지급 금액으로 두고푸드에 발행해요. <b>판매수수료 적용</b> 공급사는 지급 합계(물품 대금 + 배송비)에서 판매 수수료를 빼지 않고 빗금 칸(판매 수수료 = 물품 대금만 × 수수료율)으로 보여 줘요 — {kind === "weekly" ? "주마다 쌓인 판매 수수료를 합산해 " : kind === "daily" ? "날마다 쌓인 판매 수수료를 한 달 치 합산해 " : ""}다음 달 1~3일에 '판매 수수료(영업 대행) 정산서'로 따로 받아요('판매 수수료 청구' 탭).</>}
               </p>
             </section>
           )}

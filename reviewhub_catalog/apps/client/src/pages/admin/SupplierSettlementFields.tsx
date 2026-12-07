@@ -1,6 +1,7 @@
 // 공급사 정산 방식 고르기(2026-11-25 관리자 요청 "처음에 정산 시스템 2가지 중 하나를 고르게, 최대한 10% 수수료로 통일").
 // 공급사 관리 > 수정/신규 등록 창과 공급사 센터 계정 창이 같이 씁니다. 저장은 PUT /catalog/admin/suppliers/:id/settlement.
-// 주 정산 기간(2026-12-02 관리자 요청 "대현은 화~월인데 DB센터는 월~일이라 금액이 안 맞아요 — 공급사를 세팅할 때 월~일 / 화~월을 고르게").
+// 주 정산 기간(2026-12-02 관리자 요청 "대현은 화~월인데 DB센터는 월~일이라 금액이 안 맞아요 — 공급사를 세팅할 때 월~일 / 화~월을 고르게",
+// 2026-12-07 "대현 외 다른 공급사도 다 그렇게" → 월~일 · 화~월 · 수~화 · 목~수 · 금~목 · 토~금 · 일~토 7가지).
 import { BadgePercent, Boxes, CalendarRange, ShieldAlert } from "lucide-react";
 import {
   DEFAULT_SETTLEMENT_SETTINGS,
@@ -8,6 +9,7 @@ import {
   SUPPLIER_RETURN_POLICY,
   SUPPLIER_SETTLEMENT_CYCLES,
   SUPPLIER_WEEK_STARTS,
+  SUPPLIER_WEEK_START_DAY_NAMES,
   SUPPLIER_WEEK_START_LABELS,
   cycleHintOf,
   cycleShortOf,
@@ -106,7 +108,7 @@ export function SupplierSettlementFields({ value, onChange, idPrefix }: { value:
         <label>
           지급 주기
           <select value={value.cycle} onChange={(event) => onChange({ ...value, cycle: settlementCycleOf(event.target.value, "weekly") })} aria-label="지급 주기">
-            {SUPPLIER_SETTLEMENT_CYCLES.map((cycle) => <option key={cycle} value={cycle}>{SUPPLIER_CYCLE_LABELS[cycle]} ({cycle === "weekly" ? "매주 · 아래에서 월~일 / 화~월" : cycleHintOf(cycle)})</option>)}
+            {SUPPLIER_SETTLEMENT_CYCLES.map((cycle) => <option key={cycle} value={cycle}>{SUPPLIER_CYCLE_LABELS[cycle]} ({cycle === "weekly" ? "매주 · 아래에서 월~일 · 화~월 …" : cycleHintOf(cycle)})</option>)}
           </select>
           <small>{value.cycle === "daily" ? "입금이 확인돼야 출고하는 공급사용이에요. 배송비(공급사 매입 배송비)도 100% 그날 함께 보내요." : "배송비(공급사 매입 배송비)는 100% 함께 보내요."}</small>
         </label>
@@ -118,15 +120,16 @@ export function SupplierSettlementFields({ value, onChange, idPrefix }: { value:
             {SUPPLIER_WEEK_STARTS.map((weekStart) => {
               const active = weekStartOfValue(value.weekStart) === weekStart;
               return (
-                <label key={weekStart} className={`ssf-week-option ${active ? "is-active" : ""}`}>
+                <label key={weekStart} className={`ssf-week-option ${active ? "is-active" : ""}`} title={cycleHintOf("weekly", weekStart)}>
                   <input type="radio" name={`${idPrefix}-week`} value={weekStart} checked={active} onChange={() => onChange({ ...value, weekStart })} />
                   <strong>{SUPPLIER_WEEK_START_LABELS[weekStart]}</strong>
-                  <small>{cycleHintOf("weekly", weekStart)}</small>
+                  <small>다음 주 {SUPPLIER_WEEK_START_DAY_NAMES[weekStart]} 지급</small>
                 </label>
               );
             })}
           </div>
-          <small className="ssf-week-note">공급사와 맞춘 정산 주에 맞춰 골라 주세요. 바꾸면 관리자 공급사 정산·공급사 센터·정산서 메일·거래명세서가 모두 이 기간으로 계산돼요.</small>
+          <p className="ssf-week-current" aria-live="polite"><CalendarRange size={13} aria-hidden="true" /> {cycleHintOf("weekly", weekStartOfValue(value.weekStart))}</p>
+          <small className="ssf-week-note">공급사와 맞춘 정산 주에 맞춰 골라 주세요(예: 대현에벤에셀처럼 화요일~월요일이면 화~월). 바꾸면 관리자 공급사 정산·공급사 센터·정산서 메일·거래명세서가 모두 이 기간으로 계산돼요.</small>
         </fieldset>
       )}
       {preview && <p className="ssf-preview">{preview}</p>}

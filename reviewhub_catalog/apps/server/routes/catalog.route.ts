@@ -772,12 +772,12 @@ catalogRouter.get("/admin/suppliers", adminRoute, async (c) => {
 });
 
 // 공급사 정산 방식 저장(2026-11-25): 판매수수료(수수료율) · 일반 도매(매입), 지급 주기(주 정산 · 월 정산 · 2026-11-26 매일 정산),
-// 주 정산 기간(2026-12-02: 월~일 "mon" · 화~월 "tue" — 보내지 않으면 저장한 값 그대로)
+// 주 정산 기간(2026-12-02: 월~일 "mon" · 화~월 "tue", 2026-12-07부터 수~화 "wed" … 일~토 "sun" — 보내지 않으면 저장한 값 그대로)
 const SupplierSettlementSchema = z.object({
   type: z.enum(["commission", "wholesale"]),
   commissionRate: z.number().min(0).max(100).optional(),
   cycle: z.enum(["weekly", "monthly", "daily"]),
-  weekStart: z.enum(["mon", "tue"]).optional()
+  weekStart: z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]).optional()
 });
 
 catalogRouter.put("/admin/suppliers/:id/settlement", adminRoute, async (c) => {

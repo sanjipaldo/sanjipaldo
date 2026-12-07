@@ -5,6 +5,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import {
+  SUPPLIER_WEEK_STARTS,
+  SUPPLIER_WEEK_START_LABELS,
   cleanSettlementSettings,
   cycleHintOf,
   cycleShortOf,
@@ -20,6 +22,8 @@ import {
   settlementSettingsLabel,
   supplierFacingAmounts,
   upcomingSettlement,
+  weekStartLabelIs,
+  weekStartLabelTo,
   weekStartOf,
   weekStartOfPeriod,
   weeklyPeriodFor
@@ -105,7 +109,9 @@ describe("주 정산 기간 화~월(공용, 2026-12-02)", () => {
     expect(weeklyPeriodFor("2026-11-17", "tue")).toBe("2026-11-17");
     expect(weeklyPeriodFor("2026-11-17", "mon")).toBe("2026-11-16");
     expect(isSettlementPeriod("weekly", "2026-11-17")).toBe(true);
-    expect(isSettlementPeriod("weekly", "2026-11-18")).toBe(false);
+    // 2026-12-07부터 수~화 … 일~토도 있어 어느 요일이든 기간 첫날이 될 수 있음(없는 날짜만 아님)
+    expect(isSettlementPeriod("weekly", "2026-11-18")).toBe(true);
+    expect(isSettlementPeriod("weekly", "2026-11-31")).toBe(false);
     // 다음 입금: 화~월 공급사는 화요일까지 지난주 판매분
     expect(upcomingSettlement("2026-11-24", "weekly", "tue")).toMatchObject({ start: "2026-11-17", payoutStart: "2026-11-24" });
     expect(upcomingSettlement("2026-11-25", "weekly", "tue")).toMatchObject({ start: "2026-11-24", payoutStart: "2026-12-01" });
@@ -115,12 +121,36 @@ describe("주 정산 기간 화~월(공용, 2026-12-02)", () => {
     expect(settlementPeriodBeforeStart("weekly", "2026-10-20")).toBe(true);
     // 설정 정리 · 글
     expect(cleanSettlementSettings({ type: "commission", cycle: "weekly", weekStart: "tue" })).toEqual({ type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "tue" });
-    expect(cleanSettlementSettings({ type: "commission", cycle: "weekly", weekStart: "wed" })).toBeNull();
+    expect(cleanSettlementSettings({ type: "commission", cycle: "weekly", weekStart: "wed" })).toEqual({ type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "wed" });
+    expect(cleanSettlementSettings({ type: "commission", cycle: "weekly", weekStart: "xyz" })).toBeNull();
     expect(cleanSettlementSettings({ cycle: "monthly" }, { type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "tue" })).toMatchObject({ cycle: "monthly", weekStart: "tue" });
     expect(settlementSettingsLabel({ type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "tue" })).toBe("판매수수료 10% · 주 정산(화~월)");
     expect(cycleHintOf("weekly", "tue")).toBe("화~월 판매분 → 다음 주 화요일");
     expect(cycleShortOf("weekly", "tue")).toBe("주 정산 · 화요일");
     expect(cycleHintOf("weekly", "mon")).toBe("월~일 판매분 → 다음 주 월요일");
+  });
+
+  it("시작 요일 7가지(2026-12-07): 수~화 → 다음 주 수요일 … 일~토 → 다음 주 일요일, 관리자 주 묶음(월요일)에서 그 요일 기간", () => {
+    expect(SUPPLIER_WEEK_STARTS.map((weekStart) => SUPPLIER_WEEK_START_LABELS[weekStart])).toEqual(["월~일", "화~월", "수~화", "목~수", "금~목", "토~금", "일~토"]);
+    // 11.16(월) 묶음: 수~화 11.18 · 일~토 11.22, 그 주 다른 요일 날짜를 받아도 같은 묶음
+    expect(weeklyPeriodFor("2026-11-16", "wed")).toBe("2026-11-18");
+    expect(weeklyPeriodFor("2026-11-16", "sun")).toBe("2026-11-22");
+    expect(weeklyPeriodFor("2026-11-22", "sun")).toBe("2026-11-22");
+    expect(weeklyPeriodFor("2026-11-20", "thu")).toBe("2026-11-19");
+    expect(settlementPeriodFor("2026-11-24", "weekly", "wed")).toEqual({ cycle: "weekly", start: "2026-11-18", end: "2026-11-24", payoutStart: "2026-11-25", payoutEnd: "2026-11-25" });
+    expect(settlementPeriodFor("2026-11-21", "weekly", "sun")).toMatchObject({ start: "2026-11-15", end: "2026-11-21", payoutStart: "2026-11-22" });
+    expect(["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"].map(weekStartOfPeriod)).toEqual(["wed", "thu", "fri", "sat", "sun"]);
+    expect(earliestSettlementPeriod("weekly", "sun")).toBe("2026-11-01");
+    expect(earliestSettlementPeriod("weekly", "sat")).toBe("2026-10-31");
+    expect(settlementPeriodBeforeStart("weekly", "2026-10-25")).toBe(true);
+    expect(cycleHintOf("weekly", "wed")).toBe("수~화 판매분 → 다음 주 수요일");
+    expect(cycleShortOf("weekly", "sun")).toBe("주 정산 · 일요일");
+    expect(settlementSettingsLabel({ type: "wholesale", commissionRate: 0, cycle: "weekly", weekStart: "sun" })).toBe("일반 도매(매입) · 주 정산(일~토)");
+    expect(settlementPlanText({ type: "wholesale", commissionRate: 0, cycle: "weekly", weekStart: "fri" })).toContain("금요일~목요일 판매분을 다음 주 금요일에");
+    expect(settlementPlanText({ type: "wholesale", commissionRate: 0, cycle: "weekly", weekStart: "mon" })).toContain("월요일~일요일 판매분을 다음 주 월요일에");
+    // 안내 글 조사: 받침 있으면 '이에요'·'으로'(ㄹ은 '로')
+    expect(SUPPLIER_WEEK_STARTS.map(weekStartLabelIs)).toEqual(["월~일이에요", "화~월이에요", "수~화예요", "목~수예요", "금~목이에요", "토~금이에요", "일~토예요"]);
+    expect(SUPPLIER_WEEK_STARTS.map(weekStartLabelTo)).toEqual(["월~일로", "화~월로", "수~화로", "목~수로", "금~목으로", "토~금으로", "일~토로"]);
   });
 });
 
@@ -389,9 +419,12 @@ describe("관리자: 주 정산 기간 월~일 / 화~월 고르기(2026-12-02)",
     let latest = settlementDraft();
     const view = render(<Harness onDraft={(draft) => { latest = draft; }} />);
     const group = screen.getByRole("radiogroup", { name: "주 정산 기간" });
+    // 2026-12-07: 시작 요일 7가지(월~일 · 화~월 · 수~화 · 목~수 · 금~목 · 토~금 · 일~토), 고른 기간 설명은 아래 한 줄
+    expect(within(group).getAllByRole("radio")).toHaveLength(7);
     expect(within(group).getByRole("radio", { name: /월~일/ })).toHaveProperty("checked", true);
-    expect(within(group).getByText("월~일 판매분 → 다음 주 월요일")).toBeTruthy();
+    expect(screen.getByText("월~일 판매분 → 다음 주 월요일")).toBeTruthy();
     fireEvent.click(within(group).getByRole("radio", { name: /화~월/ }));
+    expect(screen.getByText("화~월 판매분 → 다음 주 화요일")).toBeTruthy();
     expect(latest).toEqual({ type: "commission", commissionRate: "10", cycle: "weekly", weekStart: "tue" });
     expect(screen.getByText(/판매수수료 10% · 주 정산: 화요일~월요일 판매분을 다음 주 화요일에 판매 대금 100%와 배송비를 먼저 입금/)).toBeTruthy();
     const calls = stubApi((url, method) => (url.includes("/settlement") && method === "PUT" ? json({ settlement: { type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "tue", explicit: true } }) : undefined));
@@ -407,6 +440,25 @@ describe("관리자: 주 정산 기간 월~일 / 화~월 고르기(2026-12-02)",
     expect(within(screen.getByRole("radiogroup", { name: "주 정산 기간" })).getByRole("radio", { name: /화~월/ })).toHaveProperty("checked", true);
     render(<SettlementBadge value={{ type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "tue", explicit: true }} />);
     expect(screen.getByText("주 정산 · 화요일")).toBeTruthy();
+  });
+
+  it("수~화 … 일~토도 골라 저장해요(2026-12-07 '대현 외 다른 공급사도')", async () => {
+    let latest = settlementDraft();
+    function Harness() {
+      const [draft, setDraft] = React.useState(settlementDraft());
+      return <SupplierSettlementFields value={draft} onChange={(next) => { setDraft(next); latest = next; }} idPrefix="w7" />;
+    }
+    render(<Harness />);
+    const group = screen.getByRole("radiogroup", { name: "주 정산 기간" });
+    fireEvent.click(within(group).getByRole("radio", { name: /수~화/ }));
+    expect(latest.weekStart).toBe("wed");
+    expect(screen.getByText("수~화 판매분 → 다음 주 수요일")).toBeTruthy();
+    expect(screen.getByText(/수요일~화요일 판매분을 다음 주 수요일에/)).toBeTruthy();
+    fireEvent.click(within(group).getByRole("radio", { name: /일~토/ }));
+    expect(latest.weekStart).toBe("sun");
+    const calls = stubApi((url, method) => (url.includes("/settlement") && method === "PUT" ? json({ settlement: { type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "sun", explicit: true } }) : undefined));
+    await saveSupplierSettlement("sup-a", latest);
+    expect(calls[0]).toMatchObject({ method: "PUT", body: { cycle: "weekly", weekStart: "sun" } });
   });
 });
 

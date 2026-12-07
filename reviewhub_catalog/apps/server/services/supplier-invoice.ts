@@ -25,7 +25,7 @@ import {
   type SupplierInvoiceDay,
   type SupplierInvoiceLine
 } from "@repo/shared/supplier-invoice";
-import { SUPPLIER_WEEK_START_LABELS, commissionShare, isSettlementPeriod, seoulDateKey, settlementAmounts, settlementRecordKey, weekStartOfPeriod, weekStartOfValue } from "@repo/shared/supplier-portal";
+import { commissionShare, isSettlementPeriod, seoulDateKey, settlementAmounts, settlementRecordKey, weekStartLabelIs, weekStartOfPeriod, weekStartOfValue } from "@repo/shared/supplier-portal";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSyncStore, suppliers } from "../db/schema";
 import { getHometaxSettings, isMissingSalesTable } from "./baljuora-sales";
@@ -258,7 +258,7 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
     // 다르면 주 정산 기간을 바꾸기 전에 기록을 남긴 기간만(그때 기간 그대로) 만들어요.
     if (input.kind === "weekly" && weekStartOfPeriod(input.period) !== weekStartOfValue(settings.weekStart)
       && !(await settlementRecords([key], supplierName)).has(`${supplierName}|${key}`)) {
-      fail(`이 공급사의 주 정산 기간은 ${SUPPLIER_WEEK_START_LABELS[weekStartOfValue(settings.weekStart)]}이에요. 정산 화면에서 다시 열어 주세요.`);
+      fail(`이 공급사의 주 정산 기간은 ${weekStartLabelIs(weekStartOfValue(settings.weekStart))}. 정산 화면에서 다시 열어 주세요.`);
     }
     const [lines, byDay, records, from, bankStore, profileRows] = await Promise.all([
       invoiceLines(supplierName, window.start, window.end, wholesale),

@@ -42,6 +42,7 @@ import {
   getSalesDashboard,
   listBuyers,
   listDuePayouts,
+  listSupplierSettlementRange,
   listSupplierSettlements,
   updateGoodsInvoice,
   markFeeInvoices,
@@ -907,6 +908,17 @@ baljuoraRouter.get("/admin/settlements/due", adminRoute, async (c) => {
   try {
     c.header("Cache-Control", "no-store");
     return c.json(apiSuccess(await listDuePayouts()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 공급사 정산 '기간 직접 고르기'(2026-12-07, 대현 화~월 12.1~12.7처럼 달력으로 고른 기간): 공급사마다 물품 대금·배송비·지급 합계 · 날짜별 내역 ·
+// 그 기간이 공급사의 정산 기간과 같으면 지급 상태(읽기만 — 정산 기간은 2026-11-01부터, 92일까지)
+baljuoraRouter.get("/admin/settlements/range", adminRoute, async (c) => {
+  try {
+    c.header("Cache-Control", "no-store");
+    return c.json(apiSuccess(await listSupplierSettlementRange({ from: c.req.query("from") ?? null, to: c.req.query("to") ?? null })));
   } catch (error) {
     return errorResponse(c, error);
   }

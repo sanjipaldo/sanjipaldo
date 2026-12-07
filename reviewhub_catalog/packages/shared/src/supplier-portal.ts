@@ -98,27 +98,70 @@ export const SUPPLIER_CYCLE_SHORT: Record<SupplierSettlementCycle, string> = {
   daily: "매일 정산 · 당일"
 };
 
-// 주 정산 기간(2026-12-02 관리자 요청 "대현 주정산은 화~월인데 DB센터는 월~일이라 금액이 안 맞아요 — 공급사마다 월~일 / 화~월을 고르게"):
-// 월~일 판매분 → 다음 주 월요일(기본) · 화~월 판매분 → 다음 주 화요일. 주 정산 기록 열쇠 "w:<기간 첫날>"의 요일(월/화)로도 구분됩니다.
-export type SupplierWeekStart = "mon" | "tue";
-export const SUPPLIER_WEEK_STARTS: readonly SupplierWeekStart[] = ["mon", "tue"];
-export const SUPPLIER_WEEK_START_LABELS: Record<SupplierWeekStart, string> = { mon: "월~일", tue: "화~월" };
-const WEEK_START_DAY: Record<SupplierWeekStart, number> = { mon: 1, tue: 2 };
+// 주 정산 기간(2026-12-02 관리자 요청 "대현 주정산은 화~월인데 DB센터는 월~일이라 금액이 안 맞아요 — 공급사마다 월~일 / 화~월을 고르게",
+// 2026-12-07 "대현 외 다른 공급사도 다 그렇게 될 수 있게" → 시작 요일 7가지): 월~일 판매분 → 다음 주 월요일(기본) · 화~월 판매분 → 다음 주 화요일 ·
+// 수~화 → 다음 주 수요일 … 일~토 → 다음 주 일요일. 주 정산 기록 열쇠 "w:<기간 첫날>"의 요일로도 구분됩니다.
+export type SupplierWeekStart = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+export const SUPPLIER_WEEK_STARTS: readonly SupplierWeekStart[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+export const SUPPLIER_WEEK_START_LABELS: Record<SupplierWeekStart, string> = { mon: "월~일", tue: "화~월", wed: "수~화", thu: "목~수", fri: "금~목", sat: "토~금", sun: "일~토" };
+/** 시작 요일 이름(지급 요일과 같음): "화요일" */
+export const SUPPLIER_WEEK_START_DAY_NAMES: Record<SupplierWeekStart, string> = { mon: "월요일", tue: "화요일", wed: "수요일", thu: "목요일", fri: "금요일", sat: "토요일", sun: "일요일" };
+const WEEK_START_DAY: Record<SupplierWeekStart, number> = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 0 };
+const WEEKDAY_TO_WEEK_START: readonly SupplierWeekStart[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/** 주 시작 값인지(월~일 "mon" … 일~토 "sun") */
+export function isSupplierWeekStart(value: unknown): value is SupplierWeekStart {
+  return typeof value === "string" && (SUPPLIER_WEEK_STARTS as readonly string[]).includes(value);
+}
 
 /** 저장된 값 → 주 시작(모르는 값이면 월요일) */
 export function weekStartOfValue(value: unknown): SupplierWeekStart {
-  return value === "tue" ? "tue" : "mon";
+  return isSupplierWeekStart(value) ? value : "mon";
 }
 
-/** 지급 주기 설명: 주 정산은 주 시작에 따라 "월~일 판매분 → 다음 주 월요일" · "화~월 판매분 → 다음 주 화요일" */
+/** 요일 숫자(일 0 · 월 1 … 토 6) → 그날 시작하는 주 정산 기간 */
+export function weekStartOfWeekday(day: number): SupplierWeekStart {
+  return WEEKDAY_TO_WEEK_START[((Math.trunc(day) % 7) + 7) % 7];
+}
+
+/** 관리자 정산 화면의 주 묶음(월요일)에서 그 공급사 기간 첫날까지 며칠 뒤인지(월 0 · 화 1 … 일 6) */
+export function weekStartOffset(weekStart: SupplierWeekStart) {
+  return (WEEK_START_DAY[weekStart] + 6) % 7;
+}
+
+/** 기간 끝 요일 이름(시작 요일 전날): 화~월이면 "월요일" */
+function weekEndDayName(weekStart: SupplierWeekStart) {
+  return SUPPLIER_WEEK_START_DAY_NAMES[weekStartOfWeekday(WEEK_START_DAY[weekStart] + 6)];
+}
+
+/** 한글 끝 글자 받침(없으면 0, ㄹ = 8) */
+function finalConsonant(text: string) {
+  const code = text.charCodeAt(text.length - 1) - 0xac00;
+  return code >= 0 && code < 11172 ? code % 28 : 0;
+}
+
+/** "월~일이에요" · "화~월이에요" · "수~화예요" — 안내·오류 글에 */
+export function weekStartLabelIs(weekStart: SupplierWeekStart) {
+  const label = SUPPLIER_WEEK_START_LABELS[weekStart];
+  return `${label}${finalConsonant(label) ? "이에요" : "예요"}`;
+}
+
+/** "월~일로" · "수~화로" · "금~목으로" */
+export function weekStartLabelTo(weekStart: SupplierWeekStart) {
+  const label = SUPPLIER_WEEK_START_LABELS[weekStart];
+  const last = finalConsonant(label);
+  return `${label}${last && last !== 8 ? "으로" : "로"}`;
+}
+
+/** 지급 주기 설명: 주 정산은 주 시작에 따라 "월~일 판매분 → 다음 주 월요일" · "화~월 판매분 → 다음 주 화요일" … */
 export function cycleHintOf(cycle: SupplierSettlementCycle, weekStart?: SupplierWeekStart | null) {
-  if (cycle === "weekly" && weekStart === "tue") return "화~월 판매분 → 다음 주 화요일";
+  if (cycle === "weekly" && isSupplierWeekStart(weekStart) && weekStart !== "mon") return `${SUPPLIER_WEEK_START_LABELS[weekStart]} 판매분 → 다음 주 ${SUPPLIER_WEEK_START_DAY_NAMES[weekStart]}`;
   return SUPPLIER_CYCLE_HINTS[cycle];
 }
 
-/** 목록 칸 짧은 설명: "주 정산 · 월요일" · "주 정산 · 화요일" */
+/** 목록 칸 짧은 설명: "주 정산 · 월요일" · "주 정산 · 화요일" … */
 export function cycleShortOf(cycle: SupplierSettlementCycle, weekStart?: SupplierWeekStart | null) {
-  if (cycle === "weekly" && weekStart === "tue") return "주 정산 · 화요일";
+  if (cycle === "weekly" && isSupplierWeekStart(weekStart) && weekStart !== "mon") return `주 정산 · ${SUPPLIER_WEEK_START_DAY_NAMES[weekStart]}`;
   return SUPPLIER_CYCLE_SHORT[cycle];
 }
 
@@ -441,7 +484,7 @@ export const SUPPLIER_SETTLEMENT_TYPE_LABELS: Record<SupplierSettlementType, str
   commission: "판매수수료",
   wholesale: "일반 도매(매입)"
 };
-// weekStart: 주 정산 기간(월~일 "mon" 기본 · 화~월 "tue") — 주 정산일 때만 씀(2026-12-02)
+// weekStart: 주 정산 기간(월~일 "mon" 기본 · 화~월 "tue" · 2026-12-07부터 수~화 "wed" … 일~토 "sun") — 주 정산일 때만 씀(2026-12-02)
 export type SupplierSettlementSettings = { type: SupplierSettlementType; commissionRate: number; cycle: SupplierSettlementCycle; weekStart?: SupplierWeekStart };
 export const DEFAULT_SETTLEMENT_SETTINGS: SupplierSettlementSettings = { type: "commission", commissionRate: DEFAULT_SUPPLIER_COMMISSION_RATE, cycle: "weekly", weekStart: "mon" };
 /** 판매 수수료 세금계산서 품목 이름(두고푸드 → 공급사, 2026-11-25 관리자 결정 "판매 대행·마케팅 대행 수수료") */
@@ -460,14 +503,24 @@ export function cleanSettlementSettings(input: unknown, base: SupplierSettlement
   const rate = value.commissionRate === undefined || value.commissionRate === null || value.commissionRate === "" ? base.commissionRate : Number(value.commissionRate);
   if (!Number.isFinite(rate) || rate < 0 || rate > 100) return null;
   const weekStart = value.weekStart === undefined || value.weekStart === null || value.weekStart === "" ? weekStartOfValue(base.weekStart) : value.weekStart;
-  if (weekStart !== "mon" && weekStart !== "tue") return null;
+  if (!isSupplierWeekStart(weekStart)) return null;
   return { type, cycle, commissionRate: Math.round(rate * 10) / 10, weekStart };
+}
+
+/** 주 정산 기간 꼬리표: 월~일(기본)은 없음, 그 밖은 "(화~월)" · "(수~화)" … */
+export function weekStartSuffix(settings: { cycle: SupplierSettlementCycle; weekStart?: SupplierWeekStart | null }) {
+  return settings.cycle === "weekly" && isSupplierWeekStart(settings.weekStart) && settings.weekStart !== "mon" ? `(${SUPPLIER_WEEK_START_LABELS[settings.weekStart]})` : "";
+}
+
+/** "월요일~일요일 판매분을 다음 주 월요일에" · "화요일~월요일 판매분을 다음 주 화요일에" … */
+export function weeklyWhenText(weekStart: SupplierWeekStart) {
+  return `${SUPPLIER_WEEK_START_DAY_NAMES[weekStart]}~${weekEndDayName(weekStart)} 판매분을 다음 주 ${SUPPLIER_WEEK_START_DAY_NAMES[weekStart]}에`;
 }
 
 /** "판매수수료 10% · 주 정산" · "판매수수료 10% · 주 정산(화~월)" · "일반 도매(매입) · 월 정산" */
 export function settlementSettingsLabel(settings: SupplierSettlementSettings) {
   const type = settings.type === "commission" ? `판매수수료 ${settings.commissionRate}%` : SUPPLIER_SETTLEMENT_TYPE_LABELS.wholesale;
-  const week = settings.cycle === "weekly" && settings.weekStart === "tue" ? "(화~월)" : "";
+  const week = weekStartSuffix(settings);
   return `${type} · ${SUPPLIER_CYCLE_LABELS[settings.cycle]}${week}`;
 }
 
@@ -475,7 +528,7 @@ export function settlementSettingsLabel(settings: SupplierSettlementSettings) {
 export function settlementPlanText(settings: SupplierSettlementSettings) {
   const when = settings.cycle === "daily"
     ? "그날 판매분은 그날"
-    : settings.cycle === "weekly" ? (settings.weekStart === "tue" ? "화요일~월요일 판매분을 다음 주 화요일에" : "월요일~일요일 판매분을 다음 주 월요일에") : "매달 1일~말일 판매분을 다음 달 1~3일에";
+    : settings.cycle === "weekly" ? weeklyWhenText(weekStartOfValue(settings.weekStart)) : "매달 1일~말일 판매분을 다음 달 1~3일에";
   const afterPay = settings.cycle === "daily" ? "(입금이 확인되면 출고)" : "";
   if (settings.type === "wholesale") {
     return `일반 도매(매입) · ${SUPPLIER_CYCLE_LABELS[settings.cycle]}: ${when} 공급가(원가) × 판매 수량과 배송비를 입금해요${afterPay}. 판매 수수료는 없어요.`;
@@ -514,14 +567,14 @@ export function settlementStartClamp(date: string) {
   return date < SETTLEMENT_START_DATE ? SETTLEMENT_START_DATE : date;
 }
 
-/** 가장 이른 정산 기간 값(주 정산 = 11월 1일이 든 주의 월요일(화~월이면 화요일), 매일 정산 = 11월 1일, 월 정산·판매 수수료 = 2026-11) */
+/** 가장 이른 정산 기간 값(주 정산 = 11월 1일이 든 주의 첫날(월~일이면 월요일, 화~월이면 화요일 …), 매일 정산 = 11월 1일, 월 정산·판매 수수료 = 2026-11) */
 export function earliestSettlementPeriod(kind: SettlementRecordKind, weekStart: SupplierWeekStart = "mon") {
   if (kind === "weekly") return weekStartOf(SETTLEMENT_START_DATE, weekStart);
   if (kind === "daily") return SETTLEMENT_START_DATE;
   return SETTLEMENT_START_MONTH;
 }
 
-/** 정산 시작일 전에 끝나는(보이지 않는) 정산 기간인지(주 정산은 기간 첫날 요일로 월~일/화~월을 가림) */
+/** 정산 시작일 전에 끝나는(보이지 않는) 정산 기간인지(주 정산은 기간 첫날 요일로 월~일·화~월·…을 가림) */
 export function settlementPeriodBeforeStart(kind: SettlementRecordKind, period: string) {
   return period < earliestSettlementPeriod(kind, kind === "weekly" ? weekStartOfPeriod(period) : "mon");
 }
@@ -580,24 +633,24 @@ export function isDateKey(value: string | null | undefined): value is string {
   return utcToKey(keyToUtc(value)) === value;
 }
 
-/** 그 날짜가 든 주의 첫날(기본 월요일 — 화~월 주 정산이면 화요일) */
+/** 그 날짜가 든 주의 첫날(기본 월요일 — 화~월 주 정산이면 화요일, 수~화면 수요일 …) */
 export function weekStartOf(date: string, weekStart: SupplierWeekStart = "mon") {
   return addDays(date, -((weekdayOf(date) - WEEK_START_DAY[weekStart] + 7) % 7));
 }
 
-/** 주 정산 기간 열쇠(기간 첫날)의 요일 → 주 시작(화요일이면 화~월) */
+/** 주 정산 기간 열쇠(기간 첫날)의 요일 → 주 시작(화요일이면 화~월, 수요일이면 수~화 …) */
 export function weekStartOfPeriod(period: string): SupplierWeekStart {
-  return isDateKey(period) && weekdayOf(period) === 2 ? "tue" : "mon";
+  return isDateKey(period) ? weekStartOfWeekday(weekdayOf(period)) : "mon";
 }
 
 /**
  * 관리자 정산 화면에서 고른 주(월요일 날짜) → 그 공급사의 주 정산 기간 첫날.
- * 월~일 공급사는 그 월요일(월~일, 다음 주 월요일 지급), 화~월 공급사는 다음 날 화요일(화~월, 다음 주 화요일 지급).
- * 화요일 날짜를 받으면 그 주의 월요일 기준으로 셉니다.
+ * 월~일 공급사는 그 월요일(월~일, 다음 주 월요일 지급), 화~월 공급사는 다음 날 화요일(화~월, 다음 주 화요일 지급),
+ * 수~화 공급사는 수요일 … 일~토 공급사는 그 주 일요일(일~토, 다음 주 일요일 지급).
+ * 다른 요일 날짜를 받으면 그 날이 든 월~일 주의 월요일 기준으로 셉니다.
  */
 export function weeklyPeriodFor(period: string, weekStart: SupplierWeekStart) {
-  const monday = weekStartOf(period, "mon");
-  return weekStart === "tue" ? addDays(monday, 1) : monday;
+  return addDays(weekStartOf(period, "mon"), weekStartOffset(weekStart));
 }
 
 /** 기록 열쇠. 주 정산은 판매 주 월요일 날짜, 매일 정산은 판매일, 나머지는 YYYY-MM */
@@ -608,9 +661,9 @@ export function settlementRecordKey(kind: SettlementRecordKind, period: string) 
   return period;
 }
 
-/** 기간이 그 종류에 맞는지(주 정산 = 월요일(월~일) 또는 화요일(화~월) 날짜, 매일 정산 = 날짜, 월·수수료 = YYYY-MM) */
+/** 기간이 그 종류에 맞는지(주 정산 = 기간 첫날 날짜 — 요일로 월~일·화~월·…·일~토를 가림, 매일 정산 = 날짜, 월·수수료 = YYYY-MM) */
 export function isSettlementPeriod(kind: SettlementRecordKind, period: string | null | undefined): period is string {
-  if (kind === "weekly") return isDateKey(period) && (weekdayOf(period) === 1 || weekdayOf(period) === 2);
+  if (kind === "weekly") return isDateKey(period);
   if (kind === "daily") return isDateKey(period);
   return isMonthKey(period);
 }

@@ -331,7 +331,11 @@ describe("발주오라 판매·매출처 → 판매 현황·매출처·홈택스
     const put = (body: unknown) => fetchWithAuth(app, admin, "/api/baljuora/admin/settlements", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     expect((await put({ supplierName: "바다상회", kind: "weekly", period: week, status: "done" })).status).toBe(400);
     expect((await put({ supplierName: "바다상회", kind: "weekly", period: addDays(week, 1), status: "paid" })).status).toBe(400);
-    expect((await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements?kind=weekly&period=${addDays(week, 2)}`)).status).toBe(400);
+    // 2026-12-07부터 주 정산은 어느 요일 날짜로 열어도 그 주(월요일 묶음) — 수~화 … 일~토 공급사도 같은 표에 자기 기간으로 보임. 없는 날짜는 400
+    const wednesday = await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements?kind=weekly&period=${addDays(week, 2)}`);
+    expect(wednesday.status).toBe(200);
+    expect(((await wednesday.json()) as { data: { period: string } }).data.period).toBe(week);
+    expect((await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements?kind=weekly&period=2026-11-31")).status).toBe(400);
 
     // 정산 완료 뒤 반품이 들어오면(다시 동기화) 금액이 바뀌었다고 알림
     await syncSales(admin, LINES.map((item) => item.id === "i-1" ? { ...item, netQuantity: 1 } : item));

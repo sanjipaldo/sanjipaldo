@@ -1,0 +1,120 @@
+/* 공급사 정산 '기간 직접 조회'(2026-12-07, settlement-range.tsx): 기간 막대 · 빠른 선택 · 달력 · 공급사 표 · 날짜별 내역 */
+.ssr { display: grid; gap: 14px; min-width: 0; }
+
+/* 기간 막대 */
+.ssr-bar { display: grid; gap: 12px; min-width: 0; }
+.ssr-bar-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
+.ssr-range-text { display: grid; gap: 1px; min-width: 0; }
+.ssr-range-text > span { color: var(--w-mute, #868685); font-size: 12px; font-weight: 800; }
+.ssr-range-text strong { color: var(--w-ink, #0e0f0c); font-size: 19px; font-weight: 850; line-height: 1.3; font-variant-numeric: tabular-nums; word-break: keep-all; }
+.ssr-range-text small { color: var(--w-body, #454745); font-size: 12.5px; font-weight: 650; }
+.ssr-cal-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; font-weight: 800; }
+.ssr-cal-toggle.is-open { border-color: #163300; color: #163300; background: #f6fbf1; }
+
+/* 빠른 선택: 주 정산 시작 요일마다 최근 기간 · 지난달 · 이번 달 · 어제 · 오늘 */
+.ssr-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.ssr-presets button { display: grid; gap: 0; min-width: 0; max-width: 100%; padding: 6px 12px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 12px; color: var(--w-ink, #0e0f0c); background: #fff; text-align: left; cursor: pointer; }
+.ssr-presets button b { font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ssr-presets button small { overflow: hidden; color: var(--w-mute, #868685); font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ssr-presets button:hover { border-color: #b7dfa0; background: #fbfdf8; }
+.ssr-presets button.is-active { border-color: #163300; color: #fff; background: #163300; }
+.ssr-presets button.is-active small { color: #d5ecc4; }
+
+/* 달력 칸 */
+.ssr-cal-panel { display: grid; gap: 12px; padding-top: 12px; border-top: 1px dashed var(--w-line, #d8dcd5); }
+.ssr-cal { display: grid; gap: 8px; min-width: 0; }
+.ssr-cal-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.ssr-cal-guide { margin: 0; color: var(--w-body, #454745); font-size: 12.5px; font-weight: 650; text-align: center; word-break: keep-all; }
+.ssr-cal-guide b { color: #163300; }
+.ssr-cal-nav { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; color: var(--w-ink, #0e0f0c); background: #fff; cursor: pointer; }
+.ssr-cal-nav:disabled { opacity: .35; cursor: default; }
+.ssr-cal-months { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.ssr-cal-month { display: grid; gap: 4px; min-width: 0; }
+.ssr-cal-title { color: var(--w-ink, #0e0f0c); font-size: 14px; font-weight: 850; text-align: center; }
+.ssr-cal-week, .ssr-cal-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.ssr-cal-week span { padding: 4px 0; color: var(--w-mute, #868685); font-size: 11.5px; font-weight: 800; text-align: center; }
+.ssr-cal-week .is-sun, .ssr-cal-day.is-sun { color: #c0392b; }
+.ssr-cal-week .is-sat, .ssr-cal-day.is-sat { color: #1f5fa8; }
+.ssr-cal-days { row-gap: 2px; }
+.ssr-cal-blank { min-height: 38px; }
+.ssr-cal-day { position: relative; min-width: 0; min-height: 38px; padding: 0; border: 0; border-radius: 0; color: var(--w-ink, #0e0f0c); background: transparent; font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; }
+.ssr-cal-day:hover:not(:disabled) { background: #eef8e6; }
+.ssr-cal-day:disabled { color: #c3c7c0; cursor: default; }
+.ssr-cal-day.is-in { background: #e6f4da; }
+.ssr-cal-day.is-start, .ssr-cal-day.is-end { color: #fff; background: #163300; }
+.ssr-cal-day.is-start { border-radius: 12px 0 0 12px; }
+.ssr-cal-day.is-end { border-radius: 0 12px 12px 0; }
+.ssr-cal-day.is-start.is-end { border-radius: 12px; }
+.ssr-cal-day.is-today::after { content: ""; position: absolute; left: 50%; bottom: 5px; width: 4px; height: 4px; border-radius: 999px; background: currentColor; transform: translateX(-50%); }
+.ssr-cal-day:focus-visible { outline: 2px solid #163300; outline-offset: -2px; border-radius: 10px; }
+.ssr-inputs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; margin: 0; }
+.ssr-inputs label { display: grid; gap: 3px; color: var(--w-body, #454745); font-size: 12px; font-weight: 800; }
+.ssr-inputs input { min-height: 40px; padding: 0 10px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 12px; background: #fff; font-size: 14px; font-variant-numeric: tabular-nums; }
+.ssr-inputs > span { padding-bottom: 10px; color: var(--w-mute, #868685); font-weight: 800; }
+.ssr-inputs button { min-height: 40px; }
+
+/* 거르기 */
+.ssr-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.ssr-search { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0 12px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; background: #fff; color: var(--w-mute, #868685); }
+.ssr-search input { width: 180px; min-width: 0; min-height: 38px; border: 0; outline: 0; color: var(--w-ink, #0e0f0c); background: transparent; font-size: 13.5px; }
+
+/* 표: 정산 기간 칸 · 날짜별 */
+.ssr-table tr.is-match td:first-child { box-shadow: inset 3px 0 0 #163300; }
+.ssr-period { display: grid; gap: 4px; min-width: 0; font-size: 12.5px; }
+.ssr-match-badge { display: inline-flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; padding: 2px 9px; border-radius: 999px; color: #0b6b48; background: rgba(21, 149, 101, .12); font-size: 11.5px; font-weight: 800; line-height: 1.5; }
+.ssr-state { width: fit-content; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ssr-state.is-pending { color: #7a4b00; background: #fff4e0; }
+.ssr-state.is-paid, .ssr-state.is-done { color: #054d28; background: #e2f6d5; }
+.ssr-show { width: fit-content; padding: 0; border: 0; color: #163300; background: transparent; font-size: 12.5px; font-weight: 800; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.ssr-cycle { color: var(--w-body, #454745); font-weight: 750; }
+.ssr-overlap { display: flex; flex-wrap: wrap; gap: 4px; }
+.ssr-overlap-item { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; color: var(--w-ink, #0e0f0c); background: #fff; font-size: 11.5px; font-weight: 750; font-variant-numeric: tabular-nums; cursor: pointer; }
+.ssr-overlap-item em { color: var(--w-mute, #868685); font-style: normal; font-weight: 700; }
+.ssr-overlap-item.is-paid em, .ssr-overlap-item.is-done em { color: #054d28; }
+.ssr-overlap-item:hover { border-color: #b7dfa0; }
+.ssr-daily { color: var(--w-body, #454745); font-weight: 700; }
+.ssr-suggest { color: #3b3f8f; font-size: 11.5px; font-weight: 650; line-height: 1.5; word-break: keep-all; }
+.ssr-suggest a { color: #163300; font-weight: 800; }
+.ssr-adjust { display: block; margin-top: 3px; color: #3b3f8f; font-size: 11.5px; font-weight: 700; }
+.ssr-days-toggle { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 10px; font-size: 12.5px; white-space: nowrap; }
+.ssr-days-row > td { padding: 0 12px 14px !important; background: #fbfcfa; }
+.ssr-days { display: grid; gap: 0; max-width: 620px; margin-left: auto; border: 1px solid #e6eae2; border-radius: 12px; background: #fff; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ssr-days-head, .ssr-days-line, .ssr-days-total { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 8px; align-items: center; padding: 7px 12px; }
+.ssr-days-head { color: var(--w-mute, #868685); font-size: 11.5px; font-weight: 800; border-bottom: 1px solid #edf0eb; }
+.ssr-days-line + .ssr-days-line { border-top: 1px solid #f2f4f0; }
+.ssr-days-line > span:first-child { display: grid; gap: 1px; font-weight: 750; }
+.ssr-days-line small { color: var(--w-mute, #868685); font-size: 11px; font-weight: 600; }
+.ssr-days-head span:not(:first-child), .ssr-days-line > :not(:first-child), .ssr-days-total > :not(:first-child) { text-align: right; }
+.ssr-days-total { border-top: 1px solid #e1e6dc; border-radius: 0 0 12px 12px; color: #163300; background: #f6fbf1; font-weight: 800; }
+.ssr-shown-total td { padding: 10px 14px !important; color: var(--w-body, #454745); font-size: 13px; text-align: right; }
+
+/* 정산 화면 머리: 기간 옆 달력 버튼 · 기간 직접 조회일 때 고른 기간 */
+.sa-month .ssa-cal-open { display: inline-flex; width: auto; gap: 5px; padding: 0 12px; font-size: 13px; font-weight: 800; white-space: nowrap; }
+.sa-month .ssa-cal-open.is-active { color: #fff; background: #163300; }
+.ssa-range-head strong { min-width: 0; }
+
+@media (max-width: 720px) {
+  .ssr-range-text strong { font-size: 17px; }
+  .ssr-cal-toggle { width: 100%; justify-content: center; }
+  .ssr-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ssr-presets button { padding: 6px 10px; }
+  .ssr-presets button b { white-space: normal; word-break: keep-all; }
+  /* 휴대폰은 한 달(오른쪽 달)만 — ‹ › 는 한 달씩 */
+  .ssr-cal-months { grid-template-columns: minmax(0, 1fr); }
+  .ssr-cal-month:first-child { display: none; }
+  .ssr-cal-day, .ssr-cal-blank { min-height: 42px; }
+  .ssr-inputs { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .ssr-inputs input { width: 100%; min-width: 0; }
+  .ssr-inputs button { grid-column: 1 / -1; width: 100%; }
+  .ssr-search { flex: 1 1 100%; }
+  .ssr-search input { width: 100%; }
+  .ssr-days-row > td { padding: 0 0 12px !important; background: transparent; }
+  .ssr-days { max-width: none; }
+  .ssr-days-head, .ssr-days-line, .ssr-days-total { grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr)); gap: 6px; padding: 7px 10px; }
+  .ssr-shown-total td { text-align: left; }
+}
+
+/* 다크 모드: 고를 수 없는 날(정산 시작 전·오늘 뒤)은 흐리게 — 자동 다크 규칙은 밝은 회색을 밝게 바꿔 고를 수 있는 날처럼 보여서 */
+html[data-theme="dark"] .ssr-cal-day:disabled,
+html[data-theme="dark"] .ssr-cal-day.is-sun:disabled,
+html[data-theme="dark"] .ssr-cal-day.is-sat:disabled { color: #4a5160; }

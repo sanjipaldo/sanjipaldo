@@ -1,6 +1,6 @@
 // 공급사 정산 방식·정산 장부(2026-11-25 관리자 요청 "정산 시스템 2가지: 판매수수료 / 일반 도매").
 // - 공급사마다 정산 방식(판매수수료 n% · 일반 도매(매입))과 지급 주기(주 정산 · 월 정산 · 매일 정산)를 둡니다. 저장은 마이그레이션 없이
-//   baljuora_sync_store "supplier_settlement_settings" = { [공급사 id]: { type, commissionRate, cycle, weekStart(주 정산 월~일 "mon"·화~월 "tue", 2026-12-02), updatedAt, updatedBy } }.
+//   baljuora_sync_store "supplier_settlement_settings" = { [공급사 id]: { type, commissionRate, cycle, weekStart(주 정산 월~일 "mon"·화~월 "tue", 2026-12-02 · 2026-12-07부터 수~화 "wed" … 일~토 "sun"), updatedAt, updatedBy } }.
 //   저장한 적 없는 공급사는 공급사 센터 계정의 수수료율·주기(없으면 10% · 주 정산)와 판매수수료 방식으로 봅니다.
 //   설정을 저장하면 공급사 센터 계정(있으면)의 수수료율·주기도 같은 값으로 맞춥니다.
 // - 정산 장부는 발주오라 판매 줄(baljuora_sales_lines, 매출로 치는 상태만)을 공급사·날짜·상품별로 모읍니다:
@@ -885,6 +885,17 @@ export async function ledgerBySupplierDay(start: string, end: string) {
     const cut = key.indexOf("\u0000");
     return { supplierName: key.slice(0, cut), date: key.slice(cut + 1), ...row };
   });
+}
+
+/** 공급사별 장부 + 공급사·날짜별 장부를 한 번에(같은 기록을 두 번 읽지 않음 — 공급사 정산 '기간 직접 고르기', 2026-12-07) */
+export async function ledgerBySupplierWithDays(start: string, end: string) {
+  const entries = await loadLedgerEntries({ start, end });
+  const bySupplier = groupLedger(entries, (entry) => entry.supplierName);
+  const byDay = [...groupLedger(entries, (entry) => `${entry.supplierName}\u0000${entry.date}`).entries()].map(([key, row]) => {
+    const cut = key.indexOf("\u0000");
+    return { supplierName: key.slice(0, cut), date: key.slice(cut + 1), ...row };
+  });
+  return { bySupplier, byDay };
 }
 
 export function sumLedgers(rows: Iterable<LedgerRow>) {

@@ -760,8 +760,8 @@ describe("주 정산 기간 화~월(공급사마다 월~일 / 화~월)", () => {
     await putSettlement(admin, "sup-a", { type: "commission", commissionRate: 10, cycle: "weekly" });
     const saved = await json<{ settlement: { cycle: string; weekStart: string } }>(await putSettlement(admin, "sup-b", { type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "tue" }));
     expect(saved.data.settlement).toMatchObject({ cycle: "weekly", weekStart: "tue" });
-    // 잘못된 값은 400, 공급사 목록 응답에도 주 정산 기간
-    expect((await putSettlement(admin, "sup-b", { type: "commission", cycle: "weekly", weekStart: "wed" })).status).toBe(400);
+    // 잘못된 값은 400(2026-12-07부터 수~화 "wed" … 일~토 "sun"도 받음 — 아래 '시작 요일 7가지'), 공급사 목록 응답에도 주 정산 기간
+    expect((await putSettlement(admin, "sup-b", { type: "commission", cycle: "weekly", weekStart: "xyz" })).status).toBe(400);
     const list = await json<{ settlements: Record<string, { weekStart: string }> }>(await fetchWithAuth(app, admin, "/api/catalog/admin/suppliers"));
     expect(list.data.settlements["sup-b"].weekStart).toBe("tue");
     expect(list.data.settlements["sup-a"].weekStart).toBe("mon");
@@ -852,5 +852,180 @@ describe("주 정산 기간 화~월(공급사마다 월~일 / 화~월)", () => {
     expect(rejected.status).toBe(400);
     expect(JSON.stringify(await rejected.json())).toContain("월~일");
     expect(JSON.stringify(await executeSql("SELECT month FROM supplier_settlements WHERE supplierName = ?", [NEIGHBOR]))).not.toMatch(/w:2026-11-2[34]/);
+  });
+});
+
+// 2026-12-07 관리자 요청(MD 카톡 "대현은 매주 화~월 — 12월 1일~12월 7일인데 공급사 정산은 11.30~12.6 판매분으로 일괄 조회돼요. 달력을 넣어 고를 수 있게"
+// + "대현 외 다른 공급사도 다 그렇게"): 주 정산 시작 요일 7가지 · 달력으로 고른 기간 정산 조회
+describe("주 정산 시작 요일 7가지(수~화 … 일~토)", () => {
+  const putState = (admin: string, body: Record<string, unknown>) =>
+    fetchWithAuth(app, admin, "/api/baljuora/admin/settlements", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  type WeekRow = { supplierName: string; weekStart: string; period: string; periodStart: string; periodEnd: string; payoutFrom: string; payoutTo: string; goodsAmount: number; shippingFee: number; payoutAmount: number; status: string; otherWeek: { weekStart: string; period: string; status: string } | null };
+  const weekRows = async (admin: string, period: string) => (await json<{ period: string; rows: WeekRow[] }>(await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements?kind=weekly&period=${period}`))).data;
+  const NEIGHBOR = "이웃농장(테스트)";
+  const SPRING = "봄날농원(테스트)";
+
+  it("수~화 공급사는 수~화 판매분을 다음 주 수요일에, 일~토 공급사는 일~토 판매분을 다음 주 일요일에 — 같은 주 묶음(월요일) 표·기록·거래명세서", async () => {
+    const admin = await adminToken();
+    const saved = await json<{ settlement: { weekStart: string } }>(await putSettlement(admin, "sup-b", { type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "wed" }));
+    expect(saved.data.settlement.weekStart).toBe("wed");
+    expect((await putSettlement(admin, "sup-a", { type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "sun" })).status).toBe(200);
+    const list = await json<{ settlements: Record<string, { weekStart: string }> }>(await fetchWithAuth(app, admin, "/api/catalog/admin/suppliers"));
+    expect([list.data.settlements["sup-b"].weekStart, list.data.settlements["sup-a"].weekStart]).toEqual(["wed", "sun"]);
+
+    // 이웃(수~화): 11.17(화)은 앞 기간(11.11~11.17) · 11.18(수) 20,000 + 배송비 3,000 + 11.24(화) 5,000 → 11.18~11.24, 11.25(수) 지급 · 11.25(수)는 다음 기간
+    await saleLine("wd-b1", { saleDate: "2026-11-17", supplierName: NEIGHBOR, productId: "p-b1", productName: "이웃 감귤 3kg", quantity: 1, unitPrice: 10000 });
+    await saleLine("wd-b2", { saleDate: "2026-11-18", supplierName: NEIGHBOR, productId: "p-b1", productName: "이웃 감귤 3kg", quantity: 2, unitPrice: 10000, purchaseShippingFee: 3000 });
+    await saleLine("wd-b3", { saleDate: "2026-11-24", supplierName: NEIGHBOR, productId: "p-b1", productName: "이웃 감귤 3kg", quantity: 1, unitPrice: 5000 });
+    await saleLine("wd-b4", { saleDate: "2026-11-25", supplierName: NEIGHBOR, productId: "p-b1", productName: "이웃 감귤 3kg", quantity: 1, unitPrice: 7000 });
+    // 봄날(일~토): 11.21(토)은 앞 기간(11.15~11.21) · 11.22(일) 30,000 + 11.28(토) 4,000 → 11.22~11.28, 11.29(일) 지급
+    await saleLine("wd-a1", { saleDate: "2026-11-21", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 9000 });
+    await saleLine("wd-a2", { saleDate: "2026-11-22", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 30000 });
+    await saleLine("wd-a3", { saleDate: "2026-11-28", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 4000 });
+
+    const week = await weekRows(admin, "2026-11-16");
+    expect(week.rows.find((row) => row.supplierName === NEIGHBOR)).toMatchObject({ weekStart: "wed", period: "2026-11-18", periodStart: "2026-11-18", periodEnd: "2026-11-24", payoutFrom: "2026-11-25", goodsAmount: 25000, shippingFee: 3000, payoutAmount: 28000, otherWeek: null });
+    expect(week.rows.find((row) => row.supplierName === SPRING)).toMatchObject({ weekStart: "sun", period: "2026-11-22", periodStart: "2026-11-22", periodEnd: "2026-11-28", payoutFrom: "2026-11-29", goodsAmount: 34000, payoutAmount: 34000 });
+    // 다른 요일 날짜로 열어도 그 주 월요일 묶음
+    expect((await weekRows(admin, "2026-11-19")).period).toBe("2026-11-16");
+    // 앞 주 묶음(11.9)에는 이웃 11.11~11.17 · 봄날 11.15~11.21
+    const before = await weekRows(admin, "2026-11-09");
+    expect(before.rows.find((row) => row.supplierName === NEIGHBOR)).toMatchObject({ period: "2026-11-11", periodEnd: "2026-11-17", goodsAmount: 10000 });
+    expect(before.rows.find((row) => row.supplierName === SPRING)).toMatchObject({ period: "2026-11-15", periodEnd: "2026-11-21", goodsAmount: 9000 });
+
+    // 화면이 주 묶음 월요일로 보내도 이웃은 수요일 기간에 기록
+    expect((await putState(admin, { supplierName: NEIGHBOR, kind: "weekly", period: "2026-11-16", status: "paid", paidAmount: 28000, paidOn: "2026-11-25" })).status).toBe(200);
+    const recorded = JSON.stringify(await executeSql("SELECT month FROM supplier_settlements WHERE supplierName = ?", [NEIGHBOR]));
+    expect(recorded).toContain("w:2026-11-18");
+    expect(recorded).not.toContain("w:2026-11-16");
+    // 기록 없는 다른 요일(목요일) 기간은 400 — 이 공급사는 수~화
+    const rejected = await putState(admin, { supplierName: NEIGHBOR, kind: "weekly", period: "2026-11-19", status: "paid" });
+    expect(rejected.status).toBe(400);
+    expect(JSON.stringify(await rejected.json())).toContain("수~화");
+
+    // 거래명세서: 수요일 기간 = 11.18~11.24 · 11.25(수) 지급, 화요일 기간은 400
+    const invoice = await json<{ start: string; end: string; payoutStart: string; settings: { weekStart: string }; settlement: { payoutAmount: number; matches: boolean } }>(
+      await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements/invoice?kind=weekly&period=2026-11-18&supplier=${encodeURIComponent(NEIGHBOR)}`)
+    );
+    expect(invoice.data).toMatchObject({ start: "2026-11-18", end: "2026-11-24", payoutStart: "2026-11-25", settings: { weekStart: "wed" }, settlement: { payoutAmount: 28000, matches: true } });
+    expect((await fetchWithAuth(app, admin, `/api/baljuora/admin/settlements/invoice?kind=weekly&period=2026-11-17&supplier=${encodeURIComponent(NEIGHBOR)}`)).status).toBe(400);
+
+    // 공급사 센터(봄날, 일~토): 정산 기간은 모두 일요일 시작 · 입금일도 일요일
+    expect((await createAccount(admin, "sup-a", "springsun", "springsun")).status).toBe(201);
+    const token = (await signIn("springsun", "springsun")).token!;
+    const sales = await json<{ settings: { weekStart: string }; settlements: Array<{ start: string; end: string; payoutStart: string; payoutAmount: number }> }>(await fetchWithAuth(app, token, "/api/supplier/sales?month=2026-11"));
+    expect(sales.data.settings.weekStart).toBe("sun");
+    expect(sales.data.settlements.find((item) => item.start === "2026-11-22")).toMatchObject({ end: "2026-11-28", payoutStart: "2026-11-29", payoutAmount: 34000 });
+    expect(sales.data.settlements.every((item) => new Date(`${item.start}T00:00:00Z`).getUTCDay() === 0)).toBe(true);
+  });
+
+  it("월~일로 지급 완료한 주는 목~수로 바꾼 뒤에도(반 넘게 겹치는 기간) '오늘 지급할 것'에 다시 뜨지 않고 예전 기록을 알려 줍니다", async () => {
+    const admin = await adminToken();
+    await putSettlement(admin, "sup-b", { type: "commission", commissionRate: 10, cycle: "weekly" });
+    const monday = weekStartOf(seoulDateKey());
+    // 두 주 전 토요일 판매분 12,000원: 월~일이면 (월요일 − 14) 주 → (월요일 − 7)에 지급
+    await saleLine("th-b1", { saleDate: addDays(monday, -9), supplierName: NEIGHBOR, productId: "p-b1", productName: "이웃 감귤 3kg", quantity: 1, unitPrice: 12000 });
+    const dueOf = async () => (await json<{ items: Array<{ supplierName: string; period: string }> }>(await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements/due"))).data.items.filter((item) => item.supplierName === NEIGHBOR);
+    expect((await dueOf()).map((item) => item.period)).toEqual([addDays(monday, -14)]);
+    expect((await putState(admin, { supplierName: NEIGHBOR, kind: "weekly", period: addDays(monday, -14), status: "paid", paidAmount: 12000 })).status).toBe(200);
+    expect(await dueOf()).toEqual([]);
+    // 목~수로 바꾸면 같은 판매분은 (월요일 − 11)~(월요일 − 5) — 월~일 기간(월요일 − 14)과 4일 겹쳐 이미 지급한 것으로 봄
+    expect((await putSettlement(admin, "sup-b", { type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "thu" })).status).toBe(200);
+    expect(await dueOf()).toEqual([]);
+    const row = (await weekRows(admin, addDays(monday, -14))).rows.find((item) => item.supplierName === NEIGHBOR)!;
+    expect(row).toMatchObject({ weekStart: "thu", period: addDays(monday, -11), status: "pending", otherWeek: { weekStart: "mon", period: addDays(monday, -14), status: "paid" } });
+  });
+});
+
+describe("공급사 정산 '기간 직접 고르기'(달력)", () => {
+  const putState = (admin: string, body: Record<string, unknown>) =>
+    fetchWithAuth(app, admin, "/api/baljuora/admin/settlements", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  type RangePeriod = { kind: string; period: string; start: string; end: string; payoutFrom: string; whole: boolean; status: string; paidAmount: number | null };
+  type RangeRow = {
+    supplierName: string; cycle: string; weekStart: string; goodsAmount: number; shippingFee: number; payoutAmount: number; commission: number;
+    match: RangePeriod | null; periods: RangePeriod[]; daily: { days: number; paid: number } | null;
+    days: Array<{ date: string; goodsAmount: number; shippingFee: number; payoutAmount: number }>;
+  };
+  type RangeBody = {
+    requestedFrom: string; requestedTo: string; from: string; to: string; days: number; clampedStart: boolean; clampedEnd: boolean;
+    rangeWeekStart: string | null; rangeMonth: string | null; rows: RangeRow[];
+    totals: { suppliers: number; goodsAmount: number; shippingFee: number; payoutAmount: number; matched: number };
+    weekStarts: Array<{ weekStart: string; suppliers: number; names: string[] }>; cycles: { weekly: number; monthly: number; daily: number };
+  };
+  const range = (admin: string, from: string, to: string) => fetchWithAuth(app, admin, `/api/baljuora/admin/settlements/range?from=${from}&to=${to}`);
+  const NEIGHBOR = "이웃농장(테스트)";
+  const SPRING = "봄날농원(테스트)";
+
+  it("대현처럼 화~월 공급사에 화~월(11.17~11.23)을 고르면 그 공급사 정산 기간과 같아 지급 상태가 보이고, 월~일 공급사는 같은 날짜로 조회만 — 날짜별 합 = 공급사 합", async () => {
+    const admin = await adminToken();
+    await putSettlement(admin, "sup-a", { type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "tue" });
+    await putSettlement(admin, "sup-b", { type: "commission", commissionRate: 10, cycle: "weekly" });
+    // 봄날(화~월): 11.16(월)은 앞 기간 · 11.17(화) 20,000 + 배송비 3,000 · 11.23(월) 5,000 · 11.24(화)는 다음 기간
+    await saleLine("rg-a1", { saleDate: "2026-11-16", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 10000 });
+    await saleLine("rg-a2", { saleDate: "2026-11-17", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 20000, purchaseShippingFee: 3000 });
+    await saleLine("rg-a3", { saleDate: "2026-11-23", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 5000 });
+    await saleLine("rg-a4", { saleDate: "2026-11-24", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 1, unitPrice: 7000 });
+    // 이웃(월~일): 11.16(월) 10,000 · 11.17(화) 4,000 · 11.22(일) 6,000 · 11.23(월) 8,000
+    for (const [id, date, price] of [["rg-b1", "2026-11-16", 10000], ["rg-b2", "2026-11-17", 4000], ["rg-b3", "2026-11-22", 6000], ["rg-b4", "2026-11-23", 8000]] as const) {
+      await saleLine(id, { saleDate: date, supplierName: NEIGHBOR, productId: "p-b1", productName: "이웃 감귤 3kg", quantity: 1, unitPrice: price });
+    }
+
+    const body = (await json<RangeBody>(await range(admin, "2026-11-17", "2026-11-23"))).data;
+    expect(body).toMatchObject({ from: "2026-11-17", to: "2026-11-23", days: 7, clampedStart: false, clampedEnd: false, rangeWeekStart: "tue", rangeMonth: null });
+    const spring = body.rows.find((row) => row.supplierName === SPRING)!;
+    const neighbor = body.rows.find((row) => row.supplierName === NEIGHBOR)!;
+    expect(spring).toMatchObject({ cycle: "weekly", weekStart: "tue", goodsAmount: 25000, shippingFee: 3000, payoutAmount: 28000 });
+    expect(spring.match).toMatchObject({ kind: "weekly", period: "2026-11-17", start: "2026-11-17", end: "2026-11-23", payoutFrom: "2026-11-24", whole: true, status: "pending", paidAmount: null });
+    expect(spring.days.map((day) => [day.date, day.payoutAmount])).toEqual([["2026-11-17", 23000], ["2026-11-23", 5000]]);
+    // 월~일 공급사: 같은 날짜 판매분 18,000원 · 정산 기간과 다름(걸친 기간 11.16~11.22 · 11.23~11.29)
+    expect(neighbor).toMatchObject({ weekStart: "mon", goodsAmount: 18000, payoutAmount: 18000, match: null });
+    expect(neighbor.periods.map((period) => [period.period, period.whole])).toEqual([["2026-11-16", false], ["2026-11-23", false]]);
+    for (const row of body.rows) expect(row.days.reduce((sum, day) => sum + day.payoutAmount, 0)).toBe(row.payoutAmount);
+    expect(body.totals).toMatchObject({ suppliers: 2, goodsAmount: 43000, shippingFee: 3000, payoutAmount: 46000, matched: 1 });
+    expect(body.weekStarts).toEqual([{ weekStart: "mon", suppliers: 1, names: [NEIGHBOR] }, { weekStart: "tue", suppliers: 1, names: [SPRING] }]);
+    expect(body.cycles).toMatchObject({ weekly: 2, monthly: 0, daily: 0 });
+
+    // 주 정산 표(11.16 묶음)의 봄날 줄과 같은 금액 → 지급 완료하면 기간 조회에도 지급 완료·입금액
+    const week = (await json<{ rows: Array<{ supplierName: string; payoutAmount: number }> }>(await fetchWithAuth(app, admin, "/api/baljuora/admin/settlements?kind=weekly&period=2026-11-16"))).data;
+    expect(week.rows.find((row) => row.supplierName === SPRING)?.payoutAmount).toBe(spring.payoutAmount);
+    expect((await putState(admin, { supplierName: SPRING, kind: "weekly", period: "2026-11-16", status: "paid", paidAmount: 28000, paidOn: "2026-11-24" })).status).toBe(200);
+    const after = (await json<RangeBody>(await range(admin, "2026-11-17", "2026-11-23"))).data;
+    expect(after.rows.find((row) => row.supplierName === SPRING)?.match).toMatchObject({ status: "paid", paidAmount: 28000 });
+    // 조회만 — 기록은 바뀌지 않음(봄날 1건뿐)
+    expect((await executeSql("SELECT supplierName, month FROM supplier_settlements")).rows).toHaveLength(1);
+  });
+
+  it("월 1일~말일·매일 정산 하루를 고르면 그 정산 기간과 같고, 정산 시작일 전·오늘 뒤는 잘라 계산 · 잘못된 기간 400 · 로그인 없으면 401", async () => {
+    const admin = await adminToken();
+    await putSettlement(admin, "sup-a", { type: "wholesale", cycle: "monthly" });
+    await putSettlement(admin, "sup-b", { type: "commission", commissionRate: 10, cycle: "daily" });
+    await saleLine("rm-a1", { saleDate: "2026-11-03", productId: "p-a1", productName: "봄날 사과 5kg", quantity: 2, unitPrice: 26000, unitCost: 20000 });
+    await saleLine("rm-b1", { saleDate: "2026-11-05", supplierName: NEIGHBOR, productId: "p-b1", productName: "이웃 감귤 3kg", quantity: 1, unitPrice: 12000 });
+    await saleLine("rm-b2", { saleDate: "2026-11-06", supplierName: NEIGHBOR, productId: "p-b1", productName: "이웃 감귤 3kg", quantity: 1, unitPrice: 8000 });
+
+    const month = (await json<RangeBody>(await range(admin, "2026-11-01", "2026-11-30"))).data;
+    expect(month.rangeMonth).toBe("2026-11");
+    expect(month.rows.find((row) => row.supplierName === SPRING)).toMatchObject({ cycle: "monthly", goodsAmount: 40000, payoutAmount: 40000, match: { kind: "monthly", period: "2026-11", status: "pending" } });
+    // 매일 정산 공급사: 여러 날이면 날짜 수(지급 완료 수)만, 하루를 고르면 그날 정산 기간
+    expect((await putState(admin, { supplierName: NEIGHBOR, kind: "daily", period: "2026-11-05", status: "paid", paidAmount: 12000 })).status).toBe(200);
+    expect(month.rows.find((row) => row.supplierName === NEIGHBOR)).toMatchObject({ cycle: "daily", payoutAmount: 20000, match: null, periods: [] });
+    const again = (await json<RangeBody>(await range(admin, "2026-11-01", "2026-11-30"))).data;
+    expect(again.rows.find((row) => row.supplierName === NEIGHBOR)?.daily).toEqual({ days: 2, paid: 1 });
+    const oneDay = (await json<RangeBody>(await range(admin, "2026-11-05", "2026-11-05"))).data;
+    expect(oneDay.rows.find((row) => row.supplierName === NEIGHBOR)?.match).toMatchObject({ kind: "daily", period: "2026-11-05", status: "paid", paidAmount: 12000 });
+
+    // 정산 시작일(11.1) 전은 빼고 계산, 오늘 뒤는 오늘까지
+    const today = seoulDateKey();
+    const clamped = (await json<RangeBody>(await range(admin, "2026-10-20", addDays(today, 3)))).data;
+    expect(clamped).toMatchObject({ requestedFrom: "2026-10-20", from: "2026-11-01", to: today, clampedStart: true, clampedEnd: true });
+    // 판매 줄이 없는 기간은 빈 목록
+    expect((await json<RangeBody>(await range(admin, "2026-11-20", "2026-11-21"))).data.rows).toEqual([]);
+
+    for (const [from, to] of [["2026-11-10", "2026-11-09"], ["2026-11-31", "2026-12-01"], ["11/01", "11/30"], ["", "2026-11-30"]]) {
+      expect((await range(admin, from, to)).status).toBe(400);
+    }
+    expect((await app.fetch(new Request("http://localhost/api/baljuora/admin/settlements/range?from=2026-11-01&to=2026-11-30"))).status).toBe(401);
+    const someone = await signUpAndGetToken(app);
+    expect((await range(someone.token, "2026-11-01", "2026-11-30")).status).toBe(403);
   });
 });
