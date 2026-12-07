@@ -110,3 +110,135 @@
   .ssl-fields { grid-template-columns: minmax(0, 1fr); }
   .asm-dialog.ssl-modal .ssl-quick .outline-button { flex: 1 1 100%; }
 }
+
+/* ── 정산서 창(2026-12-07): 단계 · 판매 기간 · 날짜별 비교 · 발급 · 메일 · 판매 수수료 세금계산서 ── */
+.ssl-modal .ssl-body.is-loading .ssl-compare, .ssl-modal .ssl-body.is-loading .ssl-daily { opacity: .55; transition: opacity .15s; }
+.ssl-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ssl-steps li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid #e6ebe2; border-radius: 12px; background: #fbfcfa; }
+.ssl-step-no { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 999px; color: var(--w-mute, #868685); background: #eef1ec; font-size: 12px; font-weight: 800; }
+.ssl-step-text { display: grid; min-width: 0; line-height: 1.3; }
+.ssl-step-text b { color: var(--w-ink, #0e0f0c); font-size: 12.5px; font-weight: 800; }
+.ssl-step-text small { overflow: hidden; color: var(--w-body, #454745); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.ssl-steps li.is-done { border-color: #cfe5bf; background: #f3faec; }
+.ssl-steps li.is-done .ssl-step-no { color: #fff; background: #3c8a1e; }
+.ssl-steps li.is-now { border-color: #163300; box-shadow: 0 0 0 2px rgba(159, 232, 112, .55); }
+.ssl-steps li.is-now .ssl-step-no { color: #163300; background: #9fe870; }
+.ssl-steps li.is-warn { border-color: #f2c79c; background: #fff7ee; }
+.ssl-steps li.is-warn .ssl-step-no { color: #fff; background: #d9822b; }
+
+.ssl-range { display: grid; gap: 10px; padding: 14px; border: 1.5px solid #d9e6cf; border-radius: 16px; background: #fff; }
+.ssl-range.is-preview { border-color: #9cc3f2; background: #f8fbff; }
+.ssl-range-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.ssl-range-label { display: inline-flex; align-items: center; gap: 5px; color: #163300; font-size: 13px; font-weight: 800; }
+.ssl-range-title { color: var(--w-ink, #0e0f0c); font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ssl-range-days { color: var(--w-body, #454745); font-size: 13px; font-weight: 700; }
+.ssl-badge { display: inline-flex; align-items: center; min-height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; font-weight: 800; white-space: nowrap; }
+.ssl-badge.is-preview { color: #1b4f8a; background: #e3efff; }
+.ssl-badge.is-issued { color: #1f5a10; background: #eaf6e1; }
+.ssl-range-inputs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.ssl-date { display: grid; gap: 4px; min-width: 0; }
+.ssl-date > span { color: var(--w-body, #454745); font-size: 12px; font-weight: 800; }
+.ssl-date input { min-height: 44px; padding: 0 10px; border: 1.5px solid #d9dfd3; border-radius: 12px; background: #fff; color: var(--w-ink, #0e0f0c); font: inherit; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ssl-date input:focus { border-color: #163300; outline: none; box-shadow: 0 0 0 3px rgba(159, 232, 112, .45); }
+.ssl-date input:disabled { opacity: .55; }
+.ssl-date-sep { padding-bottom: 11px; color: var(--w-mute, #868685); font-weight: 800; }
+.asm-dialog.ssl-modal .ssl-cal-toggle { min-height: 44px; }
+.asm-dialog.ssl-modal .ssl-cal-toggle.is-open { color: #fff; border-color: #163300; background: #163300; }
+.ssl-calendar { min-width: 0; padding: 10px; border: 1px solid #e6ebe2; border-radius: 14px; background: #fbfcfa; }
+.ssl-range-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.asm-dialog.ssl-modal .ssl-range-quick .outline-button { min-height: 36px; padding: 0 12px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ssl-range-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; color: var(--w-body, #454745); font-size: 12.5px; }
+.ssl-range-meta > div { display: flex; gap: 6px; min-width: 0; }
+.ssl-range-meta dt { color: var(--w-mute, #6f706d); font-weight: 800; white-space: nowrap; }
+.ssl-range-meta dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ssl-note.is-error { color: #7a1d1d; background: #fff1f1; }
+.ssl-note.is-move { color: #1b4f8a; background: #eef5ff; }
+.ssl-payout { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 12px; padding-top: 10px; border-top: 1px dashed #e3e8df; }
+.ssl-payout small { padding-bottom: 12px; color: var(--w-body, #454745); font-size: 12.5px; font-weight: 700; }
+.ssl-link { padding: 0 0 12px; border: 0; color: #1b4f8a; background: none; font-size: 12.5px; font-weight: 800; text-decoration: underline; cursor: pointer; }
+
+.ssl-card.is-diff { border-color: #f2c79c; }
+.ssl-diff-text { color: #a34a0b !important; font-weight: 800; }
+.ssl-same { display: inline-flex; align-items: center; gap: 4px; color: #1f5a10 !important; font-weight: 800; }
+
+.ssl-section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.ssl-section-head strong { display: inline-flex; align-items: center; gap: 6px; color: #163300; font-size: 14px; font-weight: 800; }
+.ssl-section-head small { color: var(--w-body, #454745); font-size: 12.5px; font-weight: 700; overflow-wrap: anywhere; }
+.ssl-daily { display: grid; gap: 8px; min-width: 0; }
+.ssl-daily-wrap { max-height: 360px; overflow: auto; border: 1px solid #e6ebe2; border-radius: 14px; background: #fff; }
+.ssl-daily-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ssl-daily-table th, .ssl-daily-table td { padding: 8px 10px; border-bottom: 1px solid #f0f2ee; text-align: right; vertical-align: top; }
+.ssl-daily-table thead th { position: sticky; top: 0; z-index: 1; color: var(--w-mute, #6f706d); background: #fafbf9; font-size: 12px; font-weight: 800; }
+.ssl-daily-table th:first-child { text-align: left; white-space: nowrap; }
+.ssl-daily-table tbody th { color: var(--w-ink, #0e0f0c); font-weight: 700; }
+.ssl-daily-table td small { display: block; font-size: 11px; font-weight: 800; }
+.ssl-daily-table tr.is-diff td:nth-child(2), .ssl-daily-table tr.is-diff td:nth-child(3) { background: #fff7ee; }
+.ssl-daily-table tr.is-extra th { color: #1b4f8a; }
+.ssl-daily-table tfoot th, .ssl-daily-table tfoot td { border-bottom: 0; background: #f6f8f4; font-weight: 800; }
+.ssl-daily-table tfoot tr.is-manual th, .ssl-daily-table tfoot tr.is-manual td { color: #7a3a06; background: #fff7ee; font-weight: 700; }
+.ssl-cell-diff { color: #a34a0b; }
+.ssl-cell-auto { color: #1b4f8a; }
+.ssl-unknown { color: var(--w-mute, #868685); font-size: 12px; }
+.ssl-extra { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; color: #1b4f8a; background: #e3efff; font-size: 10.5px; font-style: normal; font-weight: 800; vertical-align: 1px; }
+.ssl-short { display: none; }
+
+.ssl-edit { min-width: 0; border: 1px solid #e6ebe2; border-radius: 16px; background: #fff; }
+.ssl-edit > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 12px 14px; color: #163300; font-size: 13.5px; font-weight: 800; cursor: pointer; }
+.ssl-edit > summary small { color: var(--w-body, #454745); font-size: 12px; font-weight: 700; }
+.ssl-edit[open] > summary { border-bottom: 1px solid #eef1ec; }
+.ssl-edit > .ssl-form { margin: 12px; border-width: 1px; }
+.ssl-edit > .ssl-history { margin: 0 12px 12px; }
+
+.ssl-issued, .ssl-mail, .ssl-fee { display: grid; gap: 8px; min-width: 0; padding: 12px 14px; border: 1px solid #e6ebe2; border-radius: 16px; background: #fbfcfa; }
+.ssl-issued { border-color: #cfe5bf; background: #f3faec; }
+.ssl-issued.is-warn { border-color: #f2c79c; background: #fff7ee; }
+.ssl-mail.is-off, .ssl-fee.is-off { opacity: .7; }
+.ssl-issued-line, .ssl-fee-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--w-body, #454745); font-size: 13px; line-height: 1.55; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ssl-issued-line b, .ssl-fee-line b { color: var(--w-ink, #0e0f0c); font-weight: 800; }
+.ssl-timeline { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.ssl-timeline li { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; align-items: baseline; color: var(--w-body, #454745); }
+.ssl-timeline span { color: var(--w-mute, #6f706d); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ssl-timeline b { color: #163300; font-weight: 800; white-space: nowrap; }
+.ssl-timeline em { min-width: 0; font-style: normal; overflow-wrap: anywhere; }
+.ssl-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.ssl-actions small { color: var(--w-body, #454745); font-size: 12px; font-weight: 700; }
+.asm-dialog.ssl-modal .ssl-actions .outline-button, .asm-dialog.ssl-modal .ssl-actions .primary-action { min-height: 40px; padding: 0 14px; font-size: 13px; text-decoration: none; }
+.asm-dialog.ssl-modal .primary-action.is-soft { border: 1px solid #163300; border-radius: 999px; color: #163300; background: #9fe870; }
+.asm-dialog.ssl-modal .primary-action.is-done { color: #1f5a10; background: #eaf6e1; opacity: 1 !important; }
+.ssl-chip.is-done { color: #1f5a10; background: #eaf6e1; }
+.ssl-chip.is-wait { color: #7a3a06; background: #fff1e2; }
+.ssl-clobe { display: grid; gap: 8px; padding: 10px 12px; border: 1px dashed #b9cdf0; border-radius: 12px; background: #f6f9ff; }
+.ssl-clobe p { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: #1b4f8a; font-size: 12.5px; font-weight: 700; line-height: 1.5; }
+.ssl-clobe p svg { flex: none; margin-top: 2px; }
+.ssl-clobe textarea { width: 100%; min-height: 86px; padding: 8px 10px; border: 1px solid #d6e2f5; border-radius: 10px; background: #fff; color: var(--w-ink, #0e0f0c); font: inherit; font-size: 12.5px; line-height: 1.5; resize: vertical; }
+.ssl-spin { animation: ssl-spin 1s linear infinite; }
+@keyframes ssl-spin { to { transform: rotate(360deg); } }
+
+/* 정산 표 줄 표시 */
+.ssl-row-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px 4px; margin-top: 4px; }
+.ssl-row-chips .ssl-chip { gap: 3px; }
+
+@media (max-width: 720px) {
+  .ssl-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ssl-range { padding: 12px; }
+  .ssl-range-title { font-size: 16px; }
+  .ssl-range-inputs { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .ssl-range-inputs .ssl-cal-toggle { grid-column: 1 / -1; }
+  .ssl-date input { width: 100%; font-size: 14px; }
+  .ssl-calendar { padding: 6px; }
+  .ssl-long { display: none; }
+  .ssl-short { display: inline; }
+  .ssl-daily-table { font-size: 12px; }
+  .ssl-daily-table th, .ssl-daily-table td { padding: 7px 6px; }
+  .ssl-daily-table thead th { font-size: 11px; }
+  .ssl-extra { display: block; width: max-content; margin: 2px 0 0; }
+  .ssl-timeline li { grid-template-columns: auto minmax(0, 1fr); }
+  .ssl-timeline em { grid-column: 1 / -1; }
+  .ssl-row-chips { justify-content: flex-start; }
+}
+@media (max-width: 400px) {
+  .ssl-steps li { padding: 7px 8px; }
+  .ssl-step-text small { white-space: normal; }
+  .asm-dialog.ssl-modal .ssl-range-quick .outline-button { flex: 1 1 100%; }
+}
+.ssa-adjust-btn.is-issued { color: #1f5a10 !important; border-color: #b9dca2 !important; background: #f3faec !important; }

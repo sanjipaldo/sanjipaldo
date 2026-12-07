@@ -43,6 +43,8 @@ import { baljuoraSalesLines, baljuoraSyncStore, products, supplierAccounts, supp
 import { readPriorCs, settlementShippingMode } from "./sales-basis";
 import { salesCsColumnsReady, salesPurchaseColumnReady } from "./sales-line-columns";
 import { dailyBaljuoraPurchase, getSupplierLedgerMode, readSupplierAdjusts } from "./baljuora-supplier-ledger";
+import { loadStatementIndex, type StatementIndex, type SupplierStatementRow } from "./supplier-statements";
+import { periodOfRecordKey } from "@repo/shared/supplier-statement";
 
 export const SETTLEMENT_SETTINGS_KEY = "supplier_settlement_settings";
 
@@ -607,6 +609,11 @@ function adjustEntry(input: { date: string; supplierName: string; goods: number;
   };
 }
 
+/** 정산서 수정(고친 금액) 기록 하나 — 정산서 미리보기에서 날짜와 상관없이 그 정산 기록에 더할 때(2026-12-07) */
+export function manualAdjustEntry(input: { date: string; supplierName: string; goods: number; shipping: number; recordKey: string; note?: string | null }): LedgerEntry {
+  return adjustEntry({ date: input.date, supplierName: input.supplierName, goods: input.goods, shipping: input.shipping, source: "manual", note: input.note ?? null, key: `adjust:manual:${input.recordKey}` });
+}
+
 /** 기록 하나가 공급사 지급(물품 대금 + 배송비)에 더하는 금액 — 판매수수료 = 판매 금액, 일반 도매 = 원가 */
 function payoutOfEntry(entry: LedgerEntry, type: SupplierSettlementType) {
   const goods = type === "wholesale" ? entry.costAmount - entry.costReturnAmount : entry.saleAmount - entry.returnAmount;
@@ -663,10 +670,17 @@ async function adjustEntries(entries: LedgerEntry[], range: { from: string; to: 
       }
     }
     const manual = await readSupplierAdjusts();
+    // 정산서 기간(2026-12-07): 고친 금액은 그 정산 기록에 들어가는 마지막 날(정산서 끝날 · 날짜를 넘겨준 기록은 남은 마지막 날)에 더합니다.
+    const statements = manual.length > 0 ? await loadStatementIndex() : null;
+    const statementDirectory = statements && statements.rows.length > 0 ? await loadSettlementDirectory() : null;
     for (const item of manual) {
       const period = payoutPeriodOfKey(item.recordKey);
       if (!period) continue;
-      const date = period.end;
+      let date = period.end;
+      if (statements && statementDirectory && statements.bySupplier.has(supplierNameOf(item.supplierName))) {
+        const span = recordSpanOf(statements, statementDirectory.resolve(supplierNameOf(item.supplierName)), supplierNameOf(item.supplierName), item.recordKey);
+        if (span) date = span.days[span.days.length - 1] ?? span.end;
+      }
       if (date < range.from || date > range.to) continue;
       if (range.supplier !== null && supplierNameOf(item.supplierName) !== supplierNameOf(range.supplier)) continue;
       result.push(adjustEntry({ date, supplierName: supplierNameOf(item.supplierName), goods: item.goodsDelta, shipping: item.shippingDelta, source: "manual", note: item.reason, key: `adjust:manual:${item.recordKey}` }));
@@ -918,6 +932,80 @@ export function sumLedgers(rows: Iterable<LedgerRow>) {
     total.manualShipping += row.manualShipping ?? 0;
   }
   return total;
+}
+
+// ── 정산서 기간(2026-12-07 '정산서 발급' — 판매 날짜를 직접 정한 정산서) ─────────────────────────────
+/** 정산서 기간을 반영한 정산 기록 하나의 판매 날짜(정해진 기간과 같으면 recordSpanOf가 null) */
+export type RecordSpan = {
+  recordKey: string;
+  /** 이 기록에 들어가는 판매 날짜(정산 시작일 뒤, 오름차순) */
+  days: string[];
+  /** 화면·거래명세서 기간: 정산서 기간, 정산서가 없으면 정해진 기간 중 이 기록에 남은 날 */
+  start: string;
+  end: string;
+  /** 기간 밖에서 넘어온 날(앞 정산서가 빠뜨린 날) */
+  extraDays: string[];
+  payoutFrom: string;
+  payoutTo: string;
+  statement: SupplierStatementRow | null;
+};
+
+/** 공급사의 정산서 때문에 정해진 기간과 달라진 정산 기록이면 그 판매 날짜, 아니면 null(예전 그대로 계산) */
+export function recordSpanOf(index: StatementIndex, settings: Pick<SupplierSettlementSettings, "cycle" | "weekStart">, supplierName: string, recordKey: string): RecordSpan | null {
+  const ownership = index.ownership(supplierName, settings);
+  if (!ownership || !ownership.changed(recordKey)) return null;
+  const regular = periodOfRecordKey(recordKey);
+  if (!regular) return null;
+  const startDate = settlementStartDate();
+  const days = ownership.ownedDays(recordKey).filter((day) => day >= startDate);
+  const statement = index.statement(recordKey, supplierName);
+  let start: string;
+  let end: string;
+  if (statement) {
+    start = statement.from;
+    end = statement.to;
+  } else {
+    const inWindow = days.filter((day) => day >= regular.start && day <= regular.end);
+    start = inWindow[0] ?? (regular.start < startDate ? startDate : regular.start);
+    end = inWindow[inWindow.length - 1] ?? regular.end;
+  }
+  return {
+    recordKey,
+    days,
+    start,
+    end,
+    extraDays: days.filter((day) => day < start || day > end),
+    payoutFrom: statement?.payoutFrom ?? regular.payoutStart,
+    payoutTo: statement?.payoutTo ?? regular.payoutEnd,
+    statement
+  };
+}
+
+/** 한 공급사의 정해진 날짜들 장부 기록(정산서 기간 — 날짜가 띄엄띄엄이어도 됨) */
+export async function ownedEntries(supplierName: string, days: string[]): Promise<LedgerEntry[]> {
+  if (days.length === 0) return [];
+  const sorted = [...new Set(days)].sort();
+  const set = new Set(sorted);
+  const entries = await loadLedgerEntries({ start: sorted[0], end: sorted[sorted.length - 1], supplierName });
+  return entries.filter((entry) => set.has(entry.date));
+}
+
+/** 한 공급사의 정해진 날짜들 장부 합계 */
+export async function ownedLedger(supplierName: string, days: string[]): Promise<LedgerRow> {
+  return days.length === 0 ? emptyLedgerRow() : ledgerOfEntries(await ownedEntries(supplierName, days));
+}
+
+/** 판매 수수료를 정산서마다 세금계산서로 청구한 날(월 판매 수수료에서 뺌): 공급사 이름 → 날짜 */
+export function feeBilledDaysOf(index: StatementIndex) {
+  const result = new Map<string, Set<string>>();
+  for (const row of index.rows) {
+    if (!row.fee || row.fee.days.length === 0) continue;
+    const name = row.supplierName.trim();
+    const set = result.get(name) ?? new Set<string>();
+    for (const day of row.fee.days) set.add(day);
+    result.set(name, set);
+  }
+  return result;
 }
 
 /** 날짜별 장부에서 start~end만 더하기 */

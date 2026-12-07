@@ -52,6 +52,8 @@ import {
   updateSupplierSettlementsBulk,
   getSettlementAdjust,
   saveSettlementAdjust,
+  issueSupplierStatement,
+  cancelSupplierStatement,
   getSettlementLedgerState,
   updateSettlementLedgerMode
 } from "../services/baljuora-sales";
@@ -68,7 +70,8 @@ import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
 import { continueAllFromAdmin, continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, startAllSync, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
 import { cancelOpsSync, cancelSyncFromRunner, continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
 import { runnerReport } from "../services/baljuora-sync-report";
-import { clobeRequestForBatch, getTaxInvoiceDetail, getTaxInvoiceMonth, issueTaxInvoiceMonth, listTaxInvoiceRecords, revertTaxInvoiceIssued, setTaxInvoiceStatus, taxInvoiceBatchFile } from "../services/tax-invoice-records";
+import { cancelStatementFeeInvoice, clobeRequestForBatch, getTaxInvoiceDetail, getTaxInvoiceMonth, issueStatementFeeInvoice, issueTaxInvoiceMonth, listTaxInvoiceRecords, revertTaxInvoiceIssued, setTaxInvoiceStatus, taxInvoiceBatchFile } from "../services/tax-invoice-records";
+import { sendStatementMail } from "../services/settlement-mail";
 import { getBundleOverview } from "../services/baljuora-bundles";
 import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jobs";
 import { getBaljuoraSyncTimes, recordBaljuoraPull } from "../services/baljuora-sync-times";
@@ -950,8 +953,16 @@ const AdjustQuerySchema = z.object({
   supplierName: z.string().trim().min(1).max(120)
 });
 
+// 정산서 발급(2026-12-07): from·to를 주면 그 판매 기간으로 다시 센 미리보기(저장 안 함)
+const DateKeySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 baljuoraRouter.get("/admin/settlements/adjust", adminRoute, async (c) => {
-  const parsed = AdjustQuerySchema.safeParse({ kind: c.req.query("kind"), period: c.req.query("period"), supplierName: c.req.query("supplier") });
+  const parsed = AdjustQuerySchema.extend({ from: DateKeySchema.optional(), to: DateKeySchema.optional() }).safeParse({
+    kind: c.req.query("kind"),
+    period: c.req.query("period"),
+    supplierName: c.req.query("supplier"),
+    from: c.req.query("from") || undefined,
+    to: c.req.query("to") || undefined
+  });
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "공급사와 정산 기간을 확인해 주세요."), 400);
   try {
     c.header("Cache-Control", "no-store");
@@ -974,6 +985,75 @@ baljuoraRouter.put("/admin/settlements/adjust", adminRoute, async (c) => {
   try {
     const user = c.var.currentUser;
     return c.json(apiSuccess(await saveSettlementAdjust(parsed.data, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 정산서 발급(2026-12-07 관리자 요청 "판매 날짜를 정산서 창에서 정하고 정산서 최종 발급 → 메일 → 판매 수수료 세금계산서"):
+// 발급 = from~to가 이 정산 기록의 판매 기간이 됨(빠진 날은 다음 정산, 겹치는 날은 한 번만) · 금액을 고쳤으면 함께(이유 필수)
+const StatementIssueSchema = AdjustQuerySchema.extend({
+  from: DateKeySchema,
+  to: DateKeySchema,
+  payoutOn: DateKeySchema.nullable().optional(),
+  goodsAmount: z.number().int().min(-10_000_000_000).max(10_000_000_000).nullable().optional(),
+  shippingFee: z.number().int().min(-10_000_000_000).max(10_000_000_000).nullable().optional(),
+  reason: z.string().max(600).nullable().optional(),
+  note: z.string().max(600).nullable().optional()
+});
+
+baljuoraRouter.post("/admin/settlements/statement", adminRoute, async (c) => {
+  const parsed = StatementIssueSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "정산서 판매 기간(시작일·끝날)을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await issueSupplierStatement(parsed.data, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/settlements/statement/cancel", adminRoute, async (c) => {
+  const parsed = AdjustQuerySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "공급사와 정산 기간을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await cancelSupplierStatement(parsed.data, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 발급한 정산서를 공급사 메일로(거래명세서 PDF·엑셀 첨부 · 정산서 발송내역 · 정산일 아침 자동 메일은 다시 보내지 않음)
+baljuoraRouter.post("/admin/settlements/statement/mail", adminRoute, async (c) => {
+  const parsed = AdjustQuerySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "공급사와 정산 기간을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await sendStatementMail(parsed.data, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 판매수수료 공급사: 발급한 정산서의 판매 수수료 세금계산서(두고푸드 → 공급사) — channel clobe(클로브 발행 요청) · hometax(홈택스 엑셀)
+baljuoraRouter.post("/admin/settlements/statement/fee", adminRoute, async (c) => {
+  const parsed = AdjustQuerySchema.extend({ channel: z.enum(["clobe", "hometax"]).optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "공급사와 정산 기간을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await issueStatementFeeInvoice({ ...parsed.data, channel: parsed.data.channel ?? "clobe", origin: new URL(c.req.url).origin }, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/settlements/statement/fee/cancel", adminRoute, async (c) => {
+  const parsed = AdjustQuerySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "공급사와 정산 기간을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await cancelStatementFeeInvoice(parsed.data, user?.username || user?.email || null)));
   } catch (error) {
     return errorResponse(c, error);
   }

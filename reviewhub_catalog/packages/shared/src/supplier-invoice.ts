@@ -170,6 +170,10 @@ export type SupplierInvoice = {
   commission: { rate: number; amount: number } | null;
   warnings: string[];
   notes: string[];
+  /** 발급한 정산서(2026-12-07 '정산서 수정' 창에서 판매 기간을 직접 정함) — 없으면 정해진 기간 */
+  statement?: { from: string; to: string; version: number; issuedAt: string } | null;
+  /** 앞 정산서가 빠뜨려 이 정산서에 함께 넣은 판매 날짜(기간 밖) */
+  extraDays?: string[];
 };
 
 /** 두고푸드(From) 기본 정보 — 공개 단가표 아래 사업자 정보와 같음. 세금계산서 신고 화면의 공급자 정보가 있으면 그 값을 씁니다. */

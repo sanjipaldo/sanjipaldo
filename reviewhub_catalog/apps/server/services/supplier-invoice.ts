@@ -29,7 +29,8 @@ import { commissionShare, isSettlementPeriod, seoulDateKey, settlementAmounts, s
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSyncStore, suppliers } from "../db/schema";
 import { getHometaxSettings, isMissingSalesTable } from "./baljuora-sales";
-import { loadLedgerEntries, loadSettlementDirectory, payoutState, settlementRecords, settlementStartDate, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
+import { loadLedgerEntries, loadSettlementDirectory, payoutState, recordSpanOf, settlementRecords, settlementStartDate, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
+import { loadStatementIndex } from "./supplier-statements";
 
 const UNNAMED_SUPPLIER = "(공급사 미지정)";
 
@@ -247,10 +248,10 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
     const supplierName = input.supplier.replace(/\s+/g, " ").trim().slice(0, 120);
     if (!supplierName || supplierName === UNNAMED_SUPPLIER) fail("공급사 이름이 있는 판매만 거래명세서를 만들 수 있어요.");
     if (!isSettlementPeriod(input.kind, input.period)) fail("정산 기간을 확인해 주세요.");
-    const window = invoiceWindow(input.kind, input.period);
+    const regularWindow = invoiceWindow(input.kind, input.period);
     // 정산 시작일(2026-11-01) 전에 끝나는 기간은 거래명세서를 만들지 않습니다(정산은 11월 판매분부터).
-    if (window.end < settlementStartDate()) fail("공급사 정산은 2026년 11월 1일 판매분부터예요. 그 전 기간 거래명세서는 만들지 않아요.");
-    const directory = await loadSettlementDirectory();
+    if (regularWindow.end < settlementStartDate()) fail("공급사 정산은 2026년 11월 1일 판매분부터예요. 그 전 기간 거래명세서는 만들지 않아요.");
+    const [directory, statements] = await Promise.all([loadSettlementDirectory(), loadStatementIndex()]);
     const settings = directory.resolve(supplierName);
     const wholesale = settings.type === "wholesale";
     const key = settlementRecordKey(input.kind, input.period);
@@ -260,9 +261,15 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
       && !(await settlementRecords([key], supplierName)).has(`${supplierName}|${key}`)) {
       fail(`이 공급사의 주 정산 기간은 ${weekStartLabelIs(weekStartOfValue(settings.weekStart))}. 정산 화면에서 다시 열어 주세요.`);
     }
-    const [lines, byDay, records, from, bankStore, profileRows] = await Promise.all([
-      invoiceLines(supplierName, window.start, window.end, wholesale),
-      supplierLedgerByDay(supplierName, window.start, window.end),
+    // 정산서 기간(2026-12-07): 판매 날짜를 직접 정한 정산서면 그 날짜(앞 정산서가 빠뜨린 날 포함)로 만듦
+    const span = recordSpanOf(statements, settings, supplierName, key);
+    const daySet = span ? new Set(span.days) : null;
+    const window = span ? { start: span.start, end: span.end, payoutStart: span.payoutFrom, payoutEnd: span.payoutTo } : regularWindow;
+    const readFrom = span ? (span.days[0] ?? span.start) : window.start;
+    const readTo = span ? (span.days[span.days.length - 1] ?? span.end) : window.end;
+    const [allLines, allDays, records, from, bankStore, profileRows] = await Promise.all([
+      span && span.days.length === 0 ? Promise.resolve([] as SupplierInvoiceLine[]) : invoiceLines(supplierName, readFrom, readTo, wholesale),
+      span && span.days.length === 0 ? Promise.resolve(new Map<string, ReturnType<typeof sumLedgers>>()) : supplierLedgerByDay(supplierName, readFrom, readTo),
       settlementRecords([key], supplierName),
       fromParty(),
       readBankStore(),
@@ -270,6 +277,8 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
         ? getDb().select({ name: suppliers.name, businessNumber: suppliers.businessNumber, representative: suppliers.representative, phone: suppliers.phone, email: suppliers.email, address: suppliers.address }).from(suppliers).where(eq(suppliers.id, settings.supplierId)).limit(1)
         : Promise.resolve([])
     ]);
+    const lines = daySet ? allLines.filter((line) => daySet.has(line.date)) : allLines;
+    const byDay = daySet ? new Map([...allDays].filter(([date]) => daySet.has(date))) : allDays;
     const profile = profileRows[0];
     const registered = Boolean(settings.registered && profile);
     const bank = settings.supplierId ? bankOf(bankStore[settings.supplierId]) : null;
@@ -316,6 +325,11 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
     const base = { kind: input.kind, period: input.period, ...window, settings: { type: settings.type, commissionRate: settings.commissionRate, cycle: settings.cycle, weekStart } };
     // 판매수수료 몫(마이너스 기간은 마이너스 — 월초 판매 수수료(영업 대행) 정산서에서 더해짐, 2026-12-01)
     const commission = settings.type === "commission" ? { rate: settings.commissionRate, amount: commissionShare(totals.goodsAmount, settings.commissionRate) } : null;
+    const notes = invoiceNotes({ ...base, commission });
+    if (span && span.extraDays.length > 0) {
+      const text = span.extraDays.map((day) => `${Number(day.slice(5, 7))}.${Number(day.slice(8, 10))}`).join(", ");
+      notes.splice(1, 0, `앞 정산서에 들어가지 않은 ${text} 판매분도 이 정산서에 함께 넣었어요.`);
+    }
     return {
       number: invoiceNumber(input.kind, input.period, supplierName),
       issueDate: seoulDateKey(),
@@ -332,7 +346,10 @@ export async function getSupplierInvoice(input: { kind: InvoiceKind; period: str
       settlement: { goodsAmount: amounts.goodsAmount, shippingFee: amounts.shippingFee, payoutAmount: amounts.payoutAmount, matches },
       commission,
       warnings,
-      notes: invoiceNotes({ ...base, commission })
+      notes,
+      // 정산서 기간(2026-12-07): 판매 날짜를 직접 정해 발급한 정산서 · 기간 밖에서 넘어온 날
+      statement: span?.statement ? { from: span.statement.from, to: span.statement.to, version: span.statement.version, issuedAt: span.statement.issuedAt } : null,
+      extraDays: span?.extraDays ?? []
     };
   });
 }

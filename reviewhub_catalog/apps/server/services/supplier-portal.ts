@@ -81,8 +81,13 @@ import {
   supplierLedgerByDay,
   supplierLedgerByProduct,
   syncStoredSettlementFromAccount,
-  type LedgerRow
+  feeBilledDaysOf,
+  recordSpanOf,
+  sumLedgers,
+  type LedgerRow,
+  type RecordSpan
 } from "./supplier-settlement";
+import { loadStatementIndex } from "./supplier-statements";
 
 export class SupplierPortalUnavailableError extends DatabaseError {
   constructor() {
@@ -849,6 +854,16 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
       supplierLedgerByProduct(supplierName, start, end)
     ]);
 
+    // 정산서 기간(2026-12-07): 판매 날짜를 직접 정한 정산서가 있으면 그 정산은 정산서 날짜(앞 정산서가 빠뜨린 날 포함)로 셈
+    const statements = await loadStatementIndex();
+    const ownership = statements.ownership(supplierName, settings);
+    const spanCache = new Map<string, RecordSpan | null>();
+    const spanOf = (period: SettlementPeriod) => {
+      if (!ownership) return null;
+      const key = payoutRecordKey(period);
+      if (!spanCache.has(key)) spanCache.set(key, recordSpanOf(statements, settings, supplierName, key));
+      return spanCache.get(key) ?? null;
+    };
     const days = [...byDay.entries()]
       .filter(([date]) => date >= start && date <= end)
       .sort(([first], [second]) => first.localeCompare(second))
@@ -930,12 +945,35 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
     const activePeriod = (period: SettlementPeriod) => cycle !== "daily"
       || ledgerHasActivity(ledgerBetween(byDay, period.start, period.end))
       || Boolean(recordOf(payoutRecordKey(period)));
-    const shownPeriods = periods.filter(activePeriod);
-    const shownPayoutPeriods = payoutPeriods.filter(activePeriod);
+    // 정산서 날짜가 읽은 범위 밖이면 더 읽음(정산서는 길어도 92일)
+    const spanDays = [...periods, ...payoutPeriods].flatMap((period) => spanOf(period)?.days ?? []);
+    const outside = spanDays.filter((day) => day < rangeStart || day > rangeEnd).sort();
+    if (outside.length > 0) {
+      const extra = await supplierLedgerByDay(supplierName, outside[0], outside[outside.length - 1]);
+      for (const [date, row] of extra) if (!byDay.has(date)) byDay.set(date, row);
+    }
+    // 정산 하나의 요약: 정산서가 있으면 그 날짜만 더하고 기간·입금일은 정산서 것으로
+    const summaryOf = (period: SettlementPeriod) => {
+      const span = spanOf(period);
+      if (!span) return { ...periodSummary(period, byDay, settings), extraDays: [] as string[], statement: null as { from: string; to: string } | null };
+      const wanted = new Set(span.days);
+      const owned = new Map([...byDay].filter(([date]) => wanted.has(date)));
+      const first = span.days[0] ?? span.start;
+      const last = span.days[span.days.length - 1] ?? span.end;
+      const summary = periodSummary({ ...period, start: first, end: last }, owned, settings);
+      return { ...summary, start: span.start, end: span.end, payoutStart: span.payoutFrom, payoutEnd: span.payoutTo, extraDays: span.extraDays, statement: span.statement ? { from: span.statement.from, to: span.statement.to } : null };
+    };
+    const shownPeriods = periods.filter((period) => (spanOf(period) ? (spanOf(period)?.days.length ?? 0) > 0 || Boolean(spanOf(period)?.statement) : activePeriod(period)));
+    const shownPayoutPeriods = payoutPeriods.filter((period) => (spanOf(period) ? (spanOf(period)?.days.length ?? 0) > 0 || Boolean(spanOf(period)?.statement) : activePeriod(period)));
+    // 정산서마다 판매 수수료 세금계산서로 청구한 날(월 판매 수수료에서 뺌)
+    const feeBilled = feeBilledDaysOf(statements).get(supplierName.trim()) ?? null;
     // 지난달은 판매도 기록도 없으면 빼요("0원 · 수수료 청구 전" 줄이 헷갈리지 않게). 이 달 판매분은 늘 보여요.
     const fees = feeMonths.map((feeMonth) => {
       const range = monthRange(feeMonth);
-      const ledger = feeMonth === month ? monthLedger : ledgerBetween(byDay, range.start, range.end);
+      const billedDays = feeBilled ? [...feeBilled].filter((day) => day >= range.start && day <= range.end) : [];
+      const ledger = billedDays.length > 0
+        ? sumLedgers([...byDay].filter(([date]) => date >= range.start && date <= range.end && !feeBilled?.has(date)).map(([, row]) => row))
+        : feeMonth === month ? monthLedger : ledgerBetween(byDay, range.start, range.end);
       const amounts = settlementAmounts(ledger, settings);
       return {
         month: feeMonth,
@@ -968,14 +1006,14 @@ export async function getSupplierSalesMonth(context: SupplierContext, month: str
       settlements: shownPeriods.map((period) => {
         const state = payoutStateOf(payoutRecordKey(period));
         // 물품 대금 세금계산서(공급사 → 두고푸드): 입금 완료한 기간만 — 발행 대기 · 발행 알림 보냄 · 확인 완료
-        return { ...periodSummary(period, byDay, settings), state, goodsInvoice: goodsInvoiceView(state, goodsInvoices.get(`${supplierName}|${payoutRecordKey(period)}`) ?? null) };
+        return { ...summaryOf(period), state, goodsInvoice: goodsInvoiceView(state, goodsInvoices.get(`${supplierName}|${payoutRecordKey(period)}`) ?? null) };
       }),
       payoutDays: shownPayoutPeriods.map((period) => {
-        const summary = periodSummary(period, byDay, settings);
+        const summary = summaryOf(period);
         const state = payoutStateOf(payoutRecordKey(period));
         // 입금 완료면 실제로 보낸 금액(적지 않은 예전 기록은 계산한 지급 합계), 아니면 계산한 지급 합계
         const paidAmount = state && state.status !== "pending" && typeof state.paidAmount === "number" ? state.paidAmount : null;
-        return { date: period.payoutStart, endDate: period.payoutEnd, periodStart: period.start, periodEnd: period.end, amount: paidAmount ?? summary.payoutAmount, payoutAmount: summary.payoutAmount, done: period.payoutEnd < today, state };
+        return { date: summary.payoutStart, endDate: summary.payoutEnd, periodStart: summary.start, periodEnd: summary.end, amount: paidAmount ?? summary.payoutAmount, payoutAmount: summary.payoutAmount, done: summary.payoutEnd < today, state };
       }),
       fees
     };

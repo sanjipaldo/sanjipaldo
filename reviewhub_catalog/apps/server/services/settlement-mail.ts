@@ -48,7 +48,7 @@ import {
 import { maskAccountNumber } from "@repo/shared/supplier-profile";
 import { DatabaseError, executeSql, getDb } from "../_core/db";
 import { baljuoraSyncStore, suppliers } from "../db/schema";
-import { listDuePayouts, listSupplierSettlements, updateSupplierSettlementsBulk, type DuePayoutItem } from "./baljuora-sales";
+import { listDuePayouts, listSupplierSettlements, patchSupplierStatement, statementContextFor, updateSupplierSettlementsBulk, type DuePayoutItem } from "./baljuora-sales";
 import { buildCommissionMail, sampleCommissionMail, type CommissionMailAccount, type CommissionMailInput } from "./commission-mail";
 import { DEFAULT_PARTNER_NOTIFY_TO, mailSenderAddress, mailTransport, sendServiceMail, type MailAttachment, type MailResult, type MailTransport, type ServiceMailMessage } from "./partner-mail";
 import {
@@ -62,9 +62,10 @@ import {
 } from "./settlement-download";
 import { COLOR, MAIL_DIVIDER, SITE_URL, escapeHtml, mailButton, mailCard, mailDocument, mailHatchRow, mailRow, num, won } from "./mail-design";
 import { importLegacySettlementMailLogSafely, recordSettlementMailHistory, type SettlementMailHistoryPeriod } from "./settlement-mail-history";
-import { getSupplierInvoice } from "./supplier-invoice";
+import { getSupplierInvoice, readSupplierBankAccounts } from "./supplier-invoice";
 import { buildSupplierInvoicePdf, buildSupplierInvoiceXlsx } from "./supplier-invoice-files";
-import { ledgerBetween, loadSettlementDirectory, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
+import { feeBilledDaysOf, ledgerBetween, loadSettlementDirectory, sumLedgers, supplierLedgerByDay } from "./supplier-settlement";
+import { loadStatementIndex } from "./supplier-statements";
 
 export const SETTLEMENT_MAIL_HOUR = 8;
 const SETTINGS_KEY = "settlement_mail_settings";
@@ -353,7 +354,10 @@ export type FeePeriodShare = { start: string; end: string; label: string; goodsA
  */
 export async function feePeriodShares(supplierName: string, month: string, rate: number, weekStart: SupplierWeekStart = "mon"): Promise<FeePeriodShare[]> {
   const range = monthRange(month);
-  const byDay = await supplierLedgerByDay(supplierName, range.start, range.end);
+  const [allDays, statements] = await Promise.all([supplierLedgerByDay(supplierName, range.start, range.end), loadStatementIndex()]);
+  // 정산서마다 판매 수수료 세금계산서로 청구한 날은 빼고(월 판매 수수료와 같은 날짜, 2026-12-07)
+  const billed = feeBilledDaysOf(statements).get(supplierName.trim());
+  const byDay = billed ? new Map([...allDays].filter(([date]) => !billed.has(date))) : allDays;
   const shares: FeePeriodShare[] = [];
   for (let first = weekStartOf(range.start, weekStart); first <= range.end; first = addDays(first, 7)) {
     const start = first < range.start ? range.start : first;
@@ -451,7 +455,7 @@ function feeMailInput(target: FeeMailTarget, plan: FeeMailPlan, account: Commiss
 // 2026-12-01 관리자 요청 "공급사 정산서 메일을 포트원 월간 매출 리포트 메일과 비슷한 양식으로 + 거래명세서(인보이스)·엑셀을 내려받게":
 // 흰 바탕 · 왼쪽 위 로고 · 큰 제목("11월 정산서") · 기간 · 회색 둥근 카드(아이콘 + 제목 · 큰 숫자 · 지난 정산 대비 칩) · 가운데 버튼 · 아래 안내.
 // 메일 앱마다 지원하는 CSS가 달라 표(table)와 글자 속 스타일만 씁니다(아이콘은 그림 대신 이모지 — 그림 차단에도 보임).
-export type SettlementMailItem = Pick<DuePayoutItem, "kind" | "period" | "start" | "end" | "payoutFrom" | "payoutTo" | "type" | "commissionRate" | "goodsAmount" | "shippingFee" | "payoutAmount" | "carry" | "suggested"> & {
+export type SettlementMailItem = Pick<DuePayoutItem, "kind" | "period" | "start" | "end" | "payoutFrom" | "payoutTo" | "type" | "commissionRate" | "goodsAmount" | "shippingFee" | "payoutAmount" | "carry" | "suggested" | "extraDays"> & {
   /** carry 중 취소·반품만 있던 지난 정산 기간 몫(공급사가 돌려줄 금액, 0 이상 — 예전 기록·미리보기는 없음) */
   carryMinus?: number;
 };
@@ -495,20 +499,26 @@ function fullDate(key: string) {
 }
 
 /** 제목·요약에 쓰는 판매 기간 이름: "11월 판매분" · "11.23 ~ 11.29 판매분" */
+/** 월 정산 기간이 그 달 1일~말일 그대로인지(정산서로 날짜를 바꾼 월 정산은 날짜로 적음, 2026-12-07) */
+function wholeMonth(item: Pick<SettlementMailItem, "kind" | "start" | "end">) {
+  return item.kind === "monthly" && item.start.endsWith("-01") && item.end === monthRange(item.start.slice(0, 7)).end;
+}
+
 export function settlementPeriodName(item: Pick<SettlementMailItem, "kind" | "start" | "end">) {
-  if (item.kind === "monthly") return `${Number(item.start.slice(5, 7))}월 판매분`;
+  if (wholeMonth(item)) return `${Number(item.start.slice(5, 7))}월 판매분`;
   return `${formatPeriodLabel(item)} 판매분`;
 }
 
-/** 본문 판매 기간: "11월 23일(월) ~ 11월 29일(일)" · "11월 1일 ~ 11월 30일" */
-function periodRange(item: Pick<SettlementMailItem, "kind" | "start" | "end">) {
-  if (item.kind === "monthly") {
+/** 본문 판매 기간: "11월 23일(월) ~ 11월 29일(일)" · "11월 1일 ~ 11월 30일" · 앞 정산서가 빠뜨린 날이 들어가면 "(+ 11월 30일(월))" */
+function periodRange(item: Pick<SettlementMailItem, "kind" | "start" | "end"> & { extraDays?: string[] }) {
+  const extra = item.extraDays && item.extraDays.length > 0 ? ` (+ ${item.extraDays.slice(0, 5).map(dayLabel).join(", ")}${item.extraDays.length > 5 ? ` 외 ${item.extraDays.length - 5}일` : ""})` : "";
+  if (wholeMonth(item)) {
     const month = Number(item.start.slice(5, 7));
     const last = Number(monthRange(item.start.slice(0, 7)).end.slice(8, 10));
-    return `${month}월 1일 ~ ${month}월 ${last}일`;
+    return `${month}월 1일 ~ ${month}월 ${last}일${extra}`;
   }
-  if (item.start === item.end) return dayLabel(item.start);
-  return `${dayLabel(item.start)} ~ ${dayLabel(item.end)}`;
+  if (item.start === item.end) return `${dayLabel(item.start)}${extra}`;
+  return `${dayLabel(item.start)} ~ ${dayLabel(item.end)}${extra}`;
 }
 
 /** 입금 예정일: "11월 30일(월) · 오늘" · "12월 1~3일 사이" */
@@ -1153,6 +1163,136 @@ export async function runSettlementMail(input: {
     await writeStore(LOG_KEY, log);
     console.info(`[settlement-mail] run ${JSON.stringify({ date: today, trigger: input.trigger, targets: run.targets, sent: run.sent, failed: run.failed, noEmail: run.noEmail, leftover: run.leftover, dailySkipped: plan.dailySkipped, files: run.files ?? 0, withoutFiles: run.withoutFiles ?? 0, fee: { month: fee.month, targets: fee.targets, sent: fee.sent, failed: fee.failed, noEmail: fee.noEmail, leftover: fee.leftover, billed: fee.billed, account: Boolean(feeAccount), enabled: settings.feeEnabled }, transport })}`);
     return { ...run, busy: false };
+  } finally {
+    await releaseLock(lock).catch(() => undefined);
+  }
+}
+
+// ── 발급한 정산서 한 장 메일(2026-12-07 '정산서 발급' 창 — 정산서 최종 발급 → 메일 → 판매 수수료 세금계산서) ─────────────
+// 정산일 아침 자동 메일과 같은 메일(거래명세서 PDF·엑셀 첨부 · 다운로드 링크)을 그 정산서 하나만 바로 보냅니다.
+// 같은 기록(공급사 · 정산 기록 열쇠)을 보냈다고 적어 두므로 자동 메일이 다시 보내지 않고, 정산서 발송내역에도 남습니다.
+export async function sendStatementMail(input: { kind: "weekly" | "monthly" | "daily"; period: string; supplierName: string }, by: string | null) {
+  const { context, view, statement } = await statementContextFor(input);
+  if (!statement) throw new DatabaseError("DATABASE_QUERY_FAILED", "먼저 정산서를 발급해 주세요.", 400);
+  const transport = mailTransport();
+  if (transport === "none") throw new DatabaseError("DATABASE_QUERY_FAILED", "메일 발송 설정(SMTP_USER·SMTP_PASS)이 없어 보낼 수 없어요.", 503);
+  const supplierId = context.settings.supplierId;
+  const emails = parseSupplierEmails(supplierId ? (await supplierEmails([supplierId])).get(supplierId) ?? null : null);
+  if (emails.length === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", "공급사 관리에 이 공급사의 이메일이 없어요. 이메일을 넣은 뒤 보내 주세요.", 400);
+  const today = seoulDateKey();
+  // 지난 정산 차이까지: '오늘 지급할 것'과 같은 계산(지급일이 오늘 뒤면 그날 기준)
+  const dueDate = statement.payoutTo > today ? statement.payoutTo : today;
+  const due = await listDuePayouts(dueDate).catch(() => null);
+  const found = due?.items.find((item) => item.supplierName === context.supplierName && settlementRecordKey(item.kind, item.period) === context.recordKey) ?? null;
+  const accounts = found?.account || !supplierId ? null : await readSupplierBankAccounts().catch(() => null);
+  const bank = supplierId ? accounts?.get(supplierId) ?? null : null;
+  const item: DuePayoutItem = found ?? {
+    kind: input.kind,
+    period: context.own,
+    start: view.start,
+    end: view.end,
+    payoutFrom: view.payoutFrom,
+    payoutTo: view.payoutTo,
+    due: "today",
+    supplierName: context.supplierName,
+    supplierId,
+    type: context.settings.type,
+    commissionRate: context.settings.commissionRate,
+    goodsAmount: view.current.goods,
+    shippingFee: view.current.shipping,
+    payoutAmount: view.current.payout,
+    costAmount: 0,
+    carry: 0,
+    carryMinus: 0,
+    suggested: Math.max(0, view.current.payout),
+    account: bank ? { bankName: bank.bankName, accountNumber: bank.accountNumber, accountHolder: bank.accountHolder } : null,
+    extraDays: view.range.extraDays,
+    statement: { from: statement.from, to: statement.to, version: statement.version, issuedAt: statement.issuedAt }
+  };
+  const lock = await claimLock();
+  if (!lock) throw new DatabaseError("DATABASE_QUERY_FAILED", "다른 곳에서 정산 메일을 보내는 중이에요. 잠시 뒤 다시 눌러 주세요.", 409);
+  try {
+    await importLegacySettlementMailLogSafely();
+    const log = await readLog();
+    const extras = await collectSettlementMailExtras(context.supplierName, [item], { files: true }).catch(() => null);
+    const mail = buildSettlementMail({ supplierName: context.supplierName, today, items: [item], account: item.account, details: extras?.details ?? null });
+    const attachments = extras?.attachments ?? [];
+    let result: MailResult;
+    try {
+      result = await sendServiceMail({ to: emails, subject: mail.subject, html: mail.html, text: mail.text, replyTo: DEFAULT_PARTNER_NOTIFY_TO, ...(attachments.length > 0 ? { attachments } : {}) });
+    } catch {
+      result = "failed";
+    }
+    const key = settlementMailKey(item);
+    const before = log.entries[key];
+    const sentAt = nowIso();
+    log.entries[key] = {
+      supplierName: context.supplierName,
+      date: today,
+      status: result === "sent" ? "sent" : "failed",
+      at: sentAt,
+      to: emails,
+      amount: item.suggested,
+      tries: (before?.status === "failed" ? before.tries : 0) + 1,
+      trigger: "admin",
+      error: mailErrorText(result)
+    };
+    await writeStore(LOG_KEY, log);
+    await recordSettlementMailHistory({
+      mailKind: "settlement",
+      supplierName: context.supplierName,
+      supplierId,
+      toEmails: emails,
+      subject: mail.subject,
+      amount: item.suggested,
+      periods: [{
+        kind: item.kind,
+        period: item.period,
+        start: item.start,
+        end: item.end,
+        payoutFrom: item.payoutFrom,
+        payoutTo: item.payoutTo,
+        type: item.type,
+        commissionRate: item.commissionRate,
+        goodsAmount: item.goodsAmount,
+        shippingFee: item.shippingFee,
+        payoutAmount: item.payoutAmount,
+        carry: item.carry,
+        suggested: item.suggested
+      }],
+      details: {
+        orders: extras?.details.orders ?? null,
+        quantity: extras?.details.quantity ?? null,
+        returnQuantity: extras?.details.returnQuantity ?? null,
+        previousPayout: extras?.details.previousPayout ?? null,
+        products: (extras?.details.products ?? []).slice(0, 5),
+        productCount: extras?.details.products.length ?? 0,
+        attachmentsMissing: extras ? extras.details.attachmentsMissing : true,
+        downloadExpiresAt: extras?.details.download?.expiresAt ?? null,
+        account: item.account ? `${item.account.bankName} ${maskAccountNumber(item.account.accountNumber)} (예금주 ${item.account.accountHolder})` : null,
+        attempt: log.entries[key].tries,
+        statement: { from: statement.from, to: statement.to, version: statement.version }
+      },
+      attachments: attachments.map((file) => file.filename),
+      status: result === "sent" ? "sent" : "failed",
+      error: mailErrorText(result),
+      resend: before?.status === "sent",
+      html: mail.html,
+      text: mail.text,
+      sentDate: today,
+      fromAddress: mailSenderAddress(),
+      trigger: "admin",
+      sentBy: by,
+      transport
+    });
+    console.info(`[supplier-statement] mail ${JSON.stringify({ record: context.recordKey, result, to: emails.length, files: attachments.length })}`);
+    if (result !== "sent") throw new DatabaseError("DATABASE_QUERY_FAILED", `정산서 메일을 보내지 못했어요(${mailErrorText(result) ?? "메일 서버 오류"}). 잠시 뒤 다시 보내 주세요.`, 502);
+    await patchSupplierStatement(context.recordKey, context.supplierName, (current) => ({
+      ...current,
+      mail: { sentAt, to: emails, by: by ? by.slice(0, 120) : null, payout: view.current.payout, historyId: null, version: current.version },
+      history: [...current.history, { at: sentAt, by: by ? by.slice(0, 120) : null, action: "mail" as const, from: current.from, to: current.to, payout: view.current.payout, note: emails.join(", ") }]
+    }));
+    return { sent: true, to: emails, files: attachments.map((file) => file.filename), amount: item.suggested, view: (await statementContextFor(input)).view };
   } finally {
     await releaseLock(lock).catch(() => undefined);
   }

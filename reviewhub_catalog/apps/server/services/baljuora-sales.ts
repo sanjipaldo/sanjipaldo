@@ -79,6 +79,7 @@ import {
   commissionInvoiceAmounts,
   feeDueRange,
   feeInvoiceKey,
+  PAYOUT_STATUS_LABELS,
   isDateKey as isCalendarDateKey,
   isSettlementPeriod,
   monthRange,
@@ -128,8 +129,29 @@ import {
   type LedgerRow,
   type SettlementDirectory,
   type SupplierPaidRow,
-  type SupplierTaxProfile
+  type SupplierTaxProfile,
+  feeBilledDaysOf,
+  manualAdjustEntry,
+  ownedEntries,
+  ownedLedger,
+  recordSpanOf,
+  type LedgerEntry,
+  type RecordSpan,
+  type SettlementRecord
 } from "./supplier-settlement";
+import { loadStatementIndex, readStatement, writeStatement, type StatementIndex, type SupplierStatement, type SupplierStatementRow } from "./supplier-statements";
+import {
+  STATEMENT_MAX_DAYS,
+  dayCount,
+  dayRuns,
+  daysBetween,
+  defaultStatementPayout,
+  nextRecordKeyOf,
+  periodOfRecordKey,
+  previousRecordKeyOf,
+  statementOwnership,
+  type StatementSpan
+} from "@repo/shared/supplier-statement";
 import { salesCsColumnsReady, salesPurchaseColumnReady } from "./sales-line-columns";
 import {
   baljuoraLedgerLines,
@@ -156,6 +178,7 @@ import {
   baljuoraSalesLinesBefore039,
   baljuoraSalesLinesBefore042,
   baljuoraSyncStore,
+  taxInvoiceRecords,
   categories,
   externalProductLinks,
   products,
@@ -1640,28 +1663,43 @@ function beforeSettlementStart(kind: SettlementRecordKind, period: string) {
   return settlementStartDate() === SETTLEMENT_START_DATE ? settlementPeriodBeforeStart(kind, period) : settlementWindow(kind, period).end < settlementStartDate();
 }
 
+/** 판매일 → 그 공급사(지급 주기·주 시작 요일)의 정해진 정산 기록 열쇠 */
+function regularRecordKeyOf(date: string, settings: Pick<SupplierSettlementSettings, "cycle" | "weekStart">) {
+  const period = settlementPeriodFor(date, settings.cycle, weekStartOfValue(settings.weekStart));
+  return settlementRecordKey(settings.cycle, settings.cycle === "monthly" ? period.start.slice(0, 7) : period.start);
+}
+
 /**
  * 취소·반품만 있어 0원보다 작은 지급 기간(공급사가 돌려줄 금액, 2026-12-01 정산 장부를 발주오라 매입처관리대장과 같게 한 뒤 생길 수 있음):
  * 아직 지급 대기면 다음 지급에서 뺄 금액으로 셉니다(발주오라 잔액처럼). 그 기간을 0원 입금으로 지급 완료 기록해도 입금 차이(+)로 똑같이 빠집니다.
  * dayRows = 공급사·날짜별 장부, 지급일이 today 뒤인 기간과 endBefore 이후 기간은 뺍니다. 돌려주는 값: 공급사 → 뺄 금액(양수) 합
  */
-async function pendingMinusBySupplier(dayRows: Array<LedgerRow & { supplierName: string; date: string }>, directory: SettlementDirectory, options: { today: string; endBefore?: string | ((settings: SupplierSettlementSettings) => string) }) {
-  const groups = new Map<string, { supplierName: string; kind: SettlementRecordKind; start: string; rows: LedgerRow[] }>();
+async function pendingMinusBySupplier(
+  dayRows: Array<LedgerRow & { supplierName: string; date: string }>,
+  directory: SettlementDirectory,
+  options: { today: string; endBefore?: string | ((settings: SupplierSettlementSettings) => string); statements?: StatementIndex | null }
+) {
+  const groups = new Map<string, { supplierName: string; recordKey: string; rows: LedgerRow[] }>();
   for (const row of dayRows) {
     if (row.supplierName === "(공급사 미지정)") continue;
     const settings = directory.resolve(row.supplierName);
-    const period = settlementPeriodFor(row.date, settings.cycle, weekStartOfValue(settings.weekStart));
-    if (period.payoutStart > options.today) continue;
+    // 정산서 기간(2026-12-07): 정산서가 있는 공급사는 날짜 주인 규칙(정산서가 덮은 날 → 그 기록, 빠뜨린 날 → 다음 기록)으로 모음
+    const ownership = options.statements?.ownership(row.supplierName, settings) ?? null;
+    const recordKey = ownership ? ownership.ownerOf(row.date) : regularRecordKeyOf(row.date, settings);
+    const regular = periodOfRecordKey(recordKey);
+    if (!regular) continue;
+    const statement = ownership ? options.statements?.statement(recordKey, row.supplierName) ?? null : null;
+    if ((statement?.payoutFrom ?? regular.payoutStart) > options.today) continue;
     const endBefore = typeof options.endBefore === "function" ? options.endBefore(settings) : options.endBefore;
-    if (endBefore && period.end >= endBefore) continue;
-    const key = `${row.supplierName}|${settings.cycle}|${period.start}`;
-    const entry = groups.get(key) ?? { supplierName: row.supplierName, kind: settings.cycle, start: period.start, rows: [] };
+    if (endBefore && regular.end >= endBefore) continue;
+    const key = `${row.supplierName}|${recordKey}`;
+    const entry = groups.get(key) ?? { supplierName: row.supplierName, recordKey, rows: [] };
     entry.rows.push(row);
     groups.set(key, entry);
   }
   const minus = [...groups.values()].map((entry) => {
     const payout = settlementAmounts(sumLedgers(entry.rows), directory.resolve(entry.supplierName)).payoutAmount;
-    return { ...entry, payout, recordKey: settlementRecordKey(entry.kind, entry.kind === "monthly" ? entry.start.slice(0, 7) : entry.start) };
+    return { ...entry, payout };
   }).filter((entry) => entry.payout < 0);
   const result = new Map<string, number>();
   if (minus.length === 0) return result;
@@ -1701,19 +1739,20 @@ async function settlementLedgerInfo(recordKeys: string[], from: string, to: stri
 }
 
 /** 한 공급사·기간의 발주오라 매입(끝까지 읽은 매입처만) */
-function baljuoraPurchaseOf(info: SettlementLedgerInfo, supplierName: string, start: string, end: string) {
+function baljuoraPurchaseOf(info: SettlementLedgerInfo, supplierName: string, start: string, end: string, days: Set<string> | null = null) {
   const coverage = info.coverage ? coverageFor(info.coverage, supplierName, start, end) : "none";
   const key = supplierNameKey(supplierName);
   const cover = info.baljuora.covered.get(key);
   if (!cover || (coverage !== "full" && coverage !== "partial")) return { coverage, amount: null as number | null, from: cover?.from ?? null, to: cover?.to ?? null };
   let amount = 0;
-  for (const [date, value] of info.baljuora.sums.get(key) ?? []) if (date >= start && date <= end) amount += value;
+  // days: 정산서 기간(띄엄띄엄 날짜)이면 그 날짜만
+  for (const [date, value] of info.baljuora.sums.get(key) ?? []) if (date >= start && date <= end && (!days || days.has(date))) amount += value;
   return { coverage, amount: Math.round(amount), from: cover.from, to: cover.to };
 }
 
-function ledgerMatchOf(info: SettlementLedgerInfo, supplierName: string, recordKey: string, window: { start: string; end: string }, ledger: LedgerRow, payoutAmount: number) {
+function ledgerMatchOf(info: SettlementLedgerInfo, supplierName: string, recordKey: string, window: { start: string; end: string }, ledger: LedgerRow, payoutAmount: number, days: Set<string> | null = null) {
   const adjust = info.adjusts.get(`${supplierName.trim()}|${recordKey}`) ?? null;
-  const baljuora = baljuoraPurchaseOf(info, supplierName, window.start, window.end);
+  const baljuora = baljuoraPurchaseOf(info, supplierName, window.start, window.end, days);
   const autoAdjust = ledger.autoAdjust ?? 0;
   const manualGoods = ledger.manualAdjust ?? 0;
   const manualShipping = ledger.manualShipping ?? 0;
@@ -1737,6 +1776,70 @@ function ledgerMatchOf(info: SettlementLedgerInfo, supplierName: string, recordK
       basePayout: adjust.base.payout,
       baseChanged: adjust.base.payout !== beforeManual
     } : null
+  };
+}
+
+// ── 정산서 기간(2026-12-07 '정산서 발급') ─────────────────────────────────────────────
+type LedgerOverride = {
+  ledger: LedgerRow;
+  /** 지급 탭: 이 기록에 들어가는 날짜(정산서 기간) */
+  span: RecordSpan | null;
+  /** 지급 탭: 그 날짜의 발주오라 맞춤 자료 */
+  info: SettlementLedgerInfo | null;
+  /** 수수료 탭: 정산서마다 판매 수수료 세금계산서로 청구해 뺀 날 · 그 날들의 판매 수수료 */
+  billed: { days: string[]; commission: number; goodsAmount: number } | null;
+};
+
+/**
+ * 공급사 한 곳의 정산 기록 장부를 정산서 기간에 맞게(달라질 것이 없으면 null — 정해진 기간 그대로).
+ * 지급 탭 = 날짜 주인 규칙으로 이 기록에 들어가는 날짜, 수수료 탭 = 그 달에서 정산서마다 판매 수수료를 청구한 날을 뺀 날짜.
+ */
+async function ledgerOverrideFor(
+  kind: SettlementRecordKind,
+  recordKey: string,
+  window: { start: string; end: string },
+  supplierName: string,
+  settings: SupplierSettlementSettings,
+  statements: StatementIndex
+): Promise<LedgerOverride | null> {
+  if (statements.rows.length === 0) return null;
+  if (kind === "fee") {
+    if (settings.type !== "commission") return null;
+    const billedAll = feeBilledDaysOf(statements).get(supplierName.trim());
+    if (!billedAll) return null;
+    const monthDays = daysBetween(window.start, window.end);
+    const billed = monthDays.filter((day) => billedAll.has(day));
+    if (billed.length === 0) return null;
+    const [ledger, billedLedger] = await Promise.all([
+      ownedLedger(supplierName, monthDays.filter((day) => !billedAll.has(day))),
+      ownedLedger(supplierName, billed)
+    ]);
+    const billedAmounts = settlementAmounts(billedLedger, settings);
+    return { ledger, span: null, info: null, billed: { days: billed, commission: billedAmounts.commission, goodsAmount: billedAmounts.goodsAmount } };
+  }
+  const span = recordSpanOf(statements, settings, supplierName, recordKey);
+  if (!span) return null;
+  const from = span.days[0] ?? span.start;
+  const to = span.days[span.days.length - 1] ?? span.end;
+  const [ledger, info] = await Promise.all([ownedLedger(supplierName, span.days), settlementLedgerInfo([recordKey], from, to)]);
+  return { ledger, span, info, billed: null };
+}
+
+/** 정산 표·지급할 것에 붙이는 발급한 정산서 요약 */
+function statementSummaryOf(statement: SupplierStatementRow | null, amounts: { payoutAmount: number; commission: number }) {
+  if (!statement) return null;
+  return {
+    from: statement.from,
+    to: statement.to,
+    payoutFrom: statement.payoutFrom,
+    payoutTo: statement.payoutTo,
+    issuedAt: statement.issuedAt,
+    issuedBy: statement.issuedBy,
+    version: statement.version,
+    issuedPayout: statement.snapshot.payout,
+    changedAfterIssue: statement.snapshot.payout !== amounts.payoutAmount,
+    mail: statement.mail ? { sentAt: statement.mail.sentAt, to: statement.mail.to, stale: statement.mail.version !== statement.version || statement.mail.payout !== amounts.payoutAmount } : null,
+    fee: statement.fee ? { recordId: statement.fee.recordId, channel: statement.fee.channel, commission: statement.fee.commission, at: statement.fee.at } : null
   };
 }
 
@@ -1778,6 +1881,8 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       : [key];
   const start = settlementStartDate();
   const directoryLoad = loadSettlementDirectory();
+  // 정산서 기간(2026-12-07): 발급한 정산서(판매 날짜를 직접 정한 것) · 정산서마다 청구한 판매 수수료
+  const statementsLoad = loadStatementIndex();
   const extrasLoad: Promise<OwnSettlementWindow[]> = kind === "weekly"
     ? directoryLoad.then((loaded) => Promise.all(extraWeekStartsInUse(loaded).map(async (weekStart) => {
       const own = weeklyPeriodFor(period, weekStart);
@@ -1800,8 +1905,14 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
     // (화~월·…·일~토 공급사의 바로 앞 기간은 그 요일 기간 첫날 전날에 끝나므로, 가장 늦게 시작하는 기간의 전날까지 읽음)
     kind === "fee" || window.start <= start
       ? Promise.resolve([])
-      : extrasLoad.then((extraWindows) => ledgerBySupplierDay(start, addDays(extraWindows.reduce((latest, item) => (item.window.start > latest ? item.window.start : latest), window.start), -1)))
+      : Promise.all([extrasLoad, statementsLoad]).then(([extraWindows, statementIndex]) => {
+        const ownEnd = addDays(extraWindows.reduce((latest, item) => (item.window.start > latest ? item.window.start : latest), window.start), -1);
+        // 앞 정산 기록의 정산서가 이 기간 안의 날까지 덮을 수 있어(예: 11.30~12.6 기록을 12.1~12.7로 발급) 그 끝날까지 읽음 — 이 기간 뒤 기록은 아래에서 뺌
+        const statementEnd = statementIndex.rows.reduce((latest, row) => (row.to > latest ? row.to : latest), ownEnd);
+        return ledgerBySupplierDay(start, statementEnd);
+      })
   ]);
+  const statements = await statementsLoad;
   const monWindow: OwnSettlementWindow = { weekStart: "mon", period, key, window, ledgers };
   const ownByWeekStart = new Map<SupplierWeekStart, OwnSettlementWindow>([["mon", monWindow]]);
   for (const item of extras) ownByWeekStart.set(item.weekStart, item);
@@ -1821,7 +1932,8 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
   );
   const minusBefore = kind === "fee" ? new Map<string, number>() : await pendingMinusBySupplier(earlierDays, directory, {
     today: seoulDateKey(),
-    endBefore: (settings) => (kind === "weekly" && settings.cycle === "weekly" ? (ownByWeekStart.get(weekStartOfValue(settings.weekStart)) ?? monWindow).window.start : window.start)
+    endBefore: (settings) => (kind === "weekly" && settings.cycle === "weekly" ? (ownByWeekStart.get(weekStartOfValue(settings.weekStart)) ?? monWindow).window.start : window.start),
+    statements
   });
   const savedNames = [...records.values()].filter((row) => ownKeys.includes(row.month) && ownOf(row.supplierName).key === row.month).map((row) => row.supplierName);
   const names = new Set<string>([...savedNames]);
@@ -1851,10 +1963,33 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       if (belongsTo(kind, settings) && ownOf(name).ledgers === extra.ledgers) names.add(name);
     }
   }
+  // 정산서 기간(2026-12-07): 정산서가 있는 공급사는 이 기록에 들어가는 날짜(정산서가 덮은 날 · 앞 정산서가 빠뜨린 날)로 다시 셈,
+  // 수수료 탭은 정산서마다 판매 수수료 세금계산서로 청구한 날을 뺌
+  const overrides = new Map<string, LedgerOverride>();
+  if (statements.rows.length > 0) {
+    if (kind !== "fee") {
+      for (const name of statements.bySupplier.keys()) {
+        const settings = directory.resolve(name);
+        if (!belongsTo(kind, settings)) continue;
+        const span = recordSpanOf(statements, settings, name, ownOf(name).key);
+        if (span && (span.days.length > 0 || span.statement)) names.add(name);
+      }
+    }
+    await Promise.all([...names].map(async (name) => {
+      const own = ownOf(name);
+      const override = await ledgerOverrideFor(kind, own.key, own.window, name, directory.resolve(name), statements);
+      if (override) overrides.set(name, override);
+    }));
+    for (const [name, override] of overrides) {
+      if (override.span && !override.span.statement && !ledgerHasActivity(override.ledger) && !savedNames.includes(name)) names.delete(name);
+    }
+  }
   const rows = [...names].map((supplierName) => {
     const own = ownOf(supplierName);
     const key = own.key;
-    const ledger = own.ledgers.get(supplierName) ?? emptyLedgerRow();
+    const override = overrides.get(supplierName) ?? null;
+    const span = override?.span ?? null;
+    const ledger = override?.ledger ?? own.ledgers.get(supplierName) ?? emptyLedgerRow();
     const settings = directory.resolve(supplierName);
     const amounts = settlementAmounts(ledger, settings);
     const row = records.get(`${supplierName}|${key}`);
@@ -1890,10 +2025,15 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       weekStart: weekStartOfValue(settings.weekStart),
       // 이 공급사의 정산 기간(주 정산 화~월 공급사는 화요일 기간, 수~화는 수요일 기간 … — 화면이 줄마다 기간·지급일을 보여 주고 기록할 때 이 값으로 보냄)
       period: own.period,
-      periodStart: own.window.start,
-      periodEnd: own.window.end,
-      payoutFrom: own.window.payoutStart,
-      payoutTo: own.window.payoutEnd,
+      periodStart: span?.start ?? own.window.start,
+      periodEnd: span?.end ?? own.window.end,
+      payoutFrom: span?.payoutFrom ?? own.window.payoutStart,
+      payoutTo: span?.payoutTo ?? own.window.payoutEnd,
+      // 정산서 기간(2026-12-07): 기간 밖에서 넘어온 날 · 발급한 정산서(발급 뒤 금액이 바뀌었는지 · 메일 · 판매 수수료 세금계산서)
+      extraDays: span?.extraDays ?? [],
+      statement: statementSummaryOf(span?.statement ?? null, amounts),
+      // 수수료 탭: 정산서마다 판매 수수료 세금계산서로 청구해 이 달 판매 수수료에서 뺀 날·금액
+      statementFee: override?.billed ?? null,
       commissionRate: settings.commissionRate,
       explicit: settings.explicit,
       saleAmount: ledger.saleAmount,
@@ -1928,7 +2068,9 @@ async function settlementRowsFor(kind: SettlementRecordKind, period: string) {
       // 공급사 입금 계좌(공급사 관리·거래명세서·공급사 센터 내 정보에서 넣은 것) — '송금 진행' 창
       account: kind === "fee" || !settings.supplierId ? null : accounts.get(settings.supplierId) ?? null,
       // 발주오라 매입처관리대장 맞춤(2026-12-04): DB센터 계산 · 발주오라 맞춤 · 정산서 수정 · 발주오라 매입
-      ledgerMatch: ledgerInfo ? ledgerMatchOf(ledgerInfo, supplierName, key, own.window, ledger, amounts.payoutAmount) : null
+      ledgerMatch: override?.info
+        ? ledgerMatchOf(override.info, supplierName, key, { start: span?.days[0] ?? own.window.start, end: span?.days[span.days.length - 1] ?? own.window.end }, ledger, amounts.payoutAmount, span ? new Set(span.days) : null)
+        : ledgerInfo ? ledgerMatchOf(ledgerInfo, supplierName, key, own.window, ledger, amounts.payoutAmount) : null
     };
   });
   return { window, key, rows, otherCycle, directory, ledgerMode: ledgerInfo?.mode ?? null };
@@ -2115,10 +2257,22 @@ export async function listSupplierSettlementRange(input: { from?: string | null;
       list.push(day);
       daysBySupplier.set(day.supplierName, list);
     }
+    // 정산서 기간(2026-12-07): 발급한 정산서가 고른 기간과 겹치면 그 정산서 기간으로 보여 줌(같은 기간이면 '이 공급사 정산 기간')
+    const statements = await loadStatementIndex();
     const base = [...ledger.bySupplier.entries()].filter(([, row]) => ledgerHasActivity(row)).map(([supplierName, row]) => {
       const settings = directory.resolve(supplierName);
       const weekStart = weekStartOfValue(settings.weekStart);
-      const periods = rangePeriodsOf(settings.cycle, weekStart, requestedFrom, requestedTo, startDate);
+      let periods = rangePeriodsOf(settings.cycle, weekStart, requestedFrom, requestedTo, startDate);
+      const issued = (statements.bySupplier.get(supplierName.trim()) ?? []).filter((item) => item.from <= requestedTo && requestedFrom <= item.to);
+      if (issued.length > 0) {
+        const statementPeriods = issued.map((item): RangePeriod | null => {
+          const regular = periodOfRecordKey(item.recordKey);
+          if (!regular) return null;
+          return { kind: regular.kind, period: regular.period, start: item.from, end: item.to, payoutFrom: item.payoutFrom, payoutTo: item.payoutTo, whole: item.from >= requestedFrom && item.to <= requestedTo };
+        }).filter((item): item is RangePeriod => item !== null);
+        const keys = new Set(statementPeriods.map((item) => settlementRecordKey(item.kind, item.period)));
+        periods = [...periods.filter((item) => !keys.has(settlementRecordKey(item.kind, item.period))), ...statementPeriods].sort((first, second) => first.start.localeCompare(second.start));
+      }
       return { supplierName, settings, weekStart, row, amounts: settlementAmounts(row, settings), periods };
     });
     // 지급 상태: 걸친 정산 기간(주·월) + 매일 정산 공급사는 판매가 있는 날마다
@@ -2251,90 +2405,402 @@ export async function listSupplierSettlementRange(input: { from?: string | null;
 // ── 정산서 수정(관리자, 2026-12-04) ─────────────────────────────────────────────────────────
 // 정산서(거래명세서·공급사 센터·정산서 메일)에 들어가는 물품 대금·배송비를 관리자가 직접 고칩니다. 고친 금액은 '정산 조정(수정)' 줄로
 // 그 정산 기간 마지막 날에 들어가고(supplier-settlement.ts adjustEntries), 저장은 바꾼 금액(+/−)만 — 판매 줄이 나중에 바뀌어도 그만큼 더해집니다.
-export type SettlementAdjustQuery = { kind: "weekly" | "monthly" | "daily"; period: string; supplierName: string };
+// ── 정산서 수정 · 정산서 발급(2026-12-04 정산서 수정, 2026-12-07 판매 기간을 직접 정한 정산서 발급) ─────────────────
+// 정산서 발급: '정산서 수정' 창 위에서 판매 기간(시작일~끝날)을 고르면 그 기간으로 발주오라 매입처관리대장 · DB센터 계산 · 지급 정산서를 다시 셈(미리보기),
+// '정산서 발급'을 누르면 그 기간이 이 정산 기록의 판매 기간이 됩니다(날짜 주인 규칙 — 빠진 날은 다음 정산, 겹치는 날은 한 번만).
+// 지급 완료한 정산(이 기록 · 날짜가 오가는 앞뒤 기록)과 판매 수수료 세금계산서를 만든 정산서는 기간을 바꾸지 않습니다(두 번 지급·청구 막기).
+export type SettlementAdjustQuery = { kind: "weekly" | "monthly" | "daily"; period: string; supplierName: string; from?: string | null; to?: string | null };
 export type SettlementAdjustSave = SettlementAdjustQuery & { goodsAmount?: number; shippingFee?: number; reason?: string; reset?: boolean };
+export type StatementIssueInput = SettlementAdjustQuery & {
+  from: string;
+  to: string;
+  payoutOn?: string | null;
+  goodsAmount?: number | null;
+  shippingFee?: number | null;
+  reason?: string | null;
+  note?: string | null;
+};
+
+/** "12.1" */
+function shortDate(key: string) {
+  return `${Number(key.slice(5, 7))}.${Number(key.slice(8, 10))}`;
+}
+
+function rangeText(from: string, to: string) {
+  return from === to ? shortDate(from) : `${shortDate(from)}~${shortDate(to)}`;
+}
 
 async function adjustContext(query: SettlementAdjustQuery) {
   if (!isSettlementPeriod(query.kind, query.period)) throw new DatabaseError("DATABASE_QUERY_FAILED", "정산 기간을 확인해 주세요.", 400);
   const supplierName = query.supplierName.trim();
   if (!supplierName || supplierName === "(공급사 미지정)") throw new DatabaseError("DATABASE_QUERY_FAILED", "공급사를 확인해 주세요.", 400);
-  const directory = await loadSettlementDirectory();
+  const [directory, statements] = await Promise.all([loadSettlementDirectory(), loadStatementIndex()]);
   const settings = directory.resolve(supplierName);
   const own = periodForSupplier(query.kind, query.period, settings);
   assertSettlementOpen(query.kind, own);
   const window = settlementWindow(query.kind, own);
   const recordKey = settlementRecordKey(query.kind, own);
+  // 정산서 기간: 정산서가 있는 공급사는 이 기록에 들어가는 날짜(정산서가 덮은 날 · 앞 정산서가 빠뜨린 날)
+  const span = recordSpanOf(statements, settings, supplierName, recordKey);
   const [entries, records, paidInfos] = await Promise.all([
-    loadLedgerEntries({ start: window.start, end: window.end, supplierName }),
+    span ? ownedEntries(supplierName, span.days) : loadLedgerEntries({ start: window.start, end: window.end, supplierName }),
     settlementRecords([recordKey], supplierName),
     readPaidInfos([recordKey])
   ]);
   const ledger = ledgerOfEntries(entries);
   const amounts = settlementAmounts(ledger, settings);
   const state = payoutState(records.get(`${supplierName}|${recordKey}`), paidInfos.get(`${supplierName}|${recordKey}`) ?? null);
-  return { supplierName, settings, own, window, recordKey, ledger, amounts, status: state?.status ?? "pending" as SupplierSettlementStatus };
+  return { supplierName, settings, own, window, recordKey, span, statements, ledger, amounts, status: state?.status ?? "pending" as SupplierSettlementStatus };
+}
+type AdjustContext = Awaited<ReturnType<typeof adjustContext>>;
+
+/** 이 공급사의 정산서들 중 이 기록만 range로 바꾼(null이면 뺀) 목록의 날짜 주인 규칙 */
+function ownershipWith(context: AdjustContext, range: { from: string; to: string } | null) {
+  const others = (context.statements.bySupplier.get(context.supplierName) ?? [])
+    .filter((row) => row.recordKey !== context.recordKey)
+    .map((row): StatementSpan => ({ recordKey: row.recordKey, from: row.from, to: row.to }));
+  const spans = range ? [...others, { recordKey: context.recordKey, from: range.from, to: range.to }] : others;
+  return statementOwnership(spans, context.settings.cycle, weekStartOfValue(context.settings.weekStart));
 }
 
-/** 정산서 수정 창: DB센터 계산 · 발주오라 맞춤 · 고친 금액 · 발주오라 매입처관리대장 줄 */
-export async function getSettlementAdjust(query: SettlementAdjustQuery) {
-  return guarded(async () => {
-    const context = await adjustContext(query);
-    const { ledger, amounts, window } = context;
-    const [info, existing, ledgerLines] = await Promise.all([
-      settlementLedgerInfo([context.recordKey], window.start, window.end),
-      readSupplierAdjust(context.recordKey, context.supplierName).catch(() => null),
-      baljuoraLedgerLines(context.supplierName, window.start, window.end).catch(() => ({ ready: false, lines: [], covered: null }))
-    ]);
-    const match = ledgerMatchOf(info, context.supplierName, context.recordKey, window, ledger, amounts.payoutAmount);
-    const manualGoods = ledger.manualAdjust ?? 0;
-    const manualShipping = ledger.manualShipping ?? 0;
-    const autoAdjust = ledger.autoAdjust ?? 0;
-    const sums = { purchase: 0, cancel: 0, return: 0, voucher: 0, payment: 0, other: 0 };
-    for (const line of ledgerLines.lines) {
-      if (!line.date) continue;
-      if (line.kind === "payment") sums.payment += line.payment;
-      else sums[line.kind] += line.purchase;
-    }
-    return {
-      kind: query.kind,
-      period: context.own,
-      recordKey: context.recordKey,
-      supplierName: context.supplierName,
-      supplierId: context.settings.supplierId,
-      type: context.settings.type,
-      cycle: context.settings.cycle,
-      commissionRate: context.settings.commissionRate,
-      start: window.start,
-      end: window.end,
-      payoutFrom: window.payoutStart,
-      payoutTo: window.payoutEnd,
-      status: context.status,
-      // 지금 정산서 금액(고친 금액 포함)
-      current: { goods: amounts.goodsAmount, shipping: amounts.shippingFee, payout: amounts.payoutAmount, commission: amounts.commission },
-      // DB센터 계산(판매 줄 그대로) · 발주오라 맞춤 · 고친 금액
-      doogo: { goods: amounts.goodsAmount - autoAdjust - manualGoods, shipping: amounts.shippingFee - manualShipping },
-      autoAdjust,
-      manualGoods,
-      manualShipping,
-      match,
-      baljuora: {
-        ready: ledgerLines.ready,
-        mode: info.mode,
-        coverage: match.coverage,
-        purchase: match.baljuoraPurchase,
-        readAt: info.coverage?.at ?? null,
-        readFrom: match.readFrom,
-        readTo: match.readTo,
-        sums,
-        undated: ledgerLines.lines.filter((line) => !line.date).length,
-        lines: ledgerLines.lines.slice(0, 500)
-      },
-      adjust: existing ? { ...existing, baseChanged: match.adjust?.baseChanged ?? false } : null
-    };
+function currentRangeOf(context: AdjustContext) {
+  const statement = context.statements.statement(context.recordKey, context.supplierName);
+  return statement ? { from: statement.from, to: statement.to } : null;
+}
+
+/** 이 기록을 range 정산서로 발급하면 이 기록에 들어가는 날짜 */
+function rangeDays(context: AdjustContext, range: { from: string; to: string }) {
+  const start = settlementStartDate();
+  return ownershipWith(context, range).ownedDays(context.recordKey).filter((day) => day >= start);
+}
+
+/** 고른 기간이 정산서로 쓸 수 있는지(안 되면 까닭) */
+function rangeProblem(context: AdjustContext, range: { from: string; to: string }, today: string): string | null {
+  if (!isCalendarDateKey(range.from) || !isCalendarDateKey(range.to) || range.from > range.to) return "판매 기간 날짜를 확인해 주세요.";
+  const start = settlementStartDate();
+  if (range.from < start) return `공급사 정산은 ${Number(start.slice(5, 7))}월 ${Number(start.slice(8, 10))}일 판매분부터예요.`;
+  if (range.to > today) return "오늘 뒤 날짜는 고를 수 없어요.";
+  if (dayCount(range.from, range.to) > STATEMENT_MAX_DAYS) return `정산서 기간은 ${STATEMENT_MAX_DAYS}일까지예요.`;
+  const regular = periodOfRecordKey(context.recordKey);
+  if (regular && (range.to < addDays(regular.start, -31) || range.from > addDays(regular.end, 31))) return "이 정산 기간과 너무 먼 날짜예요. 앞뒤 한 달 안에서 골라 주세요.";
+  const overlap = (context.statements.bySupplier.get(context.supplierName) ?? [])
+    .find((row) => row.recordKey !== context.recordKey && row.from <= range.to && range.from <= row.to);
+  if (overlap) return `이미 발급한 다른 정산서(${rangeText(overlap.from, overlap.to)})와 날짜가 겹쳐요.`;
+  return null;
+}
+
+type MovedDay = { date: string; recordKey: string; label: string; status: SupplierSettlementStatus; statement: boolean };
+
+/** 정산 기록 이름(화면·오류 글자): 발급한 정산서는 그 기간, 아니면 정해진 기간 */
+function recordLabelOf(context: AdjustContext, recordKey: string) {
+  const statement = context.statements.statement(recordKey, context.supplierName);
+  if (statement) return `${rangeText(statement.from, statement.to)} 정산서`;
+  const period = periodOfRecordKey(recordKey);
+  return period ? `${rangeText(period.start, period.end)} 정산` : recordKey;
+}
+
+/**
+ * 이 기록을 range 정산서로 발급(null = 발급 취소)하면 다른 정산 기록과 오가는 날짜 · 막는 까닭(지급 완료 · 판매 수수료 세금계산서) · 알림.
+ */
+async function statementEffects(context: AdjustContext, range: { from: string; to: string } | null) {
+  const before = ownershipWith(context, currentRangeOf(context));
+  const after = ownershipWith(context, range);
+  const regular = periodOfRecordKey(context.recordKey);
+  const candidates = new Set<string>(regular ? daysBetween(regular.start, regular.end) : []);
+  const current = currentRangeOf(context);
+  if (current) for (const day of daysBetween(current.from, current.to)) candidates.add(day);
+  if (range) for (const day of daysBetween(range.from, range.to)) candidates.add(day);
+  const start = settlementStartDate();
+  const moves: Array<{ date: string; other: string; taken: boolean }> = [];
+  for (const date of [...candidates].sort()) {
+    if (date < start) continue;
+    const was = before.ownerOf(date);
+    const will = after.ownerOf(date);
+    if (was === will) continue;
+    if (will === context.recordKey) moves.push({ date, other: was, taken: true });
+    else if (was === context.recordKey) moves.push({ date, other: will, taken: false });
+  }
+  const others = [...new Set(moves.map((move) => move.other))];
+  const records = others.length > 0 ? await settlementRecords(others, context.supplierName) : new Map<string, SettlementRecord>();
+  const statusOf = (key: string) => (recordState(records.get(`${context.supplierName}|${key}`))?.status ?? "pending") as SupplierSettlementStatus;
+  const describe = (move: { date: string; other: string }): MovedDay => ({
+    date: move.date,
+    recordKey: move.other,
+    label: recordLabelOf(context, move.other),
+    status: statusOf(move.other),
+    statement: Boolean(context.statements.statement(move.other, context.supplierName))
   });
+  const taken = moves.filter((move) => move.taken).map(describe);
+  const given = moves.filter((move) => !move.taken).map(describe);
+  let blocked: string | null = null;
+  const warnings: string[] = [];
+  for (const key of others) {
+    const days = moves.filter((move) => move.other === key).map((move) => move.date);
+    const label = recordLabelOf(context, key);
+    if (statusOf(key) !== "pending") {
+      blocked ??= `이미 지급 완료한 ${label}의 날짜(${dayRuns(days).map((run) => rangeText(run.from, run.to)).join(", ")})가 오가요. 그 정산의 지급 완료를 되돌리거나 기간을 다시 골라 주세요.`;
+      continue;
+    }
+    const other = context.statements.statement(key, context.supplierName);
+    if (other?.fee) blocked ??= `${label}에 판매 수수료 세금계산서를 이미 만들어 날짜를 옮길 수 없어요. 그 세금계산서를 먼저 취소해 주세요.`;
+    else if (other?.mail) warnings.push(`${label}은 공급사에게 메일로 보냈어요. 날짜가 바뀌면 그 정산서도 다시 보내 주세요.`);
+  }
+  return { taken, given, blocked, warnings };
+}
+
+type AdjustDaily = { date: string; baljuora: number | null; doogo: number; auto: number; statement: number; extra: boolean };
+
+/** 정산서 창: 판매 기간(미리보기 또는 지금 기간) · 발주오라 매입처관리대장 · DB센터 계산 · 지급 정산서 · 날짜별 비교 · 발급 상태 */
+async function buildAdjustView(context: AdjustContext, query: SettlementAdjustQuery) {
+  const today = seoulDateKey();
+  const { supplierName, settings, recordKey } = context;
+  const statement = context.statements.statement(recordKey, supplierName);
+  const regular = periodOfRecordKey(recordKey);
+  const wanted = query.from && query.to ? { from: query.from, to: query.to } : null;
+  const previewing = Boolean(wanted && (!statement || wanted.from !== statement.from || wanted.to !== statement.to));
+  const rangeError = wanted ? rangeProblem(context, wanted, today) : null;
+  const useRange = previewing && !rangeError ? wanted : null;
+  const days = useRange
+    ? rangeDays(context, useRange)
+    : context.span ? context.span.days : daysBetween(context.window.start, context.window.end);
+  const shownFrom = useRange?.from ?? statement?.from ?? context.span?.start ?? context.window.start;
+  const shownTo = useRange?.to ?? statement?.to ?? context.span?.end ?? context.window.end;
+  const daySet = new Set(days);
+  const first = days[0] ?? shownFrom;
+  const last = days[days.length - 1] ?? shownTo;
+  // 장부 기록: 이 기록의 고친 금액은 날짜와 상관없이 이 기록에(미리보기는 아직 날짜가 바뀌기 전이라 직접 더함)
+  const [allEntries, existing, ledgerLines, mode, ready] = await Promise.all([
+    days.length > 0 ? ownedEntries(supplierName, days) : Promise.resolve([] as LedgerEntry[]),
+    readSupplierAdjust(recordKey, supplierName).catch(() => null),
+    baljuoraLedgerLines(supplierName, first, last).catch(() => ({ ready: false, lines: [] as Awaited<ReturnType<typeof baljuoraLedgerLines>>["lines"], covered: null })),
+    getSupplierLedgerMode().catch(() => "baljuora" as SupplierLedgerMode),
+    supplierLedgerReady().catch(() => false)
+  ]);
+  const base = allEntries.filter((entry) => entry.adjustSource !== "manual");
+  const manualDelta = existing ? { goods: existing.goodsDelta, shipping: existing.shippingDelta } : { goods: 0, shipping: 0 };
+  const entries = manualDelta.goods !== 0 || manualDelta.shipping !== 0
+    ? [...base, manualAdjustEntry({ date: last, supplierName, goods: manualDelta.goods, shipping: manualDelta.shipping, recordKey, note: existing?.reason ?? null })]
+    : base;
+  const ledger = ledgerOfEntries(entries);
+  const amounts = settlementAmounts(ledger, settings);
+  const rawAmounts = settlementAmounts(ledgerOfEntries(base.filter((entry) => entry.kind !== "adjust")), settings);
+  const autoAdjust = ledger.autoAdjust ?? 0;
+  const [coverage, baljuora] = ready
+    ? await Promise.all([readSupplierLedgerCoverage().catch(() => null), dailyBaljuoraPurchase(first, last, supplierNameKey(supplierName)).catch(() => null)])
+    : [null, null];
+  const info: SettlementLedgerInfo = {
+    mode,
+    coverage,
+    adjusts: existing ? new Map([[`${supplierName}|${recordKey}`, { ...existing, recordKey, supplierName }]]) : new Map(),
+    baljuora: baljuora ?? { covered: new Map(), sums: new Map() }
+  };
+  const match = ledgerMatchOf(info, supplierName, recordKey, { start: first, end: last }, ledger, amounts.payoutAmount, daySet);
+  // 날짜별 비교: 발주오라 매입처관리대장 ↔ DB센터 계산(판매 줄) ↔ 지급 정산서(발주오라 맞춤 뒤)
+  const supplierKey = supplierNameKey(supplierName);
+  const cover = info.baljuora.covered.get(supplierKey) ?? null;
+  const theirs = info.baljuora.sums.get(supplierKey) ?? new Map<string, number>();
+  const byDate = new Map<string, { doogo: LedgerEntry[]; auto: number }>();
+  for (const entry of base) {
+    const item = byDate.get(entry.date) ?? { doogo: [], auto: 0 };
+    if (entry.kind === "adjust") item.auto += entry.adjustAmount ?? 0;
+    else item.doogo.push(entry);
+    byDate.set(entry.date, item);
+  }
+  const daily: AdjustDaily[] = days.map((date) => {
+    const item = byDate.get(date);
+    const doogo = item ? settlementAmounts(ledgerOfEntries(item.doogo), settings).payoutAmount : 0;
+    const auto = Math.round(item?.auto ?? 0);
+    const known = Boolean(cover && date >= cover.from && date <= cover.to);
+    return { date, baljuora: known ? Math.round(theirs.get(date) ?? 0) : null, doogo, auto, statement: doogo + auto, extra: date < shownFrom || date > shownTo };
+  }).filter((row) => row.doogo !== 0 || row.auto !== 0 || (row.baljuora ?? 0) !== 0 || row.extra);
+  const sums = { purchase: 0, cancel: 0, return: 0, voucher: 0, payment: 0, other: 0 };
+  const lines = ledgerLines.lines.filter((line) => !line.date || daySet.has(line.date));
+  for (const line of lines) {
+    if (!line.date) continue;
+    if (line.kind === "payment") sums.payment += line.payment;
+    else sums[line.kind] += line.purchase;
+  }
+  const manualGoods = ledger.manualAdjust ?? 0;
+  const manualShipping = ledger.manualShipping ?? 0;
+  const effects = useRange ? await statementEffects(context, useRange) : { taken: [] as MovedDay[], given: [] as MovedDay[], blocked: null as string | null, warnings: [] as string[] };
+  const defaultPayout = defaultStatementPayout(recordKey, shownTo);
+  const previous = previousRecordKeyOf(recordKey);
+  const next = nextRecordKeyOf(recordKey);
+  const chainRecord = (key: string | null) => {
+    if (!key) return null;
+    const period = periodOfRecordKey(key);
+    if (!period) return null;
+    const span = recordSpanOf(context.statements, settings, supplierName, key);
+    const other = context.statements.statement(key, supplierName);
+    return { recordKey: key, period: period.period, start: span?.start ?? period.start, end: span?.end ?? period.end, statement: other ? { from: other.from, to: other.to } : null };
+  };
+  const previousRecord = chainRecord(previous);
+  const issueBlocked = context.status !== "pending"
+    ? `이미 ${PAYOUT_STATUS_LABELS[context.status]}한 정산이라 기간을 바꿀 수 없어요. 지급 완료를 되돌린 뒤 다시 발급해 주세요.`
+    : statement?.fee && previewing
+      ? "판매 수수료 세금계산서를 이미 만들어 기간을 바꿀 수 없어요. 세금계산서를 먼저 취소해 주세요."
+      : rangeError ?? effects.blocked;
+  // 판매 수수료 세금계산서(판매수수료 공급사): 이 정산서 판매 날짜 중 이미 월 판매 수수료로 청구한 달의 날짜는 뺌
+  const feeInfo = settings.type === "commission" ? await statementFeePreview(context, days) : null;
+  const supplierRow = settings.supplierId
+    ? (await getDb().select({ email: suppliers.email }).from(suppliers).where(eq(suppliers.id, settings.supplierId)).limit(1))[0]
+    : undefined;
+  // 판매 수수료 세금계산서 기록 상태(클로브 발행 대기 · 홈택스 엑셀 · 발행 완료) — 044 표가 없으면 null
+  const feeRecord = statement?.fee
+    ? await getDb().select({ status: taxInvoiceRecords.status, method: taxInvoiceRecords.method, approvalNumber: taxInvoiceRecords.approvalNumber, issuedAt: taxInvoiceRecords.issuedAt, totalAmount: taxInvoiceRecords.totalAmount, batchId: taxInvoiceRecords.batchId })
+      .from(taxInvoiceRecords).where(eq(taxInvoiceRecords.id, statement.fee.recordId)).limit(1).then((rows) => rows[0] ?? null).catch(() => null)
+    : null;
+  const mailTo = (supplierRow?.email ?? "").split(/[\s,;]+/).map((part) => part.trim()).filter((part) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(part)).slice(0, 5);
+  return {
+    kind: query.kind,
+    period: context.own,
+    recordKey,
+    supplierName,
+    supplierId: settings.supplierId,
+    type: settings.type,
+    cycle: settings.cycle,
+    commissionRate: settings.commissionRate,
+    start: shownFrom,
+    end: shownTo,
+    payoutFrom: useRange ? defaultPayout.payoutFrom : (statement?.payoutFrom ?? context.span?.payoutFrom ?? context.window.payoutStart),
+    payoutTo: useRange ? defaultPayout.payoutTo : (statement?.payoutTo ?? context.span?.payoutTo ?? context.window.payoutEnd),
+    status: context.status,
+    // 판매 기간: 정해진 기간 · 고른 기간(미리보기) · 들어가는 날 · 기간 밖에서 넘어온 날 · 앞뒤 정산
+    range: {
+      from: shownFrom,
+      to: shownTo,
+      regularStart: regular ? (regular.start < settlementStartDate() ? settlementStartDate() : regular.start) : context.window.start,
+      regularEnd: regular?.end ?? context.window.end,
+      regularPayoutFrom: context.window.payoutStart,
+      regularPayoutTo: context.window.payoutEnd,
+      days: days.length,
+      extraDays: days.filter((day) => day < shownFrom || day > shownTo),
+      previewing: Boolean(useRange),
+      error: rangeError,
+      defaultPayoutFrom: defaultPayout.payoutFrom,
+      defaultPayoutTo: defaultPayout.payoutTo,
+      previous: previousRecord,
+      next: chainRecord(next),
+      suggestedFrom: previousRecord?.statement ? addDays(previousRecord.statement.to, 1) : null,
+      today
+    },
+    effects,
+    canIssue: !issueBlocked,
+    issueBlocked,
+    // 지금 정산서 금액(고친 금액 포함) — 미리보기면 고른 기간으로 다시 셈
+    current: { goods: amounts.goodsAmount, shipping: amounts.shippingFee, payout: amounts.payoutAmount, commission: amounts.commission },
+    // DB센터 계산(판매 줄 그대로) · 발주오라 맞춤 · 고친 금액
+    doogo: { goods: rawAmounts.goodsAmount, shipping: rawAmounts.shippingFee },
+    autoAdjust,
+    manualGoods,
+    manualShipping,
+    match,
+    daily,
+    baljuora: {
+      ready: ledgerLines.ready,
+      mode,
+      coverage: match.coverage,
+      purchase: match.baljuoraPurchase,
+      readAt: coverage?.at ?? null,
+      readFrom: match.readFrom,
+      readTo: match.readTo,
+      sums,
+      undated: lines.filter((line) => !line.date).length,
+      lines: lines.slice(0, 500)
+    },
+    adjust: existing ? { ...existing, baseChanged: match.adjust?.baseChanged ?? false } : null,
+    statement: statement ? {
+      from: statement.from,
+      to: statement.to,
+      payoutFrom: statement.payoutFrom,
+      payoutTo: statement.payoutTo,
+      issuedAt: statement.issuedAt,
+      issuedBy: statement.issuedBy,
+      version: statement.version,
+      note: statement.note,
+      snapshot: statement.snapshot,
+      changedAfterIssue: !previewing && statement.snapshot.payout !== amounts.payoutAmount,
+      mail: statement.mail ? { ...statement.mail, stale: statement.mail.version !== statement.version || statement.mail.payout !== amounts.payoutAmount } : null,
+      fee: statement.fee ? { ...statement.fee, record: feeRecord } : null,
+      history: statement.history.slice(-10).reverse()
+    } : null,
+    fee: feeInfo,
+    mailTo
+  };
+}
+
+/** 정산서마다 판매 수수료 세금계산서: 청구할 날(이미 월 판매 수수료로 청구한 달 · 다른 정산서로 청구한 날은 뺌)과 금액 */
+async function statementFeePreview(context: AdjustContext, days: string[]) {
+  const months = [...new Set(days.map((day) => day.slice(0, 7)))];
+  const records = months.length > 0
+    ? await settlementRecords([...months.map((month) => settlementRecordKey("fee", month)), ...months], context.supplierName)
+    : new Map<string, SettlementRecord>();
+  const billedMonths = months.filter((month) => {
+    const state = feeState(records.get(`${context.supplierName}|${settlementRecordKey("fee", month)}`), records.get(`${context.supplierName}|${month}`));
+    return Boolean(state && state.status !== "pending");
+  });
+  const otherBilled = new Set<string>();
+  for (const row of context.statements.bySupplier.get(context.supplierName) ?? []) {
+    if (row.recordKey === context.recordKey || !row.fee) continue;
+    for (const day of row.fee.days) otherBilled.add(day);
+  }
+  const excludedDays = days.filter((day) => billedMonths.includes(day.slice(0, 7)) || otherBilled.has(day));
+  const billDays = days.filter((day) => !excludedDays.includes(day));
+  // 이 기록의 고친 금액은 판매 날짜가 남아 있으면 그대로(마지막 날)
+  const entries = billDays.length > 0 ? await ownedEntries(context.supplierName, billDays) : [];
+  const existing = await readSupplierAdjust(context.recordKey, context.supplierName).catch(() => null);
+  const base = entries.filter((entry) => entry.adjustSource !== "manual");
+  const withManual = existing && billDays.length > 0 && (existing.goodsDelta !== 0 || existing.shippingDelta !== 0)
+    ? [...base, manualAdjustEntry({ date: billDays[billDays.length - 1], supplierName: context.supplierName, goods: existing.goodsDelta, shipping: existing.shippingDelta, recordKey: context.recordKey })]
+    : base;
+  const amounts = settlementAmounts(ledgerOfEntries(withManual), context.settings);
+  return {
+    rate: context.settings.commissionRate,
+    goodsAmount: amounts.goodsAmount,
+    commission: amounts.commission,
+    days: billDays,
+    excludedDays,
+    billedMonths
+  };
+}
+
+/** 정산서 창: DB센터 계산 · 발주오라 맞춤 · 고친 금액 · 발주오라 매입처관리대장 줄 · 판매 기간(from·to를 주면 그 기간 미리보기) */
+export async function getSettlementAdjust(query: SettlementAdjustQuery) {
+  return guarded(async () => buildAdjustView(await adjustContext(query), query));
 }
 
 const ADJUST_LIMIT = 10_000_000_000;
+
+/** 고친 금액 저장(바꾼 금액만, 이유 필수). context = 지금 판매 기간(정산서 기간)으로 센 금액 */
+async function writeAdjustFor(context: AdjustContext, input: { goodsAmount?: number | null; shippingFee?: number | null; reason?: string | null }, updatedBy: string | null) {
+  const existing = await readSupplierAdjust(context.recordKey, context.supplierName);
+  const goods = Math.round(Number(input.goodsAmount));
+  const shipping = Math.round(Number(input.shippingFee));
+  if (!Number.isFinite(goods) || !Number.isFinite(shipping) || Math.abs(goods) > ADJUST_LIMIT || Math.abs(shipping) > ADJUST_LIMIT) {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", "물품 대금·배송비를 숫자로 적어 주세요.", 400);
+  }
+  const reason = String(input.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  // 수정 전 금액 = 지금 정산서 금액 − 지금까지 고친 금액
+  const baseGoods = context.amounts.goodsAmount - (existing?.goodsDelta ?? 0);
+  const baseShipping = context.amounts.shippingFee - (existing?.shippingDelta ?? 0);
+  const goodsDelta = goods - baseGoods;
+  const shippingDelta = shipping - baseShipping;
+  if (goodsDelta === (existing?.goodsDelta ?? 0) && shippingDelta === (existing?.shippingDelta ?? 0)) return false;
+  if ((goodsDelta !== 0 || shippingDelta !== 0) && reason.length < 2) {
+    throw new DatabaseError("DATABASE_QUERY_FAILED", "고친 이유를 적어 주세요(예: 발주오라 매입처관리대장 11월 2주 금액).", 400);
+  }
+  await writeSupplierAdjust(context.recordKey, context.supplierName, goodsDelta === 0 && shippingDelta === 0 ? null : {
+    goodsDelta,
+    shippingDelta,
+    reason,
+    base: { goods: baseGoods, shipping: baseShipping, payout: baseGoods + baseShipping },
+    target: { goods, shipping },
+    updatedAt: new Date().toISOString(),
+    updatedBy: updatedBy ? updatedBy.slice(0, 120) : null
+  }, existing);
+  console.info(`[supplier-settlement] ${context.recordKey} adjust saved ${JSON.stringify({ goodsDelta, shippingDelta, status: context.status })}`);
+  return true;
+}
 
 /** 정산서 수정 저장: 고친 뒤 금액(물품 대금·배송비)을 받아 바꾼 금액만 저장(reset = 되돌리기) */
 export async function saveSettlementAdjust(input: SettlementAdjustSave, updatedBy: string | null) {
@@ -2344,34 +2810,137 @@ export async function saveSettlementAdjust(input: SettlementAdjustSave, updatedB
     if (input.reset) {
       await writeSupplierAdjust(context.recordKey, context.supplierName, null, existing);
       console.info(`[supplier-settlement] ${input.kind} ${context.own} adjust reset`);
-      return getSettlementAdjust(input);
+    } else {
+      await writeAdjustFor(context, input, updatedBy);
     }
-    const goods = Math.round(Number(input.goodsAmount));
-    const shipping = Math.round(Number(input.shippingFee));
-    if (!Number.isFinite(goods) || !Number.isFinite(shipping) || Math.abs(goods) > ADJUST_LIMIT || Math.abs(shipping) > ADJUST_LIMIT) {
-      throw new DatabaseError("DATABASE_QUERY_FAILED", "물품 대금·배송비를 숫자로 적어 주세요.", 400);
-    }
-    const reason = String(input.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
-    // 수정 전 금액 = 지금 정산서 금액 − 지금까지 고친 금액
-    const baseGoods = context.amounts.goodsAmount - (existing?.goodsDelta ?? 0);
-    const baseShipping = context.amounts.shippingFee - (existing?.shippingDelta ?? 0);
-    const goodsDelta = goods - baseGoods;
-    const shippingDelta = shipping - baseShipping;
-    if ((goodsDelta !== 0 || shippingDelta !== 0) && reason.length < 2) {
-      throw new DatabaseError("DATABASE_QUERY_FAILED", "고친 이유를 적어 주세요(예: 발주오라 매입처관리대장 11월 2주 금액).", 400);
-    }
-    await writeSupplierAdjust(context.recordKey, context.supplierName, goodsDelta === 0 && shippingDelta === 0 ? null : {
-      goodsDelta,
-      shippingDelta,
-      reason,
-      base: { goods: baseGoods, shipping: baseShipping, payout: baseGoods + baseShipping },
-      target: { goods, shipping },
-      updatedAt: new Date().toISOString(),
-      updatedBy: updatedBy ? updatedBy.slice(0, 120) : null
-    }, existing);
-    console.info(`[supplier-settlement] ${input.kind} ${context.own} adjust saved ${JSON.stringify({ goodsDelta, shippingDelta, status: context.status })}`);
-    return getSettlementAdjust(input);
+    const fresh = await adjustContext({ ...input, from: null, to: null });
+    await refreshStatementSnapshot(fresh);
+    return buildAdjustView(fresh, { ...input, from: null, to: null });
   });
+}
+
+/** 발급한 정산서의 '발급 때 금액'을 지금 금액으로(정산서를 고쳐 저장했을 때) */
+async function refreshStatementSnapshot(context: AdjustContext) {
+  const statement = context.statements.statement(context.recordKey, context.supplierName);
+  if (!statement) return;
+  const view = await buildAdjustView(context, { kind: periodOfRecordKey(context.recordKey)?.kind ?? "weekly", period: context.own, supplierName: context.supplierName });
+  await writeStatement(context.recordKey, context.supplierName, { ...storedStatementOf(statement), snapshot: snapshotOf(view) });
+}
+
+/** 정산서 모음의 줄(기록 열쇠·공급사 이름 포함) → 저장할 값 */
+function storedStatementOf(row: SupplierStatementRow): SupplierStatement {
+  return { from: row.from, to: row.to, payoutFrom: row.payoutFrom, payoutTo: row.payoutTo, issuedAt: row.issuedAt, issuedBy: row.issuedBy, version: row.version, note: row.note, snapshot: row.snapshot, mail: row.mail, fee: row.fee, history: row.history };
+}
+
+function snapshotOf(view: Awaited<ReturnType<typeof buildAdjustView>>): SupplierStatement["snapshot"] {
+  return {
+    goods: view.current.goods,
+    shipping: view.current.shipping,
+    payout: view.current.payout,
+    commission: view.current.commission,
+    baljuora: view.baljuora.purchase,
+    doogo: view.doogo.goods + view.doogo.shipping,
+    autoAdjust: view.autoAdjust,
+    manual: view.manualGoods + view.manualShipping,
+    days: view.range.days,
+    extraDays: view.range.extraDays
+  };
+}
+
+/**
+ * 정산서 발급(다시 발급): from~to를 이 정산 기록의 판매 기간으로 정하고(날짜 주인 규칙), 금액을 고쳤으면 함께 저장, 발급 때 금액을 남김.
+ */
+export async function issueSupplierStatement(input: StatementIssueInput, issuedBy: string | null) {
+  return guarded(async () => {
+    const context = await adjustContext({ ...input, from: null, to: null });
+    const range = { from: String(input.from ?? ""), to: String(input.to ?? "") };
+    const today = seoulDateKey();
+    if (context.status !== "pending") {
+      throw new DatabaseError("DATABASE_QUERY_FAILED", `이미 ${PAYOUT_STATUS_LABELS[context.status]}한 정산이라 기간을 바꿀 수 없어요. 지급 완료를 되돌린 뒤 다시 발급해 주세요.`, 409);
+    }
+    const problem = rangeProblem(context, range, today);
+    if (problem) throw new DatabaseError("DATABASE_QUERY_FAILED", problem, 400);
+    const existing = context.statements.statement(context.recordKey, context.supplierName);
+    if (existing?.fee && (existing.from !== range.from || existing.to !== range.to)) {
+      throw new DatabaseError("DATABASE_QUERY_FAILED", "판매 수수료 세금계산서를 이미 만들어 기간을 바꿀 수 없어요. 세금계산서를 먼저 취소해 주세요.", 409);
+    }
+    const effects = await statementEffects(context, range);
+    if (effects.blocked) throw new DatabaseError("DATABASE_QUERY_FAILED", effects.blocked, 409);
+    const payoutOn = input.payoutOn ? String(input.payoutOn) : null;
+    if (payoutOn && (!isCalendarDateKey(payoutOn) || payoutOn < range.from || payoutOn > addDays(range.to, 62))) {
+      throw new DatabaseError("DATABASE_QUERY_FAILED", "지급일은 판매 기간 첫날부터 끝난 뒤 두 달 안에서 골라 주세요.", 400);
+    }
+    const payout = payoutOn ? { payoutFrom: payoutOn, payoutTo: payoutOn } : defaultStatementPayout(context.recordKey, range.to);
+    const now = new Date().toISOString();
+    const by = issuedBy ? issuedBy.slice(0, 120) : null;
+    const note = String(input.note ?? existing?.note ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+    const draft: SupplierStatement = {
+      from: range.from,
+      to: range.to,
+      payoutFrom: payout.payoutFrom,
+      payoutTo: payout.payoutTo,
+      issuedAt: now,
+      issuedBy: by,
+      version: (existing?.version ?? 0) + 1,
+      note,
+      snapshot: existing?.snapshot ?? { goods: 0, shipping: 0, payout: 0, commission: 0, baljuora: null, doogo: 0, autoAdjust: 0, manual: 0, days: 0, extraDays: [] },
+      mail: existing?.mail ?? null,
+      fee: existing?.fee ?? null,
+      history: [...(existing?.history ?? []), { at: now, by, action: existing ? "reissue" as const : "issue" as const, from: range.from, to: range.to, payout: 0 }]
+    };
+    await writeStatement(context.recordKey, context.supplierName, draft);
+    // 새 기간으로 센 금액에서 고친 금액(입력한 물품 대금·배송비)을 맞춤 — 금액·이유가 틀려 실패하면 정산서도 예전대로 되돌림
+    let fresh = await adjustContext({ ...input, from: null, to: null });
+    if (input.goodsAmount !== undefined && input.goodsAmount !== null && input.shippingFee !== undefined && input.shippingFee !== null) {
+      try {
+        if (await writeAdjustFor(fresh, input, issuedBy)) fresh = await adjustContext({ ...input, from: null, to: null });
+      } catch (error) {
+        await writeStatement(context.recordKey, context.supplierName, existing ? storedStatementOf(existing) : null);
+        throw error;
+      }
+    }
+    const view = await buildAdjustView(fresh, { ...input, from: null, to: null });
+    const snapshot = snapshotOf(view);
+    const history = draft.history.map((item, index) => (index === draft.history.length - 1 ? { ...item, payout: snapshot.payout } : item));
+    await writeStatement(context.recordKey, context.supplierName, { ...draft, snapshot, history });
+    console.info(`[supplier-statement] issue ${JSON.stringify({ record: context.recordKey, from: range.from, to: range.to, version: draft.version, payout: snapshot.payout, taken: effects.taken.length, given: effects.given.length })}`);
+    return buildAdjustView(await adjustContext({ ...input, from: null, to: null }), { ...input, from: null, to: null });
+  });
+}
+
+/** 정산서 발급 취소: 이 정산 기록을 정해진 기간으로 되돌림(날짜 주인 규칙도 원래대로) */
+export async function cancelSupplierStatement(input: SettlementAdjustQuery, by: string | null) {
+  return guarded(async () => {
+    const context = await adjustContext({ ...input, from: null, to: null });
+    const existing = context.statements.statement(context.recordKey, context.supplierName);
+    if (!existing) throw new DatabaseError("DATABASE_QUERY_FAILED", "발급한 정산서가 없어요.", 404);
+    if (context.status !== "pending") {
+      throw new DatabaseError("DATABASE_QUERY_FAILED", `이미 ${PAYOUT_STATUS_LABELS[context.status]}한 정산이라 정산서를 취소할 수 없어요. 지급 완료를 되돌린 뒤 취소해 주세요.`, 409);
+    }
+    if (existing.fee) throw new DatabaseError("DATABASE_QUERY_FAILED", "판매 수수료 세금계산서를 이미 만들었어요. 세금계산서를 먼저 취소한 뒤 정산서를 취소해 주세요.", 409);
+    const effects = await statementEffects(context, null);
+    if (effects.blocked) throw new DatabaseError("DATABASE_QUERY_FAILED", effects.blocked, 409);
+    await writeStatement(context.recordKey, context.supplierName, null);
+    console.info(`[supplier-statement] cancel ${JSON.stringify({ record: context.recordKey, from: existing.from, to: existing.to, by: by ? "admin" : null })}`);
+    return buildAdjustView(await adjustContext({ ...input, from: null, to: null }), { ...input, from: null, to: null });
+  });
+}
+
+/** 다른 서비스(메일·세금계산서)가 정산서를 읽고 고칠 때: 정산서 창과 같은 계산 */
+export async function statementContextFor(input: SettlementAdjustQuery) {
+  const context = await adjustContext({ ...input, from: null, to: null });
+  const view = await buildAdjustView(context, { ...input, from: null, to: null });
+  const statement = context.statements.statement(context.recordKey, context.supplierName);
+  return { context: { recordKey: context.recordKey, supplierName: context.supplierName, own: context.own, status: context.status, settings: context.settings }, view, statement };
+}
+
+/** 정산서 기록 고치기(메일 보낸 기록 · 판매 수수료 세금계산서) — 다른 서비스용 */
+export async function patchSupplierStatement(recordKey: string, supplierName: string, patch: (statement: SupplierStatement) => SupplierStatement) {
+  const current = await readStatement(recordKey, supplierName);
+  if (!current) throw new DatabaseError("DATABASE_QUERY_FAILED", "발급한 정산서가 없어요. 먼저 정산서를 발급해 주세요.", 404);
+  const next = patch(current);
+  await writeStatement(recordKey, supplierName, next);
+  return next;
 }
 
 /** 정산서 금액 기준(발주오라 매입처관리대장 맞춤 켜기·끄기)과 마지막으로 읽은 매입처관리대장 요약 */
@@ -2471,6 +3040,10 @@ export type DuePayoutItem = {
   /** 지난 차이까지 정리하면 보낼 금액 = 지급 합계 − 지난 차이(0원 아래면 0원) */
   suggested: number;
   account: { bankName: string; accountNumber: string; accountHolder: string } | null;
+  /** 정산서 기간(2026-12-07): 기간 밖에서 넘어온 날(앞 정산서가 빠뜨린 날) — 없으면 빈 목록 */
+  extraDays?: string[];
+  /** 발급한 정산서(판매 기간을 직접 정한 것) */
+  statement?: { from: string; to: string; version: number; issuedAt: string } | null;
 };
 
 export async function listDuePayouts(today = seoulDateKey()) {
@@ -2479,37 +3052,54 @@ export async function listDuePayouts(today = seoulDateKey()) {
     const weeklyFrom = addDays(weekStartOf(today), -7 * DUE_LOOKBACK.weeks);
     const monthlyFrom = `${nextMonthKey(today.slice(0, 7), -DUE_LOOKBACK.months)}-01`;
     const from = [dailyFrom, weeklyFrom, monthlyFrom].sort()[0];
-    const [dayRows, directory, accounts] = await Promise.all([ledgerBySupplierDay(from, today), loadSettlementDirectory(), readSupplierBankAccounts()]);
-    // 공급사 · 지급 주기별 기간으로 모음
-    const groups = new Map<string, { supplierName: string; kind: DuePayoutItem["kind"]; period: ReturnType<typeof settlementPeriodFor>; rows: LedgerRow[] }>();
+    const [dayRows, directory, accounts, statements] = await Promise.all([ledgerBySupplierDay(from, today), loadSettlementDirectory(), readSupplierBankAccounts(), loadStatementIndex()]);
+    // 공급사 · 정산 기록별로 모음(정산서가 있는 공급사는 날짜 주인 규칙 — 정산서가 덮은 날 → 그 기록, 빠뜨린 날 → 다음 기록, 2026-12-07)
+    type DueGroup = {
+      supplierName: string;
+      kind: DuePayoutItem["kind"];
+      recordKey: string;
+      regularStart: string;
+      period: { start: string; end: string; payoutStart: string; payoutEnd: string };
+      extraDays: string[];
+      statement: SupplierStatementRow | null;
+      rows: LedgerRow[];
+    };
+    const groups = new Map<string, DueGroup>();
+    const spanCache = new Map<string, RecordSpan | null>();
     for (const row of dayRows) {
       if (row.supplierName === "(공급사 미지정)") continue;
       const settings = directory.resolve(row.supplierName);
-      const cycle = settings.cycle;
-      const period = settlementPeriodFor(row.date, cycle, weekStartOfValue(settings.weekStart));
+      const ownership = statements.ownership(row.supplierName, settings);
+      const recordKey = ownership ? ownership.ownerOf(row.date) : regularRecordKeyOf(row.date, settings);
+      const regular = periodOfRecordKey(recordKey);
+      if (!regular) continue;
+      const spanKey = `${row.supplierName}|${recordKey}`;
+      if (ownership && !spanCache.has(spanKey)) spanCache.set(spanKey, recordSpanOf(statements, settings, row.supplierName, recordKey));
+      const span = ownership ? spanCache.get(spanKey) ?? null : null;
+      const period = span
+        ? { start: span.start, end: span.end, payoutStart: span.payoutFrom, payoutEnd: span.payoutTo }
+        : { start: regular.start, end: regular.end, payoutStart: regular.payoutStart, payoutEnd: regular.payoutEnd };
       if (period.payoutStart > today) continue; // 아직 지급일 전(이번 주·이번 달 판매분)
-      if (cycle === "daily" && period.start < dailyFrom) continue;
-      if (cycle === "weekly" && period.start < weeklyFrom) continue;
-      if (cycle === "monthly" && period.start < monthlyFrom) continue;
-      const groupKey = `${row.supplierName}|${cycle}|${period.start}`;
-      const entry = groups.get(groupKey) ?? { supplierName: row.supplierName, kind: cycle, period, rows: [] };
+      if (regular.kind === "daily" && regular.start < dailyFrom) continue;
+      if (regular.kind === "weekly" && regular.start < weeklyFrom) continue;
+      if (regular.kind === "monthly" && regular.start < monthlyFrom) continue;
+      const entry = groups.get(spanKey) ?? { supplierName: row.supplierName, kind: regular.kind, recordKey, regularStart: regular.start, period, extraDays: span?.extraDays ?? [], statement: span?.statement ?? null, rows: [] };
       entry.rows.push(row);
-      groups.set(groupKey, entry);
+      groups.set(spanKey, entry);
     }
-    const periodParam = (kind: DuePayoutItem["kind"], start: string) => (kind === "monthly" ? start.slice(0, 7) : start);
     const candidates = [...groups.values()].map((entry) => {
       const settings = directory.resolve(entry.supplierName);
       const ledger = sumLedgers(entry.rows);
-      return { ...entry, settings, ledger, amounts: settlementAmounts(ledger, settings), recordKey: settlementRecordKey(entry.kind, periodParam(entry.kind, entry.period.start)) };
+      return { ...entry, settings, ledger, amounts: settlementAmounts(ledger, settings) };
     }).filter((entry) => entry.amounts.payoutAmount > 0);
     if (candidates.length === 0) return { today, items: [] as DuePayoutItem[], totals: { today: { count: 0, amount: 0, suggested: 0 }, overdue: { count: 0, amount: 0, suggested: 0 } } };
     // 주 정산 기간을 바꾸기 전(다른 시작 요일) 반 넘게 겹치는 기간에 지급 완료한 기록이 있으면 다시 지급할 것으로 띄우지 않습니다(두 번 보내지 않게).
-    const otherWeekKeys = (entry: (typeof candidates)[number]) => (entry.kind === "weekly" ? overlappingWeekKeys(entry.period.start) : []);
+    const otherWeekKeys = (entry: (typeof candidates)[number]) => (entry.kind === "weekly" && !entry.statement ? overlappingWeekKeys(entry.regularStart) : []);
     const [records, paidInfos, minusBySupplier] = await Promise.all([
       settlementRecords([...new Set(candidates.flatMap((entry) => [entry.recordKey, ...otherWeekKeys(entry)]))]),
       readPaidInfos(),
       // 취소·반품만 있어 0원보다 작은 지급 대기 기간(공급사가 돌려줄 금액) — 다음 지급에서 뺌
-      pendingMinusBySupplier(dayRows, directory, { today })
+      pendingMinusBySupplier(dayRows, directory, { today, statements })
     ]);
     // 공급사마다 지금까지 쌓인 차이(정산 시작일 뒤 입금 기록) — 그 공급사의 가장 오래된 지급 건에서 한 번만 정리합니다.
     const carryBySupplier = new Map<string, number>(minusBySupplier);
@@ -2526,7 +3116,7 @@ export async function listDuePayouts(today = seoulDateKey()) {
           return Boolean(other && other.status !== "pending");
         });
       })
-      .sort((first, second) => first.period.start.localeCompare(second.period.start));
+      .sort((first, second) => first.regularStart.localeCompare(second.regularStart));
     const carryTaken = new Set<string>();
     const items: DuePayoutItem[] = pending
       .map((entry) => {
@@ -2537,12 +3127,15 @@ export async function listDuePayouts(today = seoulDateKey()) {
         const account = entry.settings.supplierId ? accounts.get(entry.settings.supplierId) ?? null : null;
         return {
           kind: entry.kind,
-          period: periodParam(entry.kind, entry.period.start),
+          period: periodOfRecordKey(entry.recordKey)?.period ?? entry.regularStart,
           // 정산 시작일이 든 기간은 그날부터(11월 1일이 든 주 10.26~11.1 → 11.1)
           start: entry.period.start < settlementStartDate() ? settlementStartDate() : entry.period.start,
           end: entry.period.end,
           payoutFrom: entry.period.payoutStart,
           payoutTo: entry.period.payoutEnd,
+          // 정산서 기간(2026-12-07): 기간 밖에서 넘어온 날 · 발급한 정산서
+          extraDays: entry.extraDays,
+          statement: entry.statement ? { from: entry.statement.from, to: entry.statement.to, version: entry.statement.version, issuedAt: entry.statement.issuedAt } : null,
           due: entry.period.payoutEnd < today ? "overdue" as const : "today" as const,
           supplierName: entry.supplierName,
           supplierId: entry.settings.supplierId,
@@ -2579,7 +3172,15 @@ type SettlementContext = { ledgers: Map<string, LedgerRow>; directory: Settlemen
 
 async function settlementContext(kind: SettlementRecordKind, period: string): Promise<SettlementContext> {
   const window = settlementWindow(kind, period);
-  const [ledgers, directory] = await Promise.all([ledgerBySupplier(window.start, window.end), loadSettlementDirectory()]);
+  const [ledgers, directory, statements] = await Promise.all([ledgerBySupplier(window.start, window.end), loadSettlementDirectory(), loadStatementIndex()]);
+  // 정산서 기간(2026-12-07): 정산서가 있는 공급사는 이 기록에 들어가는 날짜로 · 수수료는 정산서마다 청구한 날을 빼고 기록
+  if (statements.rows.length > 0) {
+    const key = settlementRecordKey(kind, period);
+    await Promise.all([...statements.bySupplier.keys()].map(async (name) => {
+      const override = await ledgerOverrideFor(kind, key, window, name, directory.resolve(name), statements);
+      if (override) ledgers.set(name, override.ledger);
+    }));
+  }
   return { ledgers, directory };
 }
 

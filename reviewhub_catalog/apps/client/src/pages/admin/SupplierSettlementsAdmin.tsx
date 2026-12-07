@@ -57,7 +57,7 @@ import { GoodsInvoiceChip, GoodsInvoiceConfirmModal, type GoodsInvoiceConfirmTar
 import { carryLabel, dayTitle, periodTitle, shortDay } from "./settlement-labels";
 import { SettlementMailStrip } from "./settlement-mail-admin";
 import { CommissionAppliedTag, CommissionFeeHatch } from "@/components/settlement/CommissionFee";
-import { LedgerMatchLine, LedgerModeStrip, SettlementAdjustModal, type AdjustTarget, type LedgerMatch, type LedgerMode } from "./supplier-settlement-adjust";
+import { LedgerMatchLine, LedgerModeStrip, SettlementAdjustModal, StatementRowChips, type AdjustTarget, type LedgerMatch, type LedgerMode, type StatementRowSummary } from "./supplier-settlement-adjust";
 import { SettlementRangeView, rangeTitle, type SettlementRange } from "./settlement-range";
 import "./sales-admin.css";
 import { Icon3D } from "@/components/icon3d/Icon3D";
@@ -120,6 +120,9 @@ type Row = {
   account?: SupplierBankAccount | null;
   /** 지급 탭: 발주오라 매입처관리대장 맞춤 · 직접 고친 정산서(2026-12-04, 예전 서버·판매 수수료 탭이면 없음) */
   ledgerMatch?: LedgerMatch | null;
+  /** 지급 탭: 발급한 정산서(2026-12-07 '정산서' 창에서 판매 기간을 직접 정함) · 앞 정산서가 빠뜨려 넘어온 판매 날짜 */
+  statement?: StatementRowSummary | null;
+  extraDays?: string[];
 };
 type InvoiceInfo = {
   vatIncluded: boolean;
@@ -758,6 +761,7 @@ export function SupplierSettlementsAdmin() {
                                 {row.status === "pending" && (row.carryBefore ?? 0) !== 0 && <small className={`ssa-carry ${(row.carryBefore ?? 0) < 0 ? "is-less" : "is-more"}`}>{carryLabel(row.carryBefore ?? 0, row.carryMinus ?? 0)}</small>}
                                 {row.type === "commission" && row.goodsAmount !== 0 && <CommissionFeeHatch goodsAmount={row.goodsAmount} rate={row.commissionRate} cycle={kind as SupplierSettlementCycle} />}
                                 <LedgerMatchLine match={row.ledgerMatch} />
+                                <StatementRowChips statement={row.statement} extraDays={row.extraDays} commission={row.type === "commission"} />
                               </td>
                             </>
                           )}
@@ -793,8 +797,8 @@ export function SupplierSettlementsAdmin() {
                               {next && <button type="button" className="primary-action" onClick={() => void change(row, next)} disabled={busy === row.supplierName || (!owed && row.status === "pending") || (isFee && row.status === "pending" && !view.closed)} title={isFee && row.status === "pending" && !view.closed ? "달이 끝난 뒤(다음 달 1일부터) 청구할 수 있어요" : undefined}>{NEXT_LABEL[kind][row.status]}</button>}
                               {!isFee && row.status !== "pending" && <button type="button" className="outline-button ssa-pay-edit" onClick={() => openPayout(row)} disabled={busy === row.supplierName} aria-label={`${row.supplierName} 입금액 고치기`}><PencilLine size={14} aria-hidden="true" /> 입금액</button>}
                               {!isFee && row.supplierName !== UNNAMED_SUPPLIER && row.ledgerMatch !== undefined && (
-                                <button type="button" className={`outline-button ssa-adjust-btn${row.ledgerMatch?.adjust ? " is-adjusted" : ""}`} onClick={() => setAdjustFor({ kind: kind as AdjustTarget["kind"], period: rowPeriod(row), supplierName: row.supplierName, periodLabel: periodTitle(kind, rowPeriod(row)) })} disabled={busy === row.supplierName} aria-label={`${row.supplierName} 정산서 수정`} title="발주오라 매입처관리대장과 맞추거나 물품 대금·배송비를 직접 고쳐요">
-                                  <FileText size={14} aria-hidden="true" /> {row.ledgerMatch?.adjust ? "정산서 수정됨" : "정산서 수정"}
+                                <button type="button" className={`outline-button ssa-adjust-btn${row.statement ? " is-issued" : row.ledgerMatch?.adjust ? " is-adjusted" : ""}`} onClick={() => setAdjustFor({ kind: kind as AdjustTarget["kind"], period: rowPeriod(row), supplierName: row.supplierName, periodLabel: periodTitle(kind, rowPeriod(row)) })} disabled={busy === row.supplierName} aria-label={`${row.supplierName} 정산서 수정·발급`} title="판매 기간을 정해 발주오라 매입처관리대장과 맞추고, 정산서 발급 → 메일 → 판매 수수료 세금계산서까지">
+                                  <FileText size={14} aria-hidden="true" /> {row.statement ? (row.statement.changedAfterIssue || row.statement.mail?.stale || !row.statement.mail ? "정산서 · 확인할 것" : "발급한 정산서") : row.ledgerMatch?.adjust ? "정산서 수정됨" : "정산서 수정·발급"}
                                 </button>
                               )}
                               {previous && <button type="button" className="sa-icon-button" onClick={() => void change(row, previous)} disabled={busy === row.supplierName} aria-label={`${row.supplierName} ${statusLabel(kind, previous)}로 되돌리기`} title="되돌리기"><Undo2 size={15} /></button>}
