@@ -2,8 +2,9 @@
 
 import { useRef, useState } from "react";
 import { useModalBehavior } from "./useModal";
+import { CONTACT_CATEGORIES } from "@/lib/inquiry";
 
-const CATEGORIES = ["촬영 견적", "촬영 일정", "제휴·협업", "기타 문의"];
+const CATEGORIES: readonly string[] = CONTACT_CATEGORIES;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export default function ContactModal({
@@ -80,7 +81,7 @@ export default function ContactModal({
           {!done ? (
             <div className="q" style={{ gap: 14 }}>
               <p className="reward">
-                남겨주신 문의는 <b>촬영팀이 직접 확인</b>하고 <b>이메일로 답변</b>드려요
+                남겨주신 문의는 <b>담당자가 직접 확인</b>하고 <b>이메일로 답변</b>드려요
               </p>
               <h3>무엇이 궁금하세요?</h3>
               <div className="chips">
@@ -120,7 +121,7 @@ export default function ContactModal({
                 <span>
                   문의 내용 <small className="req">필수</small>
                 </span>
-                <textarea name="message" rows={5} maxLength={3000} defaultValue={init.message || ""} placeholder="제품 종류·수량, 원하는 결과물, 일정, 예산 등 자유롭게 적어 주세요." />
+                <textarea name="message" rows={5} maxLength={3000} defaultValue={init.message || ""} placeholder="원하는 작업(촬영·광고·브랜딩·라이브 등), 일정, 예산을 자유롭게 적어 주세요." />
               </label>
               <label className="agree">
                 <input type="checkbox" name="consent" />
@@ -134,7 +135,7 @@ export default function ContactModal({
             </div>
           ) : (
             <div className="done">
-              <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#2B3BFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#D50830" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="10" />
                 <path d="M8 12.5l2.5 2.5L16 9.5" />
               </svg>

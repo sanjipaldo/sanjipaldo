@@ -76,7 +76,7 @@ a.ad-kpi:hover { border-color: #cfcfcb; }
 
 /* 상태 배지 */
 .bdg { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; background: #efefed; color: #555; }
-.bdg.requested, .bdg.new { background: #eceeff; color: #1d27c4; }
+.bdg.requested, .bdg.new { background: #fff0f2; color: #a50925; }
 .bdg.tentative, .bdg.in_progress { background: #efeaff; color: #5323d6; }
 .bdg.confirmed, .bdg.replied { background: #e4f6ea; color: #1b7a3d; }
 .bdg.done, .bdg.closed { background: #eef0f3; color: #4b5563; }
@@ -205,7 +205,7 @@ a.ad-kpi:hover { border-color: #cfcfcb; }
 .lg-top .pill:hover { background: rgba(255,255,255,.2); }
 .lg-hero .copy { max-width: 560px; }
 .lg-hero .eyebrow { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 13px; font-weight: 800; letter-spacing: .18em; color: rgba(255,255,255,.82); }
-.lg-hero .eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(43,59,255,.25); }
+.lg-hero .eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(213,8,48,.28); }
 .lg-hero h1 { margin: 0; font-size: 46px; line-height: 1.22; font-weight: 900; letter-spacing: -.03em; }
 .lg-hero h1 mark { display: inline-block; background: #fff; color: #0a0a0b; padding: 0 12px 2px; margin-right: 2px; border-radius: 10px; line-height: 1.18; }
 .lg-hero .chips { list-style: none; margin: 22px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }

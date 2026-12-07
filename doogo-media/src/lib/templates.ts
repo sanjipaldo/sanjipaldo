@@ -90,7 +90,7 @@ export function buildMail(opts: { s: SiteSettings; heading: string; blocks: Bloc
       texts.push("");
     } else if (b.type === "button") {
       parts.push(
-        `<p style="margin:22px 0"><a href="${esc(b.url)}" style="display:inline-block;padding:14px 26px;border-radius:999px;background:#2B3BFF;color:#fff;font-weight:700;font-size:15px;text-decoration:none">${esc(
+        `<p style="margin:22px 0"><a href="${esc(b.url)}" style="display:inline-block;padding:14px 26px;border-radius:999px;background:#D50830;color:#fff;font-weight:700;font-size:15px;text-decoration:none">${esc(
           b.label,
         )} →</a></p>`,
       );

@@ -4,11 +4,11 @@
  */
 export const DEFAULT_SETTINGS = {
   // 히어로
-  hero_kicker: "브랜드 광고 사진·영상 프로덕션 · DOOGO MEDIA",
-  hero_title: "브랜드의 사진과 영상,\n한 팀이 완성합니다",
+  hero_kicker: "BRANDING · CONTENTS · MEDIA · LIVE",
+  hero_title: "브랜드의 시작부터 성장까지,\n한 팀이 완성합니다",
   hero_sub:
-    "제품 촬영, 숏폼, 브랜드 필름까지 사진 따로 영상 따로 외주 찾지 마세요. 모델 섭외부터 후반 작업까지 두고미디어에 한 번에 맡기세요.",
-  hero_sub_short: "제품 촬영, 숏폼, 브랜드 필름까지 한 번에.",
+    "브랜드 기획부터 디자인, 사진·영상 제작, 유튜브 광고 콘텐츠, 라이브 방송까지. 비즈니스의 가능성을 현실로 만듭니다.",
+  hero_sub_short: "기획·디자인·촬영부터 유튜브 광고, 라이브 송출까지 한 팀에서.",
   hero_note: "레퍼런스·예산 미정이어도 괜찮아요 · 1분이면 끝",
   hero_video_url: "",
   hero_poster_url: "",

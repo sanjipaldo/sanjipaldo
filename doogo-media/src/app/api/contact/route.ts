@@ -2,8 +2,9 @@ import { after } from "next/server";
 import { run } from "@/lib/db";
 import { EMAIL_RE, clean, json, limitOrError, looksLikeBot } from "@/lib/forms";
 import { notifyInquiry } from "@/lib/notify";
+import { CONTACT_CATEGORIES } from "@/lib/inquiry";
 
-const CATEGORIES = ["촬영 견적", "촬영 일정", "제휴·협업", "기타 문의"];
+const CATEGORIES: readonly string[] = CONTACT_CATEGORIES;
 
 export async function POST(req: Request) {
   const limited = limitOrError(req, "contact");

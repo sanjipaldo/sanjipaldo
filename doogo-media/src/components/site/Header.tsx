@@ -6,12 +6,26 @@ import { usePathname } from "next/navigation";
 import { useSiteUI } from "./SiteUI";
 
 const NAV = [
-  { href: "/portfolio/film", label: "영상" },
-  { href: "/portfolio/photo", label: "사진" },
+  { href: "/#business", label: "사업 소개" },
+  { href: "/#portfolio", label: "포트폴리오" },
+  { href: "/#media", label: "온드미디어" },
+  { href: "/#studio", label: "스튜디오·라이브" },
   { href: "/schedule", label: "촬영 일정" },
-  { href: "/#services", label: "서비스" },
   { href: "/price", label: "견적표" },
   { href: "/#process", label: "진행 방식" },
+  { href: "/#faq", label: "FAQ" },
+];
+
+/** 휴대폰 메뉴는 영상·사진 포트폴리오를 나눠서 보여줘요 */
+const MNAV = [
+  { href: "/#business", label: "사업 소개" },
+  { href: "/portfolio/film", label: "영상 포트폴리오" },
+  { href: "/portfolio/photo", label: "사진 포트폴리오" },
+  { href: "/#media", label: "온드미디어" },
+  { href: "/#services", label: "서비스" },
+  { href: "/#studio", label: "스튜디오·라이브" },
+  { href: "/schedule", label: "촬영 일정" },
+  { href: "/price", label: "견적표" },
   { href: "/#faq", label: "자주 묻는 질문" },
 ];
 
@@ -41,7 +55,7 @@ export default function Header() {
           </nav>
           <span className="spacer" />
           <button type="button" className="contact-link textlink" style={{ textDecoration: "none" }} onClick={() => openContact()}>
-            1:1 문의
+            프로젝트 문의
           </button>
           <button type="button" className="btn btn-primary cta" onClick={() => openQuote()}>
             견적 받기
@@ -55,7 +69,7 @@ export default function Header() {
       </header>
       {open && (
         <nav className="mnav" aria-label="모바일 메뉴">
-          {NAV.map((n) => (
+          {MNAV.map((n) => (
             <Link key={n.href} href={n.href} onClick={() => setOpen(false)}>
               {n.label}
             </Link>
@@ -68,7 +82,7 @@ export default function Header() {
               openContact();
             }}
           >
-            1:1 문의
+            프로젝트·1:1 문의
           </button>
           <button
             type="button"

@@ -13,10 +13,10 @@ export const SEO = {
   siteName: "두고미디어 DOOGO MEDIA",
   brandKo: "두고미디어",
   brandEn: "DOOGO MEDIA",
-  title: "두고미디어 | 광고 사진·영상 촬영, 숏폼·브랜드 필름 제작",
+  title: "두고미디어 | 광고 사진·영상 제작, 브랜딩, 온드미디어, 라이브 스튜디오",
   description:
-    "제품 촬영·모델 화보·숏폼·브랜드 필름까지, 기획부터 촬영·후반 작업을 한 팀이 진행하는 광고 사진·영상 프로덕션 두고미디어. 서울 가산 50평 자체 스튜디오, 1분이면 견적을 받아볼 수 있어요.",
-  shortDescription: "광고 사진·숏폼·브랜드 필름을 한 팀이 완성하는 프로덕션. 서울 가산 자체 스튜디오, 1분 견적.",
+    "브랜드 기획·디자인부터 제품·모델 촬영, 숏폼·브랜드 필름, 유튜브 온드미디어 광고, 스튜디오 라이브 송출까지 한 팀이 진행하는 두고미디어. 서울 가산 50평 자체 스튜디오, 1분이면 견적을 받아볼 수 있어요.",
+  shortDescription: "브랜드의 시작부터 성장까지. 사진·영상 제작, 브랜딩, 온드미디어 광고, 라이브 송출을 한 팀이.",
   keywords: [
     "두고미디어",
     "DOOGO MEDIA",
@@ -33,8 +33,16 @@ export const SEO = {
     "촬영 스튜디오",
     "가산 스튜디오",
     "영상 프로덕션",
+    "브랜딩 디자인",
+    "패키지 디자인",
+    "온드미디어",
+    "유튜브 광고",
+    "강사 광고",
+    "라이브 송출",
+    "라이브커머스",
+    "스튜디오 대관",
   ],
-  ogImage: { url: "/brand/og.jpg", width: 1200, height: 630, alt: "두고미디어 DOOGO MEDIA - 브랜드의 사진과 영상, 한 팀이 완성합니다" },
+  ogImage: { url: "/brand/og.jpg", width: 1200, height: 630, alt: "두고미디어 DOOGO MEDIA - 브랜드의 시작부터 성장까지, 한 팀이 완성합니다" },
 };
 
 /** 공개 페이지 목록 (사이트맵에 들어가요) */
@@ -60,7 +68,7 @@ export function jsonLd(s: SiteSettings) {
     logo: `${url}/brand/icon-512.png`,
     image: `${url}${SEO.ogImage.url}`,
     description: SEO.description,
-    slogan: "브랜드의 사진과 영상, 한 팀이 완성합니다",
+    slogan: "브랜드의 시작부터 성장까지, 한 팀이 완성합니다",
     ...(s.contact_phone ? { telephone: s.contact_phone } : {}),
     ...(s.contact_email ? { email: s.contact_email } : {}),
     ...(s.ceo ? { founder: { "@type": "Person", name: s.ceo } } : {}),
