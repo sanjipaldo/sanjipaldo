@@ -2,13 +2,14 @@ import Link from "next/link";
 import { getSettings } from "@/lib/settings";
 import { listPortfolio } from "@/lib/portfolio";
 import { BIZ_ORDER, BIZ_PAGES, type BizPage, type BizSlug } from "@/lib/business";
-import { CHANNELS, VIDEOS, channelOf, videoThumb, videoUrl } from "@/lib/channels";
+import { CHANNELS, VIDEOS, channelOf, videoThumb } from "@/lib/channels";
+import { PACKAGE_MORE, SERVICE_MORE, SERVICE_VIDEO } from "@/lib/business-more";
 import { publicUrl } from "@/lib/seo";
 import HeroMedia from "./HeroMedia";
 import { FaqList } from "./HomeBits";
 import { FilmGrid, HomePhotoSection } from "./Portfolio";
 import { Icon, YtMark } from "./Biz";
-import { ApplyButton, ApplyForm, LandingProvider, LpTabs, PackageCards, ServiceCards } from "./Landing";
+import { ApplyButton, ApplyForm, LandingProvider, LpTabs, PackageCards, ServiceCards, VideoGrid } from "./Landing";
 
 /** 브랜드 경험: 두고그룹이 직접 운영하는 브랜드 */
 const GROUP_BRANDS: Array<{ name: string; desc: string; href: string }> = [
@@ -19,6 +20,16 @@ const GROUP_BRANDS: Array<{ name: string; desc: string; href: string }> = [
   { name: "DOOGOFOOD", desc: "식품 도매 플랫폼", href: "https://www.doogofood.com" },
   { name: "DOOGO CONNECT", desc: "소량 OEM 플랫폼", href: "https://www.doogoconnect.com/" },
 ];
+
+/** 발행 영상 종류 → 상담 신청서에 체크할 서비스 */
+const KIND_SERVICE: Record<string, string> = {
+  "사장님 인터뷰": "기업·대표 인터뷰",
+  "기업 소개": "기업·대표 인터뷰",
+  "서비스 리뷰": "브랜디드 콘텐츠",
+  "브랜디드 콘텐츠": "브랜디드 콘텐츠",
+  "실전 사용편": "브랜디드 콘텐츠",
+  "강의형 콘텐츠": "강사·전문가 출연 광고",
+};
 
 const STUDIO_FALLBACK = ["/media/studio/horizon.jpg", "/media/studio/makeup.jpg", "/media/studio/lounge.jpg", "/media/studio/elevator.jpg"];
 
@@ -163,7 +174,7 @@ export default async function BizLanding({ slug }: { slug: BizSlug }) {
         <section className="sec lp-sec" id="services">
           <div className="wrap">
             <Heading kicker="OUR SERVICES" title={b.services.title} side={b.services.sub} />
-            <ServiceCards items={b.services.items} />
+            <ServiceCards kicker={b.en} items={b.services.items.map((it) => ({ ...it, more: SERVICE_MORE[it.t], video: SERVICE_VIDEO[it.t] }))} />
           </div>
         </section>
 
@@ -218,7 +229,7 @@ export default async function BizLanding({ slug }: { slug: BizSlug }) {
         <section className="sec lp-sec" id="packages">
           <div className="wrap">
             <Heading kicker="PROJECT PACKAGES" title="필요한 작업만, 또는 한 번에." side="프로젝트 규모와 요청 범위에 맞춰 맞춤 견적을 제안합니다." />
-            <PackageCards items={b.packages} />
+            <PackageCards items={b.packages.map((p) => ({ ...p, more: PACKAGE_MORE[`${slug}:${p.en}`] }))} />
             <p className="lp-note">
               * 패키지는 서비스 구성 예시입니다. 가격·일정·세부 범위는 상담 후 확정합니다.
               {slug === "production" && (
@@ -364,28 +375,12 @@ async function Proof({ b, studio, studioSub }: { b: BizPage; studio: Array<{ lab
           ))}
         </div>
         <h3 className="lp-sub-t">채널에 실제로 발행된 영상</h3>
-        <div className="lp-vids">
-          {VIDEOS.slice(0, 8).map((v) => {
+        <VideoGrid
+          items={VIDEOS.slice(0, 8).map((v) => {
             const c = channelOf(v.channel);
-            return (
-              <a key={v.id} href={videoUrl(v.id)} target="_blank" rel="noopener noreferrer" className="lp-vid">
-                <span className="th">
-                  <img src={videoThumb(v.id)} alt={`${c.name} 유튜브 영상 - ${v.title}`} loading="lazy" />
-                  <span className="pl" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="#fff">
-                      <path d="M8 5v14l11-7z" />
-                    </svg>
-                  </span>
-                </span>
-                <span className="mt">
-                  <img src={c.avatar} alt="" width={22} height={22} loading="lazy" />
-                  {c.name} · <em>{v.kind}</em>
-                </span>
-                <strong>{v.title}</strong>
-              </a>
-            );
+            return { id: v.id, title: v.title, kind: v.kind, channel: c.name, avatar: c.avatar, thumb: videoThumb(v.id), service: KIND_SERVICE[v.kind] };
           })}
-        </div>
+        />
       </>
     );
   }
@@ -431,22 +426,34 @@ async function Proof({ b, studio, studioSub }: { b: BizPage; studio: Array<{ lab
       </div>
       <div className="lp-spec">
         <div>
+          <span className="ico">
+            <Icon name="measure" size={52} />
+          </span>
           <b>규모</b>
-          <span>50평 자체 스튜디오</span>
+          <span className="v">50평 자체 스튜디오</span>
         </div>
         <div>
+          <span className="ico">
+            <Icon name="pin" size={52} />
+          </span>
           <b>위치</b>
-          <span>서울 금천구 가산디지털단지</span>
+          <span className="v">서울 금천구 가산디지털단지</span>
         </div>
         <div>
+          <span className="ico">
+            <Icon name="softbox" size={52} />
+          </span>
           <b>시설</b>
-          <span>{studioSub}</span>
+          <span className="v">{studioSub}</span>
         </div>
         <div>
+          <span className="ico">
+            <Icon name="calendar" size={52} />
+          </span>
           <b>일정</b>
-          <span>
+          <span className="v">
             <Link href="/schedule" className="inl">
-              촬영 일정에서 빈 날짜 확인 →
+              촬영 일정에서 빈 날짜 확인{"\u00a0"}→
             </Link>
           </span>
         </div>

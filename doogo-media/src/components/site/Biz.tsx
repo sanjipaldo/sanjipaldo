@@ -7,7 +7,8 @@ import { CHANNELS } from "@/lib/channels";
 /* ───────── 3D 아이콘 (public/media/icons, 레드·화이트·블랙 재질) ───────── */
 export type IconName =
   | "camera" | "phone" | "clapper" | "design" | "play" | "broadcast" | "target" | "growth"
-  | "bulb" | "mic" | "monitor" | "bag" | "softbox" | "camcorder" | "megaphone" | "chat";
+  | "bulb" | "mic" | "monitor" | "bag" | "softbox" | "camcorder" | "megaphone" | "chat"
+  | "measure" | "pin" | "calendar" | "clock";
 
 export function Icon({ name, size = 26 }: { name: IconName; size?: number }) {
   return <img className="i3d" src={`/media/icons/${name}.webp`} width={size} height={size} alt="" aria-hidden="true" loading="lazy" decoding="async" />;

@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSiteUI } from "./SiteUI";
 import { Arrow, Icon, type IconName } from "./Biz";
 import { BUDGETS, TIMELINES } from "@/lib/business";
+import type { PackageMore, ServiceMore } from "@/lib/business-more";
 
 /* ───────── 랜딩 공통 상태: 서비스·패키지를 고르면 아래 상담 신청서에 자동 체크 ───────── */
 type LandingInfo = { slug: string; en: string; ko: string; category: string; services: string[]; packages: string[]; cta: string };
@@ -111,55 +113,362 @@ export function LpTabs({ worksLabel }: { worksLabel: string }) {
   );
 }
 
-/* ───────── 서비스 카드: 누르면 그 서비스가 체크된 채로 신청서로 ───────── */
-export function ServiceCards({ items }: { items: Array<{ en: string; t: string; d: string; img: string; icon: IconName }> }) {
-  const { go } = useLanding();
-  return (
-    <div className={`lp-svc${items.length === 4 ? " four" : ""}`}>
-      {items.map((it) => (
-        <button key={it.t} type="button" className="lp-svc-card" onClick={() => go({ service: it.t })} aria-label={`${it.t} 상담 신청`}>
-          <span className="vis">
-            <img src={it.img} alt={`${it.t} - ${it.d}`} loading="lazy" />
-          </span>
-          <span className="tx">
-            <span className="ico">
-              <Icon name={it.icon} size={40} />
-            </span>
-            <small>{it.en}</small>
-            <strong>{it.t}</strong>
-            <span className="d">{it.d}</span>
-            <span className="go">
-              이 서비스 상담하기 <Arrow />
-            </span>
-          </span>
+/* ───────── 팝업 공통 틀: ESC·바깥 클릭으로 닫기, 열려 있는 동안 뒤 화면 스크롤 잠금 ───────── */
+function Modal({ label, kind, onClose, children }: { label: string; kind: "svc" | "vid" | "pkg"; onClose: () => void; children: React.ReactNode }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const html = document.documentElement;
+    const prevOverflow = html.style.overflow;
+    html.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const t = window.setTimeout(() => closeRef.current?.focus({ preventScroll: true }), 30);
+    return () => {
+      window.clearTimeout(t);
+      html.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+      prevFocus?.focus?.({ preventScroll: true });
+    };
+  }, [onClose]);
+  if (!mounted) return null;
+  return createPortal(
+    <div className={`lpm is-${kind}`} role="dialog" aria-modal="true" aria-label={label} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="lpm-box">
+        <button ref={closeRef} type="button" className="lpm-x" onClick={onClose} aria-label="팝업 닫기">
+          닫기
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
         </button>
-      ))}
-    </div>
+        {children}
+      </div>
+    </div>,
+    document.body,
   );
 }
 
-/* ───────── 패키지 카드 ───────── */
-export function PackageCards({ items }: { items: Array<{ en: string; t: string; d: string; scope: string[] }> }) {
+/** 팝업을 닫은 뒤 상담 신청서로 이동 (스크롤 잠금이 풀린 다음에 이동해야 부드럽게 내려가요) */
+function useApplyFromModal(close: () => void) {
   const { go } = useLanding();
+  return useCallback(
+    (o: { service?: string; pkg?: string }) => {
+      close();
+      window.setTimeout(() => go(o), 60);
+    },
+    [close, go],
+  );
+}
+
+/* ───────── 유튜브 영상 팝업: 자동 재생 + 상담 버튼 ───────── */
+export type VideoPick = { id: string; title: string; kicker: string; heading: string; service?: string; cta?: string };
+
+function VideoModal({ v, onClose }: { v: VideoPick; onClose: () => void }) {
+  const apply = useApplyFromModal(onClose);
   return (
-    <div className="lp-pkg">
-      {items.map((p, i) => (
-        <article key={p.en} className={`lp-pkg-card${i === items.length - 1 ? " dark" : ""}`}>
-          <small>PACKAGE 0{i + 1}</small>
+    <Modal label={`${v.heading} 영상`} kind="vid" onClose={onClose}>
+      <div className="lpm-vid">
+        <div className="top">
+          <small>{v.kicker}</small>
+          <strong>{v.heading}</strong>
+        </div>
+        <div className="frame">
+          <iframe
+            src={`https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&rel=0&playsinline=1&modestbranding=1`}
+            title={v.title}
+            allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+            allowFullScreen
+          />
+        </div>
+        <div className="ft">
+          <p className="tt">{v.title}</p>
+          <div className="act">
+            <a className="yt" href={`https://www.youtube.com/watch?v=${v.id}`} target="_blank" rel="noopener noreferrer">
+              유튜브에서 보기 ↗
+            </a>
+            <button type="button" className="btn btn-primary" onClick={() => apply({ service: v.service })}>
+              {v.cta || "이 서비스로 상담하기"} →
+            </button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ───────── 서비스 상세 팝업: 왼쪽 사진 · 오른쪽 설명 ───────── */
+type SvcItem = { en: string; t: string; d: string; img: string; icon: IconName; more?: ServiceMore; video?: { id: string; title: string } };
+
+function ServiceModal({ it, onClose }: { it: SvcItem & { more: ServiceMore }; onClose: () => void }) {
+  const apply = useApplyFromModal(onClose);
+  const m = it.more;
+  return (
+    <Modal label={`${it.t} 서비스 안내`} kind="svc" onClose={onClose}>
+      <div className="lpm-svc">
+        <div className="ph">
+          <img src={it.img} alt={`${it.t} - ${it.d}`} />
+          <span className="ico">
+            <Icon name={it.icon} size={46} />
+          </span>
+        </div>
+        <div className="bd">
+          <div className="sc">
+            <small className="en">{it.en}</small>
+            <h3>{it.t}</h3>
+            <p className="d">{it.d}</p>
+            <p className="lead">{m.lead}</p>
+            <section>
+              <h4>이런 분께 추천해요</h4>
+              <ul className="ck">
+                {m.fit.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            </section>
+            <section>
+              <h4>포함되는 작업</h4>
+              <ul className="tags">
+                {m.includes.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            </section>
+            <section>
+              <h4>받게 되는 결과물</h4>
+              <ul className="ck out">
+                {m.outputs.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            </section>
+            <section>
+              <h4>진행 순서</h4>
+              <ol className="flow">
+                {m.flow.map((x, i) => (
+                  <li key={x}>
+                    <b>{String(i + 1).padStart(2, "0")}</b>
+                    {x}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          </div>
+          <div className="ft">
+            <p>비용·일정은 상담 후 확정돼요.</p>
+            <button type="button" className="btn btn-primary" onClick={() => apply({ service: it.t })}>
+              이 서비스로 상담하기 →
+            </button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ───────── 서비스 카드: 누르면 상세 팝업(또는 영상 팝업) → 상담 신청서 ───────── */
+export function ServiceCards({ items, kicker }: { items: SvcItem[]; kicker: string }) {
+  const { go } = useLanding();
+  const [svc, setSvc] = useState<(SvcItem & { more: ServiceMore }) | null>(null);
+  const [vid, setVid] = useState<VideoPick | null>(null);
+  const closeSvc = useCallback(() => setSvc(null), []);
+  const closeVid = useCallback(() => setVid(null), []);
+  return (
+    <>
+      <div className={`lp-svc${items.length === 4 ? " four" : ""}`}>
+        {items.map((it) => {
+          const open = () => {
+            if (it.video) setVid({ id: it.video.id, title: it.video.title, kicker: `${kicker} · ${it.en}`, heading: it.t, service: it.t });
+            else if (it.more) setSvc({ ...it, more: it.more });
+            else go({ service: it.t });
+          };
+          return (
+            <button key={it.t} type="button" className={`lp-svc-card${it.video ? " has-vid" : ""}`} onClick={open} aria-haspopup="dialog" aria-label={`${it.t} ${it.video ? "영상 보기" : "자세히 보기"}`}>
+              <span className="vis">
+                <img src={it.img} alt={`${it.t} - ${it.d}`} loading="lazy" />
+                {it.video && (
+                  <span className="pl" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="#fff">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                  </span>
+                )}
+              </span>
+              <span className="tx">
+                <span className="ico">
+                  <Icon name={it.icon} size={40} />
+                </span>
+                <small>{it.en}</small>
+                <strong>{it.t}</strong>
+                <span className="d">{it.d}</span>
+                <span className="go">
+                  {it.video ? "영상 보기" : "자세히 보기"} <Arrow />
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {svc && <ServiceModal it={svc} onClose={closeSvc} />}
+      {vid && <VideoModal v={vid} onClose={closeVid} />}
+    </>
+  );
+}
+
+/* ───────── 채널에 실제로 발행된 영상: 누르면 팝업으로 재생 ───────── */
+export function VideoGrid({ items }: { items: Array<{ id: string; title: string; kind: string; channel: string; avatar: string; thumb: string; service?: string }> }) {
+  const [vid, setVid] = useState<VideoPick | null>(null);
+  const close = useCallback(() => setVid(null), []);
+  return (
+    <>
+      <div className="lp-vids">
+        {items.map((v) => (
+          <a
+            key={v.id}
+            href={`https://www.youtube.com/watch?v=${v.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="lp-vid"
+            aria-haspopup="dialog"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+              e.preventDefault();
+              setVid({ id: v.id, title: v.title, kicker: `${v.channel} · ${v.kind}`, heading: v.channel, service: v.service, cta: "이런 콘텐츠로 상담하기" });
+            }}
+          >
+            <span className="th">
+              <img src={v.thumb} alt={`${v.channel} 유튜브 영상 - ${v.title}`} loading="lazy" />
+              <span className="pl" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="#fff">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              </span>
+            </span>
+            <span className="mt">
+              <img src={v.avatar} alt="" width={22} height={22} loading="lazy" />
+              {v.channel} · <em>{v.kind}</em>
+            </span>
+            <strong>{v.title}</strong>
+          </a>
+        ))}
+      </div>
+      {vid && <VideoModal v={vid} onClose={close} />}
+    </>
+  );
+}
+
+/* ───────── 패키지 상세 팝업 ───────── */
+type PkgItem = { en: string; t: string; d: string; scope: string[]; more?: PackageMore };
+
+function PackageModal({ p, no, onClose }: { p: PkgItem & { more: PackageMore }; no: number; onClose: () => void }) {
+  const apply = useApplyFromModal(onClose);
+  const m = p.more;
+  return (
+    <Modal label={`${p.en} 패키지 안내`} kind="pkg" onClose={onClose}>
+      <div className="lpm-pkg">
+        <div className="hd">
+          <small>PACKAGE 0{no}</small>
           <h3>{p.en}</h3>
-          <p className="t">{p.t}</p>
-          <p className="d">{p.d}</p>
-          <ul>
-            {p.scope.map((sc) => (
-              <li key={sc}>{sc}</li>
-            ))}
-          </ul>
-          <button type="button" className={`btn ${i === items.length - 1 ? "btn-primary" : "btn-dark"}`} onClick={() => go({ pkg: `${p.en} · ${p.t}` })}>
-            이 패키지로 상담하기
+          <p>
+            <b>{p.t}</b> · {p.d}
+          </p>
+        </div>
+        <div className="sc">
+          <p className="lead">{m.lead}</p>
+          <section>
+            <h4>이런 경우에 추천해요</h4>
+            <ul className="ck">
+              {m.fit.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ul>
+          </section>
+          <section>
+            <h4>포함 범위</h4>
+            <dl className="inc">
+              {m.includes.map((x, i) => (
+                <div key={x.t}>
+                  <dt>
+                    <b>{String(i + 1).padStart(2, "0")}</b>
+                    {x.t}
+                  </dt>
+                  <dd>{x.d}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+          <section>
+            <h4>받게 되는 결과물</h4>
+            <ul className="tags">
+              {m.outputs.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ul>
+          </section>
+          <p className="note">* 패키지는 서비스 구성 예시입니다. 가격·일정·세부 범위는 상담 후 확정합니다.</p>
+        </div>
+        <div className="ft">
+          <p>필요한 항목만 빼거나 더할 수 있어요.</p>
+          <button type="button" className="btn btn-primary" onClick={() => apply({ pkg: `${p.en} · ${p.t}` })}>
+            이 패키지로 상담하기 →
           </button>
-        </article>
-      ))}
-    </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ───────── 패키지 카드: 카드를 누르면 상세 팝업, 버튼은 바로 상담 ───────── */
+export function PackageCards({ items }: { items: PkgItem[] }) {
+  const { go } = useLanding();
+  const [open, setOpen] = useState<number | null>(null);
+  const close = useCallback(() => setOpen(null), []);
+  const cur = open === null ? null : items[open];
+  return (
+    <>
+      <div className="lp-pkg">
+        {items.map((p, i) => (
+          <article key={p.en} className={`lp-pkg-card${i === items.length - 1 ? " dark" : ""}${p.more ? " has-more" : ""}`} onClick={() => p.more && setOpen(i)}>
+            <small>PACKAGE 0{i + 1}</small>
+            <h3>{p.en}</h3>
+            <p className="t">{p.t}</p>
+            <p className="d">{p.d}</p>
+            <ul>
+              {p.scope.map((sc) => (
+                <li key={sc}>{sc}</li>
+              ))}
+            </ul>
+            {p.more && (
+              <button
+                type="button"
+                className="more"
+                aria-haspopup="dialog"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpen(i);
+                }}
+              >
+                자세히 보기 <span aria-hidden="true">+</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={`btn ${i === items.length - 1 ? "btn-primary" : "btn-dark"}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                go({ pkg: `${p.en} · ${p.t}` });
+              }}
+            >
+              이 패키지로 상담하기
+            </button>
+          </article>
+        ))}
+      </div>
+      {cur && cur.more && open !== null && <PackageModal p={{ ...cur, more: cur.more }} no={open + 1} onClose={close} />}
+    </>
   );
 }
 

@@ -1363,3 +1363,147 @@ svg .acf { fill: var(--accent); }
 .mnav .mbiz a.on { color: var(--accent); }
 .mnav .mbiz small { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; color: #a5a5ac; }
 @media (max-width: 767px) { .mnav { padding-bottom: calc(100px + env(safe-area-inset-bottom)); } }
+
+/* ───────── 랜딩 팝업: 서비스 상세 · 유튜브 영상 · 패키지 상세 ───────── */
+.lpm { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(12, 10, 12, .62); backdrop-filter: blur(4px); animation: lpmFade .2s ease; }
+@keyframes lpmFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes lpmUp { from { opacity: 0; transform: translateY(16px) scale(.985); } to { opacity: 1; transform: none; } }
+.lpm-box { position: relative; width: min(1060px, 100%); max-height: min(760px, calc(100vh - 48px)); max-height: min(760px, calc(100dvh - 48px)); background: #fff; border-radius: 22px; overflow: hidden; box-shadow: 0 40px 100px rgba(0, 0, 0, .35); display: flex; flex-direction: column; animation: lpmUp .26s ease; }
+.lpm-x { position: absolute; top: 16px; right: 16px; z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 14px 0 16px; border: 1px solid #e6e1e2; border-radius: 999px; background: rgba(255,255,255,.96); color: var(--ink); font-size: 14px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.08); }
+.lpm-x:hover { background: #f5f3f3; }
+.lpm-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lpm h4 { margin: 0 0 10px; font-size: 13px; font-weight: 900; letter-spacing: .02em; color: var(--accent); }
+.lpm section { margin-top: 24px; }
+.lpm .lead { margin: 18px 0 0; font-size: 16px; line-height: 1.8; color: #262224; }
+.lpm .ck { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lpm .ck li { position: relative; padding-left: 26px; font-size: 15px; line-height: 1.6; font-weight: 600; color: #1f1b1d; }
+.lpm .ck li::before { content: ""; position: absolute; left: 0; top: 4px; width: 17px; height: 17px; border-radius: 50%; background: var(--accent-soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23D50830' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4L18 8'/%3E%3C/svg%3E") center / 11px no-repeat; }
+.lpm .tags { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.lpm .tags li { padding: 8px 13px; border-radius: 10px; background: #f5f3f3; border: 1px solid #ece7e8; font-size: 14px; font-weight: 700; color: #2a2426; }
+.lpm .ft { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 28px; border-top: 1px solid #eee8e9; background: #fff; }
+.lpm .ft p { margin: 0; font-size: 13.5px; color: var(--muted); }
+.lpm .ft .btn { flex: none; height: 52px; padding: 0 26px; border-radius: 14px; font-size: 16px; font-weight: 800; }
+
+/* 서비스 상세: 왼쪽 사진 · 오른쪽 설명 */
+.lpm.is-svc .lpm-box { height: min(720px, calc(100vh - 48px)); height: min(720px, calc(100dvh - 48px)); }
+.lpm-svc { display: grid; grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); grid-template-rows: minmax(0, 1fr); min-height: 0; flex: 1; }
+.lpm-svc .ph { position: relative; min-height: 0; background: #eee; }
+.lpm-svc .ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 35%; }
+.lpm-svc .ph .ico { position: absolute; left: 20px; bottom: 20px; width: 72px; height: 72px; border-radius: 20px; background: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 26px rgba(0,0,0,.16); }
+.lpm-svc .bd { display: flex; flex-direction: column; min-height: 0; }
+.lpm-svc .sc { flex: 1; min-height: 0; overflow-y: auto; padding: 34px 32px 28px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.lpm-svc .en { font-size: 12px; font-weight: 900; letter-spacing: .1em; color: var(--accent); }
+.lpm-svc h3 { margin: 6px 0 0; padding-right: 90px; font-size: 30px; font-weight: 900; letter-spacing: -.03em; line-height: 1.25; }
+.lpm-svc .d { margin: 6px 0 0; font-size: 15.5px; font-weight: 700; color: var(--sub); }
+.lpm-svc .flow { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; counter-reset: f; }
+.lpm-svc .flow li { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px 8px 8px; border-radius: 999px; border: 1px solid #ece7e8; font-size: 14px; font-weight: 700; color: #2a2426; }
+.lpm-svc .flow li b { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 10.5px; font-weight: 800; }
+.lpm-svc .flow li:not(:last-child)::after { content: "→"; margin-left: 4px; color: #b9b1b3; font-weight: 700; }
+
+/* 유튜브 영상 팝업 */
+.lpm.is-vid .lpm-box { width: min(1080px, 100%); max-height: none; background: #121012; color: #fff; }
+.lpm.is-vid { background: rgba(6, 5, 6, .82); }
+.lpm.is-vid .lpm-x { top: 12px; right: 14px; background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); color: #fff; box-shadow: none; }
+.lpm.is-vid .lpm-x:hover { background: rgba(255,255,255,.22); }
+.lpm-vid .top { display: flex; align-items: baseline; gap: 10px; min-height: 62px; padding: 18px 120px 14px 22px; }
+.lpm-vid .top small { font-size: 12px; font-weight: 800; letter-spacing: .06em; color: #ff93a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.lpm-vid .top strong { font-size: 17px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lpm-vid .frame { width: 100%; aspect-ratio: 16 / 9; max-height: calc(100vh - 230px); max-height: calc(100dvh - 230px); background: #000; }
+.lpm-vid .frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+.lpm.is-vid .ft { background: #121012; border-top-color: rgba(255,255,255,.08); padding: 16px 22px; }
+.lpm-vid .ft .tt { margin: 0; flex: 1; min-width: 0; font-size: 15px; font-weight: 700; line-height: 1.5; color: #fff; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lpm-vid .act { flex: none; display: flex; align-items: center; gap: 12px; }
+.lpm-vid .yt { font-size: 14px; font-weight: 700; color: rgba(255,255,255,.72); text-decoration: none; white-space: nowrap; }
+.lpm-vid .yt:hover { color: #fff; }
+
+/* 패키지 상세 */
+.lpm.is-pkg .lpm-box { width: min(780px, 100%); }
+.lpm-pkg { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.lpm-pkg .hd { flex: none; padding: 30px 32px 22px; padding-right: 120px; background: linear-gradient(135deg, #1b1617 0%, #3a1018 100%); color: #fff; }
+.lpm-pkg .hd small { font-size: 12px; font-weight: 900; letter-spacing: .12em; color: #ff93a8; }
+.lpm-pkg .hd h3 { margin: 6px 0 4px; font-size: 30px; font-weight: 900; letter-spacing: -.02em; }
+.lpm-pkg .hd p { margin: 0; font-size: 15px; color: rgba(255,255,255,.8); }
+.lpm-pkg .hd p b { color: #fff; }
+.lpm-pkg .sc { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 32px 28px; overscroll-behavior: contain; }
+.lpm-pkg .inc { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lpm-pkg .inc > div { padding: 16px 16px 15px; border-radius: 14px; border: 1px solid #ece7e8; background: #fbfafa; }
+.lpm-pkg .inc dt { display: flex; align-items: center; gap: 8px; font-size: 15.5px; font-weight: 800; color: var(--ink); }
+.lpm-pkg .inc dt b { font-size: 11px; font-weight: 900; color: var(--accent); letter-spacing: .04em; }
+.lpm-pkg .inc dd { margin: 6px 0 0; font-size: 14px; line-height: 1.65; color: #3b3537; }
+.lpm-pkg .note { margin: 22px 0 0; font-size: 12.5px; color: var(--muted); }
+.lpm.is-pkg .lpm-x { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.2); color: #fff; box-shadow: none; }
+.lpm.is-pkg .lpm-x:hover { background: rgba(255,255,255,.22); }
+
+/* 카드 쪽: 패키지 '자세히 보기', 온드미디어 영상 재생 표시 */
+.lp-pkg-card.has-more { cursor: pointer; transition: transform .2s, box-shadow .2s, border-color .2s; }
+.lp-pkg-card.has-more:hover { transform: translateY(-4px); box-shadow: 0 18px 36px rgba(60, 20, 30, .1); border-color: #f0c9d1; }
+.lp-pkg-card.dark.has-more:hover { border-color: #171717; box-shadow: 0 18px 36px rgba(0, 0, 0, .25); }
+.lp-pkg-card .more { align-self: flex-start; margin: -6px 0 14px; padding: 0; border: 0; background: none; font-size: 14px; font-weight: 800; color: var(--accent); cursor: pointer; }
+.lp-pkg-card .more span { display: inline-block; margin-left: 2px; font-size: 16px; }
+.lp-pkg-card.dark .more { color: #ff93a8; }
+.lp-svc-card .vis { position: relative; }
+.lp-svc-card.has-vid .pl { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: rgba(213, 8, 48, .92); display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 24px rgba(0,0,0,.28); transition: transform .2s; }
+.lp-svc-card.has-vid:hover .pl { transform: scale(1.08); }
+.lp-vid .pl { opacity: .92; transform: none; }
+
+/* 스튜디오 정보: 아이콘 + 큰 글씨 */
+.lp-spec { margin-top: 22px; border-radius: 18px; }
+.lp-spec > div { display: grid; grid-template-columns: 60px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 14px; row-gap: 4px; align-items: center; padding: 24px 22px; }
+.lp-spec .ico { grid-row: 1 / 3; width: 60px; height: 60px; border-radius: 16px; background: #f7f5f5; display: flex; align-items: center; justify-content: center; }
+.lp-spec .ico .i3d { width: 46px; height: 46px; }
+.lp-spec b { align-self: end; font-size: 14px; letter-spacing: .04em; }
+.lp-spec .v { align-self: start; font-size: 17px; font-weight: 800; line-height: 1.5; color: var(--ink); }
+.lp-spec .v .inl { font-size: 16px; }
+
+/* FAQ: 답변 글씨 진하게·크게 */
+.lp-faq .faq .a { font-size: 16px; line-height: 1.9; color: #1c1a1b; font-weight: 500; padding: 2px 6px 24px 24px; }
+.faq .a { color: #2a2627; }
+
+@media (max-width: 1023px) {
+  .lp-spec > div { padding: 20px 18px; }
+  .lpm-svc { grid-template-columns: 1fr 1.2fr; }
+  .lpm-svc .sc { padding: 28px 24px 22px; }
+}
+@media (max-width: 767px) {
+  .lpm { align-items: flex-end; padding: 0; }
+  .lpm-box { width: 100%; max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); border-radius: 20px 20px 0 0; animation-name: lpmSheet; }
+  @keyframes lpmSheet { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+  .lpm-x { top: 12px; right: 12px; height: 36px; font-size: 13.5px; }
+  .lpm .lead { font-size: 15px; line-height: 1.75; }
+  .lpm .ck li { font-size: 14.5px; }
+  .lpm .tags li { font-size: 13.5px; padding: 7px 11px; }
+  .lpm .ft { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .lpm .ft p { display: none; }
+  .lpm .ft .btn { flex: 1; height: 52px; font-size: 16px; }
+  .lpm.is-svc .lpm-box { height: auto; }
+  .lpm-svc { display: flex; flex-direction: column; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  .lpm-svc .ph { flex: none; aspect-ratio: 16 / 10; }
+  .lpm-svc .ph .ico { width: 56px; height: 56px; border-radius: 16px; left: 14px; bottom: -22px; }
+  .lpm-svc .ph .ico .i3d { width: 36px; height: 36px; }
+  .lpm-svc .bd { flex: none; min-height: auto; }
+  .lpm-svc .sc { overflow: visible; padding: 34px 18px 22px; }
+  .lpm-svc h3 { font-size: 24px; padding-right: 0; }
+  .lpm-svc .ft { position: sticky; bottom: 0; }
+  .lpm.is-vid { align-items: center; padding: 0; }
+  .lpm.is-vid .lpm-box { border-radius: 0; max-height: 100vh; max-height: 100dvh; }
+  .lpm-vid .top { min-height: 56px; padding: 14px 104px 12px 16px; flex-direction: column; gap: 2px; }
+  .lpm-vid .top small { max-width: 100%; }
+  .lpm-vid .top strong { font-size: 15.5px; }
+  .lpm-vid .frame { max-height: none; }
+  .lpm.is-vid .ft { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .lpm-vid .ft .tt { font-size: 14px; }
+  .lpm-vid .act { justify-content: space-between; }
+  .lpm-vid .act .btn { flex: 1; }
+  .lpm-pkg .hd { padding: 22px 18px 18px; padding-right: 100px; }
+  .lpm-pkg .hd h3 { font-size: 24px; }
+  .lpm-pkg .sc { padding: 4px 18px 22px; }
+  .lpm-pkg .inc { grid-template-columns: 1fr; }
+  .lp-spec > div { grid-template-columns: 52px minmax(0, 1fr); padding: 16px; column-gap: 12px; }
+  .lp-spec .ico { width: 52px; height: 52px; border-radius: 14px; }
+  .lp-spec .ico .i3d { width: 40px; height: 40px; }
+  .lp-spec b { font-size: 13px; }
+  .lp-spec .v { font-size: 16px; }
+  .lp-faq .faq .a { font-size: 15px; line-height: 1.85; padding: 0 2px 18px 22px; }
+  .lp-pkg-card .more { margin: -8px 0 10px; font-size: 13px; }
+  .lp-svc-card.has-vid .pl { width: 42px; height: 42px; margin: -21px 0 0 -21px; }
+}
