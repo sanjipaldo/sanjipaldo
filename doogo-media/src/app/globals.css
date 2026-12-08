@@ -974,13 +974,15 @@ svg .acf { fill: var(--accent); }
 
 /* 고정 탭 */
 .lp-tabs { position: sticky; top: 66px; z-index: 40; background: rgba(255,255,255,.97); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
-.lp-tabs .wrap { display: flex; align-items: center; gap: 20px; }
-.lp-tabs .in { flex: 1; min-width: 0; display: flex; gap: 32px; overflow-x: auto; scrollbar-width: none; }
+/* 메뉴는 가운데, 상담 신청은 오른쪽: 왼쪽 빈 칸과 오른쪽 칸 폭을 같게 두어 메뉴가 화면 정중앙에 오게 함 */
+.lp-tabs .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr); align-items: center; gap: 20px; }
+.lp-tabs .wrap::before { content: ""; }
+.lp-tabs .in { grid-column: 2; min-width: 0; display: flex; gap: 32px; overflow-x: auto; scrollbar-width: none; }
 .lp-tabs .in::-webkit-scrollbar { display: none; }
 .lp-tabs a { position: relative; flex: none; padding: 17px 0; font-size: 14.5px; font-weight: 800; color: #555; white-space: nowrap; }
 .lp-tabs .in a:hover, .lp-tabs .in a.on { color: var(--ink); }
 .lp-tabs .in a.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
-.lp-tabs .ap { flex: none; padding: 8px 16px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 13.5px; }
+.lp-tabs .ap { grid-column: 3; justify-self: end; flex: none; padding: 8px 16px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 13.5px; }
 .lp-tabs .ap:hover, .lp-tabs .ap.on { background: var(--accent-ink); color: #fff; }
 .lp section[id] { scroll-margin-top: 120px; }
 
