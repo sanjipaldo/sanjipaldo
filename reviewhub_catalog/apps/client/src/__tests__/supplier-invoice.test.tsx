@@ -136,6 +136,7 @@ describe("관리자 공급사 정산: 거래명세서 팝업", () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:test", revokeObjectURL: () => undefined }));
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
     render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /주 정산 지급/ })); }); // 첫 화면은 '오늘 지급'(2026-12-08)
     expect(await screen.findByText("63,500원")).toBeTruthy();
     // 공급사 이름이 없는 판매 줄에는 버튼이 없음
     const buttons = screen.getAllByRole("button", { name: /거래명세서 보기/ });

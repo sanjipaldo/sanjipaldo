@@ -6,6 +6,7 @@ import { SUPPLIER_GUIDE_SETTING_KEY, parseSupplierGuide } from "@repo/shared/sup
 import { SELLER_GUIDE_SETTING_KEY, parseSellerGuide } from "@repo/shared/seller-guide";
 import { PARTNER_PROFILE_LABELS, partnerStageToStatus, type PartnerContractType, type PartnerDeal, type PartnerDealHistory, type PartnerProfileKey, type PartnerStage, type PartnerSupplierLink } from "@repo/shared/partner-deal";
 import { forgetPartnerSupplierLink, partnerSupplierLinksFor } from "./partner-supplier";
+import { forgetDeletedSupplier } from "./supplier-deleted";
 import {
   catalogActivityLogs,
   categories,
@@ -1421,6 +1422,8 @@ export async function createSupplier(input: SupplierInput) {
     createdAt: now,
     updatedAt: now
   }).returning();
+  // 영구 삭제했던 이름으로 다시 등록하면 그 이름의 정산·주문 동기화 자동 등록을 다시 씀(2026-12-08)
+  await forgetDeletedSupplier(name);
   return rows[0];
 }
 
@@ -1442,6 +1445,7 @@ export async function updateSupplier(id: string, input: SupplierInput) {
     updatedAt: now
   }).where(eq(suppliers.id, id)).returning();
   if (!rows[0]) throw new DatabaseError("DATABASE_QUERY_FAILED", "매입처를 찾을 수 없습니다.", 404);
+  await forgetDeletedSupplier(name);
   return rows[0];
 }
 

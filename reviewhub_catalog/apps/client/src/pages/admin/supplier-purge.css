@@ -1,0 +1,29 @@
+/* 공급사 영구 삭제 창(2026-12-08, supplier-purge-modal.tsx) */
+.spg-modal .asm-body { display: grid; gap: 12px; }
+.spg-warn, .spg-info, .spg-error { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.5; }
+.spg-warn { border: 1px solid #f4c7ca; color: #8f1d24; background: #fff4f4; }
+.spg-warn svg, .spg-info svg, .spg-error svg { flex: none; margin-top: 2px; }
+.spg-info { border: 1px solid #d6e7cb; color: #2f4a1d; background: #f5fbf0; }
+.spg-error { border: 1px solid #f4c7ca; color: #a72027; background: #fff5f5; }
+.spg-section { display: grid; gap: 6px; }
+.spg-section h3 { display: flex; align-items: baseline; gap: 6px; margin: 0; font-size: 14px; font-weight: 800; color: #1f2a17; }
+.spg-section h3 b { color: #a72027; }
+.spg-section.is-keep h3 { color: #3d4f30; }
+.spg-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; margin: 0; padding: 0; list-style: none; }
+.spg-list li { display: flex; justify-content: space-between; gap: 8px; min-width: 0; padding: 6px 10px; border: 1px solid #ece9e2; border-radius: 8px; background: #fbfaf7; font-size: 13px; }
+.spg-list li span { min-width: 0; overflow-wrap: anywhere; color: #3a3f35; }
+.spg-list li b { flex: none; font-variant-numeric: tabular-nums; color: #1f2a17; }
+.spg-section.is-keep .spg-list li { background: #f5fbf0; border-color: #dcebd2; }
+.spg-none { margin: 0; font-size: 12px; color: #6b7064; }
+.spg-confirm { display: grid; gap: 6px; font-size: 13px; color: #3a3f35; }
+.spg-confirm b { color: #a72027; }
+.spg-confirm input { height: 42px; padding: 0 12px; border: 1px solid #d9d6cf; border-radius: 10px; font-size: 15px; background: #fff; color: #1f2a17; }
+.spg-confirm input:focus { outline: 2px solid #f0a7ad; outline-offset: 1px; border-color: #d9454e; }
+.spg-foot { display: flex; justify-content: flex-end; gap: 8px; width: 100%; }
+.spg-danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; padding: 0 16px; border: 1px solid #b4232c; border-radius: 10px; color: #fff; background: #c62f38; font-size: 14px; font-weight: 800; cursor: pointer; }
+.spg-danger:disabled { border-color: #e9b9bc; background: #efc3c6; cursor: not-allowed; }
+
+@media (max-width: 720px) {
+  .spg-list { grid-template-columns: minmax(0, 1fr); }
+  .spg-foot > button { flex: 1 1 0; }
+}

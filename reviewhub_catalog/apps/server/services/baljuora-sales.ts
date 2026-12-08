@@ -172,6 +172,7 @@ import {
 import type { SupplierBankAccount } from "@repo/shared/supplier-invoice";
 import { readSupplierBankAccounts } from "./supplier-invoice";
 import { autoArrangeAfterSalesSync } from "./auto-display-order";
+import { deletedSupplierKeys } from "./supplier-deleted";
 import {
   baljuoraBuyers,
   baljuoraSalesLines,
@@ -667,11 +668,12 @@ type SupplierSeed = { name: string; businessNumber?: string | null; representati
 
 // DB센터 공급사 관리에 이름이 같은 공급사(띄어쓰기·(주) 등 무시, 사용 중지 공급사 포함)가 없을 때만 새로 등록합니다.
 // 이미 있는 공급사는 바꾸지 않습니다(DB센터에서 고친 값을 덮어쓰지 않음). 새로 등록한 이름을 돌려줍니다.
+// 영구 삭제한 공급사(2026-12-08, supplier-purge.ts)는 발주오라 매입처·주문 줄에 이름이 남아 있어도 다시 등록하지 않습니다.
 async function addMissingSuppliers(seeds: SupplierSeed[], memo: string) {
   if (seeds.length === 0) return [] as string[];
   const db = getDb();
-  const existing = await db.select({ name: suppliers.name }).from(suppliers);
-  const keys = new Set(existing.map((row) => supplierNameKey(row.name)).filter(Boolean));
+  const [existing, deleted] = await Promise.all([db.select({ name: suppliers.name }).from(suppliers), deletedSupplierKeys()]);
+  const keys = new Set([...existing.map((row) => supplierNameKey(row.name)).filter(Boolean), ...deleted]);
   const now = nowIso();
   const added: string[] = [];
   for (const seed of seeds) {
@@ -3052,7 +3054,8 @@ export async function listDuePayouts(today = seoulDateKey()) {
     const weeklyFrom = addDays(weekStartOf(today), -7 * DUE_LOOKBACK.weeks);
     const monthlyFrom = `${nextMonthKey(today.slice(0, 7), -DUE_LOOKBACK.months)}-01`;
     const from = [dailyFrom, weeklyFrom, monthlyFrom].sort()[0];
-    const [dayRows, directory, accounts, statements] = await Promise.all([ledgerBySupplierDay(from, today), loadSettlementDirectory(), readSupplierBankAccounts(), loadStatementIndex()]);
+    // sync(2026-12-08): 공급사 정산 첫 화면 '오늘 지급'이 마지막 주문 동기화 시각을 보여 줌(매일 정산은 그날 들어온 주문이 동기화 뒤에 보임)
+    const [dayRows, directory, accounts, statements, sync] = await Promise.all([ledgerBySupplierDay(from, today), loadSettlementDirectory(), readSupplierBankAccounts(), loadStatementIndex(), getSalesSyncState().catch(() => null)]);
     // 공급사 · 정산 기록별로 모음(정산서가 있는 공급사는 날짜 주인 규칙 — 정산서가 덮은 날 → 그 기록, 빠뜨린 날 → 다음 기록, 2026-12-07)
     type DueGroup = {
       supplierName: string;
@@ -3092,7 +3095,7 @@ export async function listDuePayouts(today = seoulDateKey()) {
       const ledger = sumLedgers(entry.rows);
       return { ...entry, settings, ledger, amounts: settlementAmounts(ledger, settings) };
     }).filter((entry) => entry.amounts.payoutAmount > 0);
-    if (candidates.length === 0) return { today, items: [] as DuePayoutItem[], totals: { today: { count: 0, amount: 0, suggested: 0 }, overdue: { count: 0, amount: 0, suggested: 0 } } };
+    if (candidates.length === 0) return { today, items: [] as DuePayoutItem[], totals: { today: { count: 0, amount: 0, suggested: 0 }, overdue: { count: 0, amount: 0, suggested: 0 } }, sync };
     // 주 정산 기간을 바꾸기 전(다른 시작 요일) 반 넘게 겹치는 기간에 지급 완료한 기록이 있으면 다시 지급할 것으로 띄우지 않습니다(두 번 보내지 않게).
     const otherWeekKeys = (entry: (typeof candidates)[number]) => (entry.kind === "weekly" && !entry.statement ? overlappingWeekKeys(entry.regularStart) : []);
     const [records, paidInfos, minusBySupplier] = await Promise.all([
@@ -3155,7 +3158,7 @@ export async function listDuePayouts(today = seoulDateKey()) {
       .sort((first, second) => (first.due === second.due ? 0 : first.due === "today" ? -1 : 1) || first.payoutTo.localeCompare(second.payoutTo) || second.payoutAmount - first.payoutAmount || first.supplierName.localeCompare(second.supplierName, "ko"));
     const sum = (due: DuePayoutItem["due"]) => items.filter((item) => item.due === due)
       .reduce((total, item) => ({ count: total.count + 1, amount: total.amount + item.payoutAmount, suggested: total.suggested + item.suggested }), { count: 0, amount: 0, suggested: 0 });
-    return { today, items, totals: { today: sum("today"), overdue: sum("overdue") } };
+    return { today, items, totals: { today: sum("today"), overdue: sum("overdue") }, sync };
   });
 }
 

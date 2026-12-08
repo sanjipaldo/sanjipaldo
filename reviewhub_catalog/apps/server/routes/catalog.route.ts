@@ -106,6 +106,8 @@ import {
   updateSupplierAccount
 } from "../services/supplier-portal";
 import { checkSupplierProfileChanges, countUncheckedProfileChanges, listSupplierProfileChanges } from "../services/supplier-profile";
+import { previewSupplierPurge, purgeSupplier } from "../services/supplier-purge";
+import { readDeletedSuppliers } from "../services/supplier-deleted";
 
 const ProductOptionSchema = z.object({
   id: z.string().trim().min(1).optional(),
@@ -766,9 +768,11 @@ catalogRouter.delete("/admin/groups/:id", adminRoute, async (c) => {
 
 // 공급사 목록 + 공급사 센터 로그인 계정·연결된 상품 수(migration 032 전에는 계정 없이) + 정산 방식(공급사 id → 판매수수료/일반 도매·수수료율·주기)
 catalogRouter.get("/admin/suppliers", adminRoute, async (c) => {
-  const [base, extras, directory] = await Promise.all([getSuppliers(), getSupplierAdminExtras(), loadSettlementDirectory()]);
+  const [base, extras, directory, deleted] = await Promise.all([getSuppliers(), getSupplierAdminExtras(), loadSettlementDirectory(), readDeletedSuppliers().catch(() => [])]);
   const settlements = Object.fromEntries([...directory.byId.entries()].map(([id, item]) => [id, { type: item.type, commissionRate: item.commissionRate, cycle: item.cycle, weekStart: item.weekStart ?? "mon", explicit: item.explicit, updatedAt: item.updatedAt, updatedBy: item.updatedBy }]));
-  return c.json(apiSuccess({ ...base, ...extras, settlements }));
+  // 영구 삭제한 공급사(2026-12-08): 이름·지운 때만(주문 동기화가 다시 등록하지 않는 이름)
+  const deletedSuppliers = deleted.map((item) => ({ name: item.name, deletedAt: item.deletedAt }));
+  return c.json(apiSuccess({ ...base, ...extras, settlements, deletedSuppliers }));
 });
 
 // 공급사 정산 방식 저장(2026-11-25): 판매수수료(수수료율) · 일반 도매(매입), 지급 주기(주 정산 · 월 정산 · 2026-11-26 매일 정산),
@@ -912,6 +916,29 @@ catalogRouter.post("/admin/supplier-requests/:id/reject", adminRoute, async (c) 
 catalogRouter.delete("/admin/suppliers/:id", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess({ supplier: await removeSupplier(c.req.param("id")) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 공급사 영구 삭제(2026-12-08): 지울 것 미리 보기(아무것도 지우지 않음) · 지우기(공급사 이름을 그대로 입력해 확인). 공개 단가표 버전은 올리지 않음.
+catalogRouter.get("/admin/suppliers/:id/purge", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess({ purge: await previewSupplierPurge({ supplierId: c.req.param("id") }) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+const SupplierPurgeSchema = z.object({ confirmName: z.string().trim().min(1).max(120) });
+
+catalogRouter.post("/admin/suppliers/:id/purge", adminRoute, async (c) => {
+  const parsed = SupplierPurgeSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "지울 공급사 이름을 그대로 입력해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    const result = await purgeSupplier({ supplierId: c.req.param("id"), confirmName: parsed.data.confirmName }, user.username || user.email || null);
+    return c.json(apiSuccess({ purge: result }));
   } catch (error) {
     return errorResponse(c, error);
   }

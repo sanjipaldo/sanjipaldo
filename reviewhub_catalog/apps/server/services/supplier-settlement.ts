@@ -45,6 +45,7 @@ import { salesCsColumnsReady, salesPurchaseColumnReady } from "./sales-line-colu
 import { dailyBaljuoraPurchase, getSupplierLedgerMode, readSupplierAdjusts } from "./baljuora-supplier-ledger";
 import { loadStatementIndex, type StatementIndex, type SupplierStatementRow } from "./supplier-statements";
 import { periodOfRecordKey } from "@repo/shared/supplier-statement";
+import { deletedSupplierKeys, isDeletedSupplierName } from "./supplier-deleted";
 
 export const SETTLEMENT_SETTINGS_KEY = "supplier_settlement_settings";
 
@@ -563,8 +564,12 @@ export async function loadLedgerEntries(query: EntryQuery): Promise<LedgerEntry[
   }
   // 정산 조정(2026-12-04): 공급사 정산(basis purchase)만 — 판매 분석에는 넣지 않음
   if (basis === "purchase") entries.push(...await adjustEntries(entries, { from, to, supplier }));
+  // 영구 삭제한 공급사(2026-12-08, supplier-purge.ts): 발주오라 주문 줄은 남아 있어도 정산 장부에는 넣지 않음
+  // (정산 표·오늘 지급할 것·정산 메일·거래명세서·판매 수수료·공급사 센터 모두 이 장부를 씀)
+  const deleted = await deletedSupplierKeys();
+  const kept = deleted.size === 0 ? entries : entries.filter((entry) => !isDeletedSupplierName(deleted, entry.supplierName));
   const timeOf = (entry: LedgerEntry) => String(entry.kind === "order" ? entry.purchasedAt ?? entry.orderedAt ?? "" : entry.csAt ?? "");
-  return entries.sort((first, second) => first.date.localeCompare(second.date)
+  return kept.sort((first, second) => first.date.localeCompare(second.date)
     || (first.kind === "order" ? 0 : first.kind === "adjust" ? 2 : 1) - (second.kind === "order" ? 0 : second.kind === "adjust" ? 2 : 1)
     || timeOf(first).localeCompare(timeOf(second))
     || first.lineId.localeCompare(second.lineId));

@@ -11,6 +11,7 @@ import { DEFAULT_SETTLEMENT_SETTINGS, DEFAULT_SUPPLIER_COMMISSION_RATE, type Sup
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSyncStore, partnerDeals, sourcingRequests, supplierAccounts, suppliers } from "../db/schema";
 import { loadSettlementDirectory, saveSupplierSettlementSettings } from "./supplier-settlement";
+import { forgetDeletedSupplier } from "./supplier-deleted";
 
 export const PARTNER_SUPPLIER_LINKS_KEY = "partner_supplier_links";
 
@@ -149,6 +150,8 @@ export async function registerPartnerSupplier(requestId: string, input: { name?:
     supplier = rows[0];
     if (!supplier) fail("공급사를 등록하지 못했습니다.", 502);
     created = true;
+    // 영구 삭제했던 이름이면 다시 정산·주문 동기화 자동 등록에 보이게(2026-12-08)
+    await forgetDeletedSupplier(name);
     for (const key of Object.keys(FIELD_LABELS) as FilledField[]) if (candidate[key]) filled.push(FIELD_LABELS[key]);
   } else {
     const patch: Partial<typeof suppliers.$inferInsert> = {};

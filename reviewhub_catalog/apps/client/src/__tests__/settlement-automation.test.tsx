@@ -8,7 +8,7 @@ const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), er
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
 
 import { SupplierSettlementsAdmin } from "@/pages/admin/SupplierSettlementsAdmin";
-import { dueLabel } from "@/pages/admin/supplier-due-payouts";
+import { dueLabel, payoutTiming } from "@/pages/admin/supplier-due-payouts";
 import { SupplierHome } from "@/pages/supplier/supplier-dashboard";
 import { GoodsInvoiceBox } from "@/pages/supplier/supplier-goods-invoice";
 
@@ -86,22 +86,30 @@ function adminApi() {
   });
 }
 
-describe("관리자 공급사 정산: 맨 위 '오늘 지급할 것'", () => {
-  it("매일·주·월 정산을 모아 오늘 N건·밀린 지급을 보여 주고, 누르면 보낼 금액·계좌·송금 진행·지급 완료 목록", async () => {
+describe("관리자 공급사 정산: 첫 화면 '오늘 지급'(지급일이 된 것만)", () => {
+  it("첫 탭에 매일·주·월 정산을 모아 오늘 지급·밀린 지급 카드 — 송금 진행·지급 완료·정산 표에서 보기, 다른 탭에서는 맨 위 띠로", async () => {
     vi.stubGlobal("confirm", () => true);
     const calls = adminApi();
     render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
-    const banner = await screen.findByRole("button", { name: /오늘 지급할 것 2건/ });
-    expect(banner.textContent).toContain("55,940원");
-    expect(banner.textContent).toContain("밀린 지급 1건 · 15,000원");
-    expect(banner.textContent).toContain("11월 30일(월)");
+    // 첫 화면 = '오늘 지급' 탭(2026-12-08 관리자 요청 "실제로 오늘 지급해야 하는 것만") — 띠·팝업 없이 바로 카드
+    const todayTab = screen.getByRole("tab", { name: /오늘 지급/ });
+    expect(todayTab.getAttribute("aria-selected")).toBe("true");
+    const today = await screen.findByLabelText("오늘 지급할 것");
+    expect(within(todayTab).getByText("3")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /오늘 지급할 것 2건/ })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const kpi = today.querySelector(".ssa-today-kpi") as HTMLElement;
+    expect(within(kpi).getByText("11월 30일(월) 지급할 것 · 2건").parentElement?.textContent).toContain("55,940원");
+    expect(within(kpi).getByText("매일 정산 1 · 주 정산 1 · 월 정산 0")).toBeTruthy();
+    expect(within(kpi).getByText("밀린 지급 · 1건").parentElement?.textContent).toContain("15,000원");
+    expect(within(kpi).getByText("모두 보내면").parentElement?.textContent).toContain("70,940원");
+    // 정산 탭 표는 탭을 누르기 전에는 부르지 않음
+    expect(calls.some((call) => call.url.includes("/baljuora/admin/settlements?"))).toBe(false);
 
-    await act(async () => { fireEvent.click(banner); });
-    const sheet = await screen.findByRole("dialog", { name: "오늘 지급할 것" });
-    expect(within(sheet).getByRole("region", { name: "오늘 지급" })).toBeTruthy();
-    expect(within(sheet).getByRole("region", { name: "밀린 지급" })).toBeTruthy();
-    const card = (name: string) => within(sheet).getByText(name).closest("li") as HTMLElement;
-    // 명일엠에스(매일 정산): 오늘 판매분 → 오늘 지급, 발주오라 매입원가 합계 안내(원가로 보내는 거래일 수 있음)
+    expect(within(today).getByRole("region", { name: "오늘 지급" })).toBeTruthy();
+    expect(within(today).getByRole("region", { name: "밀린 지급" })).toBeTruthy();
+    const card = (name: string) => within(screen.getByLabelText("오늘 지급할 것")).getByText(name).closest("li") as HTMLElement;
+    // 명일엠에스(매일 정산): 오늘 들어온 주문 → 오늘 지급, 발주오라 매입원가 합계 안내(원가로 보내는 거래일 수 있음)
     const myeongil = card("명일엠에스");
     expect(within(myeongil).getByText("매일 정산")).toBeTruthy();
     expect(within(myeongil).getByText("11월 30일(월) 판매분")).toBeTruthy();
@@ -118,11 +126,9 @@ describe("관리자 공급사 정산: 맨 위 '오늘 지급할 것'", () => {
     const autumn = card("가을농장");
     expect(within(autumn).getByText("2026년 10월 판매분")).toBeTruthy();
     expect(within(autumn).getByText("11월 1~3일 지급일 · 27일 지남")).toBeTruthy();
-    expect(within(sheet).getByText(/모두 보내면/).textContent).toContain("70,940원");
 
-    // 송금 진행 → 목록은 닫히고 송금 창: 보낼 금액·계좌 복사
+    // 송금 진행 → 송금 창: 보낼 금액·계좌 복사
     await act(async () => { fireEvent.click(within(myeongil).getByRole("button", { name: /송금 진행/ })); });
-    expect(screen.queryByRole("dialog", { name: "오늘 지급할 것" })).toBeNull();
     const transfer = await screen.findByRole("dialog", { name: "명일엠에스에 보내기" });
     expect(within(transfer).getAllByText("24,240원").length).toBeGreaterThan(0);
     expect(within(transfer).getByText("123-456789-01234")).toBeTruthy();
@@ -142,22 +148,32 @@ describe("관리자 공급사 정산: 맨 위 '오늘 지급할 것'", () => {
     const put = calls.find((call) => call.method === "PUT" && call.url.includes("/baljuora/admin/settlements"));
     expect(put?.body).toEqual({ supplierName: "명일엠에스", kind: "daily", period: "2026-11-30", status: "paid", paidAmount: 24240, paidOn: "2026-11-30" });
     expect(toastMock.success).toHaveBeenCalledWith("명일엠에스: 24,240원 입금 기록 · 세금계산서 발행 대기");
-    // 저장하면 목록을 다시 불러오고 '오늘 지급할 것'으로 돌아감
-    const reopened = await screen.findByRole("dialog", { name: "오늘 지급할 것" });
+    // 저장하면 오늘 지급 목록을 다시 불러옴(창 없이 첫 화면 그대로, 정산 탭 표는 부르지 않음)
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(calls.filter((call) => call.url.includes("/settlements/due")).length).toBeGreaterThanOrEqual(2);
+    expect(calls.some((call) => call.url.includes("/baljuora/admin/settlements?"))).toBe(false);
 
-    // 지급 완료 → 처음 금액 = 보낼 금액(지난 차이 포함) → 취소하면 다시 목록
-    await act(async () => { fireEvent.click(within(within(reopened).getByText("주식회사 마고").closest("li") as HTMLElement).getByRole("button", { name: /지급 완료/ })); });
+    // 지급 완료 → 처음 금액 = 보낼 금액(지난 차이 포함) → 취소하면 창만 닫힘
+    await act(async () => { fireEvent.click(within(card("주식회사 마고")).getByRole("button", { name: /지급 완료/ })); });
     const magoPay = await screen.findByRole("dialog", { name: "주식회사 마고 입금 기록" });
     expect((within(magoPay).getByLabelText("입금한 금액") as HTMLInputElement).value).toBe("31,700");
     await act(async () => { fireEvent.click(within(magoPay).getByRole("button", { name: "취소" })); });
-    const again = await screen.findByRole("dialog", { name: "오늘 지급할 것" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByLabelText("오늘 지급할 것")).toBeTruthy();
 
     // 정산 표에서 보기 → 그 건의 탭·기간(월 정산 2026-10)
-    await act(async () => { fireEvent.click(within(within(again).getByText("가을농장").closest("li") as HTMLElement).getByRole("button", { name: /정산 표에서 보기/ })); });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => { fireEvent.click(within(card("가을농장")).getByRole("button", { name: /정산 표에서 보기/ })); });
     await waitFor(() => expect(calls.some((call) => call.url.includes("kind=monthly&period=2026-10"))).toBe(true));
     expect(screen.getByRole("tab", { name: /월 정산 지급/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByLabelText("오늘 지급할 것")).toBeNull();
+    // 다른 탭에서는 맨 위 띠 → 누르면 첫 탭 '오늘 지급'으로
+    const banner = await screen.findByRole("button", { name: /오늘 지급할 것 2건/ });
+    expect(banner.textContent).toContain("55,940원");
+    expect(banner.textContent).toContain("밀린 지급 1건 · 15,000원");
+    expect(banner.textContent).toContain("11월 30일(월)");
+    await act(async () => { fireEvent.click(banner); });
+    expect(screen.getByRole("tab", { name: /오늘 지급/ }).getAttribute("aria-selected")).toBe("true");
+    expect(await screen.findByLabelText("오늘 지급할 것")).toBeTruthy();
   });
 
   it("지급할 것이 없으면 '오늘 지급할 것이 없어요', 불러오지 못하면 다시 불러오기", async () => {
@@ -180,6 +196,15 @@ describe("관리자 공급사 정산: 맨 위 '오늘 지급할 것'", () => {
     expect(dueLabel({ due: "today", payoutFrom: "2026-12-01", payoutTo: "2026-12-03" }, "2026-12-03")).toBe("12월 1~3일 지급 · 오늘까지");
     expect(dueLabel({ due: "overdue", payoutFrom: "2026-11-23", payoutTo: "2026-11-23" }, "2026-11-30")).toBe("11월 23일(월) 지급일 · 7일 지남");
   });
+
+  it("payoutTiming: 지급일 전 '지급 예정' · 지급일(월 정산 1~3일) '오늘 지급' · 지난 뒤 '지급일 지남'", () => {
+    expect(payoutTiming("2026-12-14", "2026-12-14", "2026-12-08")).toEqual({ tone: "upcoming", label: "지급 예정", detail: "12월 14일(월) 지급 · 6일 뒤" });
+    expect(payoutTiming("2026-12-09", "2026-12-09", "2026-12-08")).toEqual({ tone: "upcoming", label: "지급 예정", detail: "12월 9일(수) 지급 · 내일" });
+    expect(payoutTiming("2026-12-08", "2026-12-08", "2026-12-08")).toEqual({ tone: "today", label: "오늘 지급", detail: "12월 8일(화) 지급일" });
+    expect(payoutTiming("2027-01-01", "2027-01-03", "2027-01-02")).toEqual({ tone: "today", label: "오늘 지급", detail: "1월 1~3일 지급 · 1일 남음" });
+    expect(payoutTiming("2026-12-07", "2026-12-07", "2026-12-08")).toEqual({ tone: "late", label: "지급일 지남", detail: "12월 7일(월) 지급일 · 1일 지남" });
+    expect(payoutTiming("2026-12-01", "2026-12-03", "2026-12-08")).toEqual({ tone: "late", label: "지급일 지남", detail: "12월 1~3일 지급일 · 5일 지남" });
+  });
 });
 
 describe("관리자 공급사 정산 표: 송금 진행 · 물품 대금 세금계산서", () => {
@@ -187,10 +212,17 @@ describe("관리자 공급사 정산 표: 송금 진행 · 물품 대금 세금�
     vi.stubGlobal("confirm", () => true);
     const calls = adminApi();
     render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /주 정산 지급/ })); });
     const rowOf = async (name: string) => (await screen.findByText(name, { selector: "strong" })).closest("tr") as HTMLElement;
 
     // 지급 대기 줄: 송금 진행 + 지급 완료로, 지급 완료 줄에는 송금 진행 없음
     const mago = await rowOf("주식회사 마고");
+    // 지급일(11.30 월)이 오늘이라 '오늘 지급'(2026-12-08 지급 대기 줄 지급일 상태) · 위 카드에 오늘 지급 2곳
+    expect(within(mago).getByText("오늘 지급")).toBeTruthy();
+    expect(within(mago).getByText("11월 30일(월) 지급일")).toBeTruthy();
+    expect(screen.getByText(/오늘 지급 2곳 · 지급 완료 3곳/)).toBeTruthy();
+    // 지급 주기 → 공급사 관리 정산 방식 링크
+    expect(within(mago).getByRole("link", { name: "주 정산" }).getAttribute("href")).toBe("/admin/suppliers?supplier=sup-g");
     const actions = within(mago).getAllByRole("button").map((button) => button.textContent?.trim());
     expect(actions.indexOf("송금 진행")).toBeGreaterThanOrEqual(0);
     expect(actions.indexOf("송금 진행") + 1).toBe(actions.indexOf("지급 완료로"));

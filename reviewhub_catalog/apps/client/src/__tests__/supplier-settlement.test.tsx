@@ -504,6 +504,7 @@ describe("관리자: 공급사 정산(주 정산 지급 · 월 정산 지급 · 
     });
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:test", revokeObjectURL: () => undefined }));
     render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /주 정산 지급/ })); }); // 첫 화면은 '오늘 지급'(2026-12-08)
     expect(await screen.findByText("263,000원")).toBeTruthy();
     // 첫 정산 목록 요청(맨 위 정산일 자동 메일 줄이 먼저 물을 수 있어 순서 대신 주소로 찾음)
     expect(calls.find((call) => call.url.includes("/baljuora/admin/settlements?"))?.url).toContain("kind=weekly&period=2026-11-16");
@@ -562,6 +563,7 @@ describe("관리자: 공급사 정산(주 정산 지급 · 월 정산 지급 · 
       return undefined;
     });
     render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /주 정산 지급/ })); }); // 첫 화면은 '오늘 지급'(2026-12-08)
     await screen.findByText("11.16 ~ 11.22 판매분");
     await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /매일 정산 지급/ })); });
     // 오늘(11월 25일 수요일) 판매분이 먼저
@@ -618,6 +620,7 @@ describe("관리자: 지급 완료 때 실제로 보낸 금액(입금 기록, 20
       return undefined;
     });
     render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /주 정산 지급/ })); }); // 첫 화면은 '오늘 지급'(2026-12-08)
     const rowOf = async (name: string) => (await screen.findByText(name)).closest("tr") as HTMLElement;
 
     // 지급 완료한 다미: 입금액·입금일·계산과 차이, 위 카드에 입금 합계

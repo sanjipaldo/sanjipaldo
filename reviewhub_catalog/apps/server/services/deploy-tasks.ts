@@ -9,6 +9,7 @@ import { runAlignOnDeploy } from "./baljuora-align";
 import { runCategoryCleanupTask } from "./category-deploy-task";
 import { runSettlementStartCleanup } from "./settlement-start-task";
 import { runFeeIssuedRevertTask } from "./tax-invoice-deploy-task";
+import { runSupplierPurgeTask } from "./supplier-purge";
 
 export async function runOnce(taskKey: string, work: () => Promise<unknown>) {
   const key = `deploy_task:${taskKey}`;
@@ -37,6 +38,9 @@ export async function runDeployTasks() {
     await runOnce("2026-12-01-settlement-start-november", () => runSettlementStartCleanup()),
     // 2026-12-06 관리자 요청: 2026년 11월 매입처 판매 수수료 '발행 완료'를 잘못 누른 것 되돌리기 — 클로브·홈택스에 발행 내역이 없는 4곳만
     // 발행 전(클로브 발행 대기)으로, 대현에벤에셀(12월 1일 클로브로 실제 발행)은 그대로
-    await runOnce("2026-12-06-tax-invoice-november-fee-revert", () => runFeeIssuedRevertTask())
+    await runOnce("2026-12-06-tax-invoice-november-fee-revert", () => runFeeIssuedRevertTask()),
+    // 2026-12-08 관리자 요청: 브로식당 공급사 전체 영구 삭제 + 브로식당 정산서(정산 기록·입금 기록·발급한 정산서·세금계산서 기록·발송내역 등) 전체 삭제
+    // — 발주오라 주문 줄·상품은 그대로, 주문 동기화가 공급사를 다시 만들거나 정산에 다시 나오지 않게 영구 삭제 목록에 적음(supplier-purge.ts)
+    await runOnce("2026-12-08-supplier-purge-broshikdang", () => runSupplierPurgeTask())
   ];
 }

@@ -69,7 +69,9 @@ import { loadStatementIndex } from "./supplier-statements";
 
 export const SETTLEMENT_MAIL_HOUR = 8;
 const SETTINGS_KEY = "settlement_mail_settings";
-const LOG_KEY = "settlement_mail_log";
+/** 정산 메일 보낸 기록(공급사·기록 열쇠마다 — 공급사 영구 삭제 `supplier-purge.ts`도 씀) */
+export const SETTLEMENT_MAIL_LOG_KEY = "settlement_mail_log";
+const LOG_KEY = SETTLEMENT_MAIL_LOG_KEY;
 const LOCK_KEY = "settlement_mail_lock";
 export const SUPPLIER_SETTLEMENT_URL = `${SITE_URL}/supplier/sales`;
 /** 한 번 실행할 때 쓰는 시간(남으면 관리자 화면 '지금 보내기'나 다음 실행에서 이어서) */

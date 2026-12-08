@@ -189,6 +189,7 @@ describe("공급사 정산 화면: 달력으로 기간 고르기", () => {
       return undefined;
     });
     render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("tab", { name: /주 정산 지급/ })); // 첫 화면은 '오늘 지급'(2026-12-08) — 주 정산 표로
     expect(await screen.findByText("대현에벤에셀")).toBeTruthy();
     // 화~월 공급사 줄 표시(2026-12-02) — 이 주 묶음에서 12.1~12.7
     expect(screen.getByText(/주 정산\(화~월\)/)).toBeTruthy();
@@ -242,6 +243,7 @@ describe("공급사 정산 화면: 달력으로 기간 고르기", () => {
       return undefined;
     });
     render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("tab", { name: /주 정산 지급/ })); // 첫 화면은 '오늘 지급'(2026-12-08) — 주 정산 표로
     expect(await screen.findByText("대현에벤에셀")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: /기간 직접 조회/ }));
     await waitFor(() => expect(calls.some((call) => call.url.includes("/settlements/range?"))).toBe(true));

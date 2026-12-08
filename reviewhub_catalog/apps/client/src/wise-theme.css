@@ -946,6 +946,9 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
   /* 공급처 카드: 순번 줄은 숨기고 매입처명을 카드 제목으로 */
   .supplier-table.stackable-table tbody td:first-child { display: none; }
   .supplier-table.stackable-table tbody td:nth-child(2) { border-top: 0 !important; background: var(--w-soft-2); }
+  /* 2026-12-08: 관리 버튼(수정·계정·중지/영구 삭제) 줄은 카드 폭 전체 — 버튼 줄이 왼쪽 칸을 넓혀 오른쪽 칸(정산 방식·상태)이 잘리지 않게 */
+  .supplier-table.stackable-table tbody tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .supplier-table.stackable-table tbody td[data-label="관리"] { grid-column: 1 / -1; }
   /* 카드 제목 옆 "페이지당 N개"는 모바일에서 제목 아래 줄로 내려 설명 글이 좁아지지 않게 */
   .card-heading:has(.page-size-input) { flex-wrap: wrap; }
   .card-heading:has(.page-size-input) > div { flex: 1 1 calc(100% - 40px); min-width: 0; }

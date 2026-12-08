@@ -17,6 +17,7 @@ import { and, eq, gte, inArray, isNull, like, lte, or, sql } from "drizzle-orm";
 import { seoulDateOf, supplierNameKey } from "@repo/shared/baljuora-sales";
 import { getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSupplierLedger, baljuoraSyncStore } from "../db/schema";
+import { deletedSupplierKeys, isDeletedSupplierName } from "./supplier-deleted";
 
 export const SUPPLIER_LEDGER_COVERAGE_KEY = "supplier_ledger_coverage";
 export const SUPPLIER_LEDGER_MODE_KEY = "supplier_ledger_mode";
@@ -203,14 +204,15 @@ export async function ingestSupplierLedger(jobId: string, batches: unknown) {
   if (!Array.isArray(batches) || batches.length === 0) return result;
   if (!(await supplierLedgerReady())) return { ...result, skipped: batches.length };
   const db = getDb();
-  const coverage = await readSupplierLedgerCoverage();
+  const [coverage, deleted] = await Promise.all([readSupplierLedgerCoverage(), deletedSupplierKeys()]);
   const at = new Date().toISOString();
   for (const batch of batches.slice(0, 2000) as SupplierLedgerBatchInput[]) {
     const supplierId = text(batch?.supplierId, 80);
     const name = text(batch?.name, 120);
     const from = dateOf(batch?.from);
     const to = dateOf(batch?.to);
-    if (!supplierId || !name || !from || !to || from > to) {
+    // 영구 삭제한 공급사(2026-12-08, supplier-purge.ts)의 매입처관리대장은 받지 않음(정산 조정이 다시 생기지 않게)
+    if (!supplierId || !name || !from || !to || from > to || isDeletedSupplierName(deleted, name)) {
       result.skipped += 1;
       continue;
     }

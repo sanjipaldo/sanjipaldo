@@ -646,6 +646,32 @@
 .ssa-due-foot > span { color: var(--w-body, #454745); font-size: 13.5px; }
 .ssa-due-foot b { color: #163300; font-size: 16px; font-variant-numeric: tabular-nums; }
 
+/* 첫 화면 '오늘 지급'(2026-12-08): 지급일이 된 것만 — 첫 탭 · 숫자 카드 · 오늘 지급/밀린 지급 카드 */
+.ssa-tab-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 2px; padding: 0 6px; border-radius: 999px; color: #163300; background: #9fe870; font-size: 11.5px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.ssa-tab-count.is-late { color: #fff; background: #c2410c; }
+.ssa-today-tab.is-active .ssa-tab-count { color: #163300; background: #9fe870; }
+.ssa-today-tab.is-active .ssa-tab-count.is-late { color: #fff; background: #ea580c; }
+.ssa-today { display: grid; gap: 12px; }
+.ssa-today > .ssa-today-kpi { margin: 0; }
+.ssa-today-kpi .ssa-today-rule { font-size: 16px; }
+.ssa-today-card { display: grid; gap: 0; padding: 16px; }
+.ssa-today-card > .sa-foot { margin: 14px 0 0; }
+.ssa-today-empty { margin: 0; }
+.ssa-today-empty strong { font-size: 15px; color: var(--w-ink, #0e0f0c); }
+.ssa-due-section-note { margin: -4px 0 0; color: #8a3b0f; font-size: 12.5px; line-height: 1.5; }
+.ssa-today-head strong { white-space: nowrap; }
+/* 정산 표 지급 대기 줄의 지급일 상태 */
+.sa-status.ssa-timing.is-today { color: #fff; background: #163300; }
+.sa-status.ssa-timing.is-late { color: #fff; background: #c2410c; }
+.sa-status.ssa-timing.is-upcoming { color: #3b4436; background: #eef1ea; }
+.ssa-timing-detail { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 700; }
+.ssa-timing-detail.is-today { color: #163300; }
+.ssa-timing-detail.is-late { color: #a3400a; }
+.ssa-timing-detail.is-upcoming { color: var(--w-mute, #6a6c6a); }
+/* 공급사 줄의 지급 주기 → 공급사 관리 정산 방식 */
+.ssa-cycle-link { color: inherit; font-weight: 700; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
+.ssa-cycle-link:hover { color: var(--w-ink, #0e0f0c); text-decoration-style: solid; }
+
 /* 송금 진행 */
 .ssa-transfer-open { display: inline-flex; align-items: center; gap: 4px; min-height: 34px !important; padding: 0 11px !important; font-size: 12.5px !important; white-space: nowrap; }
 .ssa-transfer { display: grid; gap: 14px; }
@@ -704,6 +730,8 @@
   .ssa-due-main strong, .ssa-due-main strong em { font-size: 16px; }
   .ssa-due-go { flex: 1 1 100%; justify-content: center; min-height: 42px; }
   .ssa-due-list { grid-template-columns: minmax(0, 1fr); }
+  .ssa-today-card { padding: 12px; }
+  .ssa-today-head strong { white-space: normal; }
   .ssa-due-foot > span { flex: 1 1 100%; text-align: center; }
   .ssa-due-foot .outline-button { flex: 1 1 100%; }
   .ssa-transfer-amount > strong { font-size: 26px; }

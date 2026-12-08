@@ -111,6 +111,7 @@ describe("관리자 공급사 정산: 정산 시작일 · 취소·반품만 있�
       return new Response(JSON.stringify({ ok: false, error: { message: "없는 주소" } }), { status: 404, headers: { "Content-Type": "application/json" } });
     }));
     render(<MemoryRouter><SupplierSettlementsAdmin /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("tab", { name: /주 정산 지급/ })); // 첫 화면은 '오늘 지급'(2026-12-08) — 주 정산 표로
     expect(await screen.findByText("취소·반품만 있어 공급사가 돌려줄 금액 · 다음 지급에서 빼요")).toBeTruthy();
     expect(screen.getByText("-13,000원")).toBeTruthy();
     expect(screen.getByText("지난 정산 취소·반품 13,000원 빼기")).toBeTruthy();
