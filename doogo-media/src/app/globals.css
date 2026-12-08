@@ -834,16 +834,16 @@ svg .acf { fill: var(--accent); }
 /* ═════════ V4.1: 3D 아이콘 · 블랙 푸터 · 렌즈 · 사업부 랜딩 ═════════ */
 
 /* 3D 아이콘: 옅은 레드 타일 위에 살짝 떠 있는 느낌 */
-.i3d { display: block; object-fit: contain; filter: drop-shadow(0 6px 8px rgba(120, 10, 30, .16)); transition: transform .25s ease; }
+.i3d { display: block; object-fit: contain; filter: drop-shadow(0 6px 8px rgba(20, 20, 30, .16)); transition: transform .25s ease; }
 .grow-card .ico, .launch-card .ico, .svc6-card .ico, .live-card .ico, .media-ask .ico, .lp-why-card .ico, .lp-svc-card .ico {
-  background: linear-gradient(145deg, #fff 0%, #fff5f6 45%, #ffe3e8 100%);
-  box-shadow: inset 0 1px 0 #fff, inset 0 -6px 12px rgba(213, 8, 48, .06), 0 8px 18px rgba(120, 20, 40, .08);
-  border: 1px solid rgba(213, 8, 48, .08);
+  background: linear-gradient(145deg, #ffffff 0%, #f7f7f8 50%, #ececef 100%);
+  box-shadow: inset 0 1px 0 #fff, inset 0 -6px 12px rgba(0, 0, 0, .035), 0 8px 18px rgba(20, 20, 30, .07);
+  border: 1px solid rgba(0, 0, 0, .06);
 }
 .grow-card:hover .i3d, .svc6-card:hover .i3d, .live-card:hover .i3d, .launch-card:hover .i3d, .media-ask:hover .i3d, .lp-svc-card:hover .i3d, .lp-why-card:hover .i3d { transform: translateY(-3px) scale(1.05); }
 .grow-card .ico .i3d { width: 42px; height: 42px; }
 .svc6-card .ico { width: 64px; height: 64px; border-radius: 18px; }
-.svc6-card .ico .i3d { width: 44px; height: 44px; }
+.svc6-card .ico .i3d { width: 48px; height: 48px; }
 .launch-card .ico { width: 42px; height: 42px; border-radius: 12px; }
 .launch-card .ico .i3d { width: 30px; height: 30px; }
 .live-card .ico { width: 54px; height: 54px; border-radius: 15px; }
@@ -943,11 +943,11 @@ svg .acf { fill: var(--accent); }
 .lp-sub-t { margin: 48px 0 18px; font-size: 20px; font-weight: 900; letter-spacing: -.02em; }
 
 /* 히어로 */
-.lp-hero { position: relative; isolation: isolate; overflow: hidden; min-height: 600px; display: flex; align-items: center; background: #160c0f; color: #fff; }
+.lp-hero { position: relative; isolation: isolate; overflow: hidden; min-height: 600px; display: flex; align-items: center; background: #111; color: #fff; }
 .lp-hero .hero-bg, .lp-hero-bg { position: absolute; inset: 0; z-index: -2; }
 .lp-hero-bg img, .lp-hero .hero-bg img, .lp-hero .hero-bg video { width: 100%; height: 100%; object-fit: cover; object-position: 70% 50%; }
 .lp-hero .hero-shade { display: none; }
-.lp-hero-tint { position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(23,10,14,.96) 0%, rgba(34,13,19,.86) 36%, rgba(48,14,23,.4) 66%, rgba(80,12,28,.18) 100%), linear-gradient(0deg, rgba(20,8,12,.5), transparent 40%); }
+.lp-hero-tint { position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(12,12,14,.92) 0%, rgba(14,14,16,.8) 36%, rgba(16,16,18,.34) 66%, rgba(16,16,18,.08) 100%), linear-gradient(0deg, rgba(10,10,12,.45), transparent 40%); }
 .lp-hero .wrap { width: 100%; padding-top: 70px; padding-bottom: 80px; }
 .lp-hero .crumb { display: flex; align-items: center; gap: 10px; margin-bottom: 36px; font-size: 12px; font-weight: 700; letter-spacing: .06em; color: rgba(255,255,255,.62); }
 .lp-hero .crumb a:hover { color: #fff; }
@@ -1068,7 +1068,7 @@ svg .acf { fill: var(--accent); }
 
 /* 왜 두고미디어 */
 .lp-why { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.lp-why-card { display: flex; flex-direction: column; align-items: flex-start; padding: 28px 24px 26px; border-radius: 18px; background: #fff; border: 1px solid #eee5e7; box-shadow: 0 10px 26px rgba(90, 20, 35, .05); }
+.lp-why-card { display: flex; flex-direction: column; align-items: flex-start; padding: 28px 24px 26px; border-radius: 18px; background: #fff; border: 1px solid #eee5e7; box-shadow: 0 10px 26px rgba(20, 20, 30, .05); }
 .lp-why-card .ico { width: 84px; height: 84px; border-radius: 24px; display: flex; align-items: center; justify-content: center; margin-bottom: 18px; }
 .lp-why-card .n { font-size: 30px; font-weight: 900; letter-spacing: -.04em; color: var(--accent); line-height: 1.1; }
 .lp-why-card strong { margin-top: 6px; font-size: 19px; font-weight: 900; letter-spacing: -.02em; }
@@ -1220,7 +1220,7 @@ svg .acf { fill: var(--accent); }
   .lp-head .side { font-size: 13.5px; }
   .lp-hero { min-height: 0; align-items: flex-end; }
   .lp-hero-bg img, .lp-hero .hero-bg img, .lp-hero .hero-bg video { object-position: 62% 50%; }
-  .lp-hero-tint { background: linear-gradient(180deg, rgba(23,10,14,.35) 0%, rgba(30,11,16,.78) 45%, rgba(23,10,14,.96) 100%); }
+  .lp-hero-tint { background: linear-gradient(180deg, rgba(12,12,14,.3) 0%, rgba(14,14,16,.76) 45%, rgba(12,12,14,.95) 100%); }
   .lp-hero.light .lp-hero-tint { background: linear-gradient(180deg, rgba(245,239,235,.2) 0%, rgba(245,239,235,.88) 42%, #f5efeb 70%); }
   .lp-hero .wrap { padding-top: 120px; padding-bottom: 36px; }
   .lp-hero .crumb { margin-bottom: 18px; font-size: 10.5px; gap: 6px; }
@@ -1336,7 +1336,7 @@ svg .acf { fill: var(--accent); }
 .lp-chain li:not(:last-child)::after { content: ""; position: absolute; right: -8px; top: 40px; width: 6px; height: 6px; border-top: 2px solid var(--accent); border-right: 2px solid var(--accent); transform: rotate(45deg); z-index: 1; }
 .lp-chain li:last-child { background: #171717; border-color: #171717; color: #fff; }
 .lp-chain li:last-child small { color: #ff93a8; }
-.lp-chain .ico { width: 50px; height: 50px; border-radius: 14px; display: flex; align-items: center; justify-content: center; margin-bottom: 10px; background: linear-gradient(145deg, #fff 0%, #fff5f6 45%, #ffe3e8 100%); border: 1px solid rgba(213, 8, 48, .08); }
+.lp-chain .ico { width: 50px; height: 50px; border-radius: 14px; display: flex; align-items: center; justify-content: center; margin-bottom: 10px; background: linear-gradient(145deg, #ffffff 0%, #f7f7f8 50%, #ececef 100%); border: 1px solid rgba(0, 0, 0, .06); }
 .lp-chain small { font-size: 10.5px; font-weight: 900; letter-spacing: .06em; color: var(--accent); }
 .lp-chain strong { font-size: 15px; font-weight: 900; letter-spacing: -.02em; }
 @media (max-width: 1100px) { .lp-chain { grid-template-columns: repeat(4, minmax(0, 1fr)); } .lp-chain li:not(:last-child)::after { display: none; } }
