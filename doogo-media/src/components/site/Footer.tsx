@@ -8,6 +8,7 @@ const BIZ_LINKS = [
   { href: "/owned-media", label: "OWNED MEDIA", ko: "온드미디어·광고" },
   { href: "/brand-creative", label: "BRAND CREATIVE", ko: "브랜딩·웹 구축" },
   { href: "/live-studio", label: "LIVE STUDIO", ko: "스튜디오·라이브" },
+  { href: "/da-hae-jwo", label: "SPECIAL", ko: "다해줘! 자사몰!" },
 ];
 
 const MENU_LINKS = [

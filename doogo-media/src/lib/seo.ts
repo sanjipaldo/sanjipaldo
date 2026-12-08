@@ -53,6 +53,7 @@ export const PUBLIC_PAGES: Array<{ path: string; priority: number; changeFrequen
   { path: "/owned-media", priority: 0.9, changeFrequency: "monthly" },
   { path: "/brand-creative", priority: 0.9, changeFrequency: "monthly" },
   { path: "/live-studio", priority: 0.9, changeFrequency: "monthly" },
+  { path: "/da-hae-jwo", priority: 0.9, changeFrequency: "monthly" },
   { path: "/portfolio/film", priority: 0.8, changeFrequency: "weekly" },
   { path: "/portfolio/photo", priority: 0.8, changeFrequency: "weekly" },
   { path: "/price", priority: 0.8, changeFrequency: "monthly" },

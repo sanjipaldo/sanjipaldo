@@ -3,8 +3,10 @@ import { run } from "@/lib/db";
 import { EMAIL_RE, clean, json, limitOrError, looksLikeBot } from "@/lib/forms";
 import { notifyInquiry } from "@/lib/notify";
 import { CONTACT_CATEGORIES } from "@/lib/inquiry";
+import { SPECIAL_CATEGORY } from "@/lib/special";
 
-const CATEGORIES: readonly string[] = CONTACT_CATEGORIES;
+/** 1:1 문의 유형 + 다해줘! 자사몰! 사연 신청 (사연 신청은 1:1 문의 창에는 보이지 않아요) */
+const CATEGORIES: readonly string[] = [...CONTACT_CATEGORIES, SPECIAL_CATEGORY];
 
 export async function POST(req: Request) {
   const limited = limitOrError(req, "contact");

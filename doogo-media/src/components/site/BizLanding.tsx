@@ -10,6 +10,7 @@ import { FaqList } from "./HomeBits";
 import { FilmGrid, HomePhotoSection } from "./Portfolio";
 import { Icon, YtMark } from "./Biz";
 import { ApplyButton, ApplyForm, LandingProvider, LpTabs, PackageCards, ServiceCards, VideoGrid } from "./Landing";
+import SpecialBanner from "./SpecialBanner";
 
 /** 브랜드 경험: 두고그룹이 직접 운영하는 브랜드 */
 const GROUP_BRANDS: Array<{ name: string; desc: string; href: string }> = [
@@ -312,6 +313,7 @@ export default async function BizLanding({ slug }: { slug: BizSlug }) {
                 </Link>
               ))}
             </div>
+            <SpecialBanner compact />
           </div>
         </section>
       </div>

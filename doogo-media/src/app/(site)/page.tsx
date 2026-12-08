@@ -8,6 +8,7 @@ import HeroMedia from "@/components/site/HeroMedia";
 import { FaqList, HeroButtons } from "@/components/site/HomeBits";
 import { BusinessCards, CtaButtons, GrowthCards, LaunchCards, LaunchCta, LiveCards, MediaChannels, ServiceGrid, StudioAsk } from "@/components/site/Biz";
 import { FilmGrid, HomePhotoSection } from "@/components/site/Portfolio";
+import SpecialBanner from "@/components/site/SpecialBanner";
 
 export const metadata: Metadata = { alternates: { canonical: "/" } };
 
@@ -150,6 +151,7 @@ export default async function HomePage() {
             </p>
           </div>
           <BusinessCards />
+          <SpecialBanner />
         </div>
       </section>
 

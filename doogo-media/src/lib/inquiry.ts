@@ -17,6 +17,7 @@ const PAGE_LABELS: Record<string, string> = {
   "/owned-media": "OWNED MEDIA 랜딩",
   "/brand-creative": "BRAND CREATIVE 랜딩",
   "/live-studio": "LIVE STUDIO 랜딩",
+  "/da-hae-jwo": "다해줘! 자사몰! 랜딩",
   "/price": "견적표",
   "/schedule": "촬영 일정",
 };

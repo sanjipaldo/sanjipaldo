@@ -1,5 +1,6 @@
 import "server-only";
 import { pageLabel } from "./inquiry";
+import { SPECIAL_CATEGORY } from "./special";
 import { all, one, parseJSON } from "./db";
 import { loadInquiryAttachments } from "./files";
 import { mailConfig, sendMail } from "./mail";
@@ -125,6 +126,18 @@ export async function notifyInquiry(id: number) {
         { type: "note", text: "본 견적은 예상 견적이며, 실제 상담 시 촬영 내용과 요구사항에 따라 달라질 수 있어요. 금액은 VAT 별도예요." },
       ],
       footerNote: "본 메일에 답장하시면 촬영팀에게 바로 전달돼요.",
+    });
+  } else if (inq.category === SPECIAL_CATEGORY) {
+    cSubject = `[두고미디어] 다해줘! 자사몰! 사연 신청이 접수됐어요`;
+    cMail = buildMail({
+      s,
+      heading: `${inq.name || who}님, 브랜드 이야기를 잘 받았어요`,
+      blocks: [
+        { type: "p", text: "다해줘! 자사몰! 프로젝트에 사연을 보내주셔서 감사해요.\n담당자가 브랜드와 제품, 지금의 고민을 꼼꼼히 읽고 검토한 뒤 이 메일 주소로 결과를 안내드릴게요." },
+        { type: "rows", title: "신청 내용", rows: [["브랜드", inq.brand], ["내용", inq.message]] },
+        { type: "note", text: "신청이 선정이나 무료 제작을 보장하지 않으며, 제작 범위·비용·광고비·일정·영상 공개 여부는 선정 후 별도로 협의해요." },
+      ],
+      footerNote: "제품 사진이나 소개서가 있다면 이 메일에 답장으로 보내 주세요. 검토에 큰 도움이 돼요.",
     });
   } else {
     cSubject = `[두고미디어] 1:1 문의가 접수됐어요`;

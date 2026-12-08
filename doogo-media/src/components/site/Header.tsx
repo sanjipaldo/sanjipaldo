@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useSiteUI } from "./SiteUI";
+import { SPECIAL_PATH } from "@/lib/special";
 
 /** 4대 사업부 랜딩페이지 (사업 소개 메뉴에 펼쳐져요) */
 const BIZ = [
@@ -40,6 +41,7 @@ export default function Header() {
   useEffect(() => setOpen(false), [pathname]);
   useEffect(() => {
     document.body.style.overflow = open ? "hidden" : "";
+    document.body.classList.toggle("mnav-open", open);
   }, [open]);
 
   return (
@@ -51,7 +53,7 @@ export default function Header() {
           </Link>
           <nav className="gnb" aria-label="주 메뉴">
             <div className="gnb-dd">
-              <Link href="/#business" className={BIZ.some((b) => b.href === pathname) ? "on" : ""}>
+              <Link href="/#business" className={BIZ.some((b) => b.href === pathname) || pathname === SPECIAL_PATH ? "on" : ""}>
                 사업 소개
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M6 9l6 6 6-6" />
@@ -64,6 +66,10 @@ export default function Header() {
                     <small>{b.en}</small>
                   </Link>
                 ))}
+                <Link href={SPECIAL_PATH} className={`sp-pop${pathname === SPECIAL_PATH ? " on" : ""}`}>
+                  <span>다해줘! 자사몰!</span>
+                  <small>SPECIAL PROJECT</small>
+                </Link>
               </div>
             </div>
             {NAV.map((n) => (
@@ -96,6 +102,10 @@ export default function Header() {
                 <small>{b.en}</small>
               </Link>
             ))}
+            <Link href={SPECIAL_PATH} className={`sp-m${pathname === SPECIAL_PATH ? " on" : ""}`} onClick={() => setOpen(false)}>
+              <span>다해줘! 자사몰!</span>
+              <small>SPECIAL PROJECT · 사연 신청</small>
+            </Link>
           </div>
           {MNAV.map((n) => (
             <Link key={n.href} href={n.href} onClick={() => setOpen(false)}>
