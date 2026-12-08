@@ -43,7 +43,7 @@ export const SEO = {
     "라이브커머스",
     "스튜디오 대관",
   ],
-  ogImage: { url: "/brand/og.jpg", width: 1200, height: 630, alt: "두고미디어 DOOGO MEDIA - 브랜드의 시작부터 성장까지, 한 팀이 완성합니다" },
+  ogImage: { url: "/brand/og-main.jpg", width: 1200, height: 630, alt: "두고미디어 DOOGO MEDIA - 브랜드의 시작부터 성장까지, 한 팀이 완성합니다" },
 };
 
 /** 공개 페이지 목록 (사이트맵에 들어가요) */
@@ -113,7 +113,8 @@ export function jsonLd(s: SiteSettings) {
 }
 
 /** 하위 페이지 메타데이터 (제목·설명·대표 주소·공유 카드까지 한 번에) */
-export function pageMeta(title: string, description: string, path: string) {
+export function pageMeta(title: string, description: string, path: string, image?: { url: string; alt: string }) {
+  const og = image ? { url: image.url, width: 1200, height: 630, alt: image.alt } : SEO.ogImage;
   return {
     title,
     description,
@@ -125,8 +126,8 @@ export function pageMeta(title: string, description: string, path: string) {
       url: path,
       title: `${title} | 두고미디어`,
       description,
-      images: [SEO.ogImage],
+      images: [og],
     },
-    twitter: { card: "summary_large_image" as const, title: `${title} | 두고미디어`, description, images: [SEO.ogImage.url] },
+    twitter: { card: "summary_large_image" as const, title: `${title} | 두고미디어`, description, images: [og.url] },
   };
 }

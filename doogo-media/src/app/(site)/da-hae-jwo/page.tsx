@@ -4,7 +4,7 @@ import { CHANNELS } from "@/lib/channels";
 import { SPECIAL_FAQ, SPECIAL_META, SPECIAL_PATH, SPECIAL_DELIVERABLES } from "@/lib/special";
 import SpecialLanding from "@/components/site/SpecialLanding";
 
-export const metadata: Metadata = { ...pageMeta(SPECIAL_META.title, SPECIAL_META.description, SPECIAL_PATH), keywords: SPECIAL_META.keywords };
+export const metadata: Metadata = { ...pageMeta(SPECIAL_META.title, SPECIAL_META.description, SPECIAL_PATH, { url: "/brand/og-dahaejwo.jpg", alt: "다해줘! 자사몰! 두고미디어 선별형 브랜드 성장 프로젝트" }), keywords: SPECIAL_META.keywords };
 
 export default function Page() {
   const url = publicUrl();
