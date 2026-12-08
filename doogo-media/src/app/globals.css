@@ -1839,31 +1839,24 @@ svg .acf { fill: var(--accent); }
 }
 
 /* SPECIAL PROJECT 진입 배너 (홈 · 사업 랜딩) */
-.sp-entry { display: grid; grid-template-columns: 300px 1fr 64px; align-items: center; gap: 34px; margin-top: 20px; overflow: hidden; border: 1px solid #ebcbd2; border-radius: 16px; background: #fff7f8; color: var(--ink); transition: box-shadow .2s, transform .2s; }
-.sp-entry:hover { box-shadow: 0 12px 30px rgba(155,27,48,.14); transform: translateY(-2px); }
-.sp-entry-visual { position: relative; overflow: hidden; display: block; min-height: 188px; padding: 26px 30px; background: radial-gradient(ellipse at 75% 40%, #9e1938, #301119 75%); color: #fff; }
+.sp-entry { display: grid; grid-template-columns: 300px 1fr 64px; align-items: center; gap: 34px; margin-top: 20px; overflow: hidden; border: 1px solid #e4e4e4; border-radius: 16px; background: #fff; color: #111; transition: box-shadow .2s, transform .2s; }
+.sp-entry:hover { box-shadow: 0 12px 30px rgba(0,0,0,.1); transform: translateY(-2px); }
+.sp-entry-visual { position: relative; overflow: hidden; display: block; min-height: 188px; padding: 26px 30px; background: radial-gradient(ellipse at 75% 40%, #2c2c2c, #0e0e0e 75%); color: #fff; }
 .sp-entry-visual::after { content: ""; position: absolute; right: 10px; top: 12px; width: 120px; height: 120px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23ffffff' d='M12 0c1 7 5 11 12 12-7 1-11 5-12 12-1-7-5-11-12-12 7-1 11-5 12-12z'/%3E%3C/svg%3E") center / contain no-repeat; opacity: .09; }
-.sp-entry-visual > span, .sp-entry-visual small { position: relative; z-index: 1; display: block; font-size: 10.5px; font-weight: 900; letter-spacing: .13em; color: #ffc2cf; }
+.sp-entry-visual > span, .sp-entry-visual small { position: relative; z-index: 1; display: block; font-size: 10.5px; font-weight: 900; letter-spacing: .13em; color: rgba(255,255,255,.62); }
 .sp-entry-visual strong { position: relative; z-index: 1; display: block; margin: 12px 0; font-size: 48px; font-weight: 900; line-height: .98; letter-spacing: -.07em; transform: rotate(-2deg); transform-origin: left center; }
-.sp-entry-visual em { font-style: normal; color: #ff6585; }
+.sp-entry-visual em { font-style: normal; color: #fff; }
 .sp-entry-copy { display: flex; flex-direction: column; align-items: flex-start; padding: 22px 0; }
-.sp-entry-copy .tag { font-size: 12px; font-weight: 900; letter-spacing: .08em; color: var(--accent); }
+.sp-entry-copy .tag { font-size: 12px; font-weight: 900; letter-spacing: .08em; color: #111; }
 .sp-entry-copy .t { margin: 8px 0; font-size: 25px; font-weight: 900; line-height: 1.35; letter-spacing: -.045em; word-break: keep-all; }
-.sp-entry-copy .d { margin: 0 0 14px; font-size: 15px; line-height: 1.7; color: #5e5053; word-break: keep-all; }
-.sp-entry-copy b { font-size: 14.5px; font-weight: 900; color: var(--accent); }
-.sp-entry-arrow { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 21px; transition: transform .2s; }
+.sp-entry-copy .d { margin: 0 0 14px; font-size: 15px; line-height: 1.7; color: #555; word-break: keep-all; }
+.sp-entry-copy b { font-size: 14.5px; font-weight: 900; color: #111; text-decoration: underline; text-underline-offset: 4px; }
+.sp-entry-arrow { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #111; color: #fff; font-size: 21px; transition: transform .2s; }
 .sp-entry:hover .sp-entry-arrow { transform: rotate(45deg); }
 .sp-entry.compact { margin-top: 18px; grid-template-columns: 240px 1fr 60px; gap: 28px; }
 .sp-entry.compact .sp-entry-visual { min-height: 150px; padding: 22px 24px; }
 .sp-entry.compact .sp-entry-visual strong { font-size: 38px; }
 .sp-entry.compact .sp-entry-copy .t { font-size: 21px; }
-/* 헤더 펼침 메뉴 · 휴대폰 메뉴의 SPECIAL 항목 */
-.gnb-pop .sp-pop { margin-top: 6px; padding-top: 13px; border-top: 1px solid #f1e3e6; border-radius: 0 0 10px 10px; }
-.gnb-pop .sp-pop span { color: var(--accent); font-weight: 900; }
-.gnb-pop .sp-pop small { color: var(--accent); opacity: .8; font-weight: 800; letter-spacing: .06em; }
-.gnb-pop .sp-pop:hover, .gnb-pop .sp-pop.on { background: var(--accent-soft); }
-.mnav .mbiz .sp-m { background: var(--accent-soft); color: var(--accent); font-weight: 900; }
-.mnav .mbiz .sp-m small { padding: 4px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 10px; letter-spacing: .06em; }
 .mnav-open .fab-talk { display: none; }
 @media (max-width: 960px) {
   .sp-entry, .sp-entry.compact { grid-template-columns: 1fr 52px; gap: 0; }
@@ -1876,4 +1869,25 @@ svg .acf { fill: var(--accent); }
   .sp-entry-copy .d { font-size: 14px; }
   .sp-entry-copy b { font-size: 14px; }
   .sp-entry-arrow { width: 36px; height: 36px; font-size: 17px; }
+}
+
+/* 홈 자주 묻는 질문: 사업 소개 5개 파트 탭 (흑백) */
+.faq > .kicker { text-align: center; }
+.faq-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 0 4px; border-bottom: 1px solid var(--line); }
+.faq [role="tabpanel"] details:first-of-type { border-top: 0; }
+.faq-tabs button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 14px 6px 15px; border: 0; background: none; color: #9a9a9a; font-family: inherit; cursor: pointer; transition: color .2s; }
+.faq-tabs button span { font-size: 16px; font-weight: 800; white-space: nowrap; }
+.faq-tabs button small { font-size: 10.5px; font-weight: 800; letter-spacing: .1em; color: #bbb; white-space: nowrap; }
+.faq-tabs button:hover { color: #111; }
+.faq-tabs button.on { color: #111; }
+.faq-tabs button.on small { color: #666; }
+.faq-tabs button.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: #111; }
+.faq-go { display: inline-flex; margin-top: 18px; font-size: 15px; font-weight: 800; color: #111; text-decoration: underline; text-underline-offset: 4px; }
+@media (max-width: 767px) {
+  .faq-tabs { display: flex; overflow-x: auto; margin: 0 -18px 4px; padding: 0 18px; scrollbar-width: none; }
+  .faq-tabs::-webkit-scrollbar { display: none; }
+  .faq-tabs button { flex: none; padding: 12px 14px 13px; }
+  .faq-tabs button span { font-size: 15px; }
+  .faq-go { display: flex; width: fit-content; font-size: 14.5px; }
+  .faq > .kicker { text-align: left; }
 }

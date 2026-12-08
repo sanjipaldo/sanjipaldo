@@ -3,9 +3,9 @@ import Link from "next/link";
 import { getSettings } from "@/lib/settings";
 import { listPortfolio } from "@/lib/portfolio";
 import { placeholderGradient } from "@/lib/portfolio-shared";
-import { faqItems, PROCESS_STEPS } from "@/lib/content";
+import { faqGroups, PROCESS_STEPS } from "@/lib/content";
 import HeroMedia from "@/components/site/HeroMedia";
-import { FaqList, HeroButtons } from "@/components/site/HomeBits";
+import { FaqTabs, HeroButtons } from "@/components/site/HomeBits";
 import { BusinessCards, CtaButtons, GrowthCards, LaunchCards, LaunchCta, LiveCards, MediaChannels, ServiceGrid, StudioAsk } from "@/components/site/Biz";
 import { FilmGrid, HomePhotoSection } from "@/components/site/Portfolio";
 import SpecialBanner from "@/components/site/SpecialBanner";
@@ -348,7 +348,7 @@ export default async function HomePage() {
           <div className="faq">
             <p className="kicker red">FAQ</p>
             <h2 className="h2">자주 묻는 질문</h2>
-            <FaqList items={faqItems(s)} />
+            <FaqTabs groups={faqGroups(s)} />
           </div>
         </div>
       </section>

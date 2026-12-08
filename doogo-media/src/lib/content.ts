@@ -1,4 +1,6 @@
 import type { SiteSettings } from "./settings-shared";
+import { BIZ_PAGES, type BizSlug } from "./business";
+import { SPECIAL_FAQ, SPECIAL_PATH } from "./special";
 
 export function faqItems(s: SiteSettings): Array<{ q: string; a: string }> {
   return [
@@ -51,3 +53,41 @@ export const PROCESS_STEPS = [
   { n: "03", t: "촬영 진행", d: "필요한 모델·스태프와 함께 촬영해요." },
   { n: "04", t: "편집 후 납품", d: "원하는 규격과 매체에 맞춰 드려요." },
 ];
+
+export type FaqItem = { q: string; a: string };
+export type FaqGroup = { id: string; label: string; en: string; href: string; items: FaqItem[] };
+
+/**
+ * 홈 '자주 묻는 질문'의 5개 파트 (사업 소개 메뉴와 같은 순서).
+ * 공통 질문은 가장 가까운 파트에 넣고, 각 사업 랜딩의 FAQ를 이어 붙여요.
+ * 사업 랜딩과 겹치는 공통 질문(모델 섭외, 브랜드가 없을 때)은 랜딩 쪽 답변만 써요.
+ */
+export function faqGroups(s: SiteSettings): FaqGroup[] {
+  const common = new Map(faqItems(s).map((f) => [f.q, f]));
+  const pick = (...qs: string[]) => qs.map((q) => common.get(q)).filter((f): f is FaqItem => Boolean(f));
+  const biz = (slug: BizSlug, label: string, extra: FaqItem[]): FaqGroup => ({
+    id: slug,
+    label,
+    en: BIZ_PAGES[slug].en,
+    href: `/${slug}`,
+    items: [...extra, ...BIZ_PAGES[slug].faqs],
+  });
+  return [
+    biz(
+      "production",
+      "사진·영상 제작",
+      pick(
+        "어떤 촬영을 전문으로 하나요?",
+        "예산이 정해지지 않았는데 문의해도 되나요?",
+        "문의하면 전화가 오나요?",
+        "결제와 세금계산서는 어떻게 하나요?",
+        "납품까지 얼마나 걸리나요?",
+        "촬영 현장에 가서 볼 수 있나요?",
+      ),
+    ),
+    biz("owned-media", "온드미디어·광고", pick("강사 광고와 유튜브 출연은 어떻게 진행되나요?")),
+    biz("brand-creative", "브랜딩·웹 구축", []),
+    biz("live-studio", "스튜디오·라이브", pick("라이브 강의와 라이브커머스 송출도 가능한가요?", "스튜디오는 어디에 있나요?")),
+    { id: "da-hae-jwo", label: "다해줘! 자사몰!", en: "SPECIAL PROJECT", href: SPECIAL_PATH, items: SPECIAL_FAQ.map((f) => ({ q: f.q, a: f.a })) },
+  ];
+}
