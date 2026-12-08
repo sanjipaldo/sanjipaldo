@@ -808,9 +808,8 @@ export async function supplierLedgerByDay(supplierName: string, start: string, e
   return groupLedger(entries, (entry) => entry.date);
 }
 
-/** 한 공급사의 상품별 장부(썸네일 포함) */
-export async function supplierLedgerByProduct(supplierName: string, start: string, end: string) {
-  const entries = await loadLedgerEntries({ start, end, supplierName });
+/** 기록들을 상품별로 모은 장부(썸네일 포함) */
+function productLedgerOf(entries: LedgerEntry[]) {
   const info = new Map<string, Pick<LedgerEntry, "productId" | "productCode" | "productName" | "imageUrl">>();
   for (const entry of entries) {
     const known = info.get(entry.productKey);
@@ -820,6 +819,34 @@ export async function supplierLedgerByProduct(supplierName: string, start: strin
     const meta = info.get(key)!;
     return { key, productId: meta.productId, productCode: meta.productCode, productName: meta.productName, imageUrl: meta.imageUrl, ...row };
   });
+}
+
+/** 한 공급사의 상품별 장부(썸네일 포함) */
+export async function supplierLedgerByProduct(supplierName: string, start: string, end: string) {
+  return productLedgerOf(await loadLedgerEntries({ start, end, supplierName }));
+}
+
+/**
+ * 한 공급사의 판매 장부(공급사 센터 '판매 현황', 2026-12-08 관리자 요청 "공급사는 자기네가 공급한 상품의 판매 내용만 보이게"):
+ * 주문일 기준(발주 = 주문일) · 취소·반품은 처리한 날 · 정산 조정 없음 — 정산(발주일 기준)이 아니라 '언제 주문이 들어왔나'로 봅니다.
+ * 정산 시작일 전 기록은 빼요(공급사 화면 판매·정산과 같음). 합계 · 날짜별 · 상품별을 기록 한 번 읽어 함께 돌려줍니다.
+ */
+export async function supplierOrderLedger(supplierName: string, start: string, end: string) {
+  const entries = await loadLedgerEntries({ start, end, supplierName, basis: "order" });
+  // 주문 상품 줄 수(발주 기록 하나 = 주문 상품 줄 하나 — 최근 7일 주문 현황 숫자와 같은 단위)
+  const linesBy = (keyOf: (entry: LedgerEntry) => string) => {
+    const map = new Map<string, number>();
+    for (const entry of entries) if (entry.kind === "order") map.set(keyOf(entry), (map.get(keyOf(entry)) ?? 0) + 1);
+    return map;
+  };
+  const productLines = linesBy((entry) => entry.productKey);
+  return {
+    total: ledgerOfEntries(entries),
+    lines: entries.filter((entry) => entry.kind === "order").length,
+    byDay: groupLedger(entries, (entry) => entry.date),
+    linesByDay: linesBy((entry) => entry.date),
+    byProduct: productLedgerOf(entries).map((row) => ({ ...row, lines: productLines.get(row.key) ?? 0 }))
+  };
 }
 
 /** 하루 세부내역 한 줄: 같은 상품·같은 단가끼리 모은 판매(공급사 센터 '세부내역 보기') */

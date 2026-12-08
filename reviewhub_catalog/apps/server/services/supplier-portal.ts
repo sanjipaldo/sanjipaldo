@@ -61,7 +61,7 @@ import {
   type SupplierRequest
 } from "../db/schema";
 import { createProduct, updateProduct, type ProductInput } from "./catalog";
-import { getHometaxSettings } from "./baljuora-sales";
+import { getHometaxSettings, getSalesSyncState } from "./baljuora-sales";
 import {
   effectiveSettlementFor,
   emptyLedgerRow,
@@ -80,6 +80,7 @@ import {
   supplierDayLines,
   supplierLedgerByDay,
   supplierLedgerByProduct,
+  supplierOrderLedger,
   syncStoredSettlementFromAccount,
   feeBilledDaysOf,
   recordSpanOf,
@@ -1097,6 +1098,68 @@ export async function getSupplierSalesDay(context: SupplierContext, date: string
         payoutAmount: amounts.payoutAmount,
         costMissing: settings.type === "wholesale" ? ledger.costMissing : 0
       }
+    };
+  });
+}
+
+// ── 판매 현황(2026-12-08 관리자 요청 "판매 현황 공급사 버전 — 처리하는 건 아무것도 없고 공급한 제품이 어떻게 되고 있는지 보여지게만,
+// 자기네가 공급한 상품의 판매 내용만") ─────────────────────────────────────────────────────────────────────────
+// 주문일 기준(정산은 발주일 기준) · 취소·반품은 처리한 날 · 금액은 정산 방식대로(판매수수료 = 판매 금액, 일반 도매 = 공급가 × 수량 — 두고푸드 판매가는 보내지 않음).
+export const SUPPLIER_SALES_STATUS_MAX_DAYS = 92;
+
+export type SupplierSalesStatusDay = { date: string; saleAmount: number; returnAmount: number; netAmount: number; quantity: number; returnQuantity: number; orders: number; lines: number; shippingFee: number };
+export type SupplierSalesStatusProduct = { key: string; productName: string; imageUrl: string | null; quantity: number; returnQuantity: number; netQuantity: number; saleAmount: number; returnAmount: number; netAmount: number; lines: number };
+
+export async function getSupplierSalesStatus(context: SupplierContext, from: string, to: string, today = seoulDateKey()) {
+  return guarded(async () => {
+    const settings = await supplierSettlementSettings(context);
+    // 공급사 화면은 정산 시작일 앞 기록을 보여 주지 않아요(판매·정산과 같음)
+    const start = from < settlementStartDate() ? settlementStartDate() : from;
+    const [ledger, sync] = await Promise.all([
+      start <= to ? supplierOrderLedger(context.supplier.name, start, to) : Promise.resolve(null),
+      getSalesSyncState().catch(() => null)
+    ]);
+    const facing = (row: LedgerRow) => supplierFacingAmounts(row, settings.type);
+    const total = ledger?.total ?? emptyLedgerRow();
+    const totalFacing = facing(total);
+    const days: SupplierSalesStatusDay[] = [];
+    if (ledger) {
+      for (let date = start; date <= to; date = addDays(date, 1)) {
+        const row = ledger.byDay.get(date) ?? emptyLedgerRow();
+        const amounts = facing(row);
+        days.push({ date, saleAmount: amounts.saleAmount, returnAmount: amounts.returnAmount, netAmount: amounts.netAmount, quantity: row.quantity, returnQuantity: row.returnQuantity, orders: row.orders, lines: ledger.linesByDay.get(date) ?? 0, shippingFee: row.shippingFee });
+      }
+    }
+    const products: SupplierSalesStatusProduct[] = (ledger?.byProduct ?? [])
+      .filter((row) => ledgerHasActivity(row))
+      .map((row) => {
+        const amounts = facing(row);
+        return { key: row.key, productName: row.productName, imageUrl: row.imageUrl, quantity: row.quantity, returnQuantity: row.returnQuantity, netQuantity: row.netQuantity, saleAmount: amounts.saleAmount, returnAmount: amounts.returnAmount, netAmount: amounts.netAmount, lines: row.lines };
+      })
+      .sort((first, second) => second.netAmount - first.netAmount || second.netQuantity - first.netQuantity || first.productName.localeCompare(second.productName, "ko"));
+    return {
+      from: start,
+      to,
+      today,
+      type: settings.type,
+      commissionRate: settings.commissionRate,
+      // 두고푸드가 주문을 마지막으로 불러온 때(이 숫자의 기준 시각)
+      syncedAt: sync?.at ?? null,
+      totals: {
+        saleAmount: totalFacing.saleAmount,
+        returnAmount: totalFacing.returnAmount,
+        netAmount: totalFacing.netAmount,
+        quantity: total.quantity,
+        returnQuantity: total.returnQuantity,
+        netQuantity: total.netQuantity,
+        orders: total.orders,
+        lines: ledger?.lines ?? 0,
+        shippingFee: total.shippingFee,
+        costMissing: settings.type === "wholesale" ? total.costMissing : 0
+      },
+      days,
+      products: products.slice(0, 10),
+      productCount: products.length
     };
   });
 }

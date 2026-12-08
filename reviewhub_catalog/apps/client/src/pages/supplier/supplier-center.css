@@ -647,3 +647,22 @@
   .sup-gi-actions > .sup-gi-send { flex: 2 1 0; }
   .sup-gi-todo ul { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 최근 7일간 주문 현황(2026-12-08 관리자 요청, supplier-orders.tsx): 운영 홈과 같은 상태 칸(.bod-tile — admin/baljuora-official.css)이 탭 —
+   누르면 칸 아래로 내 상품 주문 목록(.soi-panel — admin/sales-orders-inline.css). 대시보드 맨 위 · 판매 현황 맨 위. */
+.sup-orders-card .card-heading { align-items: flex-start; }
+.sup-orders-card .card-heading > a { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 3px; margin-left: auto; color: #137b57; font-size: 12px; font-weight: 800; white-space: nowrap; text-decoration: none; }
+.sup-orders-card .card-heading > a:hover { text-decoration: underline; }
+.sup-orders-body { display: grid; gap: 12px; min-width: 0; margin-top: 12px; }
+.sup-orders-empty { margin: 0; padding: 10px 12px; border-radius: 12px; color: var(--w-body); background: var(--w-soft-2, #f6f8f4); font-size: 13px; font-weight: 600; line-height: 1.55; }
+
+/* 판매 현황(2026-12-08, SupplierSalesStatus.tsx): 기간 단추 · 합계 카드 4개 · 날짜별 막대 | 상품별 판매 · 안내 */
+.sup-status-period { margin: 16px 0 14px; }
+.sup-status-stack { display: grid; gap: 14px; min-width: 0; }
+.sup-status-stack > .sup-dash-sales { margin-top: 0; }
+.sup-status-stack > .admin-home-stat-grid { margin: 0; }
+.sup-status-stack .admin-home-stat { cursor: default; }
+.sup-status-stack > .sa-notice { margin: 0; }
+.sup-status-note { margin: 0; }
+.sup-status-note a { display: inline-flex; align-items: center; gap: 2px; color: var(--w-positive-deep); font-weight: 700; text-decoration: none; }
+.sup-status-note a:hover { text-decoration: underline; }

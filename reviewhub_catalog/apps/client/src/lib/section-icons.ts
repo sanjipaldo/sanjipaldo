@@ -43,6 +43,8 @@ export const SUPPLIER_SECTION_ICONS = {
   home: { name: "house-garden", tone: "green" },
   products: { name: "package", tone: "amber" },
   requests: { name: "clipboard", tone: "violet" },
+  // 판매 현황(2026-12-08): 관리자 판매 현황과 같은 오르는 그래프
+  salesStatus: { name: "chart-increasing", tone: "blue" },
   sales: { name: "money-bag", tone: "violet" },
   account: { name: "id-card", tone: "slate" }
 } as const satisfies Record<string, SectionIcon>;

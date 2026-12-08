@@ -12,15 +12,20 @@
 // 3D로 깔끔하게": 숫자는 한 번만 불러오고(useOfficialDashboard) 부분마다 따로 그립니다 — 운영 홈은 부분별 칸 4개(OfficialPartWidget: 최근 7일간
 // 주문 현황 · 기간별 매출 · 매출처 TOP · 상품별 매출), 판매 현황 화면은 예전처럼 한 칸(BaljuoraOfficialPanel). 기간별 매출은 주문건수·실매출·실매입·마진
 // 큰 숫자 카드 + 실매출·실매입 내역, 매출처 TOP·상품별 매출은 1~3등 금·은·동 번호 카드(2026-12-06 3D 메달 → 2D 번호) + 1등 대비 막대.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, LayoutDashboard, RefreshCw } from "lucide-react";
+// 2026-12-08 관리자 요청("최근 7일간 주문 현황을 누르면 팝업이 켜지는데, 그렇게 하지 말고 밑으로 펼쳐지게 — 각 탭을 누르면 그 밑 데이터가 바뀌게"):
+// 상태 칸이 탭입니다(order-status-tiles.tsx). 누르면 팝업 대신 칸 아래(상품 판매 TOP 10 같은 다음 칸 위)로 주문 목록이 펼쳐지고
+// (sales-orders-list.tsx SalesOrdersInline), 다른 칸을 누르면 그 상태로 바뀌고, 고른 칸을 다시 누르거나 '접기'를 누르면 접힙니다.
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, CalendarDays, CheckCircle2, LayoutDashboard, RefreshCw } from "lucide-react";
 import type { BaljuoraDashboardView, DashboardCompare, DashboardPeriodKey, OfficialRankPeriod, SalesBasis } from "@repo/shared/baljuora-dashboard";
 import { addDays, seoulDateKey } from "@repo/shared/supplier-portal";
 import { apiFetchPrefetched } from "@/lib/admin-prefetch";
 import { dashboardPeriodRange, displayRange, koreanDate, koreanRange } from "@/lib/date-range-text";
 import { formatDateTime, readData } from "./sales-admin-shared";
 import { Icon2D, type Icon3DName } from "@/components/icon3d/Icon3D";
-import { SalesOrdersModal, salesOrderTabFor, type SalesOrderTab } from "./sales-orders-modal";
+import { adminSalesOrderLoader } from "./sales-orders-modal";
+import { SalesOrdersInline, salesOrderTabFor } from "./sales-orders-list";
+import { CS_ICONS, CS_KEYS, FLOW_ICONS, FLOW_KEYS, FLOW_LABELS, OrderStatusTiles } from "./order-status-tiles";
 import { SalesThumb } from "./sales-widgets";
 import "./sales-admin.css";
 import "./baljuora-official.css";
@@ -46,12 +51,8 @@ const PART_ENDPOINTS: Record<OfficialPart, string> = { recent: "statistics/recen
 
 const count = (value: number) => value.toLocaleString("ko-KR");
 const has = (value: Num): value is number => value !== undefined && value !== null;
-const FLOW_KEYS = ["total", "pending", "accepted", "purchased", "preparing", "shipping", "delivered"] as const;
-const CS_KEYS = ["cancelled", "returned", "exchanged"] as const;
-const FLOW_LABELS: Record<(typeof FLOW_KEYS)[number], string> = { total: "전체주문", pending: "주문대기", accepted: "주문접수", purchased: "발주완료", preparing: "배송준비중", shipping: "배송중", delivered: "배송완료" };
-// 상태 칸 아이콘(2D 선 아이콘 — Icon3D.tsx ICON_2D 이름)
-export const FLOW_ICONS: Record<(typeof FLOW_KEYS)[number], Icon3DName> = { total: "shopping-cart", pending: "hourglass", accepted: "inbox-tray", purchased: "memo", preparing: "package", shipping: "delivery-truck", delivered: "house-garden" };
-export const CS_ICONS: Record<(typeof CS_KEYS)[number], Icon3DName> = { cancelled: "cross-mark", returned: "return-arrow", exchanged: "repeat" };
+// 상태 칸 이름·아이콘은 공급사 센터와 같이 씀(order-status-tiles.tsx — 2D 선 아이콘)
+export { CS_ICONS, FLOW_ICONS };
 // 기간별 매출 큰 숫자 카드(2026-12-02 두 번째 요청)
 export const KPI_ICONS = { orders: "receipt", sales: "money-bag", purchase: "package", margin: "chart-increasing" } as const satisfies Record<string, Icon3DName>;
 type KpiKey = keyof typeof KPI_ICONS;
@@ -223,31 +224,45 @@ function RefreshButton({ loading, onClick, label = "다시 불러오기" }: { lo
   return <button type="button" className="bod-refresh" onClick={onClick} disabled={loading} aria-label={label} title="다시 불러오기"><RefreshCw size={15} className={loading ? "is-spinning" : undefined} /></button>;
 }
 
-/** 최근 7일간 주문 현황: 누르면 그 상태의 주문 목록 */
-function RecentTiles({ model, onOpen }: { model: RecentModel; onOpen: (tab: SalesOrderTab) => void }) {
+/**
+ * 최근 7일간 주문 현황: 상태 칸 = 탭. 누르면 칸 아래로 그 상태의 주문 목록이 펼쳐지고(팝업 아님, 2026-12-08), 다른 칸을 누르면 바뀌고,
+ * 고른 칸을 다시 누르면 접힙니다. 취소·반품·교환 접수 칩은 취소·반품 처리된 줄 목록.
+ */
+function RecentOrders({ model }: { model: RecentModel }) {
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const panelId = `bod-orders-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const pick = useCallback((key: string) => setActiveKey((current) => (current === key ? null : key)), []);
+  const close = useCallback(() => setActiveKey(null), []);
+  const tiles = model.tiles.map((tile) => ({
+    key: tile.key,
+    label: tile.label,
+    value: tile.official ?? tile.ours ?? 0,
+    check: tile.official !== null ? <Check official={tile.official} ours={tile.ours} /> : <span className="bod-check is-muted">DB센터</span>
+  }));
+  const cs = model.cs.map((tile) => ({ key: tile.key, label: tile.label, value: tile.value ?? 0, icon: CS_ICONS[tile.key] }));
   return (
     <>
-      <div className="bod-tiles">
-        {model.tiles.map((tile) => (
-          <button key={tile.key} type="button" className={`bod-tile is-${tile.key}${tile.key === "total" ? " is-total" : ""}`} onClick={() => onOpen(salesOrderTabFor(tile.key))} title={`${tile.label} 주문 목록 보기`}>
-            <span className="bod-tile-icon"><BodIcon name={FLOW_ICONS[tile.key]} size={tile.key === "total" ? 22 : 18} /></span>
-            <em>{tile.label}</em>
-            <b>{count(tile.official ?? tile.ours ?? 0)}</b>
-            {tile.official !== null ? <Check official={tile.official} ours={tile.ours} /> : <span className="bod-check is-muted">DB센터</span>}
-            <ChevronRight size={14} className="bod-tile-go" aria-hidden="true" />
-          </button>
-        ))}
-      </div>
-      {(model.cs.length > 0 || (model.csLines ?? 0) > 0) && (
-        <div className="bod-cs">
-          <span className="bod-cs-title">취소·반품·교환 접수</span>
-          {model.cs.map((tile) => (
-            <button key={tile.key} type="button" className={`bod-cs-chip is-${tile.key}`} onClick={() => onOpen("cs")} title="취소·반품 처리된 주문 목록 보기">
-              <BodIcon name={CS_ICONS[tile.key]} size={15} />{tile.label}<b>{count(tile.value ?? 0)}</b>
-            </button>
-          ))}
-          {model.csLines !== undefined && <span className="bod-cs-ours">DB센터 취소·반품 처리 {count(model.csLines)}줄</span>}
-        </div>
+      <OrderStatusTiles
+        tiles={tiles}
+        cs={cs}
+        csTitle="취소·반품·교환 접수"
+        csNote={model.csLines !== undefined ? <span className="bod-cs-ours">DB센터 취소·반품 처리 {count(model.csLines)}줄</span> : undefined}
+        activeKey={activeKey}
+        onPick={pick}
+        panelId={panelId}
+      />
+      {activeKey && (
+        <SalesOrdersInline
+          id={panelId}
+          tab={salesOrderTabFor(activeKey)}
+          from={model.from}
+          to={model.to}
+          since={model.since}
+          load={adminSalesOrderLoader}
+          variant="admin"
+          onClose={close}
+          note="금액 = 공급가 × 남은 수량(취소·반품 뺌). 받는 사람 이름·연락처·주소와 송장번호는 DB센터에 저장하지 않아요(개인 정보) — 배송지·송장은 발주오라 주문 관리에서 확인해 주세요."
+        />
       )}
     </>
   );
@@ -421,8 +436,6 @@ function BasisDetails({ data }: { data: Available }) {
 // icon: 다른 화면에서 3D 아이콘을 넘겨 줄 수 있습니다(없으면 예전 아이콘). 운영 홈은 2026-12-02부터 부분별 칸(OfficialPartWidget).
 export function BaljuoraOfficialPanel({ stamp = 0, compact = false, icon }: { stamp?: number; compact?: boolean; icon?: ReactNode }) {
   const { data, error, loading, reload } = useOfficialDashboard(stamp);
-  const [ordersTab, setOrdersTab] = useState<SalesOrderTab | null>(null);
-  const closeOrders = useCallback(() => setOrdersTab(null), []);
   const verdicts = useMemo(() => (data?.available ? OFFICIAL_PARTS.flatMap((part) => partVerdicts(data, part)) : []), [data]);
 
   const head = (
@@ -465,9 +478,9 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false, icon }: { st
         <div className="bod-section bod-recent" aria-label="최근 7일간 주문 현황">
           <div className="bod-section-head">
             <h3>최근 7일간 주문 현황</h3>
-            <small>{koreanRange(recent.from, recent.to)} · 누르면 주문 목록</small>
+            <small>{koreanRange(recent.from, recent.to)} · 칸을 누르면 아래에 주문 목록</small>
           </div>
-          <RecentTiles model={recent} onOpen={setOrdersTab} />
+          <RecentOrders model={recent} />
         </div>
       )}
       <div className={`bod-grid is-n${[hasPeriods, view.topSellers, view.topProducts].filter(Boolean).length}${compact ? " is-compact" : ""}`}>
@@ -503,7 +516,6 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false, icon }: { st
         <p className="bod-warn"><AlertTriangle size={14} aria-hidden="true" /> {unread.length > 0 ? `${unread.join("·")}은(는) 발주오라 응답을 아직 읽지 못했어요.` : ""}{view.errors.length > 0 ? ` 발주오라 응답 오류 ${view.errors.length}건(${view.errors.map((item) => item.status || "연결").join(", ")}).` : ""} 다음 주문 동기화 때 다시 읽어요.</p>
       )}
       <BasisDetails data={data} />
-      {ordersTab && <SalesOrdersModal from={recent.from} to={recent.to} since={recent.since} initialTab={ordersTab} onClose={closeOrders} />}
     </section>
   );
 }
@@ -511,7 +523,7 @@ export function BaljuoraOfficialPanel({ stamp = 0, compact = false, icon }: { st
 // ── 운영 홈: 부분마다 따로 칸 ───────────────────────────────────────
 
 function partSubtitle(part: OfficialPart, data: Available | null, recent: RecentModel | null) {
-  if (part === "recent") return recent ? `${koreanRange(recent.from, recent.to)} · 누르면 주문 목록` : "발주오라 대시보드 · 누르면 주문 목록";
+  if (part === "recent") return recent ? `${koreanRange(recent.from, recent.to)} · 칸을 누르면 아래에 주문 목록` : "발주오라 대시보드 · 칸을 누르면 아래에 주문 목록";
   if (part === "periods") return "주문일자 기준 · 배송비 포함 (발주오라 월별 통계)";
   const rank = part === "sellers" ? data?.view.topSellers : data?.view.topProducts;
   return rank ? `${rankRangeText(rank.period)} · 실매출(배송비 포함)` : "실매출(배송비 포함)";
@@ -523,8 +535,6 @@ function partSubtitle(part: OfficialPart, data: Available | null, recent: Recent
  */
 export function OfficialPartWidget({ part, state, icon }: { part: OfficialPart; state: OfficialDashboardState; icon?: ReactNode }) {
   const { data, error, loading, reload } = state;
-  const [ordersTab, setOrdersTab] = useState<SalesOrderTab | null>(null);
-  const closeOrders = useCallback(() => setOrdersTab(null), []);
   const available = data?.available ? data : null;
   const recent = useMemo(() => (available && part === "recent" ? recentModel(available) : null), [available, part]);
   const verdicts = useMemo(() => (available ? partVerdicts(available, part) : []), [available, part]);
@@ -536,7 +546,7 @@ export function OfficialPartWidget({ part, state, icon }: { part: OfficialPart; 
   else if (!data) body = <p className="bod-empty">불러오는 중…</p>;
   else if (!available) body = <p className="bod-empty">운영 홈 <b>주문 동기화</b>를 한 번 누르면 발주오라 대시보드의 {PART_NAMES[part]} 숫자가 여기 그대로 보이고, DB센터 숫자와 칸마다 맞춰 봐요.</p>;
   else if (!partRead(available, part)) body = <p className="bod-empty"><AlertTriangle size={15} aria-hidden="true" /> {unreadText(available, part)}</p>;
-  else if (part === "recent" && recent) body = <RecentTiles model={recent} onOpen={setOrdersTab} />;
+  else if (part === "recent" && recent) body = <RecentOrders model={recent} />;
   else if (part === "periods") body = <><PeriodsView data={available} /><BasisDetails data={available} /></>;
   else if (part === "sellers") body = <SellersList data={available} limit={5} />;
   else body = <ProductsList data={available} limit={5} />;
@@ -559,7 +569,6 @@ export function OfficialPartWidget({ part, state, icon }: { part: OfficialPart; 
         )}
       </div>
       {body}
-      {ordersTab && recent && <SalesOrdersModal from={recent.from} to={recent.to} since={recent.since} initialTab={ordersTab} onClose={closeOrders} />}
     </section>
   );
 }

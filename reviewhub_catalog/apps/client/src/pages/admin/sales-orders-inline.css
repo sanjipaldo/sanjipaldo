@@ -1,0 +1,78 @@
+/* 칸 아래로 펼치는 주문 목록(2026-12-08 관리자 요청 "최근 7일간 주문 현황을 누르면 팝업 대신 밑으로 펼쳐지게 · 각 칸(탭)을 누르면 그 밑 데이터가
+   바뀌게", sales-orders-list.tsx SalesOrdersInline): 운영 홈·판매 현황 '최근 7일간 주문 현황' 칸과 공급사 센터가 같이 씁니다.
+   위쪽 굵은 선 색 = 고른 상태 칸 색(baljuora-official.css .bod-tile 색과 같음). 줄 모양은 sales-orders-modal.css(.som-*).
+   칸 폭은 화면 폭(@media)과 운영 홈 칸 크기 class(.ahb-widget.size-half)로만 맞춥니다 — 컨테이너 쿼리는 쓰지 않습니다(휴대폰 멈춤 원인). */
+.soi-panel {
+  --p-ink: #163300; --p-soft: #eef7e6; --p-line: #cfe3bf;
+  display: grid; gap: 12px; min-width: 0; padding: 14px;
+  border: 1px solid var(--p-line); border-top: 3px solid var(--p-ink); border-radius: 16px;
+  background: #fbfcfa;
+}
+.soi-panel.is-pending { --p-ink: #92400e; --p-soft: #fff7e8; --p-line: #f8e0b0; }
+.soi-panel.is-accepted { --p-ink: #1e40af; --p-soft: #eef4ff; --p-line: #d3e1fb; }
+.soi-panel.is-purchased { --p-ink: #5b21b6; --p-soft: #f5f0ff; --p-line: #e2d7fb; }
+.soi-panel.is-preparing { --p-ink: #9a3412; --p-soft: #fff3ec; --p-line: #fad7c2; }
+.soi-panel.is-shipping { --p-ink: #115e59; --p-soft: #ebfaf7; --p-line: #c6ebe4; }
+.soi-panel.is-delivered { --p-ink: #166534; --p-soft: #effaf2; --p-line: #cfeed9; }
+.soi-panel.is-cs, .soi-panel.is-cancelled { --p-ink: #b42318; --p-soft: #fff1ec; --p-line: #f6d3c4; }
+
+.soi-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 320px) auto; align-items: center; gap: 8px 10px; }
+.soi-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.soi-badge { display: inline-flex; align-items: center; min-height: 26px; padding: 0 11px; border-radius: 999px; color: #fff; background: var(--p-ink); font-size: 12.5px; font-weight: 850; white-space: nowrap; }
+.soi-title strong { color: #151a12; font-size: 15px; font-weight: 850; white-space: nowrap; }
+.soi-title b { color: var(--p-ink); font-size: 15px; font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.soi-title small { color: #8a918a; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.soi-search { min-height: 38px; background: #fff; }
+.soi-search input { height: 36px; }
+.soi-close { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 38px; padding: 0 12px; border: 1px solid #dfe6da; border-radius: 12px; color: #3d4a37; background: #fff; font: inherit; font-size: 13px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.soi-close:hover { border-color: #9fd6b9; background: #f4fbef; }
+.soi-close:focus-visible { outline: 3px solid #0e0f0c; outline-offset: 2px; }
+.soi-panel .som-list { gap: 12px; min-height: 80px; }
+.soi-panel .som-day ul { background: #fff; }
+.soi-panel .asm-pager { margin-top: 0; }
+.soi-panel .som-note { margin: 0; }
+
+/* 넓은 화면(왼쪽 메뉴 옆 카드 안 목록 폭 ≈ 화면 − 410px): 화면 1180px부터 한 줄 — 사진 | 상품명·시간 | 매출처 → 공급사 | 수량 · 금액 | 상태.
+   공급사 줄은 매출처 → 공급사 칸 없이. 운영 홈 반 칸(size-half)은 늘 좁은 모양. */
+@media (min-width: 1180px) {
+  .soi-panel .som-row { grid-template-columns: 44px minmax(0, 2.2fr) minmax(0, 2fr) minmax(150px, 1fr) 88px; grid-template-areas: "thumb main route numbers status"; gap: 10px 14px; }
+  .soi-panel .som-row.is-supplier { grid-template-columns: 44px minmax(0, 1fr) minmax(170px, auto) 88px; grid-template-areas: "thumb main numbers status"; }
+  .soi-panel .som-row > .sa-thumb { align-self: center; }
+  .soi-panel .som-status { align-self: center; justify-self: end; }
+  .soi-panel .som-route { flex-direction: column; flex-wrap: nowrap; align-items: flex-start; gap: 3px; }
+  .soi-panel .som-arrow { display: none; }
+  .soi-panel .som-numbers { flex-direction: column; align-items: flex-end; gap: 2px; }
+  .ahb-widget.size-half .soi-panel .som-row { grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "thumb main status" "thumb route route" "thumb numbers numbers"; gap: 4px 10px; }
+  .ahb-widget.size-half .soi-panel .som-row.is-supplier { grid-template-areas: "thumb main status" "thumb numbers numbers"; }
+  .ahb-widget.size-half .soi-panel .som-row > .sa-thumb, .ahb-widget.size-half .soi-panel .som-status { align-self: start; justify-self: auto; }
+  .ahb-widget.size-half .soi-panel .som-route { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+  .ahb-widget.size-half .soi-panel .som-arrow { display: inline; }
+  .ahb-widget.size-half .soi-panel .som-numbers { flex-direction: row; align-items: baseline; gap: 2px 10px; }
+}
+.ahb-widget.size-half .soi-head { grid-template-columns: minmax(0, 1fr) auto; }
+.ahb-widget.size-half .soi-search { grid-column: 1 / -1; grid-row: 2; }
+
+/* 좁은 화면: 제목 | 접기 / 검색(한 줄 전체) */
+@media (max-width: 900px) {
+  .soi-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .soi-search { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 720px) {
+  .soi-panel { gap: 10px; padding: 10px; border-radius: 14px; }
+  .soi-title strong, .soi-title b { font-size: 14px; }
+  .soi-close { min-height: 36px; padding: 0 10px; }
+}
+
+/* 다크 모드: 상태 색은 손으로(자동 다크 규칙이 색 토큰을 한 역할로만 바꿔 배지 글자가 묻히지 않게) */
+html[data-theme="dark"] .soi-panel { --p-ink: #c6f6a3; --p-soft: #15231c; --p-line: #2a3a2c; border-color: var(--p-line); border-top-color: var(--p-ink); background: #111823; }
+html[data-theme="dark"] .soi-panel.is-pending { --p-ink: #fcd34d; --p-line: rgba(251, 191, 36, .3); }
+html[data-theme="dark"] .soi-panel.is-accepted { --p-ink: #93c5fd; --p-line: rgba(96, 165, 250, .32); }
+html[data-theme="dark"] .soi-panel.is-purchased { --p-ink: #c4b5fd; --p-line: rgba(167, 139, 250, .32); }
+html[data-theme="dark"] .soi-panel.is-preparing { --p-ink: #fdba74; --p-line: rgba(251, 146, 60, .32); }
+html[data-theme="dark"] .soi-panel.is-shipping { --p-ink: #5eead4; --p-line: rgba(45, 212, 191, .3); }
+html[data-theme="dark"] .soi-panel.is-delivered { --p-ink: #86efac; --p-line: rgba(74, 222, 128, .28); }
+html[data-theme="dark"] .soi-panel.is-cs, html[data-theme="dark"] .soi-panel.is-cancelled { --p-ink: #fca5a5; --p-line: rgba(248, 113, 113, .3); }
+html[data-theme="dark"] .soi-badge { color: #0f141c; background: var(--p-ink); }
+html[data-theme="dark"] .soi-title strong { color: #f1f5f9; }
+html[data-theme="dark"] .soi-title b { color: var(--p-ink); }
+html[data-theme="dark"] .soi-panel .som-day ul { background: #141c28; }

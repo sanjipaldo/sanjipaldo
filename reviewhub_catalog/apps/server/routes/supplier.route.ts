@@ -1,11 +1,12 @@
 // 공급사 센터 API(/api/supplier/*, 2026-11-20). 마스터가 만든 공급사 계정으로 로그인한 사람만 씁니다.
 // - 로그인 안 함 401, 공급사 계정이 아님 403, 멈춘 계정·사용 중지된 공급사 403
 // - 자기 공급사(products.supplierName = 공급사 이름)의 상품·요청·판매 내역만 돌려줍니다.
+//   주문 목록·최근 7일 주문 현황·판매 현황(2026-12-08)도 주문 줄의 공급사(매입처) 이름 = 로그인한 공급사 이름으로 서버가 거릅니다.
 // - 상품을 직접 바꾸지 않고 변경 요청만 만듭니다(마스터 승인 후 반영).
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { apiFailure, apiSuccess } from "@repo/shared/http";
-import { isDateKey, isMonthKey, seoulDateKey } from "@repo/shared/supplier-portal";
+import { addDays, isDateKey, isMonthKey, seoulDateKey } from "@repo/shared/supplier-portal";
 import { DatabaseError } from "../_core/db";
 import {
   cancelSupplierRequest,
@@ -15,6 +16,8 @@ import {
   getSupplierDashboard,
   getSupplierSalesDay,
   getSupplierSalesMonth,
+  getSupplierSalesStatus,
+  SUPPLIER_SALES_STATUS_MAX_DAYS,
   listSupplierCategories,
   listSupplierProducts,
   listSupplierRequests,
@@ -24,6 +27,7 @@ import {
   type SupplierContext,
   reportSupplierGoodsInvoice
 } from "../services/supplier-portal";
+import { listSupplierOrders, parseSalesOrderQuery, supplierRecentOrders } from "../services/sales-orders";
 import { StorageError, storagePut } from "../services/s3_storage";
 import { saveSupplierPayoutProfile, supplierPayoutProfile } from "../services/supplier-profile";
 
@@ -196,6 +200,46 @@ supplierRouter.get("/sales/day", supplierAuth, async (c) => {
   if (!isDateKey(date)) return c.json(apiFailure("INVALID_INPUT", "날짜를 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await getSupplierSalesDay(c.var.supplierContext, date)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 판매 현황(2026-12-08 관리자 요청 "공급사 버전 판매 현황 — 처리하는 건 없고 공급한 제품이 어떻게 되고 있는지만, 자기네 상품 판매 내용만"):
+// 기간(92일 안, 기본 이번 달) 판매 합계·날짜별·상품별 — 주문일 기준, 금액은 정산 방식대로(일반 도매는 공급가로만).
+supplierRouter.get("/sales/status", supplierAuth, async (c) => {
+  const today = seoulDateKey();
+  const from = c.req.query("from");
+  const to = c.req.query("to");
+  const start = isDateKey(from) ? from : `${today.slice(0, 7)}-01`;
+  const end = isDateKey(to) ? to : today;
+  if (start > end) return c.json(apiFailure("INVALID_INPUT", "기간을 확인해 주세요."), 400);
+  if (addDays(start, SUPPLIER_SALES_STATUS_MAX_DAYS - 1) < end) return c.json(apiFailure("INVALID_INPUT", `기간은 ${SUPPLIER_SALES_STATUS_MAX_DAYS}일 안으로 골라 주세요.`), 400);
+  try {
+    return c.json(apiSuccess(await getSupplierSalesStatus(c.var.supplierContext, start, end, today)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 최근 7일간 주문 현황(2026-12-08): 상태 칸 숫자 · 기간 · 두고푸드가 주문을 불러온 때. 운영 홈과 같은 규칙으로 세고 자기 공급사 줄만.
+supplierRouter.get("/orders/recent", supplierAuth, async (c) => {
+  try {
+    const context = c.var.supplierContext;
+    const [recent, settings] = await Promise.all([supplierRecentOrders(context.supplier.name), supplierSettlementSettings(context)]);
+    return c.json(apiSuccess({ ...recent, type: settings.type }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 주문 목록(상태 칸을 누르면 아래로 펼쳐지는 목록): 상태 탭 · 상품 검색 · 20줄씩. 공급사 이름은 받지 않고 로그인한 공급사로 거릅니다.
+supplierRouter.get("/orders", supplierAuth, async (c) => {
+  try {
+    const query = parseSalesOrderQuery({ status: c.req.query("status"), from: c.req.query("from"), to: c.req.query("to"), since: c.req.query("since"), q: c.req.query("q"), page: c.req.query("page"), size: c.req.query("size") });
+    const context = c.var.supplierContext;
+    const settings = await supplierSettlementSettings(context);
+    return c.json(apiSuccess(await listSupplierOrders(query, { name: context.supplier.name, type: settings.type })));
   } catch (error) {
     return errorResponse(c, error);
   }

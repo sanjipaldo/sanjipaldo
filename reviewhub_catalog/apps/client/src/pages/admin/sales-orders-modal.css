@@ -49,16 +49,21 @@
 .som-amount small { color: #7a837c; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 .som-note { margin: 12px 0 0; color: #8a918a; font-size: 12px; font-weight: 650; line-height: 1.6; }
 
+/* 공급사 센터 줄(2026-12-08, 매출처 → 공급사 줄 없음): 사진 | 상품명·시간 | 상태 / 수량 · 금액 */
+.som-row.is-supplier { grid-template-areas: "thumb main status" "thumb numbers numbers"; }
+.som-amount em { color: #8a918a; font-size: 11.5px; font-style: normal; font-weight: 700; white-space: nowrap; }
+
 /* 넓은 칸(PC 팝업): 사진 | 상품명·시간 | 매출처 → 공급사 | 수량 · 금액 | 상태 한 줄.
    2026-12-06: 예전 날짜 묶음 폭 컨테이너 쿼리(760px) 대신 화면 폭 — 넓은 팝업 안쪽 = min(1040px, 화면 − 48px) − 40px(스크롤 막대 포함 약 55px)라 화면 860px부터가 같은 자리.
-   컨테이너 쿼리는 휴대폰에서 배치 계산을 되풀이하게 만들어 쓰지 않습니다. */
+   컨테이너 쿼리는 휴대폰에서 배치 계산을 되풀이하게 만들어 쓰지 않습니다.
+   2026-12-08: 칸 아래로 펼치는 목록(sales-orders-inline.css)은 왼쪽 메뉴 옆 카드 안이라 폭이 달라 팝업(.som-dialog)에만 겁니다. */
 @media (min-width: 860px) {
-  .som-row { grid-template-columns: 44px minmax(0, 2.2fr) minmax(0, 2fr) minmax(150px, 1fr) 88px; grid-template-areas: "thumb main route numbers status"; gap: 10px 14px; }
-  .som-row > .sa-thumb { align-self: center; }
-  .som-status { align-self: center; justify-self: end; }
-  .som-route { flex-direction: column; flex-wrap: nowrap; align-items: flex-start; gap: 3px; }
-  .som-arrow { display: none; }
-  .som-numbers { flex-direction: column; align-items: flex-end; gap: 2px; }
+  .som-dialog .som-row { grid-template-columns: 44px minmax(0, 2.2fr) minmax(0, 2fr) minmax(150px, 1fr) 88px; grid-template-areas: "thumb main route numbers status"; gap: 10px 14px; }
+  .som-dialog .som-row > .sa-thumb { align-self: center; }
+  .som-dialog .som-status { align-self: center; justify-self: end; }
+  .som-dialog .som-route { flex-direction: column; flex-wrap: nowrap; align-items: flex-start; gap: 3px; }
+  .som-dialog .som-arrow { display: none; }
+  .som-dialog .som-numbers { flex-direction: column; align-items: flex-end; gap: 2px; }
 }
 
 @media (max-width: 720px) {

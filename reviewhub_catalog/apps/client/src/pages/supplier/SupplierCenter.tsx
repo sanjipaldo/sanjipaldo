@@ -1,7 +1,7 @@
 // 공급사 센터(/supplier, 2026-11-20 관리자 요청).
 // - 마스터 관리자가 만들어 준 공급사 아이디·비밀번호로 로그인합니다(회원가입 없음).
 // - 화면 틀은 마스터 관리자와 같은 모양(왼쪽 메뉴 · 위 제목 줄 · 카드)입니다.
-// - 메뉴: 대시보드 · 내 상품 · 변경 요청 내역 · 판매·정산 · 내 정보, 왼쪽 위 "상품 등록 요청".
+// - 메뉴: 대시보드 · 내 상품 · 변경 요청 내역 · 판매 현황(2026-12-08, 보기만 — 내 상품 주문 상태·판매 흐름) · 판매·정산 · 내 정보, 왼쪽 위 "상품 등록 요청".
 // - 위 줄 오른쪽: "공급사 안내"(두고푸드 공급사 설명서 PDF, supplier-guide.tsx) · 공급사 이름.
 // - 사업자등록번호 · 정산 계좌가 없으면 들어오자마자 닫을 수 없는 입력 팝업(supplier-payout.tsx, 2026-11-27), 내 정보에서 수정.
 // - 왼쪽 아래 "공급사 사용방법"·"공개 단가표 보기"로 공개 화면에 가면 그 화면 맨 위에 "공급사 화면으로 돌아가기"가 생깁니다(supplier-return.tsx).
@@ -50,11 +50,12 @@ import { forgetSupplierReturn, rememberSupplierReturn } from "./supplier-return"
 import { CreateRequestModal, SupplierProducts } from "./SupplierProducts";
 import { SupplierRequests } from "./SupplierRequests";
 import { SupplierSales } from "./SupplierSales";
+import { SupplierSalesStatus } from "./SupplierSalesStatus";
 import { SupplierHome, settlementOf } from "./supplier-dashboard";
 import { SupplierPayoutCard, SupplierPayoutGate } from "./supplier-payout";
 import "./supplier-center.css";
 
-export const SUPPLIER_SECTIONS = ["home", "products", "requests", "sales", "account"] as const;
+export const SUPPLIER_SECTIONS = ["home", "products", "requests", "salesStatus", "sales", "account"] as const;
 export type SupplierSection = (typeof SUPPLIER_SECTIONS)[number];
 
 // 메뉴 그림은 3D(2026-12-03 관리자 요청 "마스터·공급사 화면을 같은 디자인으로", lib/section-icons.ts — 페이지 제목 받침과 같은 그림)
@@ -63,6 +64,7 @@ const supplierNav: Array<{ section: SupplierSection; label: string }> = [
   { section: "home", label: "대시보드" },
   { section: "products", label: "내 상품" },
   { section: "requests", label: "변경 요청 내역" },
+  { section: "salesStatus", label: "판매 현황" },
   { section: "sales", label: "판매·정산" },
   { section: "account", label: "내 정보" }
 ];
@@ -379,6 +381,7 @@ function SupplierShell({ section, profile, onPayoutSaved }: { section: SupplierS
           {section === "home" && <SupplierHome profile={profile} reloadKey={reloadKey} onCreate={openCreate} />}
           {section === "products" && <SupplierProducts reloadKey={reloadKey} onCreate={openCreate} onChanged={changed} />}
           {section === "requests" && <SupplierRequests reloadKey={reloadKey} onChanged={changed} />}
+          {section === "salesStatus" && <SupplierSalesStatus />}
           {section === "sales" && <SupplierSales />}
           {section === "account" && <SupplierAccount profile={profile} onPayoutSaved={onPayoutSaved} />}
         </div>

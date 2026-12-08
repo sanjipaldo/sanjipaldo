@@ -5,6 +5,7 @@
 // 2026-11-26: 맨 위에 '두고푸드 계약 조건'(supplier-contract.tsx: 정산 방식 · 판매 수수료 · 지급 주기)을 두고, 다음 정산 띠 위 작은 글씨는 공급사 이름만.
 // 2026-11-30: 두고푸드가 지급 완료 때 적은 실제 입금액·입금일(paidAmount·paidOn)이 있으면 그 금액을 '입금 완료'로 보여 줘요(계산과 다르면 차이도).
 // 2026-11-30: 다음 정산 띠 아래 '세금계산서 발행할 것'(supplier-goods-invoice.tsx) — 입금 완료 기간의 물품 대금 세금계산서 발행 대기·확인 중.
+// 2026-12-08: 맨 위 '최근 7일간 주문 현황'(supplier-orders.tsx — 내 상품 주문만, 상태 칸을 누르면 아래로 목록).
 import { useEffect, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BadgePercent, BookOpen, Boxes, CalendarDays, CircleAlert, ClipboardList, PackagePlus, ShieldAlert } from "lucide-react";
@@ -49,6 +50,7 @@ import { rememberSupplierReturn } from "./supplier-return";
 import { SupplierContractCard } from "./supplier-contract";
 import { CommissionAppliedTag } from "@/components/settlement/CommissionFee";
 import { GoodsInvoiceTodoCard } from "./supplier-goods-invoice";
+import { SupplierRecentOrders } from "./supplier-orders";
 import { Icon3D } from "@/components/icon3d/Icon3D";
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
@@ -181,7 +183,7 @@ export function feeDueMap(fees: SupplierFee[] | undefined, month: string) {
 // 숫자 카드 큰 숫자(2026-12-05 관리자 신고 "172,200 / 원이 두 줄로 내려간다"): 숫자와 '원'을 한 줄로 두고, 카드보다 넓으면
 // CSS(icon3d.css)가 카드 안쪽 폭(--stat-w, 2026-12-06부터 화면 폭으로 어림 — 컨테이너 쿼리 단위 cqi는 쓰지 않음)에 맞춰 글자를 줄이도록
 // 글자 폭(em)을 조금 넉넉히 어림해 넘깁니다(Inter 굵게 숫자 0.58em · 한글 0.96em).
-function StatValue({ text }: { text: string }) {
+export function StatValue({ text }: { text: string }) {
   let em = 0.12;
   for (const char of text) em += /\d/.test(char) ? 0.6 : /[,.\s]/.test(char) ? 0.3 : /[가-힣]/.test(char) ? 0.98 : 0.66;
   return <strong className="stat-fit" style={{ "--stat-fit": em.toFixed(2) } as CSSProperties}>{text}</strong>;
@@ -227,7 +229,7 @@ function SupplierMiniCalendar({ month, today, days, payoutDays, fees }: { month:
   );
 }
 
-function TopProducts({ items, amountLabel }: { items: SalesRankItem[]; amountLabel: string }) {
+export function TopProducts({ items, amountLabel }: { items: SalesRankItem[]; amountLabel: string }) {
   return (
     <ol className="sup-rank-list has-thumb">
       {items.map((item, index) => (
@@ -285,7 +287,9 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
         <div><span>SUPPLIER DASHBOARD</span><h1>대시보드</h1><p>{dayLabel(data.today)} 기준 · 이번 달 판매와 정산 금액을 자동으로 계산해 보여 드려요.</p></div>
         <button className="primary-action" type="button" onClick={onCreate}><PackagePlus size={16} /> 상품 등록 요청</button>
       </div>
-      {/* 첫 화면 맨 위: 두고푸드와 계약한 정산 방식 · 수수료 · 지급 주기(2026-11-26). 아래 다음 정산 띠의 작은 글씨에서 옮겨 크게 보여 줘요. */}
+      {/* 맨 위: 최근 7일간 주문 현황(2026-12-08 관리자 요청 "그들의 주문건이 들어오면 상단에 보여지게") — 칸을 누르면 아래로 내 상품 주문 목록 */}
+      <SupplierRecentOrders showMore />
+      {/* 두고푸드와 계약한 정산 방식 · 수수료 · 지급 주기(2026-11-26). 아래 다음 정산 띠의 작은 글씨에서 옮겨 크게 보여 줘요. */}
       <SupplierContractCard settings={settings} />
       <section className="admin-home-hero sup-hero sup-dash-hero">
         <div>

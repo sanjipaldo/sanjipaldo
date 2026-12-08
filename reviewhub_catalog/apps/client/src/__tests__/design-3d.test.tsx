@@ -40,11 +40,11 @@ afterEach(() => {
 });
 
 describe("메뉴만 3D 그림(왼쪽 메뉴·메뉴 서랍·역할 칸·아래 탭), 나머지는 2D", () => {
-  it("관리자 메뉴 24개(2026-12-07 매출 분석 더함)·공급사 메뉴 5개 모두 그림·색이 있고, 그림 파일이 저장소에 있어요(3D 그림 주소는 메뉴 코드에서만)", () => {
+  it("관리자 메뉴 24개(2026-12-07 매출 분석 더함)·공급사 메뉴 6개(2026-12-08 판매 현황 더함) 모두 그림·색이 있고, 그림 파일이 저장소에 있어요(3D 그림 주소는 메뉴 코드에서만)", () => {
     const adminSections = read("pages/admin/CatalogAdmin.tsx").match(/type AdminSection = ([^;]+);/)?.[1].match(/"([a-zA-Z]+)"/g)?.map((value) => value.replace(/"/g, "")) ?? [];
     expect(adminSections.length).toBe(24);
     expect(Object.keys(ADMIN_SECTION_ICONS).sort()).toEqual([...adminSections].sort());
-    expect(Object.keys(SUPPLIER_SECTION_ICONS)).toEqual(["home", "products", "requests", "sales", "account"]);
+    expect(Object.keys(SUPPLIER_SECTION_ICONS)).toEqual(["home", "products", "requests", "salesStatus", "sales", "account"]);
     const names = new Set<Icon3DName>([...Object.values(ADMIN_SECTION_ICONS), ...Object.values(SUPPLIER_SECTION_ICONS)].map((icon) => icon.name));
     // + 메뉴 서랍 역할 칸(마스터 방패 · 공급사 농부) + 아래 탭 그림
     for (const name of [...names, ADMIN_ROLE_ICON, SUPPLIER_ROLE_ICON, ...Object.values(TAB_IMAGES), "money-bag"] as Icon3DName[]) {
@@ -233,8 +233,11 @@ describe("컨테이너 쿼리 없음(휴대폰 멈춤 원인, 2026-12-06)", () =
     expect(sales).toContain(".ahb-widget.size-half .sa-profit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }");
     // 거래명세서(팝업 안 명세서 680px ≈ 화면 860px)
     expect(block(sales, "max-width: 860px")).toContain(".inv-table thead { display: none; }");
-    // 최근 주문 목록 팝업 한 줄 모양(날짜 묶음 760px ≈ 화면 860px부터)
-    expect(read("pages/admin/sales-orders-modal.css")).toContain("@media (min-width: 860px) {\n  .som-row { grid-template-columns: 44px minmax(0, 2.2fr)");
+    // 최근 주문 목록 팝업 한 줄 모양(날짜 묶음 760px ≈ 화면 860px부터 — 2026-12-08부터 팝업에만) · 칸 아래로 펼치는 목록은 화면 1180px부터·운영 홈 반 칸은 늘 좁은 모양
+    expect(read("pages/admin/sales-orders-modal.css")).toContain("@media (min-width: 860px) {\n  .som-dialog .som-row { grid-template-columns: 44px minmax(0, 2.2fr)");
+    const inline = read("pages/admin/sales-orders-inline.css");
+    expect(inline).toContain("@media (min-width: 1180px) {\n  .soi-panel .som-row { grid-template-columns: 44px minmax(0, 2.2fr)");
+    expect(inline).toContain(".ahb-widget.size-half .soi-panel .som-row { grid-template-columns: 44px minmax(0, 1fr) auto;");
     // 판매 수수료 빗금 칸: 이름 | 금액 한 줄(들어가면) — flex-wrap
     const fee = read("components/settlement/commission-fee.css");
     expect(fee).toMatch(/\.cfee-hatch-body \{\s*display: flex;\s*flex-wrap: wrap;/);

@@ -234,6 +234,30 @@ export type SupplierDashboard = SupplierProfile & {
   requests: { pending: number; recent: SupplierRequestItem[] };
 };
 
+/** 최근 7일간 주문 현황(2026-12-08): 칸 숫자(all = 취소를 뺀 전체주문 · cs = 취소·반품 처리된 줄) · 기간 · 두고푸드가 주문을 불러온 때 */
+export type SupplierRecentOrdersView = {
+  from: string;
+  to: string;
+  since: string | null;
+  counts: Record<"all" | "pending" | "accepted" | "purchased" | "preparing" | "shipping" | "delivered" | "cancelled" | "cs" | "other", number>;
+  syncedAt: string | null;
+  type: SupplierSettlementType;
+};
+
+/** 판매 현황(2026-12-08): 주문일 기준 · 취소·반품은 처리한 날 · 금액은 정산 방식대로(일반 도매 = 공급가 × 수량) */
+export type SupplierSalesStatusView = {
+  from: string;
+  to: string;
+  today: string;
+  type: SupplierSettlementType;
+  commissionRate: number;
+  syncedAt: string | null;
+  totals: { saleAmount: number; returnAmount: number; netAmount: number; quantity: number; returnQuantity: number; netQuantity: number; orders: number; lines: number; shippingFee: number; costMissing: number };
+  days: Array<{ date: string; saleAmount: number; returnAmount: number; netAmount: number; quantity: number; returnQuantity: number; orders: number; lines: number; shippingFee: number }>;
+  products: Array<{ key: string; productName: string; imageUrl: string | null; quantity: number; returnQuantity: number; netQuantity: number; saleAmount: number; returnAmount: number; netAmount: number; lines: number }>;
+  productCount: number;
+};
+
 export class SupplierApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);

@@ -252,7 +252,7 @@ describe("발주오라 대시보드 칸", () => {
     expect(screen.getByText(/상품별 매출 '주문' 숫자: 주문 수량\(개\)/)).toBeTruthy();
   });
 
-  it("최근 7일 주문 현황 칸을 누르면 그 상태의 주문 목록 팝업 — 탭·검색·쪽 이동, 받는 사람 대신 매출처·공급사", async () => {
+  it("최근 7일 주문 현황 칸을 누르면 팝업 대신 칸 아래로 주문 목록이 펼쳐지고(2026-12-08), 다른 칸을 누르면 그 상태로 바뀌고, 다시 누르면 접혀요 — 검색·쪽 이동, 받는 사람 대신 매출처·공급사", async () => {
     apiFetch.mockImplementation(async (path: string) => {
       if (path.startsWith("/baljuora/admin/sales/orders")) {
         const status = new URLSearchParams(path.split("?")[1]).get("status") ?? "all";
@@ -262,36 +262,52 @@ describe("발주오라 대시보드 칸", () => {
     });
     render(<BaljuoraOfficialPanel stamp={1} />);
     const recent = await screen.findByLabelText("최근 7일간 주문 현황");
-    fireEvent.click(within(recent).getByRole("button", { name: /배송중/ }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("heading", { name: "최근 7일 주문 · 11.23 ~ 11.29" })).toBeTruthy();
-    await waitFor(() => expect(within(dialog).getByText("토종 천마 70ml 30포")).toBeTruthy());
+    expect(within(recent).getByText(/칸을 누르면 아래에 주문 목록/)).toBeTruthy();
+    const shipping = within(recent).getByRole("button", { name: /배송중/ });
+    expect(shipping.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(shipping);
+    // 팝업(dialog)이 아니라 칸 아래 목록
+    const panel = await within(recent).findByRole("region", { name: "배송중 주문 목록" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(shipping.getAttribute("aria-expanded")).toBe("true");
+    expect(shipping.className).toContain("is-active");
+    expect(shipping.getAttribute("aria-controls")).toBe(panel.id);
+    await waitFor(() => expect(within(panel).getByText("토종 천마 70ml 30포")).toBeTruthy());
     const firstCall = apiFetch.mock.calls.map((call) => String(call[0])).find((path) => path.startsWith("/baljuora/admin/sales/orders"))!;
     expect(firstCall).toContain("status=shipping");
     expect(firstCall).toContain("from=2026-11-23");
     expect(firstCall).toContain("to=2026-11-29");
     expect(firstCall).toContain("size=20");
-    expect(within(dialog).getByRole("tab", { name: /배송중\s*47/, selected: true })).toBeTruthy();
+    // 머리: 고른 상태 · 줄 수 · 기간(탭 줄은 없음 — 위 칸이 탭)
+    expect(within(panel).getByText("47줄")).toBeTruthy();
+    expect(within(panel).getByText("11.23 ~ 11.29")).toBeTruthy();
+    expect(within(panel).queryByRole("tablist")).toBeNull();
     // 날짜별 묶음 · 매출처 → 공급사 · 수량 · 금액 · 주문번호
-    expect(within(dialog).getByRole("heading", { name: "11월 29일 (일)" })).toBeTruthy();
-    expect(within(dialog).getByText("나도건강")).toBeTruthy();
-    expect(within(dialog).getByText("지리산마천농협")).toBeTruthy();
-    expect(within(dialog).getByText(/주문번호 7K2Q9M/)).toBeTruthy();
-    expect(within(dialog).getByText("20,000원")).toBeTruthy();
-    expect(within(dialog).getByText("1–20줄 / 총 47줄")).toBeTruthy();
-    // 다른 탭
-    fireEvent.click(within(dialog).getByRole("tab", { name: /취소·반품/ }));
-    await waitFor(() => expect(within(dialog).getByText("취소·반품 1개")).toBeTruthy());
+    expect(within(panel).getByRole("heading", { name: "11월 29일 (일)" })).toBeTruthy();
+    expect(within(panel).getByText("나도건강")).toBeTruthy();
+    expect(within(panel).getByText("지리산마천농협")).toBeTruthy();
+    expect(within(panel).getByText(/주문번호 7K2Q9M/)).toBeTruthy();
+    expect(within(panel).getByText("20,000원")).toBeTruthy();
+    expect(within(panel).getByText("1–20줄 / 총 47줄")).toBeTruthy();
+    // 다른 칸(취소·반품 접수 칩)을 누르면 같은 자리 목록이 그 상태로
+    fireEvent.click(within(recent).getByRole("button", { name: /취소\s*\d/ }));
+    const csPanel = await within(recent).findByRole("region", { name: "취소·반품 주문 목록" });
+    await waitFor(() => expect(within(csPanel).getByText("취소·반품 1개")).toBeTruthy());
     expect(apiFetch.mock.calls.some((call) => String(call[0]).includes("status=cs"))).toBe(true);
+    expect(shipping.getAttribute("aria-expanded")).toBe("false");
     // 검색은 입력을 멈춘 뒤 보냄
-    fireEvent.change(within(dialog).getByLabelText("주문 검색"), { target: { value: "티젠" } });
+    fireEvent.change(within(csPanel).getByLabelText("주문 검색"), { target: { value: "티젠" } });
     await waitFor(() => expect(apiFetch.mock.calls.some((call) => String(call[0]).includes(`q=${encodeURIComponent("티젠")}`))).toBe(true));
     // 쪽 이동
-    fireEvent.click(within(dialog).getByRole("button", { name: "다음 쪽" }));
+    fireEvent.click(within(csPanel).getByRole("button", { name: "다음 쪽" }));
     await waitFor(() => expect(apiFetch.mock.calls.some((call) => String(call[0]).includes("page=2"))).toBe(true));
-    // 닫기(Esc)
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // 접기 버튼 → 목록 사라짐, 다시 같은 칸을 두 번 누르면 펼쳤다 접힘
+    fireEvent.click(within(csPanel).getByRole("button", { name: "주문 목록 접기" }));
+    await waitFor(() => expect(within(recent).queryByRole("region")).toBeNull());
+    fireEvent.click(shipping);
+    await within(recent).findByRole("region", { name: "배송중 주문 목록" });
+    fireEvent.click(shipping);
+    await waitFor(() => expect(within(recent).queryByRole("region")).toBeNull());
   });
 
   it("취소·반품 금액이 다르고 그 기간 줄을 예전 동기화로만 받았으면 '다음 주문 동기화 때 발주오라 금액으로' 안내(3차, 책갈피 1.13.0)", async () => {
