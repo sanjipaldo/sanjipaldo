@@ -8,15 +8,14 @@ import { useSiteUI } from "./SiteUI";
 /** 4대 사업부 랜딩페이지 (사업 소개 메뉴에 펼쳐져요) */
 const BIZ = [
   { href: "/production", en: "PRODUCTION", ko: "사진·영상 제작" },
-  { href: "/owned-media", en: "OWNED MEDIA", ko: "온드미디어·콘텐츠 광고" },
-  { href: "/brand-creative", en: "BRAND CREATIVE", ko: "브랜딩·디자인·웹 구축" },
-  { href: "/live-studio", en: "LIVE STUDIO", ko: "스튜디오·라이브 송출" },
+  { href: "/owned-media", en: "OWNED MEDIA", ko: "온드미디어·광고" },
+  { href: "/brand-creative", en: "BRAND CREATIVE", ko: "브랜딩·웹 구축" },
+  { href: "/live-studio", en: "LIVE STUDIO", ko: "스튜디오·라이브" },
 ];
 
+/** 4대 사업은 '사업 소개' 아래에만 두고, 주 메뉴에는 겹치지 않게 해요 */
 const NAV = [
   { href: "/#portfolio", label: "포트폴리오" },
-  { href: "/owned-media", label: "온드미디어" },
-  { href: "/live-studio", label: "스튜디오·라이브" },
   { href: "/schedule", label: "촬영 일정" },
   { href: "/price", label: "견적표" },
   { href: "/#process", label: "진행 방식" },
@@ -27,9 +26,9 @@ const NAV = [
 const MNAV = [
   { href: "/portfolio/film", label: "영상 포트폴리오" },
   { href: "/portfolio/photo", label: "사진 포트폴리오" },
-  { href: "/#services", label: "서비스" },
   { href: "/schedule", label: "촬영 일정" },
   { href: "/price", label: "견적표" },
+  { href: "/#process", label: "진행 방식" },
   { href: "/#faq", label: "자주 묻는 질문" },
 ];
 
@@ -59,13 +58,10 @@ export default function Header() {
                 </svg>
               </Link>
               <div className="gnb-pop">
-                {BIZ.map((b, i) => (
+                {BIZ.map((b) => (
                   <Link key={b.href} href={b.href} className={pathname === b.href ? "on" : ""}>
-                    <em>0{i + 1}</em>
-                    <span>
-                      <b>{b.en}</b>
-                      <small>{b.ko}</small>
-                    </span>
+                    <span>{b.ko}</span>
+                    <small>{b.en}</small>
                   </Link>
                 ))}
               </div>
@@ -94,11 +90,10 @@ export default function Header() {
         <nav className="mnav" aria-label="모바일 메뉴">
           <p className="mgrp">사업 소개</p>
           <div className="mbiz">
-            {BIZ.map((b, i) => (
-              <Link key={b.href} href={b.href} onClick={() => setOpen(false)}>
-                <em>0{i + 1}</em>
-                <b>{b.en}</b>
-                <small>{b.ko}</small>
+            {BIZ.map((b) => (
+              <Link key={b.href} href={b.href} className={pathname === b.href ? "on" : ""} onClick={() => setOpen(false)}>
+                <span>{b.ko}</span>
+                <small>{b.en}</small>
               </Link>
             ))}
           </div>
