@@ -4,10 +4,16 @@ import { run } from "./db";
 
 let transporter: Transporter | null = null;
 
+/** SMTP 비밀번호. Gmail 앱 비밀번호는 "abcd efgh ijkl mnop"처럼 띄어 보여서, 복사할 때 섞인 공백·줄바꿈을 빼요. */
+function smtpPass(host: string): string {
+  const raw = process.env.SMTP_PASS || "";
+  return /(^|\.)gmail\.com$/i.test(host.trim()) ? raw.replace(/\s+/g, "") : raw.trim();
+}
+
 export function mailConfig() {
-  const host = process.env.SMTP_HOST || "";
-  const user = process.env.SMTP_USER || "";
-  const pass = process.env.SMTP_PASS || "";
+  const host = (process.env.SMTP_HOST || "").trim();
+  const user = (process.env.SMTP_USER || "").trim();
+  const pass = smtpPass(host);
   const notify = (process.env.ADMIN_NOTIFY_EMAIL || "")
     .split(",")
     .map((s) => s.trim())
@@ -33,7 +39,7 @@ function getTransporter(): Transporter | null {
     host: cfg.host,
     port,
     secure: port === 465,
-    auth: { user: cfg.user, pass: process.env.SMTP_PASS },
+    auth: { user: cfg.user, pass: smtpPass(cfg.host) },
   });
   return transporter;
 }
