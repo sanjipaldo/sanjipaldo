@@ -25,13 +25,13 @@ export const metadata: Metadata = {
     url: "/",
     siteName: SEO.siteName,
     title: SEO.title,
-    description: SEO.shortDescription,
+    description: SEO.description,
     images: [SEO.ogImage],
   },
   twitter: {
     card: "summary_large_image",
     title: SEO.title,
-    description: SEO.shortDescription,
+    description: SEO.description,
     images: [SEO.ogImage.url],
   },
   robots: {
