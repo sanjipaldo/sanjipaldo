@@ -75,7 +75,7 @@ npm run dev                  # http://localhost:3000
 | 이름 | 설명 |
 | --- | --- |
 | `SITE_URL` | 사이트 주소 (예: `https://doogomedia.com`). 메일 속 버튼 링크에 쓰여요 |
-| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 관리자 로그인 아이디·비밀번호 |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 관리자 로그인 아이디·처음 비밀번호 (관리자 › 내 계정에서 비밀번호를 바꾸면 그 뒤로는 DB에 저장된 새 비밀번호를 써요) |
 | `AUTH_SECRET` | 로그인 세션 서명용 랜덤 문자열, 32자 이상 (`openssl rand -base64 48`) |
 | `DATABASE_URL` | 로컬: `file:./data/doogo.db` / Turso: `libsql://…` / Vercel Blob을 쓰면 비워 둠 |
 | `DATABASE_AUTH_TOKEN` | Turso 토큰 (로컬은 비워 둠) |

@@ -10,6 +10,7 @@ export default async function PanelLayout({ children }: { children: React.ReactN
   const b = await one<{ n: number }>("SELECT COUNT(*) AS n FROM bookings WHERE status = 'requested'");
   const q = await one<{ n: number }>("SELECT COUNT(*) AS n FROM inquiries WHERE status = 'new'");
   const counts = { bookings: b?.n || 0, inquiries: q?.n || 0 };
+  const display = session.name || session.username;
   return (
     <div className="ad">
       <aside className="ad-side">
@@ -24,7 +25,18 @@ export default async function PanelLayout({ children }: { children: React.ReactN
           사이트 열기 ↗
         </a>
         <div className="who">
-          <b>{session.username}</b> 님 로그인 중
+          <Link href="/admin/account" className="me" title="내 계정 관리">
+            <span className="av" aria-hidden="true">
+              {display.slice(0, 1).toUpperCase()}
+            </span>
+            <span className="t">
+              <b>{display} 님</b>
+              <small>MASTER · 내 계정</small>
+            </span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m9 6 6 6-6 6" />
+            </svg>
+          </Link>
           <form action={logoutAction}>
             <button type="submit" className="lo">
               로그아웃
@@ -34,7 +46,7 @@ export default async function PanelLayout({ children }: { children: React.ReactN
       </aside>
       <AdminMobileNav
         counts={counts}
-        username={session.username}
+        username={display}
         logout={
           <form action={logoutAction}>
             <button type="submit">

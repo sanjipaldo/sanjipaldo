@@ -124,7 +124,7 @@ export default async function SettingsPage() {
               </div>
             ) : (
               <p className="sub" style={{ margin: 0 }}>
-                아이디·비밀번호는 서버 환경 변수(ADMIN_USERNAME, ADMIN_PASSWORD)로 관리돼요. 바꾸려면 환경 변수를 수정하고 다시 배포하세요.
+                이름·휴대폰 번호, 비밀번호 변경, 비밀번호 찾기 이메일은 <a href="/admin/account" style={{ color: "var(--ink)", fontWeight: 700, textDecoration: "underline" }}>내 계정</a>에서 관리해요.
               </p>
             )}
           </section>

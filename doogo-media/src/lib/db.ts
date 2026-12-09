@@ -104,6 +104,24 @@ const SCHEMA = [
     key TEXT PRIMARY KEY,
     value TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS admin_account (
+    id INTEGER PRIMARY KEY CHECK (id = 1), -- 마스터 관리자 한 명
+    password_hash TEXT,              -- 비어 있으면 환경 변수 ADMIN_PASSWORD로 로그인
+    name TEXT, phone TEXT,
+    email TEXT,                      -- 인증을 마친 비밀번호 찾기 이메일
+    email_verified_at TEXT,
+    pending_email TEXT, pending_code_hash TEXT, pending_expires_at INTEGER, pending_attempts INTEGER DEFAULT 0,
+    session_version INTEGER NOT NULL DEFAULT 1, -- 올리면 다른 기기의 로그인이 풀려요
+    password_changed_at TEXT,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS admin_reset_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
 ];
 
 const FILM_SEED: Array<[string, string, number]> = [
@@ -125,7 +143,7 @@ const FILM_SEED: Array<[string, string, number]> = [
 const PHOTO_CATS = ["제품", "제품", "제품", "모델", "모델", "제품", "제품", "모델", "모델", "제품", "모델", "모델", "제품", "모델", "모델", "제품", "제품", "제품", "제품", "제품", "모델", "제품", "제품", "제품", "모델", "제품", "푸드·리빙", "푸드·리빙", "제품", "모델", "푸드·리빙", "제품"];
 
 /** 스키마가 바뀌면 올려요 (Blob 방식에서 다시 마이그레이션할지 판단) */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 async function migrate(c: Client) {
   for (const sql of SCHEMA) await c.execute(sql);
@@ -344,6 +362,12 @@ export async function one<T = Record<string, unknown>>(sql: string, args: InArgs
 export async function run(sql: string, args: InArgs = []): Promise<number> {
   const r = await (blobMode() ? blobWrite((c) => c.execute({ sql, args })) : exec(sql, args));
   return r.lastInsertRowid !== undefined ? Number(r.lastInsertRowid) : 0;
+}
+
+/** 편의 함수: 실행 → 바뀐 행 수 (한 번만 쓰는 토큰처럼 '내가 바꿨는지'가 중요할 때) */
+export async function runCount(sql: string, args: InArgs = []): Promise<number> {
+  const r = await (blobMode() ? blobWrite((c) => c.execute({ sql, args })) : exec(sql, args));
+  return r.rowsAffected;
 }
 
 /** 여러 쓰기를 한 번에 실행 (Blob 방식에서는 내려받기·올리기를 한 번만 해요) */

@@ -28,11 +28,11 @@ export async function loginAction(_prev: ActionState, fd: FormData): Promise<Act
   }
   const username = clean(fd.get("username"), 100);
   const password = String(fd.get("password") || "").slice(0, 200);
-  if (!checkCredentials(username, password)) {
+  if (!(await checkCredentials(username, password))) {
     await new Promise((r) => setTimeout(r, 400));
     return { ok: false, message: "아이디 또는 비밀번호가 맞지 않아요." };
   }
-  await createSession(username);
+  await createSession();
   redirect("/admin");
 }
 

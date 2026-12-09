@@ -52,6 +52,8 @@ export type MailInput = {
   replyTo?: string;
   attachments?: Array<{ filename: string; content: Buffer; contentType?: string }>;
   log?: { targetType: "inquiry" | "booking" | "system"; targetId: number; kind: string };
+  /** 발송 기록에 남길 본문 (재설정 링크·인증번호처럼 기록에 남기면 안 되는 내용을 가릴 때) */
+  logText?: string;
 };
 
 export type MailResult = { status: "sent" | "failed" | "skipped"; error?: string };
@@ -99,7 +101,7 @@ export async function sendMail(input: MailInput): Promise<MailResult> {
           input.log.kind,
           to.join(", "),
           input.subject,
-          input.text,
+          input.logText ?? input.text,
           result.status,
           result.error || null,
         ],

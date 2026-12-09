@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { NavCounts } from "./AdminNav";
 
-type IconName = "menu" | "home" | "booking" | "inquiry" | "schedule" | "portfolio" | "settings" | "site" | "shield";
+type IconName = "menu" | "home" | "booking" | "inquiry" | "schedule" | "portfolio" | "settings" | "site" | "shield" | "user";
 
 function Icon({ name, size = 24 }: { name: IconName; size?: number }) {
   const p = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
@@ -69,6 +69,13 @@ function Icon({ name, size = 24 }: { name: IconName; size?: number }) {
           <path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" />
         </svg>
       );
+    case "user":
+      return (
+        <svg {...p}>
+          <circle cx="12" cy="8.5" r="4" />
+          <path d="M4.5 20.5c.9-3.6 3.9-6 7.5-6s6.6 2.4 7.5 6" />
+        </svg>
+      );
     case "shield":
       return (
         <svg {...p}>
@@ -90,10 +97,11 @@ const GROUPS: Array<{ title: string; items: Array<{ href: string; label: string;
     ],
   },
   {
-    title: "사이트",
+    title: "사이트 · 계정",
     items: [
       { href: "/admin/portfolio", label: "포트폴리오", icon: "portfolio" },
       { href: "/admin/settings", label: "사이트 설정", icon: "settings" },
+      { href: "/admin/account", label: "내 계정 · 비밀번호", icon: "user" },
     ],
   },
 ];
@@ -153,10 +161,10 @@ export default function AdminMobileNav({ counts, username, logout }: { counts: N
             <span className="ico">
               <Icon name="shield" size={22} />
             </span>
-            <span className="t">
-              <small>ADMIN</small>
+            <Link href="/admin/account" className="t" onClick={() => setOpen(false)}>
+              <small>MASTER · 내 계정</small>
               <b>{username} 님</b>
-            </span>
+            </Link>
             <button type="button" className="x" aria-label="메뉴 닫기" onClick={() => setOpen(false)}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" />
