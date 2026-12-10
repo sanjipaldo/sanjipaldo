@@ -8,7 +8,7 @@
 // 관리자가 따로 허락해야 함 — 상품의 매입처 이름은 그대로). 그래서 지운 이름을 '영구 삭제한 공급사'(supplier-deleted.ts)에 적어
 // 주문 동기화가 공급사를 다시 만들거나 정산 표·오늘 지급할 것·정산 메일에 다시 나오지 않게 합니다.
 // 같은 공급사인지는 이름 열쇠(supplierNameKey — 띄어쓰기·기호·(주) 무시, 주문 동기화 공급사 자동 등록과 같은 규칙)와 공급사 id로 봅니다.
-// 실제 홈택스·클로브에 발행한 세금계산서와 발주오라 매입처는 바꾸지 않습니다(DB센터 기록만).
+// 실제 홈택스·바로빌에 발행한 세금계산서와 발주오라 매입처는 바꾸지 않습니다(DB센터 기록만).
 import { eq, inArray, like, or, sql, type SQL } from "drizzle-orm";
 import { supplierNameKey } from "@repo/shared/baljuora-sales";
 import { BANK_ACCOUNT_STORE_KEY } from "@repo/shared/supplier-invoice";

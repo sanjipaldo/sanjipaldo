@@ -14,7 +14,7 @@ export type GroupableTaxItem = {
 };
 export type TaxPartnerGroup<T extends GroupableTaxItem> = { key: string; name: string; businessNumber: string | null; ceoName: string | null; email: string | null; total: number; items: T[] };
 
-/** 발행 칸 거르기: 전체 · 발행 전(기록 없음) · 발행 대기(클로브 대기·홈택스 올리기 전) · 발행 완료 */
+/** 발행 칸 거르기: 전체 · 발행 전(기록 없음) · 발행 대기(바로빌 발행 전·홈택스 올리기 전) · 발행 완료 */
 export const TAX_ISSUE_FILTERS = ["all", "todo", "waiting", "done"] as const;
 export type TaxIssueFilter = (typeof TAX_ISSUE_FILTERS)[number];
 export const TAX_ISSUE_FILTER_LABELS: Record<TaxIssueFilter, string> = { all: "전체", todo: "발행 전", waiting: "발행 대기", done: "발행 완료" };

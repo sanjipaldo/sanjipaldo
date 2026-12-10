@@ -6,7 +6,7 @@
 //   발주오라 매입처관리대장하고 일치하게 맞추고, 정산서 최종 발급하고, 이메일로 보내고, 세금계산서 발행까지") —
 //   ① 판매 기간(날짜 칸·달력, 바꾸면 그 기간으로 다시 센 미리보기 · 빠지는 날은 다음 정산서가 이어서) → 발주오라 매입처관리대장 · DB센터 계산 ·
 //   지급 정산서 · 날짜별 비교 → ② 정산서 발급(금액을 고쳤으면 함께 · 지급일) → ③ 공급사에게 메일(거래명세서 PDF·엑셀) →
-//   ④ 판매수수료 공급사는 이 정산서의 판매 수수료 세금계산서(클로브 발행 요청 · 홈택스 엑셀).
+//   ④ 판매수수료 공급사는 이 정산서의 판매 수수료 세금계산서(바로빌로 발행 · 바로빌이 안 될 때 홈택스 엑셀).
 // - StatementRowChips: 정산 표 줄의 발급한 정산서·메일·세금계산서·넘어온 날 표시
 // 이 화면은 두고푸드 관리자만 봅니다(공급사 화면에는 '발주오라'를 쓰지 않음).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -16,14 +16,11 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpenCheck,
-  Bot,
   CalendarDays,
   CalendarRange,
   Check,
   CheckCircle2,
-  ClipboardCopy,
   Download,
-  ExternalLink,
   FileCheck2,
   FileSpreadsheet,
   Info,
@@ -53,6 +50,7 @@ import { AdminSheetModal } from "./admin-sheet-modal";
 import { formatDateTime, jsonInit, readData, saveResponseFile, won } from "./sales-admin-shared";
 import { shortDay } from "./settlement-labels";
 import { SettlementRangeCalendar } from "./settlement-range";
+import { BarobillIssueModal } from "./tax-invoice-barobill-issue";
 import "./supplier-settlement-adjust.css";
 
 export type LedgerMode = "baljuora" | "doogo";
@@ -136,7 +134,7 @@ type StatementView = {
   fee: {
     recordId: string;
     batchId: string;
-    channel: "clobe" | "hometax";
+    channel: "barobill" | "hometax";
     writeDate: string;
     commission: number;
     supply: number;
@@ -146,6 +144,8 @@ type StatementView = {
     at: string;
     by: string | null;
     record: FeeRecord;
+    /** 바로빌 발행 창(세금계산서 메뉴 매입처와 같은 창)을 여는 달·열쇠 */
+    barobill?: { month: string; partnerKey: string };
   } | null;
   history: StatementHistoryItem[];
 };
@@ -206,8 +206,8 @@ type AdjustView = {
   mailTo: string[];
 };
 
-type ClobeRequest = { url: string | null; expiresAt: string | null; text: string | null; reason: string | null };
-type FeeResult = { recordId: string; batchId: string; channel: "clobe" | "hometax"; amounts: { supply: number; tax: number; total: number }; request: ClobeRequest | null; view: AdjustView };
+type BarobillFeeTarget = { side: "purchase"; month: string; target: { kind: "commission"; partnerKey: string } };
+type FeeResult = { recordId: string; batchId: string; channel: "barobill" | "hometax"; amounts: { supply: number; tax: number; total: number }; barobill: BarobillFeeTarget | null; view: AdjustView };
 
 const KIND_TEXT: Record<LedgerLine["kind"], string> = { purchase: "발주", cancel: "취소", return: "반품·교환", voucher: "전표", payment: "지급", other: "기타" };
 
@@ -311,11 +311,6 @@ export function LedgerMatchLine({ match }: { match: LedgerMatch | null | undefin
 
 // ── 정산서 창(정산서 수정 · 발급 · 메일 · 판매 수수료 세금계산서) ─────────────────────────────────
 
-/** Claude 새 대화 주소(문구를 채워서 엶 — tax-invoice-clobe.tsx와 같은 규칙, 그 화면 CSS를 함께 받지 않으려고 따로 둠) */
-function claudeNewChatUrl(text: string) {
-  return `https://claude.ai/new?q=${encodeURIComponent(text)}`;
-}
-
 const WEEKDAY_NAMES = ["일", "월", "화", "수", "목", "금", "토"];
 
 /** "12.1(화)" */
@@ -348,7 +343,8 @@ function feeStatusText(fee: NonNullable<StatementView["fee"]>) {
   if (status === "issued") return { tone: "is-done", text: `발행 완료${fee.record?.issuedAt ? ` · ${shortDay(fee.record.issuedAt)}` : ""}${fee.record?.approvalNumber ? ` · 승인번호 ${fee.record.approvalNumber}` : ""}` };
   if (status === "cancelled") return { tone: "is-muted", text: "취소됨" };
   if (!fee.record) return { tone: "is-muted", text: "기록을 읽지 못했어요" };
-  return { tone: "is-wait", text: fee.channel === "clobe" ? "클로브 발행 대기" : "홈택스 올리기 전" };
+  if (fee.record.method === "clobe") return { tone: "is-wait", text: "발행 전(예전 클로브 요청)" };
+  return { tone: "is-wait", text: fee.channel === "hometax" ? "홈택스 올리기 전" : "바로빌 발행 전" };
 }
 
 type StepState = "done" | "now" | "todo" | "warn";
@@ -364,7 +360,8 @@ export function SettlementAdjustModal({ target, onClose, onSaved }: { target: Ad
   const [shippingText, setShippingText] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState("");
-  const [clobe, setClobe] = useState<ClobeRequest | null>(null);
+  // 바로빌 발행 창(세금계산서 메뉴 매입처와 같은 창) — 판매 수수료 세금계산서 한 장
+  const [barobill, setBarobill] = useState<{ month: string; partnerKey: string } | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const seq = useRef(0);
 
@@ -543,19 +540,22 @@ export function SettlementAdjustModal({ target, onClose, onSaved }: { target: Ad
     }
   };
 
-  const createFee = async (channel: "clobe" | "hometax") => {
+  const createFee = async (channel: "barobill" | "hometax") => {
     if (!view || !statement || !view.fee || busy) return;
-    const text = channel === "clobe"
-      ? `판매 수수료 세금계산서(${won(view.fee.commission)})를 클로브 발행 요청으로 만들까요?\n'클로브 발행 대기'로 기록하고, Claude에게 보낼 요청 문구를 보여 드려요. 클로브 미리보기를 확인한 뒤에만 발행돼요.`
-      : `판매 수수료 세금계산서(${won(view.fee.commission)})를 홈택스 일괄발급 엑셀로 만들까요?\n엑셀을 받아 홈택스에 올린 뒤 '발행 완료로 표시'를 눌러 주세요.`;
+    const text = channel === "barobill"
+      ? `판매 수수료 세금계산서(${won(view.fee.commission)})를 바로빌로 발행할까요?\n발행할 내용을 먼저 보여 드리고, 그 창에서 '바로빌로 발행'을 눌러야 발행돼요(국세청 전송).`
+      : `판매 수수료 세금계산서(${won(view.fee.commission)})를 홈택스 일괄발급 엑셀로 만들까요?\n바로빌이 안 될 때만 써 주세요. 엑셀을 받아 홈택스에 올린 뒤 '발행 완료로 표시'를 눌러 주세요.`;
     if (!window.confirm(text)) return;
     setBusy("fee");
     try {
       const result = await readData<FeeResult>(await apiFetch("/baljuora/admin/settlements/statement/fee", jsonInit("POST", { kind: target.kind, period: target.period, supplierName: target.supplierName, channel })));
       fill(result.view);
-      setClobe(result.request);
-      if (channel === "hometax") await downloadFee(result.batchId, result.view.statement?.fee?.writeDate ?? statement.to);
-      toast.success(channel === "clobe" ? "클로브 발행 요청을 만들었어요. 아래 문구를 Claude에게 보내 주세요." : "판매 수수료 세금계산서 엑셀을 만들었어요.");
+      if (channel === "hometax") {
+        await downloadFee(result.batchId, result.view.statement?.fee?.writeDate ?? statement.to);
+        toast.success("판매 수수료 세금계산서 엑셀을 만들었어요.");
+      } else if (result.barobill) {
+        setBarobill({ month: result.barobill.month, partnerKey: result.barobill.target.partnerKey });
+      }
       onSaved();
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : "판매 수수료 세금계산서를 만들지 못했습니다.");
@@ -573,25 +573,12 @@ export function SettlementAdjustModal({ target, onClose, onSaved }: { target: Ad
     await saveResponseFile(response, `홈택스_판매수수료_${target.supplierName}_${writeDate.slice(0, 7)}.xlsx`);
   };
 
-  const loadClobe = async (batchId: string) => {
-    setBusy("clobe");
-    try {
-      const result = await readData<{ request: ClobeRequest }>(await apiFetch("/baljuora/admin/tax-invoices/clobe-request", jsonInit("POST", { batchId })));
-      setClobe(result.request);
-    } catch (failure) {
-      toast.error(failure instanceof Error ? failure.message : "클로브 요청 문구를 만들지 못했습니다.");
-    } finally {
-      setBusy("");
-    }
-  };
-
   const markFee = async (recordId: string, status: "issued" | "prepared") => {
-    if (status === "prepared" && !window.confirm("발행 완료 표시를 되돌릴까요?\nDB센터 표시만 바뀌고 클로브·홈택스에서 발행한 세금계산서는 취소되지 않아요.")) return;
+    if (status === "prepared" && !window.confirm("발행 완료 표시를 되돌릴까요?\nDB센터 표시만 바뀌고 홈택스에서 발행한 세금계산서는 취소되지 않아요.")) return;
     setBusy("mark");
     try {
       await readData(await apiFetch("/baljuora/admin/tax-invoices/status", jsonInit("POST", { ids: [recordId], status })));
       toast.success(status === "issued" ? "판매 수수료 세금계산서를 발행 완료로 표시했어요." : "발행 완료 표시를 되돌렸어요.");
-      if (status === "issued") setClobe(null);
       await load(null);
       onSaved();
     } catch (failure) {
@@ -603,11 +590,11 @@ export function SettlementAdjustModal({ target, onClose, onSaved }: { target: Ad
 
   const cancelFee = async () => {
     if (!view || !statement?.fee || busy) return;
-    if (!window.confirm("이 정산서의 판매 수수료 세금계산서를 취소할까요?\n그 판매 날짜는 다시 월 판매 수수료(수수료 탭)에 들어가요. 클로브·홈택스에 이미 발행했다면 그쪽에서도 취소해 주세요.")) return;
+    if (!window.confirm("이 정산서의 판매 수수료 세금계산서를 취소할까요?\n그 판매 날짜는 다시 월 판매 수수료(수수료 탭)에 들어가요. 홈택스에 이미 올렸다면 그쪽에서도 취소해 주세요.")) return;
     setBusy("fee-cancel");
     try {
       fill(await readData<AdjustView>(await apiFetch("/baljuora/admin/settlements/statement/fee/cancel", jsonInit("POST", { kind: target.kind, period: target.period, supplierName: target.supplierName }))));
-      setClobe(null);
+      setBarobill(null);
       toast.success("판매 수수료 세금계산서를 취소했어요.");
       onSaved();
     } catch (failure) {
@@ -617,15 +604,12 @@ export function SettlementAdjustModal({ target, onClose, onSaved }: { target: Ad
     }
   };
 
-  const copyClobe = async () => {
-    if (!clobe?.text) return;
-    try {
-      await navigator.clipboard.writeText(clobe.text);
-      toast.success("문구를 복사했어요. 클로브가 연결된 Claude 대화에 붙여 넣어 주세요.");
-    } catch {
-      toast.error("복사가 막혔어요. 문구 칸을 길게 눌러 직접 복사해 주세요.");
-    }
-  };
+  // 바로빌 창이 발행을 마치면(성공·실패 모두) 이 창의 기록 상태를 새로 읽어요
+  const barobillTargets = useMemo(() => (barobill ? [{ kind: "commission" as const, partnerKey: barobill.partnerKey }] : []), [barobill]);
+  const afterBarobill = useCallback(() => {
+    void load(null);
+    onSaved();
+  }, [load, onSaved]);
 
   // 단계: ① 판매 기간·금액 맞추기 → ② 정산서 발급 → ③ 메일 → ④ 판매 수수료 세금계산서(판매수수료 공급사만)
   const issued = Boolean(statement) && !dirty;
@@ -658,6 +642,7 @@ export function SettlementAdjustModal({ target, onClose, onSaved }: { target: Ad
       : <button type="button" className="primary-action" onClick={() => void issue()} disabled={issueDisabled}>{busy === "issue" ? <Loader2 size={15} className="ssl-spin" aria-hidden="true" /> : <FileCheck2 size={15} aria-hidden="true" />} {statement ? "다시 발급" : "정산서 발급"}</button>;
 
   return (
+    <>
     <AdminSheetModal
       kicker={statement ? `${spanLabel(statement.from, statement.to)} 판매분 · 발급한 정산서` : `${target.periodLabel} · 정산서`}
       title={`${target.supplierName} 정산서`}
@@ -944,14 +929,15 @@ export function SettlementAdjustModal({ target, onClose, onSaved }: { target: Ad
                 <>
                   <p className="ssl-fee-line">
                     <span className={`ssl-chip ${feeStatusText(statement.fee).tone}`}>{feeStatusText(statement.fee).text}</span>
-                    판매 수수료 <b>{won(statement.fee.commission)}</b> · 공급가액 {won(statement.fee.supply)} · 세액 {won(statement.fee.tax)} · 작성일 {shortDay(statement.fee.writeDate)} · {statement.fee.channel === "clobe" ? "클로브" : "홈택스 엑셀"}
+                    판매 수수료 <b>{won(statement.fee.commission)}</b> · 공급가액 {won(statement.fee.supply)} · 세액 {won(statement.fee.tax)} · 작성일 {shortDay(statement.fee.writeDate)} · {statement.fee.channel === "hometax" ? "홈택스 엑셀" : "바로빌"}
                   </p>
                   {statement.fee.excludedDays.length > 0 && <p className="ssl-note">이미 월 판매 수수료로 청구한 날({runsText(statement.fee.excludedDays)})은 빼고 만들었어요.</p>}
+                  {statement.fee.record?.status === "issued" && statement.fee.record.method === "barobill" && <p className="ssl-note">바로빌로 발행했어요. 국세청 전송 상태·승인번호·발행 취소는 세금계산서 메뉴 › 매입처 › 바로빌 발행 내역에서 봐요.</p>}
                   <div className="ssl-actions is-wrap">
-                    {statement.fee.record?.status === "prepared" && statement.fee.channel === "clobe" && <button type="button" className="outline-button" onClick={() => void loadClobe(statement.fee!.batchId)} disabled={busy !== ""}><Bot size={15} aria-hidden="true" /> 클로브 요청 문구 보기</button>}
+                    {statement.fee.record?.status === "prepared" && statement.fee.channel !== "hometax" && statement.fee.barobill && <button type="button" className="primary-action is-soft" onClick={() => setBarobill(statement.fee!.barobill!)} disabled={busy !== ""}><Send size={15} aria-hidden="true" /> 바로빌로 발행</button>}
                     {statement.fee.record?.status === "prepared" && statement.fee.channel === "hometax" && <button type="button" className="outline-button" onClick={() => void downloadFee(statement.fee!.batchId, statement.fee!.writeDate)} disabled={busy !== ""}><Download size={15} aria-hidden="true" /> 홈택스 엑셀 받기</button>}
-                    {statement.fee.record?.status === "prepared" && <button type="button" className="primary-action is-soft" onClick={() => void markFee(statement.fee!.recordId, "issued")} disabled={busy !== ""}><CheckCircle2 size={15} aria-hidden="true" /> 발행 완료로 표시</button>}
-                    {statement.fee.record?.status === "issued" && <button type="button" className="outline-button" onClick={() => void markFee(statement.fee!.recordId, "prepared")} disabled={busy !== ""}><Undo2 size={15} aria-hidden="true" /> 발행 완료 되돌리기</button>}
+                    {statement.fee.record?.status === "prepared" && statement.fee.channel === "hometax" && <button type="button" className="primary-action is-soft" onClick={() => void markFee(statement.fee!.recordId, "issued")} disabled={busy !== ""}><CheckCircle2 size={15} aria-hidden="true" /> 발행 완료로 표시</button>}
+                    {statement.fee.record?.status === "issued" && statement.fee.record.method !== "barobill" && <button type="button" className="outline-button" onClick={() => void markFee(statement.fee!.recordId, "prepared")} disabled={busy !== ""}><Undo2 size={15} aria-hidden="true" /> 발행 완료 되돌리기</button>}
                     {statement.fee.record?.status !== "issued" && <button type="button" className="outline-button ssl-reset" onClick={() => void cancelFee()} disabled={busy !== ""}><X size={15} aria-hidden="true" /> 세금계산서 취소</button>}
                   </div>
                 </>
@@ -962,28 +948,12 @@ export function SettlementAdjustModal({ target, onClose, onSaved }: { target: Ad
                   </p>
                   {view.fee.excludedDays.length > 0 && <p className="ssl-note is-warn"><AlertTriangle size={14} aria-hidden="true" /> {view.fee.billedMonths.length > 0 ? `${view.fee.billedMonths.map((month) => `${Number(month.slice(5))}월`).join("·")}은 이미 월 판매 수수료로 청구해 ` : "다른 정산서로 청구한 "}{runsText(view.fee.excludedDays)} 판매분은 빼요.</p>}
                   <div className="ssl-actions is-wrap">
-                    <button type="button" className="primary-action is-soft" onClick={() => void createFee("clobe")} disabled={!statement || dirty || busy !== "" || view.fee.commission <= 0}><Bot size={15} aria-hidden="true" /> 클로브로 발행 요청</button>
-                    <button type="button" className="outline-button" onClick={() => void createFee("hometax")} disabled={!statement || dirty || busy !== "" || view.fee.commission <= 0}><FileSpreadsheet size={15} aria-hidden="true" /> 홈택스 엑셀로</button>
+                    <button type="button" className="primary-action is-soft" onClick={() => void createFee("barobill")} disabled={!statement || dirty || busy !== "" || view.fee.commission <= 0}><Send size={15} aria-hidden="true" /> 바로빌로 발행</button>
+                    <button type="button" className="outline-button" onClick={() => void createFee("hometax")} disabled={!statement || dirty || busy !== "" || view.fee.commission <= 0} title="바로빌이 안 될 때만"><FileSpreadsheet size={15} aria-hidden="true" /> 홈택스 엑셀로(바로빌이 안 될 때)</button>
                     <small>{!statement ? "정산서를 발급하면 만들 수 있어요." : dirty ? "바꾼 내용을 먼저 발급해 주세요." : view.fee.commission <= 0 ? "청구할 판매 수수료가 없어요." : "만든 판매 날짜는 월 판매 수수료(수수료 탭)에서 빠져요."}</small>
                   </div>
                 </>
               ) : null}
-              {clobe && (
-                <div className="ssl-clobe">
-                  {clobe.text ? (
-                    <>
-                      <p><Bot size={14} aria-hidden="true" /> 클로브가 연결된 Claude 대화에 이 문구를 보내면, 클로브 미리보기를 먼저 보여 주고 확인한 뒤에만 발행해요{clobe.expiresAt ? ` (${formatDateTime(clobe.expiresAt)}까지)` : ""}.</p>
-                      <textarea readOnly value={clobe.text} rows={4} onFocus={(event) => event.currentTarget.select()} aria-label="클로브 발행 요청 문구" />
-                      <div className="ssl-actions is-wrap">
-                        <button type="button" className="primary-action is-soft" onClick={() => void copyClobe()}><ClipboardCopy size={15} aria-hidden="true" /> 문구 복사</button>
-                        <a className="outline-button" href={claudeNewChatUrl(clobe.text)} target="_blank" rel="noopener noreferrer" onClick={() => void navigator.clipboard?.writeText(clobe.text ?? "").catch(() => undefined)}><ExternalLink size={14} aria-hidden="true" /> Claude 새 대화로 열기</a>
-                      </div>
-                    </>
-                  ) : (
-                    <p className="ssl-note is-warn"><AlertTriangle size={14} aria-hidden="true" /> {clobe.reason ?? "클로브 요청 문구를 만들지 못했어요."}</p>
-                  )}
-                </div>
-              )}
             </section>
           )}
 
@@ -1018,6 +988,16 @@ export function SettlementAdjustModal({ target, onClose, onSaved }: { target: Ad
         </div>
       )}
     </AdminSheetModal>
+    {barobill && (
+      <BarobillIssueModal
+        side="purchase"
+        month={barobill.month}
+        targets={barobillTargets}
+        onClose={() => setBarobill(null)}
+        onIssued={afterBarobill}
+      />
+    )}
+    </>
   );
 }
 
@@ -1033,7 +1013,7 @@ export type StatementRowSummary = {
   issuedPayout: number;
   changedAfterIssue: boolean;
   mail: { sentAt: string; to: string[]; stale: boolean } | null;
-  fee: { recordId: string; channel: "clobe" | "hometax"; commission: number; at: string } | null;
+  fee: { recordId: string; channel: "barobill" | "hometax"; commission: number; at: string } | null;
 };
 
 export function StatementRowChips({ statement, extraDays, commission }: { statement: StatementRowSummary | null | undefined; extraDays: string[] | undefined; commission: boolean }) {

@@ -1,10 +1,10 @@
-/* 세금계산서 거래처 팝업(.tid-*) · 세금계산서 양식 미리보기(.tif-*) · 클로브 발행 요청 창(.tic-*) — 2026-12-05 두 번째 요청. PC·휴대폰, 다크 모드는 postcss-doogo-dark가 바꿈. */
+/* 세금계산서 거래처 팝업(.tid-*) · 세금계산서 양식 미리보기(.tif-*) — 2026-12-05 두 번째 요청(2026-12-10 클로브 요청 창은 없앰). PC·휴대폰, 다크 모드는 postcss-doogo-dark가 바꿈. */
 
 /* 팝업은 화면 밖(body)에 그려져 페이지 버튼 모양을 못 받음 — 여기서 같은 모양으로 */
-.asm-dialog.tid-modal .outline-button, .asm-dialog.tic-modal .outline-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 16px; border: 1px solid var(--w-ink, #0e0f0c); border-radius: 999px; color: var(--w-ink, #0e0f0c); background: #fff; font-size: 13.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
-.asm-dialog.tid-modal .outline-button:hover:not(:disabled), .asm-dialog.tic-modal .outline-button:hover:not(:disabled) { background: var(--w-soft-2, #f2f4f1); }
-.asm-dialog.tid-modal .primary-action, .asm-dialog.tic-modal .primary-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 18px; border-radius: 999px; font-size: 14px; font-weight: 800; white-space: nowrap; }
-.asm-dialog.tid-modal button:disabled, .asm-dialog.tic-modal button:disabled { opacity: .45; cursor: default; }
+.asm-dialog.tid-modal .outline-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 16px; border: 1px solid var(--w-ink, #0e0f0c); border-radius: 999px; color: var(--w-ink, #0e0f0c); background: #fff; font-size: 13.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.asm-dialog.tid-modal .outline-button:hover:not(:disabled) { background: var(--w-soft-2, #f2f4f1); }
+.asm-dialog.tid-modal .primary-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 18px; border-radius: 999px; font-size: 14px; font-weight: 800; white-space: nowrap; }
+.asm-dialog.tid-modal button:disabled { opacity: .45; cursor: default; }
 
 /* ── 거래처 팝업 ─────────────────────────────────────────── */
 .tid-modal .asm-body { background: #fbfcfa; }
@@ -118,21 +118,18 @@
 .tif-receipt { display: flex; align-items: center; justify-content: center; flex: 0 0 auto; margin: 0; padding: 8px 16px; border-left: 1px solid var(--tif-line); background: var(--tif-soft); font-weight: 700; }
 .tif-receipt b { margin: 0 4px; color: var(--tif-ink); font-size: 15px; }
 
-/* ── 클로브 발행 요청 창 ─────────────────────────────────── */
-.tic-body { display: grid; gap: 14px; }
-.tic-steps { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; counter-reset: tic; }
-.tic-steps li { position: relative; display: grid; gap: 4px; padding: 12px 14px 12px 50px; border: 1px solid #e3e8df; border-radius: 14px; background: #fff; counter-increment: tic; }
-.tic-steps li::before { content: counter(tic); position: absolute; top: 12px; left: 14px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 999px; background: #163300; color: #fff; font-size: 13px; font-weight: 900; }
-.tic-steps b { font-size: 14.5px; color: var(--w-ink, #0e0f0c); }
-.tic-steps span { color: var(--w-body, #454745); font-size: 13px; line-height: 1.6; }
-.tic-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.tic-actions button { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; }
-.tic-text { display: grid; gap: 4px; font-size: 12.5px; font-weight: 700; color: var(--w-body, #454745); }
-.tic-text textarea { width: 100%; min-height: 150px; padding: 10px 12px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 12px; background: #f7f9f5; color: var(--w-ink, #0e0f0c); font-family: inherit; font-size: 13px; font-weight: 500; line-height: 1.6; resize: vertical; overflow-wrap: anywhere; word-break: break-all; }
-.tic-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.6; }
-.tic-note svg { flex: 0 0 auto; margin-top: 3px; color: #3c7a17; }
-.tic-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; width: 100%; }
-.tic-foot button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; }
+/* ── 기간 발행(2026-12-10): 이번에 낼 기간 · 발행한 기간 · 날짜별 줄 꼬리표 ── */
+.tid-periods { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: #f5f9ff; }
+.tid-period-now { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: #1b4f8a; font-size: 13px; line-height: 1.55; }
+.tid-period-now svg { flex: none; margin-top: 2px; }
+.tid-periods ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.tid-periods li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--w-body, #454745); font-size: 12.5px; }
+.tid-periods li > svg { color: #2f7a1c; }
+.tid-periods li.is-changed > svg { color: #b26a00; }
+.tid-periods li small { flex: 1 1 100%; color: #8a5a00; }
+.tid-tag { display: inline-flex; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-style: normal; font-weight: 800; vertical-align: 1px; }
+.tid-tag.is-overseas { color: #2f6a12; background: #e8f5dd; }
+.tid-tag.is-issued { color: #175c1a; background: #dff3d4; }
 
 @media (max-width: 720px) {
   .tid-tabs { grid-template-columns: 1fr 1fr; }
@@ -153,7 +150,7 @@
   .tif-party + .tif-party { border-left: 0; border-top: 2px solid var(--tif-line); }
   .tif-party-grid { grid-template-columns: 64px minmax(0, 1fr); }
   .tif-party-grid dd, .tif-party-grid dd.tif-wide, .tif-party-grid dd:nth-of-type(1) { grid-column: auto; }
-  .asm-dialog.tid-modal .outline-button, .asm-dialog.tic-modal .outline-button { white-space: normal; text-align: center; line-height: 1.3; padding: 8px 14px; }
+  .asm-dialog.tid-modal .outline-button { white-space: normal; text-align: center; line-height: 1.3; padding: 8px 14px; }
   .tif-sum { grid-template-columns: 1fr 1fr 1fr; }
   .tif-sum.is-exempt { grid-template-columns: 1fr 1fr; }
   .tif-sum .tif-sum-note { display: none; }
@@ -166,7 +163,4 @@
   .tif-foot dl { grid-template-columns: 1.6fr 1fr 1fr; flex-basis: 100%; }
   .tif-foot dl > div:nth-child(4), .tif-foot dl > div:nth-child(5) { display: none; }
   .tif-receipt { flex: 1 1 100%; border-left: 0; border-top: 1px solid var(--tif-line); }
-  .tic-steps li { padding: 12px 12px 12px 46px; }
-  .tic-actions button { flex: 1 1 150px; justify-content: center; }
-  .tic-foot > * { flex: 1 1 140px; }
 }

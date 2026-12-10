@@ -438,16 +438,26 @@ describe("정산서 발급 · 메일 · 판매 수수료 세금계산서(2026-12
     expect(dialog.querySelector(".ssl-steps li:nth-child(3)")?.className).toBe("is-warn");
   });
 
-  it("판매수수료 공급사: 클로브 발행 요청 → 문구 → 발행 완료로 표시 · 이미 월 청구한 날은 빼요", async () => {
+  it("판매수수료 공급사: 바로빌로 발행 → 바로빌 확인 창(매입처 · 이 정산서 한 장) → 발행 → 바로빌 발행 · 이미 월 청구한 날은 빼요", async () => {
     const fee = { rate: 10, goodsAmount: 32000, commission: 3200, days: ["2026-11-09", "2026-11-11"], excludedDays: ["2026-11-30"], billedMonths: ["2026-11"] };
     const base = { type: "commission", fee, statement: issuedStatement({ mail: { sentAt: "2026-12-07T06:10:00.000Z", to: ["ledger@example.com"], by: null, payout: 35500, version: 1, stale: false } }) };
-    const record = (status: string) => ({ status, method: "clobe", approvalNumber: status === "issued" ? "20261207-ABCD1234" : null, issuedAt: status === "issued" ? "2026-12-07" : null, totalAmount: 3520, batchId: "11111111-2222-3333-4444-555555555555" });
-    const feeStatement = (status: string) => ({ ...base.statement, fee: { recordId: "rec-1", batchId: "11111111-2222-3333-4444-555555555555", channel: "clobe", writeDate: "2026-11-15", commission: 3200, supply: 3200, tax: 320, days: fee.days, excludedDays: [], at: "2026-12-07T06:20:00.000Z", by: null, record: record(status) } });
+    const partnerKey = `${SUPPLIER}#w:2026-11-09`;
+    const record = (status: string) => ({ status, method: "barobill", approvalNumber: null, issuedAt: status === "issued" ? "2026-12-07" : null, totalAmount: 3520, batchId: "11111111-2222-3333-4444-555555555555" });
+    const feeStatement = (status: string) => ({ ...base.statement, fee: { recordId: "rec-1", batchId: "11111111-2222-3333-4444-555555555555", channel: "barobill", writeDate: "2026-11-15", commission: 3200, supply: 3200, tax: 320, days: fee.days, excludedDays: [], at: "2026-12-07T06:20:00.000Z", by: null, record: record(status), barobill: { month: "2026-11", partnerKey } } });
+    const docs = (issued: boolean) => ({ env: "live", side: "purchase", month: "2026-11", checkedAt: null, needsCheck: false, docs: issued ? [{ mgtKey: "DR01ABCDEF", attempt: 1, env: "live", side: "purchase", month: "2026-11", kind: "commission", partnerKey, partnerName: SUPPLIER, businessNumber: "1234567890", recordId: "rec-1", supply: 3200, tax: 320, total: 3520, writeDate: "20261115", receiptType: "02", email: "ledger@example.com", result: "issued", state: 3014, ntsState: 1, ntsSendKey: null, ntsResult: null, ntsSendDT: null, ntsResultDT: null, issueDT: null, code: null, message: null, createdAt: "2026-12-07T06:30:00.000Z", createdBy: "admin", checkedAt: null, cancelledAt: null, cancelledBy: null }] : [] });
     let status = "none";
     apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/baljuora/admin/settlements/statement/fee") {
         status = "prepared";
-        return json({ recordId: "rec-1", batchId: "11111111-2222-3333-4444-555555555555", channel: "clobe", amounts: { supply: 3200, tax: 320, total: 3520 }, request: { url: "https://doogofood.site/api/tax-invoices/clobe?t=x", expiresAt: "2026-12-10T06:20:00.000Z", text: "두고푸드 DB센터 세금계산서를 클로브로 발행해 줘.\n요청 주소: https://doogofood.site/api/tax-invoices/clobe?t=x", reason: null }, view: adjustView({ ...base, statement: feeStatement("prepared") }) });
+        return json({ recordId: "rec-1", batchId: "11111111-2222-3333-4444-555555555555", channel: "barobill", amounts: { supply: 3200, tax: 320, total: 3520 }, barobill: { side: "purchase", month: "2026-11", target: { kind: "commission", partnerKey } }, view: adjustView({ ...base, statement: feeStatement("prepared") }) });
+      }
+      if (path === "/baljuora/admin/tax-invoices/barobill/preview") {
+        return json({ env: "live", side: "purchase", month: "2026-11", writeDate: "20261115", supplierProblems: [], notReady: null, notFound: 0, missing: [], issuable: 1, testEmail: null, inProgress: false, limitDate: null,
+          items: [{ kind: "commission", partnerKey, partnerName: SUPPLIER, businessNumber: "1234567890", supply: 3200, tax: 320, total: 3520, writeDate: "20261115", receiptType: "02", itemCount: 1, itemSummary: "판매대행·마케팅대행 수수료(11.9~11.15 판매분)", sendTo: "ledger@example.com", buyerEmail: "ledger@example.com", blocked: null, warnings: [], lastDoc: null, range: null, note: "정산서 11.9~11.15", overseas: 0 }] });
+      }
+      if (path === "/baljuora/admin/tax-invoices/barobill/issue") {
+        status = "issued";
+        return json({ env: "live", batchId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", outcomes: [{ kind: "commission", partnerKey, partnerName: SUPPLIER, result: "issued", ok: true, mgtKey: "DR01ABCDEF", code: null, message: "바로빌로 발행했어요.", late: false, range: null }], remaining: [], docs: docs(true) });
       }
       if (path === "/baljuora/admin/tax-invoices/status") {
         status = JSON.parse(String(init?.body)).status;
@@ -455,31 +465,52 @@ describe("정산서 발급 · 메일 · 판매 수수료 세금계산서(2026-12
       }
       return json(adjustView({ ...base, statement: status === "none" ? base.statement : feeStatement(status) }));
     });
-    render(<SettlementAdjustModal target={TARGET} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const onSaved = vi.fn();
+    render(<SettlementAdjustModal target={TARGET} onClose={vi.fn()} onSaved={onSaved} />);
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByText("판매 수수료 세금계산서");
     expect(dialog.querySelector(".ssl-fee")?.textContent).toContain("판매 수수료 3,200원 · 물품 대금 32,000원 × 10% · 판매 날짜 2일");
     expect(dialog.querySelector(".ssl-fee")?.textContent).toContain("11월은 이미 월 판매 수수료로 청구해 11.30 판매분은 빼요");
     expect(dialog.querySelector(".ssl-steps li:nth-child(4)")?.className).toBe("is-now");
+    // 클로브는 없음 · 홈택스 엑셀은 바로빌이 안 될 때만
+    expect(dialog.textContent).not.toContain("클로브");
+    expect(within(dialog).getByRole("button", { name: "홈택스 엑셀로(바로빌이 안 될 때)" })).toBeTruthy();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: /클로브로 발행 요청/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "바로빌로 발행" }));
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain("바로빌로 발행할까요?");
     await waitFor(() => expect(postCalls("/baljuora/admin/settlements/statement/fee")).toHaveLength(1));
-    expect(bodyOf(postCalls("/baljuora/admin/settlements/statement/fee")[0])).toEqual({ kind: "weekly", period: "2026-11-09", supplierName: SUPPLIER, channel: "clobe" });
-    const text = await within(dialog).findByLabelText("클로브 발행 요청 문구") as HTMLTextAreaElement;
-    expect(text.value).toContain("클로브로 발행해 줘");
-    expect(dialog.textContent).toContain("클로브 발행 대기");
-    expect((within(dialog).getByRole("link", { name: /Claude 새 대화로 열기/ }) as HTMLAnchorElement).href).toContain("https://claude.ai/new?q=");
+    expect(bodyOf(postCalls("/baljuora/admin/settlements/statement/fee")[0])).toEqual({ kind: "weekly", period: "2026-11-09", supplierName: SUPPLIER, channel: "barobill" });
+    // 바로빌 확인 창이 정산서 창 위에 열림(세금계산서 메뉴 매입처와 같은 창)
+    const barobill = await screen.findByRole("dialog", { name: "2026년 11월 판매 수수료 세금계산서 바로빌 발행" });
+    await waitFor(() => expect(postCalls("/baljuora/admin/tax-invoices/barobill/preview")).toHaveLength(1));
+    expect(bodyOf(postCalls("/baljuora/admin/tax-invoices/barobill/preview")[0])).toEqual({ side: "purchase", month: "2026-11", targets: [{ kind: "commission", partnerKey }] });
+    await within(barobill).findByText("정산서 11.9~11.15", { exact: false });
+    expect(dialog.textContent).toContain("바로빌 발행 전");
+    // Esc는 맨 위(바로빌) 창만 닫음
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /바로빌 발행/ })).toBeNull());
+    expect(screen.getByRole("dialog")).toBe(dialog);
 
-    fireEvent.click(within(dialog).getByRole("button", { name: /발행 완료로 표시/ }));
-    await waitFor(() => expect(postCalls("/baljuora/admin/tax-invoices/status")).toHaveLength(1));
-    expect(bodyOf(postCalls("/baljuora/admin/tax-invoices/status")[0])).toEqual({ ids: ["rec-1"], status: "issued" });
-    await waitFor(() => expect(dialog.querySelector(".ssl-fee .ssl-chip")?.textContent).toBe("발행 완료 · 12.7 · 승인번호 20261207-ABCD1234"));
+    // 다시 '바로빌로 발행'(기록은 그대로 · 같은 창) → 발행
+    fireEvent.click(within(dialog).getByRole("button", { name: "바로빌로 발행" }));
+    const again = await screen.findByRole("dialog", { name: "2026년 11월 판매 수수료 세금계산서 바로빌 발행" });
+    expect(postCalls("/baljuora/admin/settlements/statement/fee")).toHaveLength(1);
+    fireEvent.click(await within(again).findByRole("button", { name: "1장 바로빌로 발행" }));
+    await waitFor(() => expect(postCalls("/baljuora/admin/tax-invoices/barobill/issue")).toHaveLength(1));
+    expect(bodyOf(postCalls("/baljuora/admin/tax-invoices/barobill/issue")[0])).toMatchObject({ side: "purchase", month: "2026-11", targets: [{ kind: "commission", partnerKey }], force: false });
+    // 발행을 마치면 정산서 창이 기록을 다시 읽어 '바로빌 발행'
+    await waitFor(() => expect(dialog.querySelector(".ssl-fee .ssl-chip")?.textContent).toBe("발행 완료 · 12.7"));
+    expect(dialog.textContent).toContain("바로빌로 발행했어요. 국세청 전송 상태·승인번호·발행 취소는 세금계산서 메뉴");
     expect(dialog.querySelector(".ssl-steps li:nth-child(4)")?.className).toBe("is-done");
+    expect(onSaved).toHaveBeenCalled();
+    // 바로빌로 낸 것은 '발행 완료 되돌리기'·'세금계산서 취소' 대신 바로빌 발행 내역에서
+    expect(within(dialog).queryByRole("button", { name: /발행 완료 되돌리기/ })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: /세금계산서 취소/ })).toBeNull();
+    expect(postCalls("/baljuora/admin/tax-invoices/status")).toHaveLength(0);
   });
 
   it("정산 표 줄 표시: 정산서 기간 · 메일 · 세금계산서 · 넘어온 날", () => {
-    const { container } = render(<StatementRowChips commission statement={{ from: "2026-11-10", to: "2026-11-16", payoutFrom: "2026-11-17", payoutTo: "2026-11-17", issuedAt: "2026-12-07T06:00:00.000Z", issuedBy: null, version: 1, issuedPayout: 37000, changedAfterIssue: true, mail: { sentAt: "2026-12-07T06:10:00.000Z", to: ["a@b.c"], stale: true }, fee: { recordId: "r", channel: "clobe", commission: 3200, at: "2026-12-07T06:20:00.000Z" } }} extraDays={["2026-11-02"]} />);
+    const { container } = render(<StatementRowChips commission statement={{ from: "2026-11-10", to: "2026-11-16", payoutFrom: "2026-11-17", payoutTo: "2026-11-17", issuedAt: "2026-12-07T06:00:00.000Z", issuedBy: null, version: 1, issuedPayout: 37000, changedAfterIssue: true, mail: { sentAt: "2026-12-07T06:10:00.000Z", to: ["a@b.c"], stale: true }, fee: { recordId: "r", channel: "barobill", commission: 3200, at: "2026-12-07T06:20:00.000Z" } }} extraDays={["2026-11-02"]} />);
     expect(container.textContent).toContain("정산서 11.10(화) ~ 11.16(월) · 발급 뒤 금액 바뀜");
     expect(container.textContent).toContain("메일 다시 보내야 함");
     expect(container.textContent).toContain("세금계산서 3,200원");

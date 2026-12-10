@@ -102,7 +102,7 @@ export function SupplierPurgeModal({ supplier, onClose, onDone }: {
               {view.keepItems.map((item) => <li key={item.key}><span>{item.label}</span><b>{item.count.toLocaleString("ko-KR")}</b></li>)}
             </ul>
           </section>
-          <p className="spg-info"><ShieldCheck size={15} aria-hidden="true" /><span>주문 동기화가 이 이름으로 공급사를 다시 만들지 않고, 정산 표·오늘 지급할 것·정산 메일에도 다시 나오지 않아요. 같은 이름으로 공급사를 직접 다시 등록하면 다시 보여요. 홈택스·클로브에 이미 발행한 세금계산서와 발주오라 매입처는 바뀌지 않아요.</span></p>
+          <p className="spg-info"><ShieldCheck size={15} aria-hidden="true" /><span>주문 동기화가 이 이름으로 공급사를 다시 만들지 않고, 정산 표·오늘 지급할 것·정산 메일에도 다시 나오지 않아요. 같은 이름으로 공급사를 직접 다시 등록하면 다시 보여요. 홈택스·바로빌에 이미 발행한 세금계산서와 발주오라 매입처는 바뀌지 않아요.</span></p>
           <label className="spg-confirm">
             <span>확인을 위해 공급사 이름 <b>{view.name}</b>을(를) 그대로 입력해 주세요</span>
             <input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder={view.name} autoComplete="off" disabled={busy}

@@ -102,7 +102,7 @@ export function TaxInvoiceHistory({ side: tabSide, refreshKey = 0 }: { side: Tax
     setBusy(true);
     try {
       const result = await readData<{ updated: number; warnings: string[] }>(await apiFetch("/baljuora/admin/tax-invoices/status", jsonInit("POST", { ids: [...selected], status: next })));
-      toast.success(`${result.updated.toLocaleString("ko-KR")}건을 ${next === "issued" ? "'발행 완료'로" : next === "prepared" ? "발행 전(클로브 발행 대기·홈택스 올리기 전)으로" : "'취소'로"} 바꿨어요.`);
+      toast.success(`${result.updated.toLocaleString("ko-KR")}건을 ${next === "issued" ? "'발행 완료'로" : next === "prepared" ? "발행 전으로" : "'취소'로"} 바꿨어요.`);
       result.warnings.forEach((warning) => toast.warning(warning));
       setSelected(new Set());
       await load();

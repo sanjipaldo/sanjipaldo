@@ -32,7 +32,8 @@ export type StatementMail = { sentAt: string; to: string[]; by: string | null; p
 export type StatementFee = {
   recordId: string;
   batchId: string;
-  channel: "clobe" | "hometax";
+  /** 발행 길: barobill(2026-12-10부터 · 예전 클로브 요청 기록도 바로빌로 냄) · hometax(홈택스 엑셀) */
+  channel: "barobill" | "hometax";
   writeDate: string;
   commission: number;
   supply: number;
@@ -125,7 +126,7 @@ function parseStatement(value: string | null | undefined): SupplierStatement | n
         ? {
           recordId: fee.recordId,
           batchId: str(fee.batchId, 80),
-          channel: fee.channel === "hometax" ? "hometax" : "clobe",
+          channel: fee.channel === "hometax" ? "hometax" : "barobill",
           writeDate: DATE_RE.test(str(fee.writeDate, 10)) ? str(fee.writeDate, 10) : parsed.to,
           commission: int(fee.commission),
           supply: int(fee.supply),

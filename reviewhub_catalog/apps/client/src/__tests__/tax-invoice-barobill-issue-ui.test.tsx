@@ -1,5 +1,6 @@
-// 세금계산서 메뉴 매출처 '바로빌로 발행'(2026-12-10 바로빌 2단계): 발행 방법 · 확인 창(시험/운영 안내 · 메일 보낼 곳 · 못 보내는 까닭) →
-// 발행(남은 것 이어서) → 결과(발행 파랑 · 실패 빨강) → 가산세가 있어도 발급 · 바로빌 발행 내역(상태·승인번호·발행 취소·바로빌에서 보기) · 매입처에는 없음.
+// 세금계산서 메뉴 '바로빌로 발행'(2026-12-10 바로빌 2단계 · 같은 날 "클로브 삭제 — 바로빌 하나만" · 기간 발행 · 매입처): 확인 창(시험/운영 안내 · 메일 보낼 곳 ·
+// 못 보내는 까닭) → 발행(남은 것 이어서) → 결과(발행 파랑 · 실패 빨강) → 가산세가 있어도 발급 · 바로빌 발행 내역(상태·승인번호·발행 취소·바로빌에서 보기) ·
+// 매입처 판매 수수료 · 이번 달(진행 중) 기간 끝날 고르기.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -92,17 +93,15 @@ describe("매출처 '바로빌로 발행'", () => {
       }
       return undefined;
     });
-    render(<TaxInvoiceIssuePanel side="sales" month="2026-11" />);
-    const radio = await screen.findByRole("radio", { name: /바로빌로 발행/ });
-    // 시험/운영 표시(발행 내역 응답의 env)
-    await waitFor(() => expect(within(radio).getByText("시험")).toBeTruthy());
-    fireEvent.click(radio);
-    expect(radio.getAttribute("aria-checked")).toBe("true");
-    expect(window.localStorage.getItem("doogo:tax-invoice-channel")).toBe("barobill");
-    expect(screen.getByText(/국세청으로 가지 않고, 메일은 '시험 발행 받는 메일'로 가요/)).toBeTruthy();
-    expect(screen.getByRole("region", { name: "바로빌 발행 내역" })).toBeTruthy();
+    const { container } = render(<TaxInvoiceIssuePanel side="sales" month="2026-11" />);
+    // 발행 방법 고르기 없이 바로빌 하나 · 시험/운영 표시(발행 내역 응답의 env)
+    await screen.findByRole("region", { name: "바로빌 발행 내역" });
+    const line = container.querySelector(".tix-barobill-line") as HTMLElement;
+    await waitFor(() => expect(within(line).getByText("시험")).toBeTruthy());
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(within(line).getByText(/국세청으로 가지 않고, 메일은 '시험 발행 받는 메일'로 가요/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /발행 전 2건 모두 발행/ }));
+    fireEvent.click(screen.getByRole("button", { name: "2026년 11월 발행 전 2건 모두 바로빌로 발행" }));
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByText("시험 서버로 발행해요");
     expect(callsTo("/barobill/preview", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", targets: [{ kind: "taxable", partnerKey: "s-health" }, { kind: "exempt", partnerKey: "s-green" }] });
@@ -141,7 +140,6 @@ describe("매출처 '바로빌로 발행'", () => {
   });
 
   it("운영: 확인 창 운영 안내 · 발행 내역 상태·승인번호 · 발행 취소(확인 창) · 바로빌에서 보기 · 줄 칩 · 확인한 지 오래면 저절로 상태 확인", async () => {
-    window.localStorage.setItem("doogo:tax-invoice-channel", "barobill");
     const liveDocs = [
       doc({ env: "live", mgtKey: "DG0001", recordId: "r-health" }),
       doc({ env: "live", mgtKey: "DG0002", kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", total: 90000, recordId: "r-green", ntsState: 4, ntsSendKey: "20261130-41000012-12345678", email: "green@example.com" }),
@@ -204,17 +202,88 @@ describe("매출처 '바로빌로 발행'", () => {
     expect(within(dialog).getByRole("button", { name: /2장 바로빌로 발행/ })).toBeTruthy();
   });
 
-  it("매입처 탭에는 바로빌이 없고 저장된 바로빌 선택은 클로브로 보임 · 바로빌 내역을 부르지 않음", async () => {
-    window.localStorage.setItem("doogo:tax-invoice-channel", "barobill");
-    stubApi((url) => {
+  it("매입처: 판매 수수료 '발행' → 확인 창(공급사 메일 · 청구 · 기간 칸 없음) · 매입처 바로빌 발행 내역", async () => {
+    stubApi((url, method, body) => {
       if (url.pathname === `${BASE}/month`) return json(purchaseMonth);
+      if (url.pathname === `${BASE}/barobill/docs`) return json({ ...docsView("test", []), side: "purchase" });
+      if (url.pathname === `${BASE}/barobill/preview` && method === "POST") {
+        return json({ env: "live", side: "purchase", month: "2026-11", writeDate: "20261130", supplierProblems: [], notReady: null, notFound: 0, missing: [], issuable: 1, testEmail: null, inProgress: false, limitDate: null,
+          items: [previewItem({ kind: "commission", partnerKey: "sup-spring", partnerName: "봄날농원", businessNumber: "2223344444", supply: 8182, tax: 818, total: 9000, receiptType: "02", itemSummary: "판매대행·마케팅대행 수수료(11월분)", buyerEmail: "spring@example.com", sendTo: "spring@example.com", warnings: ["아직 수수료를 입금받지 않아 청구(02)로 나가요."] })] });
+      }
+      void body;
       return undefined;
     });
     render(<TaxInvoiceIssuePanel side="purchase" month="2026-11" />);
-    const group = await screen.findByRole("radiogroup", { name: "발행 방법" });
-    expect(within(group).queryByRole("radio", { name: /바로빌/ })).toBeNull();
-    expect(within(group).getByRole("radio", { name: /클로브로 발행/ }).getAttribute("aria-checked")).toBe("true");
-    expect(callsTo("/barobill/docs")).toHaveLength(0);
-    expect(screen.queryByRole("region", { name: "바로빌 발행 내역" })).toBeNull();
+    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
+    expect(await within(panel).findByRole("region", { name: "바로빌 발행 내역" })).toBeTruthy();
+    expect(callsTo("/barobill/docs").at(-1)!.url.searchParams.get("side")).toBe("purchase");
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(within(panel).getByText("입금 전 · 청구")).toBeTruthy();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "발행" }));
+    const dialog = await screen.findByRole("dialog", { name: "2026년 11월 판매 수수료 세금계산서 바로빌 발행" });
+    await within(dialog).findByText("실제 세금계산서가 발행돼요");
+    expect(callsTo("/barobill/preview", "POST")[0]!.body).toEqual({ side: "purchase", month: "2026-11", targets: [{ kind: "commission", partnerKey: "sup-spring" }] });
+    expect(within(dialog).getByText(/발행하면 바로 공급사 메일로 가고/)).toBeTruthy();
+    expect(within(dialog).getByText(/메일 → spring@example.com/)).toBeTruthy();
+    expect(within(dialog).getByText(/· 청구/)).toBeTruthy();
+    expect(within(dialog).getByText("아직 수수료를 입금받지 않아 청구(02)로 나가요.")).toBeTruthy();
+    // 매입처는 기간 끝날 칸 없음
+    expect(within(dialog).queryByLabelText("세금계산서 기간 끝날")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "1장 바로빌로 발행" })).toBeTruthy();
+  });
+
+  it("이번 달(진행 중): 줄 '지금까지 발행' → 확인 창 기간 끝날(오늘까지) → 끝날을 앞당기면 다시 확인 · 이번에 낼 것이 없는 거래처는 까닭", async () => {
+    const decemberMonth = {
+      ...salesMonth, month: "2026-12", writeDate: "20261205", inProgress: true, today: "2026-12-05", limitDate: "2026-12-05",
+      items: [
+        item({ kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", supply: 26000, total: 26000, itemSummary: "사과 5kg", range: { from: "2026-12-04", to: "2026-12-05" }, firstOpen: "2026-12-04",
+          periods: [{ recordId: "r-dec-green", from: "2026-12-01", to: "2026-12-03", status: "issued", method: "barobill", supply: 38000, tax: 0, total: 38000, issuedAt: "2026-12-04", approvalNumber: null, currentTotal: 38000, changed: false }] }),
+        item({ kind: "taxable", partnerKey: "s-health", partnerName: "건강상회", businessNumber: "3334455556", supply: 30000, tax: 3000, total: 33000, range: { from: "2026-12-01", to: "2026-12-05" }, firstOpen: "2026-12-01", periods: [] })
+      ]
+    };
+    stubApi((url, method, body) => {
+      if (url.pathname === `${BASE}/month`) return json(decemberMonth);
+      if (url.pathname === `${BASE}/barobill/docs`) return json({ ...docsView("test", []), month: "2026-12" });
+      if (url.pathname === `${BASE}/barobill/preview` && method === "POST") {
+        const target = (body?.targets as Array<{ kind: string; partnerKey: string; to?: string }>)[0]!;
+        const to = target.to ?? "2026-12-05";
+        if (to < "2026-12-04") {
+          return json({ env: "test", side: "sales", month: "2026-12", writeDate: "20261205", supplierProblems: [], notReady: null, notFound: 1, issuable: 0, testEmail: "me@doogo.test", inProgress: true, limitDate: "2026-12-05", items: [],
+            missing: [{ kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", reason: "12월 1일 ~ 12월 3일까지는 이미 발행했어요 — 끝날을 12월 4일 뒤로 골라 주세요." }] });
+        }
+        return json({ env: "test", side: "sales", month: "2026-12", writeDate: "20261205", supplierProblems: [], notReady: null, notFound: 0, missing: [], issuable: 1, testEmail: "me@doogo.test", inProgress: true, limitDate: "2026-12-05",
+          items: [previewItem({ kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", businessNumber: "1234567890", supply: to === "2026-12-04" ? 13000 : 26000, tax: 0, total: to === "2026-12-04" ? 13000 : 26000, writeDate: to.replace(/-/g, ""), range: { from: "2026-12-04", to }, sendTo: "me@doogo.test" })] });
+      }
+      return undefined;
+    });
+    render(<TaxInvoiceIssuePanel side="sales" month="2026-12" />);
+    const panel = await screen.findByRole("region", { name: "2026년 12월 매출처 세금계산서·계산서" });
+    expect(within(panel).getByText("2026년 12월 · 진행 중 · 12월 1일 ~ 12월 5일")).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: /모두 바로빌로 발행/ })).toBeNull();
+    const green = within(panel).getByRole("button", { name: "그린마켓 자세히 보기" }).closest(".tix-group") as HTMLElement;
+    expect(within(green).getByText(/12월 4일 ~ 12월 5일 \(오늘까지\)/)).toBeTruthy();
+    expect(within(within(green).getByRole("list", { name: "발행한 기간" })).getByText("12월 1일 ~ 12월 3일")).toBeTruthy();
+
+    fireEvent.click(within(green).getByRole("button", { name: "지금까지 발행" }));
+    const dialog = await screen.findByRole("dialog", { name: "2026년 12월 세금계산서 시험 발행" });
+    await within(dialog).findByText(/12월 4일 ~ 12월 5일/);
+    expect(callsTo("/barobill/preview", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-12", targets: [{ kind: "exempt", partnerKey: "s-green" }] });
+    const end = within(dialog).getByLabelText("세금계산서 기간 끝날") as HTMLInputElement;
+    expect(end.value).toBe("2026-12-05");
+    expect(end.max).toBe("2026-12-05");
+    expect(within(dialog).getByText(/이번 달은 진행 중이라/)).toBeTruthy();
+    expect(within(dialog).getByText(/작성일자 2026.12.05/)).toBeTruthy();
+
+    // 끝날을 4일로 → 다시 확인(to 4일) → 13,000원 · 작성일자 4일
+    fireEvent.change(end, { target: { value: "2026-12-04" } });
+    await waitFor(() => expect(callsTo("/barobill/preview", "POST")).toHaveLength(2));
+    expect(callsTo("/barobill/preview", "POST")[1]!.body).toEqual({ side: "sales", month: "2026-12", targets: [{ kind: "exempt", partnerKey: "s-green", to: "2026-12-04" }] });
+    await within(dialog).findByText(/작성일자 2026.12.04/);
+    // 이미 낸 날(3일) 앞이면 낼 것이 없다는 까닭
+    fireEvent.change(within(dialog).getByLabelText("세금계산서 기간 끝날"), { target: { value: "2026-12-02" } });
+    const missing = await within(dialog).findByRole("list", { name: "이번에 낼 것이 없는 세금계산서" });
+    expect(within(missing).getByText(/12월 1일 ~ 12월 3일까지는 이미 발행했어요/)).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "시험 서버로 0장 발행" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 // 세금계산서 메뉴(2026-12-05 관리자 요청 "정산 메뉴 밑에 세금계산서 — 위에 매출처·매입처, 버튼을 누르면 발행, 기록이 보이고,
-// 몇 월부터 몇 월까지 어떻게 발행했는지 한 방에"): 탭 · 원클릭 발행(기록 + 홈택스 엑셀) · 발행 완료로 표시 · 발행 기록 기간·검색·상태 바꾸기.
+// 몇 월부터 몇 월까지 어떻게 발행했는지 한 방에"): 탭 · 발행(바로빌 확인 창) · 바로빌이 안 될 때 홈택스 엑셀 · 발행 완료로 표시 · 발행 기록 기간·검색·상태 바꾸기.
+// 2026-12-10 "클로브는 전부 삭제 — 바로빌 하나만" · "12월(이번 달)도 동기화할 때마다 보이게" · 매입처 물품 대금 세금계산서 받기.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -35,8 +36,8 @@ const item = (partial: Record<string, unknown>) => ({ partnerKey: "k", businessN
 function salesMonth(state: "fresh" | "prepared" | "issued") {
   const status = state === "fresh" ? null : state;
   const items = [
-    item({ kind: "taxable", partnerKey: "s-health", partnerName: "건강상회", businessNumber: "3334455556", ceoName: "이대표", supply: 30000, tax: 3000, total: 33000, itemSummary: "홍삼정", status, recordId: status ? "r-health" : null, issuedAt: state === "issued" ? "2026-12-05" : null }),
-    item({ kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", supply: 90000, total: 90000, itemSummary: "사과 5kg 외 1건", status, recordId: status ? "r-green" : null, issuedAt: state === "issued" ? "2026-12-05" : null })
+    item({ kind: "taxable", partnerKey: "s-health", partnerName: "건강상회", businessNumber: "3334455556", ceoName: "이대표", supply: 30000, tax: 3000, total: 33000, itemSummary: "홍삼정", status, method: status ? "hometax_file" : null, recordId: status ? "r-health" : null, issuedAt: state === "issued" ? "2026-12-05" : null }),
+    item({ kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", supply: 90000, total: 90000, itemSummary: "사과 5kg 외 1건", status, method: status ? "hometax_file" : null, recordId: status ? "r-green" : null, issuedAt: state === "issued" ? "2026-12-05" : null })
   ];
   const kind = (total: number) => ({ count: 1, issued: state === "issued" ? 1 : 0, prepared: state === "prepared" ? 1 : 0, supply: total, tax: 0, total });
   return {
@@ -83,14 +84,42 @@ function renderPage(entry = "/admin/taxInvoices") {
   return render(<MemoryRouter initialEntries={[entry]}><TaxInvoiceAdmin /><Location /></MemoryRouter>);
 }
 
+// 이번 달(12월 · 진행 중): 오늘(12월 5일)까지 — 그린마켓은 1~3일을 바로빌로 냈고 4~5일이 남음
+const decemberMonth = {
+  ready: true, side: "sales", month: "2026-12", writeDate: "20261205", supplierProblems: [], lineCount: 3, inProgress: true, today: "2026-12-05", limitDate: "2026-12-05", overseasLines: 1, overseasCategories: ["🛒 해외직구"],
+  items: [
+    item({ kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", supply: 26000, total: 26000, itemSummary: "사과 5kg", range: { from: "2026-12-04", to: "2026-12-05" }, firstOpen: "2026-12-04",
+      periods: [{ recordId: "r-dec-green", from: "2026-12-01", to: "2026-12-03", status: "issued", method: "barobill", supply: 38000, tax: 0, total: 38000, issuedAt: "2026-12-04", approvalNumber: null, currentTotal: 38000, changed: false }] }),
+    item({ kind: "exempt", partnerKey: "s-health", partnerName: "건강상회", businessNumber: "3334455556", ceoName: "이대표", supply: 33000, total: 33000, itemSummary: "홍삼정", overseas: 1, range: { from: "2026-12-01", to: "2026-12-05" }, firstOpen: "2026-12-01", periods: [] })
+  ],
+  orphans: [], skipped: [], totals: zero, byKind: { taxable: zero, exempt: { ...zero, count: 2, total: 59000 } }, pending: 2, batches: []
+};
+
+// 12월 그린마켓 1~3일 운영 발행(국세청 전송 완료) — 칩은 그 기간 줄에만(아직 발행 전인 4~5일 줄에는 붙지 않음)
+const greenDecemberDoc = {
+  mgtKey: "DG7B2E4C9A1D3F5E6A8B0C2D", attempt: 1, env: "live", side: "sales", kind: "exempt", month: "2026-12", partnerKey: "s-green", partnerName: "그린마켓", businessNumber: "1234567890",
+  recordId: "r-dec-green", supply: 38000, tax: 0, total: 38000, writeDate: "20261203", receiptType: "01", email: null, createdAt: "2026-12-04T01:00:00.000Z", createdBy: "admin",
+  result: "issued", code: 1, message: null, state: 3014, ntsState: 4, ntsSendKey: "20261203-41000012-55555555", ntsResult: null, ntsSendDT: null, ntsResultDT: null, issueDT: null, checkedAt: null, cancelledAt: null, cancelledBy: null
+};
+const barobillDocs = (side: string, month: string) => ({ env: "test", side, month, docs: side === "sales" && month === "2026-12" ? [greenDecemberDoc] : [], checkedAt: null, needsCheck: false });
+
 function standardApi(state: { sales: "fresh" | "prepared" | "issued" }) {
   stubApi((url, method, body) => {
     if (url.pathname === "/api/baljuora/admin/hometax/settings") return json({ settings: SETTINGS });
     if (url.pathname === "/api/baljuora/admin/sales/summary") return json({ sync: { at: "2026-12-05T00:00:00.000Z", jobId: "j1", start: "2026-10-01", end: "2026-12-05", complete: true, lines: 4, buyers: 3, error: null } });
-    if (url.pathname === "/api/baljuora/admin/tax-invoices/month") return json(url.searchParams.get("side") === "purchase" ? purchaseMonth : salesMonth(state.sales));
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/month") {
+      if (url.searchParams.get("side") === "purchase") return json(purchaseMonth);
+      return json(url.searchParams.get("month") === "2026-12" ? decemberMonth : salesMonth(state.sales));
+    }
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill/docs") return json(barobillDocs(url.searchParams.get("side") ?? "sales", url.searchParams.get("month") ?? ""));
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill/preview" && method === "POST") {
+      const asked = (body as { targets: Array<{ kind: string; partnerKey: string }> }).targets;
+      return json({ env: "test", side: "sales", month: (body as { month: string }).month, writeDate: "20261130", supplierProblems: [], notReady: null, notFound: 0, missing: [], issuable: asked.length, testEmail: "me@doogo.test", inProgress: false, limitDate: "2026-11-30",
+        items: asked.map((target) => ({ kind: target.kind, partnerKey: target.partnerKey, partnerName: target.partnerKey, businessNumber: "1234567890", supply: 1000, tax: 0, total: 1000, writeDate: "20261130", receiptType: "01", itemCount: 1, itemSummary: null, sendTo: "me@doogo.test", buyerEmail: null, blocked: null, warnings: [], lastDoc: null, range: { from: "2026-11-01", to: "2026-11-30" }, note: null, overseas: 0 })) });
+    }
     if (url.pathname === "/api/baljuora/admin/tax-invoices/issue" && method === "POST") {
       state.sales = "prepared";
-      return json({ batch: { id: "11111111-2222-4333-8444-555555555555", side: (body as { side: string }).side, month: "2026-11", channel: "hometax", count: 2, kinds: { taxable: 1, exempt: 1, commission: 0 }, totals: { ...zero, count: 2, total: 123000 }, files: [{ kind: "taxable", part: 1, parts: 1, count: 1 }, { kind: "exempt", part: 1, parts: 1, count: 1 }] }, request: null, alreadyIssued: [], notFound: 0, skipped: [] });
+      return json({ batch: { id: "11111111-2222-4333-8444-555555555555", side: (body as { side: string }).side, month: "2026-11", count: 2, kinds: { taxable: 1, exempt: 1, commission: 0 }, totals: { ...zero, count: 2, total: 123000 }, files: [{ kind: "taxable", part: 1, parts: 1, count: 1 }, { kind: "exempt", part: 1, parts: 1, count: 1 }] }, alreadyIssued: [], notFound: 0, skipped: [] });
     }
     if (url.pathname === "/api/baljuora/admin/tax-invoices/file") return new Response(new Blob(["xlsx"]), { status: 200, headers: { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`홈택스_${url.searchParams.get("kind")}.xlsx`)}` } });
     if (url.pathname === "/api/baljuora/admin/tax-invoices/status" && method === "POST") {
@@ -121,7 +150,7 @@ afterEach(() => {
 });
 
 describe("세금계산서 메뉴", () => {
-  it("매출처 탭: 지난달 거래처 목록 → 원클릭 발행(기록 + 엑셀 두 개) → 발행 완료로 표시", async () => {
+  it("처음 열면 이번 달(진행 중) · 지난달 발행 전 알림 → 지난달로 · 원클릭은 바로빌 확인 창 · 바로빌이 안 될 때 홈택스 엑셀 → 발행 완료로 표시", async () => {
     const state = { sales: "fresh" as "fresh" | "prepared" | "issued" };
     standardApi(state);
     renderPage();
@@ -131,7 +160,39 @@ describe("세금계산서 메뉴", () => {
     expect(tabs.map((tab) => tab.querySelector("strong")?.textContent)).toEqual(["매출처", "매입처"]);
     expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
 
+    // 이번 달(12월) 진행 중: 오늘까지 · 한 번에 모두 내는 버튼 대신 '지금까지 발행'
+    const december = await screen.findByRole("region", { name: "2026년 12월 매출처 세금계산서·계산서" });
+    expect(within(december).getByText("2026년 12월 · 진행 중 · 12월 1일 ~ 12월 5일")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "발행할 달" }).querySelector("strong")?.textContent).toBe("2026년 12월진행 중");
+    expect(screen.getByRole("button", { name: "이번 달 2026년 12월 · 진행 중" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(december).queryByRole("button", { name: /모두 바로빌로 발행/ })).toBeNull();
+    expect(within(december).getByText(/이번 달은 진행 중이라 한 번에 모두 내지 않아요/)).toBeTruthy();
+    expect(within(december).getAllByRole("button", { name: "지금까지 발행" })).toHaveLength(2);
+    // 그린마켓: 1~3일은 바로빌로 냈고(발행한 기간) 이번에는 4~5일
+    const green = within(december).getByRole("button", { name: "그린마켓 자세히 보기" }).closest(".tix-group") as HTMLElement;
+    expect(within(green).getByText(/12월 4일 ~ 12월 5일 \(오늘까지\)/)).toBeTruthy();
+    const periods = within(green).getByRole("list", { name: "발행한 기간" });
+    expect(within(periods).getByText("12월 1일 ~ 12월 3일")).toBeTruthy();
+    expect(within(periods).getByText(/38,000원 · 바로빌 · 12.04 발행/)).toBeTruthy();
+    // 바로빌로 낸 기간은 여기서 되돌리지 않음(바로빌 발행 내역에서 발행 취소)
+    expect(within(periods).queryByRole("button", { name: /되돌리기/ })).toBeNull();
+    // 국세청 전송 칩은 1~3일 기간 줄에만 — 아직 발행 전인 4~5일 줄(줄 상태)에는 붙지 않음
+    expect(await within(periods).findByText("국세청 전송 완료")).toBeTruthy();
+    expect(within(green.querySelector(".tix-row-state") as HTMLElement).queryByText("국세청 전송 완료")).toBeNull();
+    expect(within(green.querySelector(".tix-row-state") as HTMLElement).getByText("아직 발행 전")).toBeTruthy();
+    // 해외 상품 안내
+    expect(within(december).getByText(/해외 상품\(🛒 해외직구\) 판매 1줄은 과세 여부와 상관없이/)).toBeTruthy();
+    expect(within(december).getByText(/해외 상품 1줄 포함/)).toBeTruthy();
+
+    // 지난달(11월)에 발행 전이 남았으면 알림 → 지난달로
+    // (테스트의 주소 표시 <output>도 status 역할이라 글자로 찾음)
+    const reminder = (await screen.findByText(/발행 전 2건이 남았어요/)).closest(".tix-last-pending") as HTMLElement;
+    expect(reminder.getAttribute("role")).toBe("status");
+    expect(reminder.textContent).toContain("2026년 11월 발행 전 2건이 남았어요 — 12월 10일까지 발행해 주세요.");
+    fireEvent.click(within(reminder).getByRole("button", { name: "2026년 11월 발행하러 가기" }));
     const panel = await screen.findByRole("region", { name: "2026년 11월 매출처 세금계산서·계산서" });
+    expect(document.querySelector(".tix-last-pending")).toBeNull();
+    expect(screen.getByRole("button", { name: "지난달 2026년 11월" }).getAttribute("aria-pressed")).toBe("true");
     expect(within(panel).getByText("2026년 11월 · 작성일자 2026.11.30")).toBeTruthy();
     const list = within(panel).getByRole("list", { name: "거래처별 세금계산서" });
     // 거래처 묶음(합계 큰 순): 그린마켓 90,000 → 건강상회 33,000
@@ -139,53 +200,150 @@ describe("세금계산서 메뉴", () => {
     expect(within(list).getAllByText("아직 발행 전")).toHaveLength(2);
     expect(within(panel).getByText("정보가 모자라 뺀 거래처 1곳")).toBeTruthy();
     expect(within(panel).getByText("해변상점")).toBeTruthy();
+    // 발행 방법 고르기(클로브·홈택스)는 없음 — 바로빌 하나
+    expect(within(panel).queryByRole("radiogroup")).toBeNull();
+    expect(within(panel).queryByText(/클로브/)).toBeNull();
+    expect(within(panel).getByRole("region", { name: "바로빌 발행 내역" })).toBeTruthy();
 
-    // 발행 방법: 기본은 클로브 → 홈택스 엑셀로 바꾸면 이 브라우저에 기억
-    expect(within(panel).getByRole("radio", { name: /클로브로 발행/ }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(within(panel).getByRole("radio", { name: /홈택스 엑셀/ }));
-    expect(window.localStorage.getItem("doogo:tax-invoice-channel")).toBe("hometax");
-    fireEvent.click(within(panel).getByRole("button", { name: /2026년 11월 발행 전 2건 모두 발행/ }));
-    await waitFor(() => expect(within(panel).getByRole("button", { name: /발행 완료로 표시 \(2건\)/ })).toBeTruthy());
-    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", channel: "hometax" });
-    // 발행 칸은 다시 그리지 않고(깜빡임 없음) 한 번만 다시 읽고, 아래 발행 기록도 다시 읽음
-    expect(callsTo("/baljuora/admin/tax-invoices/month")).toHaveLength(2);
-    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices")).toHaveLength(2));
+    // 원클릭 = 바로빌 확인 창(바로 보내지 않음)
+    fireEvent.click(within(panel).getByRole("button", { name: "2026년 11월 발행 전 2건 모두 바로빌로 발행" }));
+    const dialog = await screen.findByRole("dialog", { name: "2026년 11월 세금계산서 시험 발행" });
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")).toHaveLength(1));
+    expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", targets: [{ kind: "taxable", partnerKey: "s-health" }, { kind: "exempt", partnerKey: "s-green" }] });
+    expect(callsTo("/baljuora/admin/tax-invoices/barobill/issue", "POST")).toHaveLength(0);
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "닫기" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // 바로빌이 안 될 때: 접은 칸의 홈택스 엑셀 → 기록 + 엑셀 두 개
+    const fallback = panel.querySelector(".tix-fallback") as HTMLDetailsElement;
+    expect(fallback.querySelector("summary")?.textContent).toContain("바로빌이 안 될 때 — 홈택스 엑셀로 받기");
+    fireEvent.click(fallback.querySelector("summary")!);
+    fireEvent.click(within(fallback).getByRole("button", { name: /발행 전 2건 홈택스 엑셀/ }));
+    await waitFor(() => expect(within(fallback).getByRole("button", { name: /발행 완료로 표시 \(2건\)/ })).toBeTruthy());
+    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11" });
     expect(callsTo("/baljuora/admin/tax-invoices/file").map((call) => `${call.url.searchParams.get("kind")}:${call.url.searchParams.get("part")}`)).toEqual(["taxable:1", "exempt:1"]);
     expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("2026년 11월 세금계산서 2건을 기록하고 홈택스 엑셀을 내려받아요"));
     expect(within(panel).getAllByText("홈택스 올리기 전")).toHaveLength(2);
-    expect(within(panel).getByRole("button", { name: /세금계산서\(과세\) · 1건/ })).toBeTruthy();
+    expect(within(fallback).getByRole("button", { name: /세금계산서\(과세\) · 1건/ })).toBeTruthy();
 
-    fireEvent.click(within(panel).getByRole("button", { name: /발행 완료로 표시 \(2건\)/ }));
+    fireEvent.click(within(fallback).getByRole("button", { name: /발행 완료로 표시 \(2건\)/ }));
     await waitFor(() => expect(within(panel).getByRole("button", { name: /2026년 11월 모두 발행 완료/ })).toBeTruthy());
     expect(callsTo("/baljuora/admin/tax-invoices/status", "POST")[0]!.body).toEqual({ ids: ["r-health", "r-green"], status: "issued" });
     expect(within(panel).getAllByText("발행 완료 · 12.05")).toHaveLength(2);
     expect((within(panel).getByRole("button", { name: /모두 발행 완료/ }) as HTMLButtonElement).disabled).toBe(true);
 
-    // 2026-12-06: 잘못 눌렀으면 알림의 '되돌리기'(10초)로 바로 — 같은 기록을 발행 전으로 → 다시 '발행 완료로 표시'할 수 있음
+    // 잘못 눌렀으면 알림의 '되돌리기'(10초)로 바로 — 같은 기록을 발행 전으로 → 다시 '발행 완료로 표시'할 수 있음
     const marked = toastMock.success.mock.calls.find(([message]) => message === "2건을 발행 완료로 표시했어요.");
     expect(marked?.[1]).toMatchObject({ duration: 10_000, action: { label: "되돌리기" } });
     (marked![1] as unknown as { action: { onClick: () => void } }).action.onClick();
     await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/status", "POST").at(-1)!.body).toEqual({ ids: ["r-health", "r-green"], status: "prepared" }));
     expect(toastMock.success).toHaveBeenCalledWith("2건을 발행 완료 전으로 되돌렸어요. 다시 발행할 수 있어요.");
     await waitFor(() => expect(within(panel).getAllByText("홈택스 올리기 전")).toHaveLength(2));
-    expect(within(panel).getByRole("button", { name: /발행 완료로 표시 \(2건\)/ })).toBeTruthy();
+    expect(within(fallback).getByRole("button", { name: /발행 완료로 표시 \(2건\)/ })).toBeTruthy();
   });
 
-  it("매입처 탭: 판매 수수료 세금계산서 · 입금 전이면 청구 · 주소에 탭이 남음", async () => {
+  it("이번 달 줄의 '지금까지 발행' → 바로빌 확인 창(그 거래처 · 오늘까지) · 이번 달 바로 가기", async () => {
     standardApi({ sales: "fresh" });
+    renderPage();
+    const december = await screen.findByRole("region", { name: "2026년 12월 매출처 세금계산서·계산서" });
+    const green = within(december).getByRole("button", { name: "그린마켓 자세히 보기" }).closest(".tix-group") as HTMLElement;
+    fireEvent.click(within(green).getByRole("button", { name: "지금까지 발행" }));
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")).toHaveLength(1));
+    expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-12", targets: [{ kind: "exempt", partnerKey: "s-green" }] });
+    fireEvent.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: "닫기" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // 지난달로 갔다가 '이번 달'로 돌아옴
+    fireEvent.click(screen.getByRole("button", { name: "지난달 2026년 11월" }));
+    await screen.findByRole("region", { name: "2026년 11월 매출처 세금계산서·계산서" });
+    fireEvent.click(screen.getByRole("button", { name: "이번 달 2026년 12월 · 진행 중" }));
+    expect(await screen.findByRole("region", { name: "2026년 12월 매출처 세금계산서·계산서" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "다음 달" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("매입처 탭: 판매 수수료 세금계산서(바로빌) · 입금 전이면 청구 · 주소에 탭 · 공급사 물품 대금 세금계산서 받기", async () => {
+    const goods = { confirmed: false };
+    standardApi({ sales: "fresh" });
+    const base = (globalThis.fetch as unknown as { getMockImplementation: () => (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> }).getMockImplementation();
+    const goodsRows = () => [
+      { supplierName: "바다상회", supplierType: "wholesale", typeLabel: "일반 도매", kind: "weekly", period: "2026-11-30", recordKey: "w:2026-11-30", start: "2026-11-30", end: "2026-12-06", paidOn: "2026-11-26", daysSincePaid: 9, info: { status: "waiting", amount: 43000, approvalNo: null, issuedOn: null, reportedAt: null, confirmedAt: null } },
+      { supplierName: "봄날농원", supplierType: "commission", typeLabel: "판매수수료 10%", kind: "monthly", period: "2026-11", recordKey: "2026-11", start: "2026-11-01", end: "2026-11-30", paidOn: "2026-12-01", daysSincePaid: 4, info: goods.confirmed ? { status: "confirmed", amount: 1157000, approvalNo: "20261201-41000012-34567890", issuedOn: "2026-12-01", reportedAt: "2026-12-02T01:00:00.000Z", confirmedAt: "2026-12-05T03:00:00.000Z" } : { status: "reported", amount: 1157000, approvalNo: "20261201-41000012-34567890", issuedOn: "2026-12-01", reportedAt: "2026-12-02T01:00:00.000Z", confirmedAt: null } }
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const url = new URL(raw, "http://localhost");
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/goods") {
+        calls.push({ url, method, body: undefined });
+        const rows = url.searchParams.get("month") === "2026-12" ? goodsRows() : [];
+        const waiting = rows.filter((row) => row.info.status === "waiting").length;
+        const reported = rows.filter((row) => row.info.status === "reported").length;
+        return json({ month: url.searchParams.get("month"), rows, totals: { count: rows.length, amount: rows.reduce((sum, row) => sum + row.info.amount, 0), waiting, reported, confirmed: rows.length - waiting - reported }, open: { count: waiting + reported + 1, amount: 2000000, oldest: "2026-11-24", months: ["2026-11", "2026-12"] } });
+      }
+      if (url.pathname === "/api/baljuora/admin/settlements/goods-invoice" && method === "PUT") {
+        const body = JSON.parse(String(init?.body));
+        calls.push({ url, method, body });
+        goods.confirmed = body.status === "confirmed";
+        return json({ goodsInvoice: null });
+      }
+      return base(input, init);
+    }));
     renderPage();
     await screen.findByRole("region", { name: /매출처 세금계산서·계산서/ });
 
     fireEvent.click(screen.getByRole("tab", { name: /매입처/ }));
     expect(screen.getByTestId("location").textContent).toBe("?tab=purchase");
-    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
+    const panel = await screen.findByRole("region", { name: "2026년 12월 매입처 판매 수수료 세금계산서" });
     expect(within(panel).getByText("봄날농원")).toBeTruthy();
     expect(within(panel).getByText("입금 전 · 청구")).toBeTruthy();
     expect(within(panel).getByText("9,000원")).toBeTruthy();
+    expect(within(panel).getByRole("region", { name: "바로빌 발행 내역" })).toBeTruthy();
     expect(callsTo("/baljuora/admin/tax-invoices/month").at(-1)!.url.searchParams.get("side")).toBe("purchase");
+    expect(callsTo("/baljuora/admin/tax-invoices/barobill/docs").at(-1)!.url.searchParams.get("side")).toBe("purchase");
     // 매입처 탭에서는 판매 불러오기 칸을 보이지 않고, 발행 기록도 매입처만
     expect(screen.queryByText("발주오라에서 판매·매출처 불러오기")).toBeNull();
     await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices").at(-1)!.url.searchParams.get("side")).toBe("purchase"));
+
+    // 판매 수수료 '발행' → 바로빌 확인 창(매입처)
+    fireEvent.click(within(panel).getByRole("button", { name: "발행" }));
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")).toHaveLength(1));
+    expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")[0]!.body).toEqual({ side: "purchase", month: "2026-12", targets: [{ kind: "commission", partnerKey: "sup-spring" }] });
+    // 매입처는 기간 끝날 칸이 없음
+    expect(within(screen.getByRole("dialog")).queryByLabelText("세금계산서 기간 끝날")).toBeNull();
+    fireEvent.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: "닫기" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // 공급사 물품 대금 세금계산서 받기: 보낸 판매 대금마다 · 아직 안 옴 · 다른 달 확인 전
+    const goodsPanel = await screen.findByRole("region", { name: "2026년 12월 공급사 물품 대금 세금계산서 받기" });
+    await within(goodsPanel).findByText("바다상회");
+    expect(within(goodsPanel).getByText(/2건 · 1,200,000원/)).toBeTruthy();
+    expect(within(goodsPanel).getByText("일반 도매 · 11.30~12.6 판매분")).toBeTruthy();
+    expect(within(goodsPanel).getByText("9일 전 · 아직 안 옴")).toBeTruthy();
+    expect(within(goodsPanel).getByText("세금계산서 발행 대기")).toBeTruthy();
+    expect(within(goodsPanel).getByText("공급사 발행 알림 · 확인 필요")).toBeTruthy();
+    expect(within(goodsPanel).getByText(/다른 달에도 아직 받았다고 확인하지 않은 것이/).textContent).toContain("1건");
+
+    // 봄날농원(공급사 발행 알림) → 발행 확인 → 홈택스에서 본 뒤 '발행 완료로 표시'
+    fireEvent.click(within(goodsPanel).getByRole("button", { name: "봄날농원 세금계산서 발행 확인" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "봄날농원 세금계산서 확인" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: /발행 완료로 표시/ }));
+    await waitFor(() => expect(callsTo("/baljuora/admin/settlements/goods-invoice", "PUT")).toHaveLength(1));
+    expect(callsTo("/baljuora/admin/settlements/goods-invoice", "PUT")[0]!.body).toEqual({ supplierName: "봄날농원", kind: "monthly", period: "2026-11", status: "confirmed", approvalNo: "20261201-41000012-34567890", issuedOn: "2026-12-01" });
+    expect(toastMock.success).toHaveBeenCalledWith("봄날농원: 세금계산서를 받았다고 표시했어요.");
+    await waitFor(() => expect(within(goodsPanel).getByText("세금계산서 발행 완료")).toBeTruthy());
+    // 되돌리기(확인 창) → 발행 대기로
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    fireEvent.click(within(goodsPanel).getByRole("button", { name: "봄날농원 세금계산서 발행 완료 되돌리기" }));
+    await waitFor(() => expect(callsTo("/baljuora/admin/settlements/goods-invoice", "PUT")).toHaveLength(2));
+    expect(callsTo("/baljuora/admin/settlements/goods-invoice", "PUT")[1]!.body).toMatchObject({ supplierName: "봄날농원", status: "waiting" });
+
+    // 다른 달 보기 → 그 달로
+    fireEvent.click(within(goodsPanel).getByRole("button", { name: "2026년 11월 보기" }));
+    await screen.findByRole("region", { name: "2026년 11월 공급사 물품 대금 세금계산서 받기" });
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/goods").at(-1)!.url.searchParams.get("month")).toBe("2026-11"));
+    expect(await screen.findByText(/2026년 11월에 지급 완료\(입금 기록\)한 공급사 정산이 없어요/)).toBeTruthy();
   });
 
   it("발행 기록: 몇 월 ~ 몇 월 · 달마다 합계 · 검색 · 기간 바로 고르기 · 고른 줄 상태 바꾸기", async () => {
@@ -229,7 +387,7 @@ describe("세금계산서 메뉴", () => {
     fireEvent.click(within(bar).getByRole("button", { name: "발행 전으로" }));
     await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/status", "POST")).toHaveLength(1));
     expect(callsTo("/baljuora/admin/tax-invoices/status", "POST")[0]!.body).toEqual({ ids: ["r-spring"], status: "prepared" });
-    expect(toastMock.success).toHaveBeenCalledWith("1건을 발행 전(클로브 발행 대기·홈택스 올리기 전)으로 바꿨어요.");
+    expect(toastMock.success).toHaveBeenCalledWith("1건을 발행 전으로 바꿨어요.");
     // 바꾼 뒤에는 고른 것이 풀림
     await waitFor(() => expect(within(history).queryByRole("toolbar")).toBeNull());
 
@@ -254,7 +412,7 @@ describe("세금계산서 메뉴", () => {
     const panel = await screen.findByRole("region", { name: /매출처 세금계산서·계산서/ });
     expect(within(panel).getByText(/운영 배포 뒤/)).toBeTruthy();
     expect(within(panel).getByText(/공급자\(두고푸드\) 정보를 먼저 채워 주세요: 사업자등록번호, 대표자 성명/)).toBeTruthy();
-    expect((within(panel).getByRole("button", { name: /발행 전 2건 모두 발행/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(panel).getByRole("button", { name: /발행 전 2건 모두 바로빌로 발행/ }) as HTMLButtonElement).disabled).toBe(true);
     // 공급자 정보 칸은 처음부터 펼쳐짐
     expect(await screen.findByText("먼저 채워 주세요: 사업자등록번호, 대표자 성명")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: /사업자등록번호/ })).toBeTruthy();
@@ -263,23 +421,20 @@ describe("세금계산서 메뉴", () => {
   });
 });
 
-// ─── 두 번째 요청(2026-12-05): 사업자 묶음(과세·면세 두 줄) · 체크·전체 선택 · 단건/일괄 · 거래처 팝업 · 클로브 발행 요청 ───
+// ─── 두 번째 요청(2026-12-05): 사업자 묶음(과세·면세 두 줄) · 체크·전체 선택 · 단건/일괄 · 거래처 팝업 (2026-12-10부터 발행은 바로빌 확인 창) ───
 import { countTaxFilters, filterTaxGroups, groupTaxItemsByPartner } from "@/lib/tax-invoice-groups";
 
-const CLOBE_BATCH = "22222222-3333-4444-8555-666666666666";
-
-function groupedMonth(state: { tzenExempt: "none" | "clobe" | "issued" }) {
-  const exemptStatus = state.tzenExempt === "none" ? null : state.tzenExempt === "clobe" ? "prepared" : "issued";
+function groupedMonth(state: { tzenExempt: "none" | "prepared" | "issued" }) {
+  const exemptStatus = state.tzenExempt === "none" ? null : state.tzenExempt === "prepared" ? "prepared" : "issued";
   const items = [
     item({ kind: "taxable", partnerKey: "s-tzen", partnerName: "티젠아이", businessNumber: "4567890123", ceoName: "정대표", email: "tzen@example.com", supply: 32727, tax: 3273, total: 36000, itemSummary: "홍삼정, 배송비" }),
-    item({ kind: "exempt", partnerKey: "s-tzen", partnerName: "티젠아이", businessNumber: "4567890123", ceoName: "정대표", email: "tzen@example.com", supply: 90000, total: 90000, itemSummary: "사과 5kg, 배 7kg", status: exemptStatus, method: exemptStatus ? "clobe" : null, recordId: exemptStatus ? "r-tzen-exempt" : null, issuedAt: state.tzenExempt === "issued" ? "2026-12-05" : null, approvalNumber: state.tzenExempt === "issued" ? "20261130-41000099-00000001" : null }),
+    item({ kind: "exempt", partnerKey: "s-tzen", partnerName: "티젠아이", businessNumber: "4567890123", ceoName: "정대표", email: "tzen@example.com", supply: 90000, total: 90000, itemSummary: "사과 5kg, 배 7kg", status: exemptStatus, method: exemptStatus ? "barobill" : null, recordId: exemptStatus ? "r-tzen-exempt" : null, issuedAt: state.tzenExempt === "issued" ? "2026-12-05" : null, approvalNumber: state.tzenExempt === "issued" ? "20261130-41000099-00000001" : null }),
     item({ kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", supply: 26000, total: 26000, itemSummary: "사과 5kg" })
   ];
   return {
     ready: true, side: "sales", month: "2026-11", writeDate: "20261130", supplierProblems: [], lineCount: 4, items, orphans: [], skipped: [],
     totals: zero, byKind: { taxable: { ...zero, count: 1, total: 36000 }, exempt: { ...zero, count: 2, total: 116000 } }, pending: items.filter((row) => row.status !== "issued").length,
-    batches: [],
-    clobeBatches: state.tzenExempt === "clobe" ? [{ id: CLOBE_BATCH, createdAt: "2026-12-05T02:00:00.000Z", createdBy: "admin", count: 1, issued: 0, prepared: ["r-tzen-exempt"], total: 90000 }] : []
+    batches: []
   };
 }
 
@@ -306,24 +461,17 @@ const DETAIL = {
   commission: null
 };
 
-function groupedApi(state: { tzenExempt: "none" | "clobe" | "issued" }) {
+function groupedApi(state: { tzenExempt: "none" | "prepared" | "issued" }) {
   stubApi((url, method, body) => {
     if (url.pathname === "/api/baljuora/admin/hometax/settings") return json({ settings: SETTINGS });
     if (url.pathname === "/api/baljuora/admin/sales/summary") return json({ sync: null });
     if (url.pathname === "/api/baljuora/admin/tax-invoices/month") return json(groupedMonth(state));
     if (url.pathname === "/api/baljuora/admin/tax-invoices/detail") return json(DETAIL);
-    if (url.pathname === "/api/baljuora/admin/tax-invoices/issue" && method === "POST") {
-      const targets = (body as { targets?: Array<{ kind: string; partnerKey: string }> }).targets ?? [];
-      if (targets.some((target) => target.kind === "exempt" && target.partnerKey === "s-tzen")) state.tzenExempt = "clobe";
-      const count = targets.length || 3;
-      return json({
-        batch: { id: CLOBE_BATCH, side: "sales", month: "2026-11", channel: (body as { channel: string }).channel, count, kinds: {}, totals: { ...zero, count, total: 90000 }, files: [] },
-        request: { url: "https://doogofood.site/api/tax-invoices/clobe?t=signed.token", text: "두고푸드 DB센터 세금계산서를 클로브로 발행해 줘.\n요청 주소: https://doogofood.site/api/tax-invoices/clobe?t=signed.token", expiresAt: "2026-12-08T03:00:00.000Z", reason: null },
-        alreadyIssued: [], notFound: 0, skipped: []
-      });
-    }
-    if (url.pathname === "/api/baljuora/admin/tax-invoices/clobe-request" && method === "POST") {
-      return json({ batchId: CLOBE_BATCH, count: 1, pending: 1, request: { url: "https://doogofood.site/api/tax-invoices/clobe?t=again", text: "두고푸드 DB센터 세금계산서를 클로브로 발행해 줘.\n요청 주소: https://doogofood.site/api/tax-invoices/clobe?t=again", expiresAt: "2026-12-08T05:00:00.000Z" } });
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill/docs") return json(barobillDocs("sales", url.searchParams.get("month") ?? ""));
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill/preview" && method === "POST") {
+      const asked = (body as { targets: Array<{ kind: string; partnerKey: string }> }).targets;
+      return json({ env: "test", side: "sales", month: "2026-11", writeDate: "20261130", supplierProblems: [], notReady: null, notFound: 0, missing: [], issuable: asked.length, testEmail: "me@doogo.test", inProgress: false, limitDate: "2026-11-30",
+        items: asked.map((target) => ({ kind: target.kind, partnerKey: target.partnerKey, partnerName: target.partnerKey === "s-tzen" ? "티젠아이" : "그린마켓", businessNumber: "4567890123", supply: 1000, tax: 0, total: 1000, writeDate: "20261130", receiptType: "01", itemCount: 1, itemSummary: null, sendTo: "me@doogo.test", buyerEmail: null, blocked: null, warnings: [], lastDoc: null, range: { from: "2026-11-01", to: "2026-11-30" }, note: null, overseas: 0 })) });
     }
     if (url.pathname === "/api/baljuora/admin/tax-invoices/status" && method === "POST") {
       state.tzenExempt = "issued";
@@ -334,9 +482,9 @@ function groupedApi(state: { tzenExempt: "none" | "clobe" | "issued" }) {
   });
 }
 
-describe("세금계산서 — 사업자 묶음 · 체크 · 거래처 팝업 · 클로브", () => {
+describe("세금계산서 — 사업자 묶음 · 체크 · 거래처 팝업 · 바로빌", () => {
   it("묶음 규칙: 같은 사업자의 과세·면세는 한 묶음(과세 → 면세) · 합계 큰 순 · 검색·상태 거르기", () => {
-    const rows = groupedMonth({ tzenExempt: "clobe" }).items as unknown as Array<Parameters<typeof groupTaxItemsByPartner>[0][number]>;
+    const rows = groupedMonth({ tzenExempt: "prepared" }).items as unknown as Array<Parameters<typeof groupTaxItemsByPartner>[0][number]>;
     const groups = groupTaxItemsByPartner([...rows].reverse());
     expect(groups.map((group) => [group.name, group.total, group.items.map((row) => row.kind)])).toEqual([["티젠아이", 126000, ["taxable", "exempt"]], ["그린마켓", 26000, ["exempt"]]]);
     expect(filterTaxGroups(groups, "그린", "all").map((group) => group.name)).toEqual(["그린마켓"]);
@@ -346,14 +494,11 @@ describe("세금계산서 — 사업자 묶음 · 체크 · 거래처 팝업 · 
     expect(countTaxFilters(rows)).toEqual({ all: 3, todo: 2, waiting: 1, done: 0 });
   });
 
-  it("과세·면세를 다 산 사업자는 줄 2개 · 전체 선택 → 고른 3건 클로브로 → 요청 문구 복사·Claude로 열기 → 발행 완료로 표시", async () => {
-    const state = { tzenExempt: "none" as "none" | "clobe" | "issued" };
+  it("과세·면세를 다 산 사업자는 줄 2개 · 전체 선택 → 고른 3건 바로빌로(확인 창) · 바로빌 발행 전 줄은 '다시 발행'", async () => {
+    const state = { tzenExempt: "none" as "none" | "prepared" | "issued" };
     groupedApi(state);
-    const writeText = vi.fn(async () => undefined);
-    Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: { writeText } });
-    const open = vi.fn(() => null);
-    vi.stubGlobal("open", open);
     renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "지난달 2026년 11월" }));
 
     const panel = await screen.findByRole("region", { name: "2026년 11월 매출처 세금계산서·계산서" });
     const list = within(panel).getByRole("list", { name: "거래처별 세금계산서" });
@@ -377,63 +522,50 @@ describe("세금계산서 — 사업자 묶음 · 체크 · 거래처 팝업 · 
     expect(within(bar).getByText("2건")).toBeTruthy();
     fireEvent.click(within(panel).getByRole("checkbox", { name: "그린마켓 계산서(면세) 고르기" }));
 
-    fireEvent.click(within(bar).getByRole("button", { name: /고른 3건 발행 · 클로브/ }));
-    const modal = await screen.findByRole("dialog", { name: "클로브로 발행 요청을 만들었어요" });
-    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({
-      side: "sales", month: "2026-11", channel: "clobe",
+    fireEvent.click(within(bar).getByRole("button", { name: "고른 3건 바로빌로 발행" }));
+    const modal = await screen.findByRole("dialog", { name: "2026년 11월 세금계산서 시험 발행" });
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")).toHaveLength(1));
+    expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")[0]!.body).toEqual({
+      side: "sales", month: "2026-11",
       targets: [{ kind: "taxable", partnerKey: "s-tzen" }, { kind: "exempt", partnerKey: "s-tzen" }, { kind: "exempt", partnerKey: "s-green" }]
     });
-    expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("'클로브 발행 대기'로 기록했어요"));
-    expect((within(modal).getByRole("textbox", { name: "Claude에게 보낼 문구" }) as HTMLTextAreaElement).value).toContain("https://doogofood.site/api/tax-invoices/clobe?t=signed.token");
-    fireEvent.click(within(modal).getByRole("button", { name: /문구 복사/ }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("클로브로 발행해 줘")));
-    fireEvent.click(within(modal).getByRole("button", { name: /Claude 새 대화로 열기/ }));
-    await waitFor(() => expect(open).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/claude\.ai\/new\?q=/), "_blank", "noopener"));
-    // 다시 읽은 뒤: 티젠아이 면세는 '클로브 발행 대기' · 위 칸에 요청 묶음
-    await waitFor(() => expect(panel.querySelector(".tix-row .tix-chip.is-clobe")?.textContent).toBe("클로브 발행 대기"));
-    expect(within(panel).getByText(/클로브 발행 요청 · .* 1건\(대기 1\)/)).toBeTruthy();
-    // 창 안 '발행 완료로 표시' → 상태 바꾸기
-    fireEvent.click(within(modal).getByRole("button", { name: /발행 완료로 표시 \(1건\)/ }));
-    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/status", "POST")[0]!.body).toEqual({ ids: ["r-tzen-exempt"], status: "issued" }));
+    expect(await within(modal).findByRole("button", { name: "시험 서버로 3장 발행" })).toBeTruthy();
+    // 클로브·홈택스 엑셀로 가는 요청은 없음
+    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")).toHaveLength(0);
+    fireEvent.click(within(modal).getAllByRole("button", { name: "닫기" }).at(-1)!);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(within(panel).getByText("발행 완료 · 12.05")).toBeTruthy());
-    expect(within(panel).getByText("승인 20261130-41000099-00000001")).toBeTruthy();
-    // 발행 완료한 줄: 발행 버튼 대신 '되돌리기' · 체크도 됨(2026-12-06 — 골라서 '발행 완료 되돌리기')
-    expect((within(panel).getByRole("checkbox", { name: "티젠아이 계산서(면세) 고르기" }) as HTMLInputElement).disabled).toBe(false);
-    expect(within(panel).getByRole("button", { name: "티젠아이 계산서(면세) 발행 완료 되돌리기" })).toBeTruthy();
-    delete (window.navigator as unknown as Record<string, unknown>).clipboard;
+    // 창을 닫으면 고른 것이 풀림
+    expect(within(panel).queryByRole("toolbar")).toBeNull();
   });
 
-  it("줄마다 단건 발행 · 상태 거르기 · 검색 · 요청 문구 다시 보기", async () => {
-    const state = { tzenExempt: "clobe" as "none" | "clobe" | "issued" };
+  it("줄마다 단건 발행 · 상태 거르기(발행 대기 = 바로빌 발행 전) · 검색", async () => {
+    const state = { tzenExempt: "prepared" as "none" | "prepared" | "issued" };
     groupedApi(state);
     renderPage();
-    const panel = await screen.findByRole("region", { name: /매출처 세금계산서·계산서/ });
+    fireEvent.click(await screen.findByRole("button", { name: "지난달 2026년 11월" }));
+    const panel = await screen.findByRole("region", { name: "2026년 11월 매출처 세금계산서·계산서" });
 
-    // 거르기: 발행 대기 1 → 티젠아이 면세만
+    // 거르기: 발행 대기 1 → 티젠아이 면세만(바로빌 발행 전 · '다시 발행')
     fireEvent.click(within(panel).getByRole("tab", { name: /발행 대기/ }));
     const list = within(panel).getByRole("list", { name: "거래처별 세금계산서" });
     expect([...list.querySelectorAll(".tix-row-title strong")].map((node) => node.textContent)).toEqual(["계산서"]);
+    expect(within(list).getByText("바로빌 발행 전")).toBeTruthy();
+    expect(within(list).getByRole("button", { name: "다시 발행" })).toBeTruthy();
     fireEvent.click(within(panel).getByRole("tab", { name: /^전체/ }));
     // 검색
     fireEvent.change(within(panel).getByRole("searchbox", { name: "거래처 검색" }), { target: { value: "그린" } });
     expect([...list.querySelectorAll(".tix-group-name strong")].map((node) => node.textContent)).toEqual(["그린마켓"]);
     fireEvent.click(within(list).getByRole("button", { name: "발행" }));
-    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")).toHaveLength(1));
-    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", channel: "clobe", targets: [{ kind: "exempt", partnerKey: "s-green" }] });
-    fireEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "닫기" }).at(-1)!);
-
-    // 요청 묶음 → 요청 문구 다시 보기(새 72시간 주소)
-    fireEvent.click(within(panel).getByRole("button", { name: /요청 문구 다시 보기/ }));
-    const modal = await screen.findByRole("dialog", { name: "클로브로 발행 요청을 만들었어요" });
-    expect(callsTo("/baljuora/admin/tax-invoices/clobe-request", "POST")[0]!.body).toEqual({ batchId: CLOBE_BATCH });
-    expect((within(modal).getByRole("textbox") as HTMLTextAreaElement).value).toContain("t=again");
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")).toHaveLength(1));
+    expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", targets: [{ kind: "exempt", partnerKey: "s-green" }] });
   });
 
   it("거래처를 누르면 팝업: 날짜별 구매 내역 · 이렇게 계산했어요 · 세금계산서 양식(과세 ↔ 면세 탭) · 이 건 발행", async () => {
     groupedApi({ tzenExempt: "none" });
     renderPage();
-    const panel = await screen.findByRole("region", { name: /매출처 세금계산서·계산서/ });
+    fireEvent.click(await screen.findByRole("button", { name: "지난달 2026년 11월" }));
+    const panel = await screen.findByRole("region", { name: "2026년 11월 매출처 세금계산서·계산서" });
     fireEvent.click(within(panel).getByRole("button", { name: "티젠아이 자세히 보기" }));
     const dialog = await screen.findByRole("dialog", { name: "티젠아이" });
     await within(dialog).findByText("날짜별 구매 내역");
@@ -457,7 +589,7 @@ describe("세금계산서 — 사업자 묶음 · 체크 · 거래처 팝업 · 
     expect(within(form).getByText("2026-11-30")).toBeTruthy();
     expect(within(form).getByText("홍삼정")).toBeTruthy();
     expect(within(form).getByText("영수")).toBeTruthy();
-    expect(within(dialog).getByText(/공급받는자 이메일\(tzen@example.com\)로 보내져요/)).toBeTruthy();
+    expect(within(dialog).getByText(/바로빌로 발행하면 공급받는자 이메일\(tzen@example.com\)로 보내져요/)).toBeTruthy();
 
     // 면세 탭 → 11월 3일 사과·배 · 세액 없음 · 전자계산서
     fireEvent.click(tabs[1]!);
@@ -466,15 +598,16 @@ describe("세금계산서 — 사업자 묶음 · 체크 · 거래처 팝업 · 
     expect(within(dialog).getByText("세액(면세)")).toBeTruthy();
     expect(within(dialog).getByRole("figure", { name: "전자계산서 미리보기" })).toBeTruthy();
 
-    // 이 건 발행(클로브) → 팝업 닫히고 요청 창
-    fireEvent.click(within(dialog).getByRole("button", { name: /이 건 발행 · 클로브로 발행/ }));
-    await screen.findByRole("dialog", { name: "클로브로 발행 요청을 만들었어요" });
-    expect(callsTo("/baljuora/admin/tax-invoices/issue", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", channel: "clobe", targets: [{ kind: "exempt", partnerKey: "s-tzen" }] });
+    // 이 건 바로빌로 발행 → 팝업 닫히고 바로빌 확인 창
+    fireEvent.click(within(dialog).getByRole("button", { name: "이 건 바로빌로 발행" }));
+    await screen.findByRole("dialog", { name: "2026년 11월 세금계산서 시험 발행" });
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")).toHaveLength(1));
+    expect(callsTo("/baljuora/admin/tax-invoices/barobill/preview", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", targets: [{ kind: "exempt", partnerKey: "s-tzen" }] });
     expect(screen.queryByRole("dialog", { name: "티젠아이" })).toBeNull();
   });
 });
 
-// ─── 2026-12-06: 발행 완료 되돌리기("클로브 발행완료라고 하면 뒤로 돌아갈 수가 없는데 … 돌릴 수 있게") ───
+// ─── 2026-12-06: 발행 완료 되돌리기("발행완료라고 하면 뒤로 돌아갈 수가 없는데 … 돌릴 수 있게") — 11월은 예전 클로브 기록 ───
 function issuedPurchase(reverted: Set<string>) {
   const rows = [
     { key: "sup-sea", name: "바다상회", supply: 589127, tax: 58913, total: 648040, approval: "20261201-41000099-00000009" },
@@ -488,7 +621,7 @@ function issuedPurchase(reverted: Set<string>) {
   const issued = items.filter((row) => row.status === "issued").length;
   return {
     ready: true, side: "purchase", month: "2026-11", writeDate: "20261130", supplierProblems: [], lineCount: null, items, orphans: [], skipped: [],
-    totals: zero, byKind: { commission: { ...zero, count: 3, issued, total: 776660 } }, pending: 3 - issued, batches: [], clobeBatches: []
+    totals: zero, byKind: { commission: { ...zero, count: 3, issued, total: 776660 } }, pending: 3 - issued, batches: []
   };
 }
 
@@ -510,6 +643,7 @@ function revertApi(reverted: Set<string>) {
     if (url.pathname === "/api/baljuora/admin/sales/summary") return json({ sync: null });
     if (url.pathname === "/api/baljuora/admin/tax-invoices/month") return json(url.searchParams.get("side") === "purchase" ? issuedPurchase(reverted) : salesMonth("issued"));
     if (url.pathname === "/api/baljuora/admin/tax-invoices/detail") return json(springDetail(reverted.has("sup-spring")));
+    if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill/docs") return json(barobillDocs("purchase", url.searchParams.get("month") ?? ""));
     if (url.pathname === "/api/baljuora/admin/tax-invoices/revert" && method === "POST") {
       const targets = (body as { targets: Array<{ partnerKey: string }> }).targets;
       targets.forEach((target) => reverted.add(target.partnerKey));
@@ -523,10 +657,11 @@ function revertApi(reverted: Set<string>) {
 const rowOf = (panel: HTMLElement, name: string) => within(panel).getByRole("button", { name: `${name} 자세히 보기` }).closest(".tix-group") as HTMLElement;
 
 describe("세금계산서 — 발행 완료 되돌리기(2026-12-06)", () => {
-  it("발행 완료한 줄마다 '되돌리기' → 확인 창('아니오'면 그대로) → 클로브 발행 대기로 돌아가 '다시 발행'", async () => {
+  it("발행 완료한 줄마다 '되돌리기' → 확인 창('아니오'면 그대로) → 발행 전으로 돌아가 '다시 발행'(바로빌)", async () => {
     const reverted = new Set<string>();
     revertApi(reverted);
     renderPage("/admin/taxInvoices?tab=purchase");
+    fireEvent.click(await screen.findByRole("button", { name: "지난달 2026년 11월" }));
     const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
     // 발행 완료 3건: 발행 버튼 없이 '되돌리기' · 체크는 됨 · 큰 버튼은 '모두 발행 완료'(누를 수 없음)
     expect(within(panel).getAllByRole("button", { name: /발행 완료 되돌리기$/ })).toHaveLength(3);
@@ -542,8 +677,8 @@ describe("세금계산서 — 발행 완료 되돌리기(2026-12-06)", () => {
     fireEvent.click(button);
     const text = String((confirmSpy.mock.calls[0] as unknown[])[0]);
     expect(text).toContain("봄날농원 판매 수수료 세금계산서의 '발행 완료'를 되돌릴까요?");
-    expect(text).toContain("발행 전(클로브 발행 대기·홈택스 올리기 전)으로 돌아가 다시 발행할 수 있어요.");
-    expect(text).toContain("클로브·홈택스에서 실제로 발행한 세금계산서는 취소되지 않아요.");
+    expect(text).toContain("발행 전으로 돌아가 다시 발행할 수 있어요.");
+    expect(text).toContain("홈택스·바로빌에서 실제로 발행한 세금계산서는 취소되지 않아요.");
     expect(text).not.toContain("승인번호가 있는");
     expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")).toHaveLength(0);
 
@@ -552,17 +687,17 @@ describe("세금계산서 — 발행 완료 되돌리기(2026-12-06)", () => {
     await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")).toHaveLength(1));
     expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")[0]!.body).toEqual({ side: "purchase", month: "2026-11", targets: [{ kind: "commission", partnerKey: "sup-spring" }] });
     expect(toastMock.success).toHaveBeenCalledWith("1건의 발행 완료를 되돌렸어요. 다시 발행할 수 있어요.");
-    // 다시 읽은 뒤: 봄날농원은 '클로브 발행 대기' + '다시 발행' · 나머지는 그대로 발행 완료
-    await waitFor(() => expect(rowOf(panel, "봄날농원").querySelector(".tix-chip.is-clobe")?.textContent).toBe("클로브 발행 대기"));
+    // 다시 읽은 뒤: 봄날농원은 '발행 전(예전 클로브 요청)' + '다시 발행' · 나머지는 그대로 발행 완료
+    await waitFor(() => expect(rowOf(panel, "봄날농원").querySelector(".tix-chip.is-prepared")?.textContent).toBe("발행 전(예전 클로브 요청)"));
     expect(within(rowOf(panel, "봄날농원")).getByRole("button", { name: "다시 발행" })).toBeTruthy();
     expect(within(panel).getAllByRole("button", { name: /발행 완료 되돌리기$/ })).toHaveLength(2);
-    expect(within(panel).getByRole("button", { name: /2026년 11월 발행 전 1건 모두 발행/ })).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "2026년 11월 발행 전 1건 모두 바로빌로 발행" })).toBeTruthy();
 
     // 발행 대기·발행 완료가 섞여 있으면: '고른 N건 발행'은 발행할 수 있는 것만(1건) · 발행 완료로 표시(1) · 발행 완료 되돌리기(2)
     fireEvent.click(within(panel).getByRole("checkbox", { name: /전체 선택/ }));
     const bar = within(panel).getByRole("toolbar", { name: "고른 세금계산서" });
     expect(within(bar).getByText("3건")).toBeTruthy();
-    expect(within(bar).getByRole("button", { name: /고른 1건 발행 · 클로브/ })).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: "고른 1건 바로빌로 발행" })).toBeTruthy();
     expect(within(bar).getByRole("button", { name: /발행 완료로 표시 \(1\)/ })).toBeTruthy();
     expect(within(bar).getByRole("button", { name: /발행 완료 되돌리기 \(2\)/ })).toBeTruthy();
   });
@@ -571,13 +706,14 @@ describe("세금계산서 — 발행 완료 되돌리기(2026-12-06)", () => {
     const reverted = new Set<string>();
     revertApi(reverted);
     renderPage("/admin/taxInvoices?tab=purchase");
-    const panel = await screen.findByRole("region", { name: /매입처 판매 수수료 세금계산서/ });
+    fireEvent.click(await screen.findByRole("button", { name: "지난달 2026년 11월" }));
+    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
     fireEvent.click(within(panel).getByRole("tab", { name: /발행 완료/ }));
     fireEvent.click(within(panel).getByRole("checkbox", { name: /전체 선택/ }));
     const bar = within(panel).getByRole("toolbar", { name: "고른 세금계산서" });
     expect(within(bar).getByText("3건")).toBeTruthy();
     // 발행 완료만 골랐으니 '발행' 버튼은 없고 되돌리기만
-    expect(within(bar).queryByRole("button", { name: /고른 .*건 발행/ })).toBeNull();
+    expect(within(bar).queryByRole("button", { name: /고른 .*건 바로빌로 발행/ })).toBeNull();
     const confirmSpy = vi.fn(() => true);
     vi.stubGlobal("confirm", confirmSpy);
     fireEvent.click(within(bar).getByRole("button", { name: /발행 완료 되돌리기 \(3\)/ }));
@@ -599,17 +735,18 @@ describe("세금계산서 — 발행 완료 되돌리기(2026-12-06)", () => {
     const reverted = new Set<string>();
     revertApi(reverted);
     renderPage("/admin/taxInvoices?tab=purchase");
-    const panel = await screen.findByRole("region", { name: /매입처 판매 수수료 세금계산서/ });
+    fireEvent.click(await screen.findByRole("button", { name: "지난달 2026년 11월" }));
+    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
     fireEvent.click(within(panel).getByRole("button", { name: "봄날농원 자세히 보기" }));
     const dialog = await screen.findByRole("dialog", { name: "봄날농원" });
     await within(dialog).findByText("이렇게 계산했어요");
-    expect(within(dialog).queryByRole("button", { name: /이 건 발행/ })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /바로빌로 발행/ })).toBeNull();
     const confirmSpy = vi.fn(() => true);
     vi.stubGlobal("confirm", confirmSpy);
     fireEvent.click(within(dialog).getByRole("button", { name: /발행 완료 되돌리기/ }));
     expect(String((confirmSpy.mock.calls[0] as unknown[])[0])).toContain("봄날농원 판매 수수료 세금계산서의 '발행 완료'를 되돌릴까요?");
     await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")[0]!.body).toEqual({ side: "purchase", month: "2026-11", targets: [{ kind: "commission", partnerKey: "sup-spring" }] }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "봄날농원" })).toBeNull());
-    await waitFor(() => expect(rowOf(panel, "봄날농원").querySelector(".tix-chip.is-clobe")?.textContent).toBe("클로브 발행 대기"));
+    await waitFor(() => expect(rowOf(panel, "봄날농원").querySelector(".tix-chip.is-prepared")?.textContent).toBe("발행 전(예전 클로브 요청)"));
   });
 });

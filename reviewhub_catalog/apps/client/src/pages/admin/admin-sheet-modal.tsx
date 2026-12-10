@@ -6,6 +6,9 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import "./admin-sheet-modal.css";
 
+// 팝업 위에 팝업(예: 정산서 창 위 바로빌 발행 창)을 열면 Esc는 맨 위 창만 닫아요
+const openSheets: symbol[] = [];
+
 export function AdminSheetModal({ kicker, title, description, onClose, children, footer, wide = false, className = "" }: {
   kicker?: ReactNode;
   title: ReactNode;
@@ -23,12 +26,16 @@ export function AdminSheetModal({ kicker, title, description, onClose, children,
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
+    const me = Symbol("sheet");
+    openSheets.push(me);
     dialogRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") closeRef.current(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && openSheets[openSheets.length - 1] === me) closeRef.current(); };
     document.addEventListener("keydown", onKey);
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
+      const index = openSheets.lastIndexOf(me);
+      if (index >= 0) openSheets.splice(index, 1);
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
       previous?.focus?.();

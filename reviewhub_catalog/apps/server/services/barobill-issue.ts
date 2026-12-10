@@ -1,6 +1,8 @@
-// 바로빌 2단계(2026-12-10 관리자 요청 "기획을 잡고, 작업을 하나씩" — ② 매출처 세금계산서(과세)·계산서(면세)를 바로빌로 발행).
-// 세금계산서 메뉴 매출처 탭에서 고른 거래처의 세금계산서를 바로빌로 바로 발행(RegistAndIssueTaxInvoice)하고, 국세청 전송 상태·승인번호를
+// 바로빌 발행(2026-12-10 관리자 요청 "기획을 잡고, 작업을 하나씩" — ② 매출처 세금계산서(과세)·계산서(면세) · 같은 날 "클로브는 전부 삭제, 바로빌 하나만" —
+// ③ 매입처 판매 수수료 세금계산서 · 기간 발행("12월 1일~11일까지 발행하면 12일부터 이어서")).
+// 세금계산서 메뉴에서 고른 거래처의 세금계산서를 바로빌로 바로 발행(RegistAndIssueTaxInvoice)하고, 국세청 전송 상태·승인번호를
 // 확인하고(GetTaxInvoiceStatesEX), 국세청 전송 전이면 발행 취소(ProcTaxInvoice ISSUE_CANCEL)합니다. 화면 pages/admin/tax-invoice-barobill-issue.tsx.
+//  · 무엇을 낼지는 services/tax-invoice-records.ts taxInvoiceIssuePlan(매출처 = 아직 발행하지 않은 기간 · 매입처 = 판매 수수료 · 정산서 판매 수수료).
 //  · 시험 서버(BAROBILL_ENV=test): 세금계산서 기록(tax_invoice_records)을 바꾸지 않음 · 받는 사람 메일은 '시험 발행 받는 메일'(없으면 공급자 이메일)로
 //    바꿔 보냄 — 시험 서버도 실제로 메일을 보내서 거래처에 시험 세금계산서 메일이 가지 않게.
 //  · 운영 서버(live): 기록을 '바로빌 발행 전'(method barobill)으로 남긴 뒤 발행 → 성공하면 발행 완료(오늘) · 국세청 전송 완료면 승인번호 ·
@@ -8,7 +10,6 @@
 //  · 발행 한 장마다 결과를 baljuora_sync_store "barobill_docs:<env>:<side>:<month>"에 남김(관리번호·결과·바로빌 상태·메일 보낸 곳 — 비밀 값 없음).
 //    바로빌에 보내기 전에 '모름'으로 먼저 적어, 응답을 못 받고 끊겨도 다음 발행 전에 바로빌 상태로 알아냄(모르는 채 다시 발행하지 않음).
 //  · 한 번 부를 때 20초 안에서만 새로 보내고 나머지는 remaining으로 돌려줌(화면이 이어서 부름 — Vercel 함수 60초).
-//  · 판매 수수료(매입처) 세금계산서는 다음 단계(③).
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   barobillDocStage,
@@ -30,6 +31,7 @@ import {
   isTaxApprovalNumber,
   isTaxInvoiceMonth,
   TAX_INVOICE_METHOD_LABELS,
+  taxBaseKey,
   taxInvoiceMethodOf,
   taxInvoiceTargetKey,
   type TaxInvoiceKind,
@@ -45,9 +47,7 @@ import { readSyncStore, writeSyncStore } from "./baljuora-sync";
 import {
   markTaxInvoiceRecords,
   saveBarobillTaxInvoiceRecord,
-  taxInvoiceCandidates,
-  taxInvoiceMonthRecords,
-  taxInvoiceRecordKey,
+  taxInvoiceIssuePlan,
   taxInvoiceRecordsById,
   taxInvoiceRecordsReady,
   TAX_INVOICE_NOT_READY,
@@ -70,9 +70,8 @@ function fail(message: string, status = 400): never {
   throw new DatabaseError("DATABASE_QUERY_FAILED", message, status);
 }
 
-function assertSales(side: unknown, month: unknown): asserts month is string {
-  if (side === "purchase") fail("판매 수수료(매입처) 세금계산서는 다음 단계에서 바로빌로 발행할 수 있어요. 지금은 클로브·홈택스 엑셀로 발행해 주세요.");
-  if (side !== "sales") fail("매출처·매입처 중 하나를 골라 주세요.");
+function assertSideMonth(side: unknown, month: unknown): asserts side is TaxInvoiceSide {
+  if (side !== "sales" && side !== "purchase") fail("매출처·매입처 중 하나를 골라 주세요.");
   if (!isTaxInvoiceMonth(month)) fail("달을 YYYY-MM 형식으로 골라 주세요.");
 }
 
@@ -115,9 +114,15 @@ function docsView(env: BarobillEnv, side: TaxInvoiceSide, month: string, store: 
   return { env, side, month, docs, checkedAt: store.checkedAt, needsCheck: open && stale };
 }
 
-/** 이 거래처·종류의 바로빌 발행(오래된 것부터) */
-function docsFor(docs: BarobillDocView[], kind: TaxInvoiceKind, partnerKey: string) {
-  return docs.filter((doc) => doc.kind === kind && doc.partnerKey === partnerKey);
+/** 이 거래처·종류의 바로빌 발행(오래된 것부터 · 기간 발행 모두) */
+function docsFor(docs: BarobillDocView[], kind: TaxInvoiceKind, baseKey: string) {
+  return docs.filter((doc) => doc.kind === kind && taxBaseKey(doc.partnerKey) === baseKey);
+}
+
+/** 이 기록들(다시 쓸 발행 전 기록 · 정리할 예전 기록)의 바로빌 발행 */
+function docsOfRecords(docs: BarobillDocView[], recordIds: string[]) {
+  const ids = new Set(recordIds);
+  return docs.filter((doc) => doc.recordId !== null && ids.has(doc.recordId));
 }
 
 /** 아직 살아 있는 발행(발행됨 또는 결과 모름 — 취소·실패가 아님) */
@@ -333,6 +338,7 @@ type Plan = {
   sendTo: string | null;
   blocked: string | null;
   warnings: string[];
+  /** 이 거래처·종류의 바로빌 발행(이 환경 · 기간 발행 모두, 오래된 것부터) */
   prior: BarobillDocView[];
 };
 
@@ -343,77 +349,94 @@ function supplierProblemsOf(supplier: HometaxSupplier) {
   return problems;
 }
 
-function planOf(input: { env: BarobillEnv; target: TaxInvoiceTarget; candidate: TaxInvoiceCandidate; record: TaxInvoiceRecordRow | undefined; docs: BarobillDocView[]; testEmail: string; supplierEmail: string; today: string }): Plan {
-  const { env, candidate, record } = input;
+function planOf(input: { env: BarobillEnv; side: TaxInvoiceSide; target: TaxInvoiceTarget; candidate: TaxInvoiceCandidate; docs: BarobillDocView[]; testEmail: string; supplierEmail: string; today: string }): Plan {
+  const { env, side, candidate } = input;
+  const record = candidate.record;
   const buyer = candidate.invoice.buyer;
   const buyerEmail = emailOrUndefined(buyer.email) ?? null;
   const sendTo = env === "live" ? buyerEmail : emailOrUndefined(input.testEmail) ?? emailOrUndefined(input.supplierEmail) ?? null;
-  const prior = docsFor(input.docs, candidate.kind, candidate.partnerKey);
+  const prior = docsFor(input.docs, candidate.kind, candidate.baseKey);
+  // 운영: 다시 쓸 기록(+ 정리할 예전 기록)의 발행만 이 세금계산서의 것 — 다른 기간 발행은 이미 발행 완료한 기록(덮은 기간)
+  const own = env === "live" ? docsOfRecords(input.docs, [record?.id, ...(candidate.stale ?? []).map((row) => row.id)].filter((id): id is string => Boolean(id))) : prior;
   const warnings: string[] = [];
   let blocked: string | null = null;
-  const alive = prior.filter(liveDoc);
-  if (candidate.invoice.writeDate > input.today) blocked = "작성일자(그 달 말일)가 아직 오지 않아 발행할 수 없어요. 그 달이 끝난 뒤 발행해 주세요.";
-  else if (!buyer.address.trim()) blocked = "매출처 사업장 주소가 없어 바로빌이 받지 않아요. 매출처(셀러) 정보에 주소를 넣어 주세요.";
-  else if (env === "live" && record?.status === "issued") {
+  const alive = own.filter(liveDoc);
+  const who = side === "sales" ? "매출처" : "공급사";
+  if (candidate.invoice.writeDate > input.today) {
+    blocked = side === "sales"
+      ? "작성일자가 아직 오지 않아 발행할 수 없어요. 끝날을 오늘이나 그 전으로 골라 주세요."
+      : "작성일자(그 달 말일)가 아직 오지 않아 발행할 수 없어요. 그 달이 끝난 뒤 발행해 주세요.";
+  } else if (!buyer.address.trim()) {
+    blocked = side === "sales"
+      ? "매출처 사업장 주소가 없어 바로빌이 받지 않아요. 매출처(셀러) 정보에 주소를 넣어 주세요."
+      : "공급사 사업장 주소가 없어 바로빌이 받지 않아요. 공급사 관리에서 주소를 넣어 주세요.";
+  } else if (env === "live" && record?.status === "issued") {
     const how = taxInvoiceMethodOf(record.method);
     blocked = how === "barobill"
       ? "바로빌로 이미 발행했어요. 다시 내려면 아래 '바로빌 발행 내역'에서 먼저 발행 취소해 주세요."
       : `이미 발행 완료로 표시돼 있어요(${TAX_INVOICE_METHOD_LABELS[how]}). 바로빌로 다시 내면 세금계산서가 두 장이 돼요 — 정말 다시 내려면 먼저 '발행 완료 되돌리기'를 해 주세요.`;
+  } else if (env === "live" && candidate.settlementIssued) {
+    blocked = "공급사 정산 화면에서 이미 발행 완료로 표시돼 있어요. 바로빌로 다시 내면 두 장이 돼요 — 정말 다시 내려면 먼저 '발행 완료 되돌리기'를 해 주세요.";
   } else if (env === "live" && alive.some((doc) => doc.result === "issued")) {
     blocked = "바로빌로 이미 발행한 세금계산서가 있어요. 다시 내려면 '바로빌 발행 내역'에서 먼저 발행 취소해 주세요(바로빌 사이트에서 직접 취소했다면 '상태 새로 확인').";
   }
   if (!blocked) {
     if (env === "live" && alive.some((doc) => doc.result === "unknown")) warnings.push("지난번 발행 결과를 몰라요 — 보내기 전에 바로빌 상태를 먼저 확인하고, 이미 발행됐으면 다시 보내지 않아요.");
-    if (env === "test" && alive.some((doc) => doc.result === "issued")) warnings.push("시험 서버에 이미 발행한 건이 있어요. 다시 발행하면 시험 세금계산서가 한 장 더 생겨요.");
-    if (env === "live" && !buyerEmail) warnings.push("거래처 메일 주소가 없어 세금계산서 메일은 가지 않아요(국세청에는 전송돼요).");
+    if (env === "test" && prior.some((doc) => liveDoc(doc) && doc.result === "issued")) warnings.push("시험 서버에 이미 발행한 건이 있어요. 다시 발행하면 시험 세금계산서가 한 장 더 생겨요.");
+    if (env === "live" && !buyerEmail) warnings.push(`${who} 메일 주소가 없어 세금계산서 메일은 가지 않아요(국세청에는 전송돼요).`);
     if (env === "test" && !sendTo) warnings.push("받을 메일이 없어 메일은 보내지 않아요('바로빌 연결' 칸의 시험 발행 받는 메일).");
-    if (env === "live" && record && record.status === "prepared" && taxInvoiceMethodOf(record.method) === "clobe") warnings.push("클로브 발행 대기로 기록돼 있어요 — 바로빌로 발행하면 클로브 요청은 쓰지 마세요(두 장이 돼요).");
-    if (prior.some((doc) => doc.result === "cancelled" || doc.state === 5031)) warnings.push("발행 취소한 뒤 다시 발행해요(새 관리번호).");
+    if (side === "purchase" && candidate.receiptType === "02") warnings.push("판매 수수료 입금을 아직 확인하지 않아 청구(02)로 나가요 — 입금받은 뒤 내면 영수(01)예요.");
+    if (env === "live" && record && record.status === "prepared" && taxInvoiceMethodOf(record.method) === "clobe") warnings.push("예전 클로브 요청으로 기록된 건이에요 — 클로브에서 발행하지 않았는지 확인한 뒤 내 주세요(두 장이 될 수 있어요).");
+    if (own.some((doc) => doc.result === "cancelled" || doc.state === 5031)) warnings.push("발행 취소한 뒤 다시 발행해요(새 관리번호).");
   }
   return { target: input.target, candidate, record, sendTo, blocked, warnings, prior };
 }
 
-function cleanTargets(targets: TaxInvoiceTarget[]) {
+function cleanTargets(side: TaxInvoiceSide, month: string, targets: TaxInvoiceTarget[]) {
+  const allowed: TaxInvoiceKind[] = side === "sales" ? ["taxable", "exempt"] : ["commission"];
   const seen = new Map<string, TaxInvoiceTarget>();
   for (const target of targets) {
-    if ((target.kind !== "taxable" && target.kind !== "exempt") || typeof target.partnerKey !== "string" || !target.partnerKey) continue;
-    seen.set(taxInvoiceTargetKey(target), { kind: target.kind, partnerKey: target.partnerKey });
+    if (!allowed.includes(target.kind) || typeof target.partnerKey !== "string" || !target.partnerKey) continue;
+    const to = side === "sales" && typeof target.to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(target.to) && target.to.slice(0, 7) === month ? target.to : null;
+    seen.set(taxInvoiceTargetKey(target), to ? { kind: target.kind, partnerKey: target.partnerKey, to } : { kind: target.kind, partnerKey: target.partnerKey });
   }
   return [...seen.values()].slice(0, MAX_TARGETS);
 }
 
-async function loadPlans(env: BarobillEnv, month: string, targets: TaxInvoiceTarget[], docs: BarobillDocView[]) {
-  const [data, settings, hometax] = await Promise.all([taxInvoiceCandidates("sales", month), readBarobillSettings(), getHometaxSettings()]);
-  const records = env === "live" ? await taxInvoiceMonthRecords("sales", month) : [];
-  const byRecord = new Map(records.map((row) => [taxInvoiceRecordKey(row.kind, row.partnerKey), row]));
-  const byTarget = new Map(data.candidates.map((candidate) => [taxInvoiceTargetKey(candidate), candidate]));
+async function loadPlans(env: BarobillEnv, side: TaxInvoiceSide, month: string, targets: TaxInvoiceTarget[], docs: BarobillDocView[]) {
+  const [data, settings, hometax] = await Promise.all([taxInvoiceIssuePlan(side, month, targets), readBarobillSettings(), getHometaxSettings()]);
   const today = compactToday();
-  const plans: Plan[] = [];
-  const missing: TaxInvoiceTarget[] = [];
-  for (const target of targets) {
-    const candidate = byTarget.get(taxInvoiceTargetKey(target));
-    if (!candidate) {
-      missing.push(target);
-      continue;
-    }
-    plans.push(planOf({ env, target, candidate, record: byRecord.get(taxInvoiceRecordKey(candidate.kind, candidate.partnerKey)), docs, testEmail: settings.testEmail, supplierEmail: hometax.supplier.email, today }));
-  }
-  return { data, settings, hometax, plans, missing };
+  const byTarget = new Map(targets.map((target) => [taxInvoiceTargetKey(target), target]));
+  const plans: Plan[] = data.candidates.map((candidate) => planOf({
+    env,
+    side,
+    target: byTarget.get(taxInvoiceTargetKey({ kind: candidate.kind, partnerKey: candidate.baseKey })) ?? { kind: candidate.kind, partnerKey: candidate.baseKey },
+    candidate,
+    docs,
+    testEmail: settings.testEmail,
+    supplierEmail: hometax.supplier.email,
+    today
+  }));
+  return { data, settings, hometax, plans, missing: data.missing };
 }
 
-/** 발행 전 확인 창: 받는 곳·금액·메일 보낼 곳·못 보내는 까닭(바로빌에 묻지 않음) */
+function rangeOf(candidate: TaxInvoiceCandidate) {
+  return candidate.range ? { from: candidate.range.from, to: candidate.range.to } : null;
+}
+
+/** 발행 전 확인 창: 받는 곳·금액·기간·메일 보낼 곳·못 보내는 까닭(바로빌에 묻지 않음) */
 export async function previewBarobillIssue(input: { side: unknown; month: unknown; targets: TaxInvoiceTarget[] }): Promise<BarobillPreviewView> {
   const { side, month } = input;
-  assertSales(side, month);
+  assertSideMonth(side, month);
   const env = barobillEnv();
-  const targets = cleanTargets(input.targets);
+  const targets = cleanTargets(side, month as string, input.targets);
   if (targets.length === 0) fail("바로빌로 발행할 세금계산서를 골라 주세요.");
-  const store = await readDocs(env, "sales", month);
+  const store = await readDocs(env, side, month as string);
   const notReady = env === "live" && !(await taxInvoiceRecordsReady()) ? TAX_INVOICE_NOT_READY : null;
-  const { data, settings, hometax, plans, missing } = await loadPlans(env, month, targets, store.docs);
+  const { data, settings, hometax, plans, missing } = await loadPlans(env, side, month as string, targets, store.docs);
   const items: BarobillPreviewItem[] = plans.map((plan) => ({
     kind: plan.candidate.kind,
-    partnerKey: plan.candidate.partnerKey,
+    partnerKey: plan.candidate.baseKey,
     partnerName: plan.candidate.partnerName,
     businessNumber: plan.candidate.businessNumber,
     supply: plan.candidate.supply,
@@ -427,19 +450,25 @@ export async function previewBarobillIssue(input: { side: unknown; month: unknow
     buyerEmail: emailOrUndefined(plan.candidate.invoice.buyer.email) ?? null,
     blocked: plan.blocked,
     warnings: plan.warnings,
-    lastDoc: plan.prior.at(-1) ?? null
+    lastDoc: plan.prior.at(-1) ?? null,
+    range: rangeOf(plan.candidate),
+    note: plan.candidate.note ?? null,
+    overseas: plan.candidate.overseas ?? 0
   }));
   return {
     env,
-    side: "sales",
-    month,
+    side,
+    month: month as string,
     writeDate: data.writeDate,
     supplierProblems: supplierProblemsOf(hometax.supplier),
     notReady,
     items,
     notFound: missing.length,
+    missing: missing.map((item) => ({ kind: item.target.kind, partnerKey: item.target.partnerKey, partnerName: item.partnerName, reason: item.reason })),
     issuable: items.filter((item) => !item.blocked).length,
-    testEmail: env === "test" ? emailOrUndefined(settings.testEmail) ?? emailOrUndefined(hometax.supplier.email) ?? null : null
+    testEmail: env === "test" ? emailOrUndefined(settings.testEmail) ?? emailOrUndefined(hometax.supplier.email) ?? null : null,
+    inProgress: data.inProgress,
+    limitDate: data.limitDate
   };
 }
 
@@ -448,7 +477,7 @@ export async function previewBarobillIssue(input: { side: unknown; month: unknow
 function outcomeOf(plan: Pick<Plan, "candidate">, result: BarobillIssueOutcome["result"], message: string, extra: Partial<BarobillIssueOutcome> = {}): BarobillIssueOutcome {
   return {
     kind: plan.candidate.kind,
-    partnerKey: plan.candidate.partnerKey,
+    partnerKey: plan.candidate.baseKey,
     partnerName: plan.candidate.partnerName,
     result,
     ok: result === "issued",
@@ -456,6 +485,7 @@ function outcomeOf(plan: Pick<Plan, "candidate">, result: BarobillIssueOutcome["
     code: null,
     message,
     late: false,
+    range: rangeOf(plan.candidate),
     ...extra
   };
 }
@@ -465,14 +495,15 @@ function testMgtKey() {
 }
 
 /**
- * 고른 거래처의 세금계산서·계산서를 바로빌로 발행(한 번 부를 때 20초 안 · 나머지는 remaining).
+ * 고른 거래처의 세금계산서·계산서(매출처) · 판매 수수료 세금계산서(매입처)를 바로빌로 발행(한 번 부를 때 20초 안 · 나머지는 remaining).
  * force = 기한이 지나 가산세가 예상돼도 발급(-26012 뒤 관리자가 고름).
  */
 export async function issueWithBarobill(input: { side: unknown; month: unknown; targets: TaxInvoiceTarget[]; force?: boolean; batchId?: string | null }, by: string | null): Promise<BarobillIssueView> {
   const { side, month } = input;
-  assertSales(side, month);
-  if (month > seoulDateKey().slice(0, 7)) fail("아직 오지 않은 달은 발행할 수 없어요.");
-  const targets = cleanTargets(input.targets);
+  assertSideMonth(side, month);
+  const monthKey = month as string;
+  if (monthKey > seoulDateKey().slice(0, 7)) fail("아직 오지 않은 달은 발행할 수 없어요.");
+  const targets = cleanTargets(side, monthKey, input.targets);
   if (targets.length === 0) fail("바로빌로 발행할 세금계산서를 골라 주세요.");
   const ctx = await barobillContext();
   const { env, key, corpNum } = ctx;
@@ -487,10 +518,10 @@ export async function issueWithBarobill(input: { side: unknown; month: unknown; 
   const remaining: TaxInvoiceTarget[] = [];
   const settings: IssueSettings = { userId: ctx.userId, corpNum, supplier: ctx.hometax.supplier, contactName: ctx.settings.contactName, contactPhone: ctx.settings.contactPhone };
   try {
-    let store = await readDocs(env, "sales", month);
-    const { plans, missing } = await loadPlans(env, month, targets, store.docs);
-    for (const target of missing) {
-      outcomes.push({ kind: target.kind, partnerKey: target.partnerKey, partnerName: target.partnerKey.replace(/^name:/, ""), result: "skipped", ok: false, mgtKey: null, code: null, message: "이번 계산에서 찾지 못했어요(판매가 바뀌었거나 매출처 정보가 모자라요). 화면을 새로 고친 뒤 다시 골라 주세요.", late: false });
+    let store = await readDocs(env, side, monthKey);
+    const { plans, missing } = await loadPlans(env, side, monthKey, targets, store.docs);
+    for (const item of missing) {
+      outcomes.push({ kind: item.target.kind, partnerKey: item.target.partnerKey, partnerName: item.partnerName, result: "skipped", ok: false, mgtKey: null, code: null, message: item.reason, late: false, range: null });
     }
     for (const [index, plan] of plans.entries()) {
       if (Date.now() - started > ISSUE_BUDGET_MS) {
@@ -501,9 +532,10 @@ export async function issueWithBarobill(input: { side: unknown; month: unknown; 
         outcomes.push(outcomeOf(plan, "skipped", plan.blocked));
         continue;
       }
+      const context: IssueContext = { env, key, corpNum, side, month: monthKey, settings, force, by };
       const result = env === "live"
-        ? await issueLive({ env, key, corpNum, month, plan, settings, force, batchId, by, docs: store.docs })
-        : await issueOne({ env, key, corpNum, month, plan, settings, force, by, mgtKey: testMgtKey(), attempt: 1, record: null });
+        ? await issueLive({ ...context, plan, batchId, docs: store.docs })
+        : await issueOne({ ...context, plan, mgtKey: testMgtKey(), attempt: 1, record: null });
       outcomes.push(result.outcome);
       store = { ...store, docs: result.docs ?? store.docs };
     }
@@ -513,20 +545,22 @@ export async function issueWithBarobill(input: { side: unknown; month: unknown; 
   const counts = { issued: 0, failed: 0, skipped: 0, unknown: 0 };
   for (const outcome of outcomes) counts[outcome.result] += 1;
   // 기록에는 거래처 이름·메일·아이디를 남기지 않음(수만)
-  console.info(`[barobill] issue ${JSON.stringify({ env, month, batch: batchId.slice(0, 8), picked: targets.length, ...counts, late: outcomes.filter((outcome) => outcome.late).length, remaining: remaining.length, force })}`);
-  const finalStore = await readDocs(env, "sales", month);
-  return { env, batchId, outcomes, remaining, docs: docsView(env, "sales", month, finalStore) };
+  console.info(`[barobill] issue ${JSON.stringify({ env, side, month: monthKey, batch: batchId.slice(0, 8), picked: targets.length, periods: targets.filter((target) => target.to).length, ...counts, late: outcomes.filter((outcome) => outcome.late).length, remaining: remaining.length, force })}`);
+  const finalStore = await readDocs(env, side, monthKey);
+  return { env, batchId, outcomes, remaining, docs: docsView(env, side, monthKey, finalStore) };
 }
 
-type IssueContext = { env: BarobillEnv; key: string; corpNum: string; month: string; settings: IssueSettings; force: boolean; by: string | null };
+type IssueContext = { env: BarobillEnv; key: string; corpNum: string; side: TaxInvoiceSide; month: string; settings: IssueSettings; force: boolean; by: string | null };
 
 /** 운영: 지난 발행 결과를 먼저 알아내고(모르면 다시 보내지 않음) 기록 → 관리번호(기록 id) → 발행 */
 async function issueLive(input: IssueContext & { plan: Plan; batchId: string; docs: BarobillDocView[] }): Promise<{ outcome: BarobillIssueOutcome; docs?: BarobillDocView[] }> {
-  const { env, key, corpNum, month, plan } = input;
+  const { env, key, corpNum, side, month, plan } = input;
   const now = new Date().toISOString();
-  // ① 결과를 모르는 지난 발행: 바로빌에 물어 정함
+  const candidate = plan.candidate;
+  const recordIds = [candidate.record?.id, ...(candidate.stale ?? []).map((row) => row.id)].filter((id): id is string => Boolean(id));
+  // ① 결과를 모르는 지난 발행(다시 쓸 기록 · 정리할 예전 기록): 바로빌에 물어 정함
   const changed: BarobillDocView[] = [];
-  for (const doc of plan.prior.filter((item) => item.result === "unknown")) {
+  for (const doc of docsOfRecords(input.docs, recordIds).filter((item) => item.result === "unknown")) {
     let state: DocState;
     try {
       state = await stateOf(env, key, corpNum, doc.mgtKey);
@@ -542,18 +576,20 @@ async function issueLive(input: IssueContext & { plan: Plan; batchId: string; do
     changed.push(applyState(doc, state, now));
   }
   let docs = input.docs;
-  if (changed.length > 0) docs = (await saveDocs(env, "sales", month, changed)).docs;
-  const prior = docsFor(docs, plan.candidate.kind, plan.candidate.partnerKey);
-  if (prior.some((doc) => liveDoc(doc) && doc.result === "issued")) {
-    const issued = prior.filter((doc) => liveDoc(doc) && doc.result === "issued").at(-1)!;
-    await syncRecordFromDoc(issued, input.by);
-    return { outcome: outcomeOf(plan, "skipped", "바로빌에 이미 발행돼 있었어요(지난번 응답을 못 받았던 건) — 다시 보내지 않았어요.", { mgtKey: issued.mgtKey }), docs };
+  if (changed.length > 0) docs = (await saveDocs(env, side, month, changed)).docs;
+  const own = docsOfRecords(docs, recordIds);
+  const issuedDoc = own.filter((doc) => liveDoc(doc) && doc.result === "issued").at(-1);
+  if (issuedDoc) {
+    // 지난번 응답을 못 받았던 발행이 실제로 됐음 → 그 기록을 발행 완료로(그 기간을 덮음). 남은 기간은 화면을 새로 고친 뒤 다시.
+    await syncRecordFromDoc(issuedDoc, input.by);
+    return { outcome: outcomeOf(plan, "skipped", "바로빌에 이미 발행돼 있었어요(지난번 응답을 못 받았던 건) — 다시 보내지 않았어요. 화면을 새로 고치면 남은 기간이 보여요.", { mgtKey: issuedDoc.mgtKey }), docs };
   }
-  if (prior.some((doc) => doc.result === "unknown")) {
+  if (own.some((doc) => doc.result === "unknown")) {
     return { outcome: outcomeOf(plan, "skipped", "지난번 발행이 아직 바로빌에서 처리 중이에요. '상태 새로 확인' 뒤 다시 해 주세요."), docs };
   }
-  // ② 기록(발행 전 · 바로빌) — 금액이 바뀌었으면 새 금액으로
-  const record = await saveBarobillTaxInvoiceRecord("sales", month, plan.candidate, plan.record, input.batchId, input.by);
+  // ② 기록(발행 전 · 바로빌) — 다시 쓸 기록은 새 기간·금액으로, 정리할 예전 기록(바로빌에 살아 있는 발행 없음)은 취소로
+  const staleIds = (candidate.stale ?? []).map((row) => row.id);
+  const record = await saveBarobillTaxInvoiceRecord(side, month, candidate, input.batchId, input.by, staleIds);
   // ③ 관리번호: 같은 기록에서 취소한 발행이 있으면 다음 차례(취소한 관리번호는 다시 못 씀)
   const cancelledAttempts = docs.filter((doc) => doc.recordId === record.id && (doc.result === "cancelled" || doc.state === 5031)).map((doc) => doc.attempt);
   const attempt = cancelledAttempts.length > 0 ? Math.max(...cancelledAttempts) + 1 : 1;
@@ -562,14 +598,14 @@ async function issueLive(input: IssueContext & { plan: Plan; batchId: string; do
 
 /** 한 장 보내기: '모름'으로 먼저 적고 → 바로빌 → 결과 적기(운영은 기록도) */
 async function issueOne(input: IssueContext & { plan: Plan; mgtKey: string; attempt: number; record: TaxInvoiceRecordRow | null; retried?: boolean }): Promise<{ outcome: BarobillIssueOutcome; docs?: BarobillDocView[] }> {
-  const { env, key, corpNum, month, plan, mgtKey, record } = input;
+  const { env, key, corpNum, side, month, plan, mgtKey, record } = input;
   const candidate = plan.candidate;
   const now = new Date().toISOString();
   const base: BarobillDocView = {
     mgtKey,
     attempt: input.attempt,
     env,
-    side: "sales",
+    side,
     kind: candidate.kind,
     month,
     partnerKey: candidate.partnerKey,
@@ -598,7 +634,7 @@ async function issueOne(input: IssueContext & { plan: Plan; mgtKey: string; atte
     cancelledAt: null,
     cancelledBy: null
   };
-  await saveDocs(env, "sales", month, [base]);
+  await saveDocs(env, side, month, [base]);
   let code: number;
   try {
     code = await callBarobillInt(env, "RegistAndIssueTaxInvoice", [
@@ -611,12 +647,12 @@ async function issueOne(input: IssueContext & { plan: Plan; mgtKey: string; atte
   } catch (error) {
     const why = error instanceof BarobillHttpError ? error.message : "바로빌에 연결하지 못했어요.";
     const doc = { ...base, message: `바로빌 응답을 받지 못했어요(${why}). '상태 새로 확인'을 누르면 발행됐는지 알 수 있어요 — 확인 전에는 다시 보내지 않아요.` };
-    const store = await saveDocs(env, "sales", month, [doc]);
+    const store = await saveDocs(env, side, month, [doc]);
     return { outcome: outcomeOf(plan, "unknown", doc.message, { mgtKey }), docs: store.docs };
   }
   if (code > 0) {
     const doc: BarobillDocView = { ...base, result: "issued", message: null, state: 3014, ntsState: 1, checkedAt: now };
-    const store = await saveDocs(env, "sales", month, [doc]);
+    const store = await saveDocs(env, side, month, [doc]);
     if (record) await markTaxInvoiceRecords([record], "issued", seoulDateKey(), input.by);
     return { outcome: outcomeOf(plan, "issued", env === "live" ? "발행했어요. 국세청 전송 전에는 발행 취소할 수 있어요." : "시험 서버에 발행했어요(국세청으로 가지 않아요).", { mgtKey }), docs: store.docs };
   }
@@ -627,18 +663,18 @@ async function issueOne(input: IssueContext & { plan: Plan; mgtKey: string; atte
       const removed = await callBarobillInt(env, "DeleteTaxInvoice", [["CERTKEY", key], ["CorpNum", corpNum], ["MgtKey", mgtKey]]).catch(() => -10000);
       if (removed > 0) return issueOne({ ...input, retried: true });
     } else if (state && state.state === 5031 && record) {
-      await saveDocs(env, "sales", month, [{ ...applyState(base, state, now), message: "바로빌에서 취소된 관리번호예요." }]);
+      await saveDocs(env, side, month, [{ ...applyState(base, state, now), message: "바로빌에서 취소된 관리번호예요." }]);
       return issueOne({ ...input, mgtKey: barobillRecordMgtKey(record.id, input.attempt + 1), attempt: input.attempt + 1, retried: true });
     } else if (state && state.state > 0) {
       const doc = applyState(base, state, now);
-      const store = await saveDocs(env, "sales", month, [doc]);
+      const store = await saveDocs(env, side, month, [doc]);
       if (record && doc.result === "issued") await markTaxInvoiceRecords([record], "issued", dateOfBarobill(state.issueDT) ?? seoulDateKey(), input.by);
       return { outcome: outcomeOf(plan, doc.result === "issued" ? "skipped" : "failed", doc.result === "issued" ? "바로빌에 이미 발행돼 있었어요 — 다시 보내지 않았어요." : "바로빌에 같은 관리번호가 있어요. '상태 새로 확인' 뒤 다시 해 주세요.", { mgtKey, code }), docs: store.docs };
     }
   }
   const message = await barobillErrorMessage(env, code);
   const doc: BarobillDocView = { ...base, result: "failed", code, message, checkedAt: now };
-  const store = await saveDocs(env, "sales", month, [doc]);
+  const store = await saveDocs(env, side, month, [doc]);
   return { outcome: outcomeOf(plan, "failed", message, { mgtKey, code, late: code === LATE_CODE }), docs: store.docs };
 }
 
@@ -666,20 +702,22 @@ async function syncRecordFromDoc(doc: BarobillDocView, by: string | null, siblin
 // ─── 발행 내역 · 상태 확인 · 취소 · 바로빌에서 보기 ─────────────────────────────────────────
 
 export async function listBarobillDocs(side: unknown, month: unknown): Promise<BarobillDocsView> {
-  assertSales(side, month);
+  assertSideMonth(side, month);
+  const monthKey = month as string;
   const env = barobillEnv();
-  return docsView(env, "sales", month, await readDocs(env, "sales", month));
+  return docsView(env, side, monthKey, await readDocs(env, side, monthKey));
 }
 
 /** 끝나지 않은 발행(국세청 전송 전·전송 중·결과 모름)의 바로빌 상태를 새로 묻고, 운영이면 기록(발행 완료·승인번호·취소)도 맞춤 */
 export async function checkBarobillDocs(input: { side: unknown; month: unknown }, by: string | null): Promise<BarobillDocsView> {
   const { side, month } = input;
-  assertSales(side, month);
+  assertSideMonth(side, month);
+  const monthKey = month as string;
   const { env, key, corpNum } = await barobillKeyContext();
-  const store = await readDocs(env, "sales", month);
+  const store = await readDocs(env, side, monthKey);
   const open = store.docs.filter((doc) => !barobillDocStage(doc).final || doc.result === "unknown");
   const now = new Date().toISOString();
-  if (open.length === 0) return docsView(env, "sales", month, await saveDocs(env, "sales", month, [], now));
+  if (open.length === 0) return docsView(env, side, monthKey, await saveDocs(env, side, monthKey, [], now));
   let states: Map<string, DocState>;
   try {
     states = await statesOf(env, key, corpNum, open.map((doc) => doc.mgtKey));
@@ -694,21 +732,22 @@ export async function checkBarobillDocs(input: { side: unknown; month: unknown }
     if (!state && doc.result === "unknown") state = await stateOf(env, key, corpNum, doc.mgtKey).catch(() => null);
     if (state) changed.push(applyState(doc, state, now));
   }
-  const saved = await saveDocs(env, "sales", month, changed, now);
+  const saved = await saveDocs(env, side, monthKey, changed, now);
   if (env === "live") {
     for (const doc of changed) await syncRecordFromDoc(doc, by, saved.docs);
   }
   const stages = changed.map((doc) => barobillDocStage(doc).key);
-  console.info(`[barobill] check ${JSON.stringify({ env, month, asked: open.length, answered: changed.length, done: stages.filter((key) => key === "done").length, cancelled: stages.filter((key) => key === "cancelled").length, failed: stages.filter((key) => key === "failed" || key === "nts_failed").length })}`);
-  return docsView(env, "sales", month, saved);
+  console.info(`[barobill] check ${JSON.stringify({ env, side, month: monthKey, asked: open.length, answered: changed.length, done: stages.filter((key) => key === "done").length, cancelled: stages.filter((key) => key === "cancelled").length, failed: stages.filter((key) => key === "failed" || key === "nts_failed").length })}`);
+  return docsView(env, side, monthKey, saved);
 }
 
 /** 발행 취소(국세청 전송 전만 — 바로빌이 거래처에 취소 메일을 보냄) · 운영이면 기록을 발행 전으로 */
 export async function cancelBarobillDoc(input: { side: unknown; month: unknown; mgtKey: string; memo?: string | null }, by: string | null): Promise<BarobillDocsView> {
   const { side, month } = input;
-  assertSales(side, month);
+  assertSideMonth(side, month);
+  const monthKey = month as string;
   const { env, key, corpNum } = await barobillKeyContext();
-  const store = await readDocs(env, "sales", month);
+  const store = await readDocs(env, side, monthKey);
   const doc = store.docs.find((item) => item.mgtKey === input.mgtKey);
   if (!doc) fail("취소할 바로빌 발행을 찾지 못했어요. 화면을 새로 고쳐 주세요.", 404);
   const now = new Date().toISOString();
@@ -720,16 +759,16 @@ export async function cancelBarobillDoc(input: { side: unknown; month: unknown; 
   }
   const fresh = applyState(doc, state, now);
   if (fresh.result === "cancelled") {
-    const saved = await saveDocs(env, "sales", month, [fresh]);
+    const saved = await saveDocs(env, side, monthKey, [fresh]);
     await syncRecordFromDoc(fresh, by, saved.docs);
-    return docsView(env, "sales", month, saved);
+    return docsView(env, side, monthKey, saved);
   }
   if (state.state < 0) {
-    await saveDocs(env, "sales", month, [fresh]);
+    await saveDocs(env, side, monthKey, [fresh]);
     fail(state.state === NOT_FOUND_CODE ? "바로빌에 없는 발행이에요(등록되지 않았어요). 취소할 것이 없어요." : await barobillErrorMessage(env, state.state), 409);
   }
   if (state.state !== 3014 || state.ntsState !== 1) {
-    await saveDocs(env, "sales", month, [fresh]);
+    await saveDocs(env, side, monthKey, [fresh]);
     const why = state.ntsState === 2 || state.ntsState === 3 || state.ntsState === 4
       ? "국세청으로 이미 전송했거나 전송 중이라 취소할 수 없어요. 고치려면 수정세금계산서를 발행해야 해요(바로빌 화면 › 매출 목록)."
       : "지금 상태에서는 발행 취소를 할 수 없어요. '바로빌에서 보기'로 상태를 확인해 주세요.";
@@ -743,22 +782,23 @@ export async function cancelBarobillDoc(input: { side: unknown; month: unknown; 
     fail(`${error instanceof BarobillHttpError ? error.message : "바로빌에 연결하지 못했어요."} 취소됐는지는 '상태 새로 확인'으로 볼 수 있어요.`, 502);
   }
   if (code <= 0) {
-    await saveDocs(env, "sales", month, [fresh]);
+    await saveDocs(env, side, monthKey, [fresh]);
     fail(await barobillErrorMessage(env, code), 409);
   }
   const cancelled: BarobillDocView = { ...fresh, result: "cancelled", state: 5031, code: null, message: memo ? `취소 메모: ${memo}` : null, cancelledAt: now, cancelledBy: by, checkedAt: now };
-  const saved = await saveDocs(env, "sales", month, [cancelled]);
+  const saved = await saveDocs(env, side, monthKey, [cancelled]);
   await syncRecordFromDoc(cancelled, by, saved.docs);
-  console.info(`[barobill] cancel ${JSON.stringify({ env, month, ok: true })}`);
-  return docsView(env, "sales", month, saved);
+  console.info(`[barobill] cancel ${JSON.stringify({ env, side, month: monthKey, ok: true })}`);
+  return docsView(env, side, monthKey, saved);
 }
 
 /** 바로빌에서 그 세금계산서 보기(바로빌 아이디로 로그인된 채 열리는 주소 — 60초 안에 열어야 함) */
 export async function barobillDocUrl(input: { side: unknown; month: unknown; mgtKey: string }) {
   const { side, month } = input;
-  assertSales(side, month);
+  assertSideMonth(side, month);
+  const monthKey = month as string;
   const { env, key, corpNum, userId } = await barobillContext();
-  const store = await readDocs(env, "sales", month);
+  const store = await readDocs(env, side, monthKey);
   const doc = store.docs.find((item) => item.mgtKey === input.mgtKey);
   if (!doc) fail("바로빌 발행을 찾지 못했어요. 화면을 새로 고쳐 주세요.", 404);
   let result: string;

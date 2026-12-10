@@ -714,6 +714,8 @@ export type HometaxSaleLine = {
   amount: number;
   shippingFee: number;
   isTaxable: boolean;
+  /** 해외 상품(🛒 해외직구·✈️ 해외 건강식품) — 과세 여부와 상관없이 계산서(면세)로 넣은 줄(2026-12-10) */
+  overseas?: boolean;
 };
 
 export type HometaxItem = { day: string; name: string; spec: string; quantity: number | null; unitPrice: number | null; supply: number; tax: number; note: string };
@@ -805,10 +807,13 @@ function itemFor(kind: HometaxKind, day: string, name: string, gross: number, qu
   return { day, name: truncateHometax(name, maxNameBytes), spec: "", quantity: quantity && quantity > 0 ? quantity : null, unitPrice: unit, supply, tax, note: "" };
 }
 
-/** 그 달 판매 줄 → 매출처·과세구분별 월 합계 세금계산서/계산서 */
-export function buildHometaxInvoices(input: { month: string; lines: HometaxSaleLine[]; buyers: Map<string, HometaxBuyer>; settings: Pick<HometaxSettings, "vatIncluded" | "includeShipping"> }) {
+/**
+ * 그 달 판매 줄 → 매출처·과세구분별 월 합계 세금계산서/계산서.
+ * writeDay(2026-12-10 기간 발행): 작성일자·품목 날짜를 그 달 이 날로(기간 끝날 — 없으면 말일). 판매 줄은 부르는 쪽이 그 기간으로 골라 넘깁니다.
+ */
+export function buildHometaxInvoices(input: { month: string; lines: HometaxSaleLine[]; buyers: Map<string, HometaxBuyer>; settings: Pick<HometaxSettings, "vatIncluded" | "includeShipping">; writeDay?: number }) {
   const lastDay = lastDayOfMonth(input.month);
-  const day = String(lastDay).padStart(2, "0");
+  const day = String(input.writeDay && input.writeDay >= 1 && input.writeDay <= lastDay ? Math.floor(input.writeDay) : lastDay).padStart(2, "0");
   const writeDate = `${input.month.replace("-", "")}${day}`;
   const groups = new Map<string, { kind: HometaxKind; buyerKey: string; products: Map<string, ProductSum>; shipping: number }>();
   for (const line of input.lines) {

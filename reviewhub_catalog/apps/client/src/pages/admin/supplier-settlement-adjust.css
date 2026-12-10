@@ -207,10 +207,6 @@
 .asm-dialog.ssl-modal .primary-action.is-done { color: #1f5a10; background: #eaf6e1; opacity: 1 !important; }
 .ssl-chip.is-done { color: #1f5a10; background: #eaf6e1; }
 .ssl-chip.is-wait { color: #7a3a06; background: #fff1e2; }
-.ssl-clobe { display: grid; gap: 8px; padding: 10px 12px; border: 1px dashed #b9cdf0; border-radius: 12px; background: #f6f9ff; }
-.ssl-clobe p { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: #1b4f8a; font-size: 12.5px; font-weight: 700; line-height: 1.5; }
-.ssl-clobe p svg { flex: none; margin-top: 2px; }
-.ssl-clobe textarea { width: 100%; min-height: 86px; padding: 8px 10px; border: 1px solid #d6e2f5; border-radius: 10px; background: #fff; color: var(--w-ink, #0e0f0c); font: inherit; font-size: 12.5px; line-height: 1.5; resize: vertical; }
 .ssl-spin { animation: ssl-spin 1s linear infinite; }
 @keyframes ssl-spin { to { transform: rotate(360deg); } }
 

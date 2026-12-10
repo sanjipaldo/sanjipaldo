@@ -70,7 +70,7 @@ import { applyDailySync, getDailySyncStatus } from "../services/baljuora-daily";
 import { continueAllFromAdmin, continueProductSyncFromAdmin, getOpsSyncStatus, previewProductSync, startAllSync, startOrderSync, startProductSync } from "../services/baljuora-ops-sync";
 import { cancelOpsSync, cancelSyncFromRunner, continueFullSyncFromAdmin, EMPTY_FULL_SYNC_STATUS, getFullSyncStatus, previewFullSync, runnerNext, startFullSync } from "../services/baljuora-full-sync";
 import { runnerReport } from "../services/baljuora-sync-report";
-import { cancelStatementFeeInvoice, clobeRequestForBatch, getTaxInvoiceDetail, getTaxInvoiceMonth, issueStatementFeeInvoice, issueTaxInvoiceMonth, listTaxInvoiceRecords, revertTaxInvoiceIssued, setTaxInvoiceStatus, taxInvoiceBatchFile } from "../services/tax-invoice-records";
+import { cancelStatementFeeInvoice, getTaxInvoiceDetail, getTaxInvoiceMonth, issueStatementFeeInvoice, issueTaxInvoiceMonth, listTaxInvoiceRecords, revertTaxInvoiceIssued, setTaxInvoiceStatus, taxInvoiceBatchFile } from "../services/tax-invoice-records";
 import { sendStatementMail } from "../services/settlement-mail";
 import { getBundleOverview } from "../services/baljuora-bundles";
 import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jobs";
@@ -78,6 +78,7 @@ import { getBaljuoraSyncTimes, recordBaljuoraPull } from "../services/baljuora-s
 import { BAROBILL_PAGES } from "@repo/shared/barobill";
 import { getBarobillPageUrl, getBarobillStatus, saveBarobillSettings } from "../services/barobill";
 import { barobillDocUrl, cancelBarobillDoc, checkBarobillDocs, issueWithBarobill, listBarobillDocs, previewBarobillIssue } from "../services/barobill-issue";
+import { listGoodsInvoiceReceipts } from "../services/goods-invoice-receipts";
 
 export const baljuoraRouter = new Hono();
 // 관리자 저장·책갈피 결과가 성공하면 공개 단가표 "바뀜 표시"를 새로 적습니다(services/catalog-version.ts).
@@ -733,8 +734,8 @@ baljuoraRouter.post("/admin/settlements/fee-invoices", adminRoute, async (c) => 
 });
 
 // ─── 세금계산서 메뉴(2026-12-05, 공급사·입점 > 세금계산서 — 위에 매출처·매입처, 원클릭 발행, 기록, 몇 월부터 몇 월까지) ─────────
-// 매출처 = 셀러에게 보내는 세금계산서(과세)·계산서(면세), 매입처 = 공급사에게 보내는 판매 수수료 세금계산서. 발행 = 기록(migration 044) +
-// 홈택스 일괄발급 엑셀(국세청 자동 발행은 전자세금계산서 대행사 연결 뒤). 공개 단가표 바뀜 표시는 올리지 않습니다(catalog-version).
+// 매출처 = 셀러에게 보내는 세금계산서(과세)·계산서(면세), 매입처 = 공급사에게 보내는 판매 수수료 세금계산서. 발행은 바로빌(/tax-invoices/barobill/…,
+// 2026-12-10 "클로브는 전부 삭제 — 바로빌 하나만") · 바로빌이 막힐 때만 홈택스 일괄발급 엑셀(/tax-invoices/issue). 공개 단가표 바뀜 표시는 올리지 않습니다(catalog-version).
 baljuoraRouter.get("/admin/tax-invoices/month", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await getTaxInvoiceMonth(c.req.query("side"), c.req.query("month"))));
@@ -743,23 +744,25 @@ baljuoraRouter.get("/admin/tax-invoices/month", adminRoute, async (c) => {
   }
 });
 
-// 2026-12-05 두 번째 요청: 고른 것만(targets — 체크·단건) · 발행 방법(channel clobe = 클로브 발행 요청 링크 / hometax = 홈택스 엑셀, 기본)
-// partnerKey는 다듬지 않음(기록·계산의 열쇠와 글자 그대로 맞춰야 함)
-const TaxTargetSchema = z.object({ kind: z.enum(["taxable", "exempt", "commission"]), partnerKey: z.string().min(1).max(200) });
+// 고른 것만(targets — 체크·단건). partnerKey는 다듬지 않음(기록·계산의 열쇠와 글자 그대로 맞춰야 함).
+// to = 매출처 기간 발행의 끝날(2026-12-10 — 시작은 서버가 그 달에서 아직 발행하지 않은 첫날로 정함) · recordId = 되돌릴 기간 한 장
+const TaxTargetSchema = z.object({
+  kind: z.enum(["taxable", "exempt", "commission"]),
+  partnerKey: z.string().min(1).max(200),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  recordId: z.string().trim().min(1).max(80).nullable().optional()
+});
 baljuoraRouter.post("/admin/tax-invoices/issue", adminRoute, async (c) => {
   const parsed = z.object({
     side: z.enum(["sales", "purchase"]),
     month: MonthSchema,
-    channel: z.enum(["clobe", "hometax"]).optional(),
     targets: z.array(TaxTargetSchema).max(500).optional()
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "매출처·매입처와 달, 고른 세금계산서를 확인해 주세요."), 400);
   try {
     const user = c.var.currentUser;
     return c.json(apiSuccess(await issueTaxInvoiceMonth(parsed.data.side, parsed.data.month, user?.username || user?.email || null, {
-      channel: parsed.data.channel,
-      targets: parsed.data.targets ?? null,
-      origin: new URL(c.req.url).origin
+      targets: parsed.data.targets ?? null
     })));
   } catch (error) {
     return errorResponse(c, error);
@@ -770,17 +773,6 @@ baljuoraRouter.post("/admin/tax-invoices/issue", adminRoute, async (c) => {
 baljuoraRouter.get("/admin/tax-invoices/detail", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await getTaxInvoiceDetail(c.req.query("side"), c.req.query("month"), c.req.query("partner"))));
-  } catch (error) {
-    return errorResponse(c, error);
-  }
-});
-
-// 클로브 묶음의 요청 링크·문구 다시 만들기(새 72시간)
-baljuoraRouter.post("/admin/tax-invoices/clobe-request", adminRoute, async (c) => {
-  const parsed = z.object({ batchId: z.string().uuid() }).safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "요청 묶음을 확인해 주세요."), 400);
-  try {
-    return c.json(apiSuccess(await clobeRequestForBatch(parsed.data.batchId, new URL(c.req.url).origin)));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -818,7 +810,7 @@ baljuoraRouter.post("/admin/tax-invoices/status", adminRoute, async (c) => {
 });
 
 // 발행 완료 되돌리기(2026-12-06 관리자 요청 "실수로 발행완료를 누르면 다시 발행할 수 없다 — 돌릴 수 있게"): 이번 달 발행 칸의 줄(거래처·종류)로.
-// 기록이 발행 완료면 발행 전(클로브 발행 대기 · 홈택스 올리기 전)으로, 공급사 정산 화면에서만 표시한 판매 수수료는 그 표시를 지움. DB센터 표시만 바꿈.
+// 기록이 발행 완료면 발행 전으로(recordId를 주면 그 기간 한 장만), 공급사 정산 화면에서만 표시한 판매 수수료는 그 표시를 지움. DB센터 표시만 바꿈.
 baljuoraRouter.post("/admin/tax-invoices/revert", adminRoute, async (c) => {
   const parsed = z.object({
     side: z.enum(["sales", "purchase"]),
@@ -867,10 +859,14 @@ baljuoraRouter.post("/admin/tax-invoices/barobill/url", adminRoute, async (c) =>
   }
 });
 
-// 바로빌 2단계(2026-12-10 — 매출처 세금계산서(과세)·계산서(면세)를 바로빌로 발행, services/barobill-issue.ts): 발행 전 확인(미리보기 — 바로빌에 묻지 않음) ·
-// 발행(한 번에 20초까지 · 나머지는 remaining) · 발행 내역 · 상태 새로 확인(국세청 전송·승인번호) · 발행 취소(국세청 전송 전만) · 바로빌에서 보기(60초 주소).
-// 시험 서버(BAROBILL_ENV=test)는 세금계산서 기록을 바꾸지 않고, 받는 사람 메일을 '시험 발행 받는 메일'로 바꿔 보냅니다.
-const BarobillTargetsSchema = z.array(z.object({ kind: z.enum(["taxable", "exempt"]), partnerKey: z.string().min(1).max(200) })).min(1).max(200);
+// 바로빌 발행(2026-12-10 — services/barobill-issue.ts): 매출처 세금계산서(과세)·계산서(면세)(기간 발행 to 포함) · 매입처 판매 수수료 세금계산서.
+// 발행 전 확인(미리보기 — 바로빌에 묻지 않음) · 발행(한 번에 20초까지 · 나머지는 remaining) · 발행 내역 · 상태 새로 확인(국세청 전송·승인번호) ·
+// 발행 취소(국세청 전송 전만) · 바로빌에서 보기(60초 주소). 시험 서버(BAROBILL_ENV=test)는 세금계산서 기록을 바꾸지 않고, 받는 사람 메일을 '시험 발행 받는 메일'로 바꿔 보냅니다.
+const BarobillTargetsSchema = z.array(z.object({
+  kind: z.enum(["taxable", "exempt", "commission"]),
+  partnerKey: z.string().min(1).max(200),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+})).min(1).max(200);
 const BarobillDocSchema = z.object({ side: z.enum(["sales", "purchase"]), month: MonthSchema, mgtKey: z.string().regex(/^[0-9A-Za-z]{1,24}$/) });
 const actor = (c: Context) => {
   const user = c.var.currentUser;
@@ -936,6 +932,16 @@ baljuoraRouter.post("/admin/tax-invoices/barobill/doc-url", adminRoute, async (c
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "열 바로빌 발행을 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await barobillDocUrl(parsed.data)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 물품 대금 세금계산서 받기(2026-12-10, 매입처 탭 — 그 달에 보낸 판매 대금마다 공급사가 우리에게 세금계산서를 냈는지, 읽기만).
+// '발행 확인'·'되돌리기'는 공급사 정산과 같은 PUT /admin/settlements/goods-invoice
+baljuoraRouter.get("/admin/tax-invoices/goods", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await listGoodsInvoiceReceipts(c.req.query("month"))));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -1146,13 +1152,13 @@ baljuoraRouter.post("/admin/settlements/statement/mail", adminRoute, async (c) =
   }
 });
 
-// 판매수수료 공급사: 발급한 정산서의 판매 수수료 세금계산서(두고푸드 → 공급사) — channel clobe(클로브 발행 요청) · hometax(홈택스 엑셀)
+// 판매수수료 공급사: 발급한 정산서의 판매 수수료 세금계산서(두고푸드 → 공급사) — channel barobill(기록 → 화면이 바로빌 발행 창을 엶, 기본) · hometax(홈택스 엑셀)
 baljuoraRouter.post("/admin/settlements/statement/fee", adminRoute, async (c) => {
-  const parsed = AdjustQuerySchema.extend({ channel: z.enum(["clobe", "hometax"]).optional() }).safeParse(await c.req.json().catch(() => null));
+  const parsed = AdjustQuerySchema.extend({ channel: z.enum(["barobill", "hometax"]).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "공급사와 정산 기간을 확인해 주세요."), 400);
   try {
     const user = c.var.currentUser;
-    return c.json(apiSuccess(await issueStatementFeeInvoice({ ...parsed.data, channel: parsed.data.channel ?? "clobe", origin: new URL(c.req.url).origin }, user?.username || user?.email || null)));
+    return c.json(apiSuccess(await issueStatementFeeInvoice({ ...parsed.data, channel: parsed.data.channel ?? "barobill" }, user?.username || user?.email || null)));
   } catch (error) {
     return errorResponse(c, error);
   }

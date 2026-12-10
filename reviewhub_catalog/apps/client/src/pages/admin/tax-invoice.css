@@ -88,6 +88,13 @@
 .tix-row-revert:disabled { opacity: .5; cursor: default; }
 .tix-approval-no.is-old { text-decoration: line-through; text-decoration-color: rgba(134, 134, 133, .55); }
 .tix-row .tix-item-note { grid-column: 2 / -1; }
+/* 줄 아래 '발행한 기간'도 줄 전체 폭(체크 칸 다음부터) — 좁은 첫 칸에 끼지 않게 */
+.tix-row .tix-periods { grid-column: 2 / -1; }
+/* 이번 달(진행 중) 줄 버튼 '지금까지 발행'이 PC에서 한 줄로 · 아이콘은 줄지 않게 · 기간 칩은 PC = 긴 날짜 */
+.tix-issue.is-progress .tix-row { grid-template-columns: 30px minmax(0, 1fr) 112px minmax(130px, 168px) 124px; }
+.tix-row-issue { white-space: nowrap; }
+.tix-row-issue svg, .tix-row-revert svg { flex: none; }
+.tix-range-short { display: none; }
 
 /* 고른 세금계산서 막대(아래에 붙음 · 휴대폰은 아래 탭 위) */
 .tix-pick-bar { position: sticky; bottom: 12px; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 10px 10px 16px; border-radius: 16px; background: #163300; color: #fff; box-shadow: 0 12px 30px rgba(14, 15, 12, .28); font-size: 13.5px; }
@@ -98,18 +105,30 @@
 .tix-page .tix-pick-bar .tix-pick-revert { border-color: #ffd8c2; color: #ffe7d9; }
 .tix-pick-clear { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .14); color: #fff; cursor: pointer; }
 
-/* 발행 방법(클로브 · 홈택스 엑셀) */
-.tix-channel { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.tix-channel-label { margin-right: 2px; color: var(--w-body, #454745); font-size: 12.5px; font-weight: 800; }
-.tix-channel button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; background: #fff; color: var(--w-body, #454745); font-size: 13.5px; font-weight: 800; cursor: pointer; }
-.tix-channel button em { padding: 1px 7px; border-radius: 999px; background: #e7f1ff; color: #1d4f91; font-size: 11px; font-style: normal; }
-.tix-channel button.is-on { border-color: #163300; background: #163300; color: #fff; box-shadow: 0 4px 12px rgba(22, 51, 0, .18); }
-.tix-channel button.is-on em { background: #9fe870; color: #163300; }
-.tix-issue-actions .tix-channel-help { flex: 1 1 100%; }
-.tix-batch.is-clobe { border-color: #b9d4f5; background: #f6faff; }
-.tix-batch.is-clobe .tix-batch-files > svg { color: #1d4f91; }
+/* 바로빌로 발행(2026-12-10 — 발행 방법은 바로빌 하나, 홈택스 엑셀은 접어 둔 예비 방법) */
+.tix-barobill-line { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--w-ink, #0e0f0c); }
+.tix-barobill-line > svg { color: #3c7a17; }
+.tix-barobill-line > span { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.tix-barobill-line > small { flex: 1 1 100%; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.55; }
+.tix-progress-note { display: flex; flex: 1 1 100%; align-items: flex-start; gap: 7px; margin: 0; padding: 10px 12px; border: 1px dashed #b9cdf0; border-radius: 12px; background: #f5f9ff; color: #1b4f8a; font-size: 13px; font-weight: 700; line-height: 1.55; }
+.tix-progress-note svg { flex: none; margin-top: 2px; }
+.tix-overseas { color: #2f6a12; }
+.tix-row-note { padding: 1px 8px; border-radius: 999px; background: #efe8fb; color: #5b34a6; font-size: 11.5px; font-style: normal; font-weight: 800; white-space: nowrap; }
+.tix-row-range { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 1px 8px; border-radius: 999px; background: #eef4ff; color: #1d4f91; font-size: 12px; font-weight: 800; }
+.tix-row-issue svg { margin-right: 2px; }
+/* 기간 발행: 줄 아래 발행한 기간 */
+.tix-periods { display: grid; flex: 1 1 100%; gap: 4px; margin: 2px 0 0; padding: 8px 10px; border-radius: 10px; background: #f6faf2; list-style: none; }
+.tix-periods li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--w-body, #454745); font-size: 12.5px; }
+.tix-periods li > svg { flex: none; color: #2f7a1c; }
+.tix-period-range { color: #163300; font-weight: 800; }
+.tix-periods li.is-changed > svg { color: #b26a00; }
+.tix-period-warn { flex: 1 1 100%; color: #8a5a00; font-size: 12px; }
+.tix-period-revert { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; padding: 2px 8px; border: 1px solid #f1c8b0; border-radius: 999px; background: #fff; color: #9a3412; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.tix-fallback summary { display: inline-flex; align-items: center; gap: 6px; }
+.tix-fallback-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.tix-fallback-actions .outline-button { display: inline-flex; align-items: center; gap: 6px; }
+.tix-fallback .tix-batch { margin-top: 10px; }
 .tix-page .tix-batch .primary-action { min-height: 36px; padding: 0 12px; font-size: 12.5px; }
-.tix-chip.is-prepared.is-clobe { color: #1d4f91; background: #e2edfc; }
 .tix-item-note { flex: 1 1 100%; color: #8a5a00; font-size: 12px; }
 .tix-kind { display: inline-flex; align-items: center; min-height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 800; }
 .tix-kind.is-taxable { color: #1d4f91; background: #e8f0fc; }
@@ -186,6 +205,47 @@
 .tix-side.is-sales { color: #1d4f91; background: #e8f0fc; }
 .tix-side.is-purchase { color: #5b34a6; background: #efe8fb; }
 
+/* 달 고르기: 이번 달(진행 중) 표시 · 지난달/이번 달 바로 가기 (2026-12-10) */
+.tix-month-box { display: grid; justify-items: end; gap: 6px; }
+.tix-month-box .sa-month strong { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.tix-month-live { display: inline-flex; align-items: center; min-height: 20px; padding: 0 7px; border-radius: 999px; color: #1b4f8a; background: #e6f0fd; font-size: 11px; font-style: normal; font-weight: 800; }
+.tix-month-quick { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.tix-month-quick button { min-height: 30px; padding: 0 11px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 999px; color: var(--w-body, #454745); background: #fff; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.tix-month-quick button.is-on { border-color: #163300; color: #163300; background: #eaf6e1; }
+.tix-last-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 11px 14px; border: 1px solid #f3cfa5; border-radius: 14px; background: #fff6ec; color: #7a3a06; font-size: 13.5px; font-weight: 700; line-height: 1.5; }
+.tix-last-pending > svg { flex: none; }
+.tix-last-pending > span { flex: 1 1 260px; min-width: 0; }
+.tix-page .tix-last-pending .outline-button { min-height: 36px; padding: 0 14px; font-size: 13px; }
+
+/* 매입처 탭: 공급사 물품 대금 세금계산서 받기(tax-invoice-goods.tsx) */
+.tig-kpi-warn { border-color: #f3cfa5 !important; background: #fff8f0 !important; }
+.tig-kpi-warn dd { color: #9a4a08; }
+.tig-other { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 12px; border: 1px dashed #f0c48f; border-radius: 12px; background: #fffaf3; color: #7a3a06; font-size: 13px; font-weight: 700; line-height: 1.5; }
+.tig-other > svg { flex: none; }
+.tig-other > span:first-of-type { flex: 1 1 260px; min-width: 0; }
+.tig-other-months { display: flex; flex-wrap: wrap; gap: 6px; }
+.tix-page .tig-other-months .outline-button { min-height: 32px; padding: 0 12px; font-size: 12.5px; }
+.tig-loading { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--w-mute, #868685); font-size: 13px; }
+.tig-empty { display: flex; align-items: center; gap: 10px; padding: 14px; border: 1px dashed var(--w-line, #d8dcd5); border-radius: 14px; color: var(--w-body, #454745); font-size: 13px; line-height: 1.55; }
+.tig-empty > svg { flex: none; color: #7a4fc4; }
+.tig-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.tig-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, .8fr) minmax(0, .9fr) minmax(220px, 1.3fr); align-items: center; gap: 10px 14px; padding: 11px 14px; border: 1px solid var(--w-line, #e3e6e0); border-radius: 14px; background: #fff; }
+.tig-row.is-waiting.is-late { border-color: #f3cfa5; background: #fffbf6; }
+.tig-row.is-confirmed { background: #fbfdf9; }
+.tig-who { min-width: 0; }
+.tig-who strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
+.tig-who small { display: block; margin-top: 2px; color: var(--w-mute, #868685); font-size: 12px; }
+.tig-paid, .tig-amount { display: grid; gap: 1px; min-width: 0; }
+.tig-paid span, .tig-amount span { color: var(--w-mute, #868685); font-size: 11.5px; font-weight: 700; }
+.tig-paid b, .tig-amount b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.tig-paid small { color: var(--w-mute, #868685); font-size: 12px; }
+.tig-paid small.is-late { color: #b45309; font-weight: 800; }
+.tig-state { display: flex; justify-content: flex-end; min-width: 0; }
+.tig-state .ssa-gi { margin-top: 0; }
+.tig-foot { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
+.tig-foot small { flex: 1 1 320px; min-width: 0; color: var(--w-mute, #868685); font-size: 12px; line-height: 1.55; }
+.tix-page .tig-foot .outline-button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; font-size: 12.5px; }
+
 @media (max-width: 720px) {
   .tix-tabs button { min-height: 54px; padding: 8px 12px; }
   .tix-tabs button strong { font-size: 15px; }
@@ -194,9 +254,21 @@
   .tix-kpis > div { flex: 1 1 140px; min-width: 0; }
   .tix-issue-actions { padding: 12px; }
   .tix-page .tix-issue-button { width: 100%; min-height: 54px; font-size: 15.5px; white-space: normal; text-align: center; line-height: 1.3; }
-  .tix-channel { width: 100%; }
-  .tix-channel-label { flex: 1 1 100%; }
-  .tix-channel button { flex: 1 1 0; justify-content: center; min-width: 0; padding: 0 10px; }
+  .tix-period-revert { margin-left: 0; }
+  .tix-month-box { width: 100%; justify-items: stretch; }
+  .tix-month-box .sa-month { justify-content: space-between; }
+  .tix-month-quick { display: grid; grid-template-columns: 1fr 1fr; }
+  .tix-month-quick button { padding: 0 8px; font-size: 12px; }
+  .tix-last-pending .outline-button { flex: 1 1 100%; justify-content: center; }
+  .tig-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "who who" "paid amount" "state state"; gap: 8px 10px; padding: 11px 12px; }
+  .tig-who { grid-area: who; }
+  .tig-paid { grid-area: paid; }
+  .tig-amount { grid-area: amount; text-align: right; }
+  .tig-state { grid-area: state; justify-content: stretch; }
+  .tig-state .ssa-gi { width: 100%; }
+  .tig-other-months { flex: 1 1 100%; }
+  .tig-foot .outline-button { flex: 1 1 100%; justify-content: center; }
+  .tix-fallback-actions .outline-button { flex: 1 1 100%; justify-content: center; }
   .tix-toolbar { display: grid; grid-template-columns: 1fr; }
   .tix-all { justify-self: start; }
   .tix-filter { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -2px; padding: 0 2px; }
@@ -210,6 +282,11 @@
   .tix-row-total { grid-area: total; align-self: start; padding-top: 4px; }
   .tix-row-state { grid-area: state; }
   .tix-row-action { grid-area: action; }
+  /* 휴대폰: 진행 중 줄도 같은 3칸 · '지금까지 발행'은 두 줄로 좁게(오른쪽 칸이 넓어져 내용 칸이 눌리지 않게) · 기간 칩은 짧은 날짜 */
+  .tix-issue.is-progress .tix-row { grid-template-columns: 30px minmax(0, 1fr) auto; }
+  .tix-issue.is-progress .tix-row-issue { max-width: 96px; min-height: 40px; padding: 4px 10px; white-space: normal; line-height: 1.2; text-align: center; }
+  .tix-range-long { display: none; }
+  .tix-range-short { display: inline; }
   .tix-row .tix-item-note { grid-column: 2 / -1; }
   .tix-pick-bar { bottom: calc(var(--app-tabbar-space, 0px) + 8px); padding: 10px; }
   .tix-pick-bar > span { flex: 1 1 100%; }

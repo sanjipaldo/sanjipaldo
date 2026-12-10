@@ -1,44 +1,56 @@
 // 세금계산서 메뉴(2026-12-05 관리자 요청 "세금계산서 발행을 원클릭으로 — 매월 초 매출처(면세·과세)와 판매 수수료를 받는 매입처 세금계산서를 한 번에,
 // 위에 매출처·매입처, 버튼을 누르면 발행, 기록, 몇 월부터 몇 월까지 어떻게 발행했는지 한 방에 — 정산 메뉴 밑에").
 //
-// 발행 = 그 달 거래처마다 세금계산서를 정해 기록(migration 044 tax_invoice_records)하고 홈택스 일괄발급 엑셀을 만듭니다(같은 버튼 한 번).
-//  · 매출처(셀러): 발주오라 판매 줄로 매출처별 월 합계 — 과세 상품 = 세금계산서(과세), 면세 상품 = 계산서(면세) (예전 '세금계산서 신고'와 같은 계산)
+// 그 달 거래처마다 세금계산서를 정해 기록(migration 044 tax_invoice_records)합니다.
+//  · 매출처(셀러): 발주오라 판매 줄로 매출처별 합계 — 과세 상품 = 세금계산서(과세), 면세 상품 = 계산서(면세)
+//    (2026-12-10: 🛒 해외직구·✈️ 해외 건강식품 상품은 과세 여부와 상관없이 계산서(면세) — services/overseas-products.ts, 12월 판매부터)
 //  · 매입처(공급사): 판매수수료 방식 공급사의 한 달 판매 수수료 = 판매 수수료 세금계산서(과세) — 입금 확인 = 영수(01), 아직 = 청구(02)
-// 국세청으로 바로 보내는 자동 발행은 전자세금계산서 대행사(팝빌·바로빌 등) 계정·API 키·공동인증서가 있어야 해서 아직 하지 않습니다 —
-// 지금은 엑셀을 홈택스 › 전자(세금)계산서 › 발급 › 일괄발급에 올린 뒤 '발행 완료로 표시'(그 날짜가 기록에 남음).
-// 같은 달 같은 거래처를 다시 누르면 아직 발행 전인 줄은 새 금액으로 고쳐 쓰고, 발행 완료한 줄은 건드리지 않습니다.
+//    + 정산서마다 만든 판매 수수료 세금계산서(거래처 열쇠 "<공급사>#<정산 기록 열쇠>")
+// 발행은 바로빌(services/barobill-issue.ts — 2026-12-10 관리자 요청 "클로브 기능은 전부 삭제, 바로빌 하나만")로 하고,
+// 바로빌이 막힐 때만 쓰는 홈택스 일괄발급 엑셀(issueTaxInvoiceMonth)이 남아 있습니다.
 // 044 표가 없으면(운영 배포 전 미리보기 — 운영 DB를 같이 씀) 보기만 되고 발행·기록은 "운영 배포 후" 안내.
 //
-// 같은 날 두 번째 요청("한 사업자가 과세·면세를 다 샀으면 줄이 하나 더 · 전체 선택(체크) · 단건 발행·일괄 처리 · 티젠아이를 누르면 팝업으로
-// 며칠에 무엇을 샀고 세금계산서가 얼마이고 양식이 이렇게 나간다 · 클로브(MCP 연결됨)를 통해 발행 · 면세 계산서든 과세 세금계산서든"):
-//  · 발행 = 고른 것만(targets) · 발행 방법(channel) clobe = '클로브 발행 대기'로 기록 + 서명 요청 링크(services/tax-invoice-clobe.ts) /
-//    hometax = 예전처럼 홈택스 엑셀. 클로브 실제 발행은 관리자가 연결한 Claude가 클로브 미리보기 → 관리자 확인 → 발행(DB센터 서버는 클로브를 부를 수 없음).
-//  · 거래처 상세(getTaxInvoiceDetail): 날짜별 판매 줄·금액 계산·세금계산서 양식 미리보기용 공급자/공급받는자/품목.
+// 기간 발행(2026-12-10 관리자 요청 "12월 1일~11일까지 발행해 주면, 12일 결제건부터 이어서 쉽게 발행할 수 있게" · "이번 달도 동기화할 때마다 보이게"):
+//  · 매출처는 한 달 안에서 기간을 나눠 낼 수 있어요(부가가치세법: 1역월 안에서 정한 기간의 합계, 작성일자 = 기간 끝날).
+//  · 기록 열쇠 = "<거래처>#p:시작~끝"(그 달 전체 한 장은 예전처럼 거래처 열쇠 그대로 — @repo/shared/tax-invoice-records taxPeriodPartnerKey).
+//  · 발행 완료한 기간은 덮은 날짜 — 다음 발행은 그 달에서 아직 덮지 않은 첫날부터 고른 끝날(지난달 = 말일, 이번 달 = 오늘)까지.
+//  · 이번 달(진행 중)은 오늘까지의 판매로 보여 주고, 동기화로 판매가 들어올 때마다 다시 계산합니다.
+//  · 같은 거래처·종류의 발행 전 기록은 한 장만 두고(새 기간으로 고쳐 씀), 바로빌 관리번호는 기록 id로 정해 같은 기록을 두 번 내지 않습니다.
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
-import { HOMETAX_MAX_ROWS, hometaxBuyerProblems, hometaxRowCells, hometaxSupplierProblems, lastDayOfMonth, truncateHometax, type HometaxInvoice, type HometaxSupplier } from "@repo/shared/baljuora-sales";
+import {
+  buildHometaxInvoices,
+  HOMETAX_MAX_ROWS,
+  hometaxBuyerProblems,
+  hometaxRowCells,
+  hometaxSupplierProblems,
+  lastDayOfMonth,
+  truncateHometax,
+  type HometaxBuyer,
+  type HometaxInvoice,
+  type HometaxSupplier
+} from "@repo/shared/baljuora-sales";
 import { orderNumberOf } from "@repo/shared/supplier-invoice";
 import { COMMISSION_INVOICE_ITEM, commissionInvoiceAmounts, seoulDateKey } from "@repo/shared/supplier-portal";
 import {
-  clobeItemsOf,
-  clobePurposeType,
-  clobeTaxationType,
   emptyTaxInvoiceTotals,
   isTaxApprovalNumber,
+  isTaxDate,
   isTaxInvoiceMonth,
   monthsBetween,
+  shiftTaxDate,
   TAX_INVOICE_KIND_LABELS,
   TAX_INVOICE_KINDS,
   TAX_INVOICE_SIDES,
   TAX_INVOICE_STATUSES,
+  taxBaseKey,
   taxInvoiceMethodOf,
   taxInvoiceMonthLabel,
-  taxInvoiceStatusText,
   taxInvoiceTargetKey,
-  taxWriteDateIso,
-  type ClobeInvoiceInput,
-  type ClobeReceiverEntity,
-  type TaxInvoiceChannel,
+  taxMonthBounds,
+  taxPeriodPartnerKey,
+  taxRangeText,
+  taxRecordRange,
   type TaxInvoiceDetailDay,
   type TaxInvoiceDetailInvoice,
   type TaxInvoiceDetailView,
@@ -46,6 +58,7 @@ import {
   type TaxInvoiceMethod,
   type TaxInvoiceMonthTotals,
   type TaxInvoiceParty,
+  type TaxInvoicePeriodView,
   type TaxInvoiceRecordView,
   type TaxInvoiceSide,
   type TaxInvoiceStatus,
@@ -53,9 +66,8 @@ import {
 } from "@repo/shared/tax-invoice-records";
 import { DatabaseError, getDb } from "../_core/db";
 import { taxInvoiceRecords, type TaxInvoiceRecordRow } from "../db/schema";
-import { commissionInvoiceFor, getHometaxSettings, hometaxInvoicesFor, hometaxPartnerDetail, hometaxWorkbook, listSupplierSettlements, markFeeInvoices, patchSupplierStatement, statementContextFor } from "./baljuora-sales";
+import { commissionInvoiceFor, getHometaxSettings, hometaxInvoicesFor, hometaxWorkbook, listSupplierSettlements, markFeeInvoices, patchSupplierStatement, statementContextFor } from "./baljuora-sales";
 import { loadLedgerEntries, supplierTaxProfiles } from "./supplier-settlement";
-import { CLOBE_DONE_EXTRA_HOURS, CLOBE_DONE_PATH, CLOBE_REQUEST_HOURS, CLOBE_REQUEST_PATH, clobeLinkBase, createClobeToken, readClobeToken } from "./tax-invoice-clobe";
 
 const NOT_READY = "세금계산서 발행 기록은 운영 배포 뒤에 쓸 수 있어요(새 표 migration 044). 지금은 금액만 볼 수 있어요.";
 let readyCache: boolean | null = null;
@@ -113,6 +125,7 @@ function assertSide(side: unknown): asserts side is TaxInvoiceSide {
 }
 
 function view(row: TaxInvoiceRecordRow): TaxInvoiceRecordView {
+  const range = row.side === "sales" ? taxRecordRange(row.partnerKey, row.month) : null;
   return {
     id: row.id,
     batchId: row.batchId,
@@ -135,6 +148,8 @@ function view(row: TaxInvoiceRecordRow): TaxInvoiceRecordView {
     fileName: row.fileName,
     issuedAt: row.issuedAt,
     approvalNumber: row.approvalNumber ?? null,
+    period: range?.period ? { from: range.from, to: range.to } : null,
+    note: row.note ?? null,
     createdAt: row.createdAt,
     createdBy: row.createdBy,
     updatedAt: row.updatedAt,
@@ -148,11 +163,25 @@ function itemSummaryOf(invoice: HometaxInvoice) {
   return names.length > 2 ? `${names.slice(0, 2).join(", ")} 외 ${names.length - 2}줄` : names.join(", ");
 }
 
-// ─── 이번 달(발행할 것) ────────────────────────────────────────────────────────
+function payloadOf(row: TaxInvoiceRecordRow): HometaxInvoice | null {
+  try {
+    const invoice = JSON.parse(row.payload ?? "null") as HometaxInvoice | null;
+    return invoice && Array.isArray(invoice.items) && invoice.buyer ? invoice : null;
+  } catch {
+    return null;
+  }
+}
+
+// ─── 발행할 것(거래처 · 종류마다) ──────────────────────────────────────────────────────
+
+type DateRange = { from: string; to: string };
 
 type Candidate = {
   kind: TaxInvoiceKind;
+  /** 기록·바로빌 발행에 쓰는 거래처 열쇠(매출처 기간 발행이면 "#p:시작~끝"이 붙음) */
   partnerKey: string;
+  /** 화면 줄·체크의 거래처 열쇠(기간 꼬리 없음 — 매입처는 partnerKey와 같음) */
+  baseKey: string;
   partnerName: string;
   businessNumber: string | null;
   ceoName: string | null;
@@ -168,45 +197,203 @@ type Candidate = {
   // 매입처: 판매 수수료 계산(팝업 '이렇게 계산했어요')
   fee?: { saleAmount: number; returnAmount: number; netAmount: number; rate: number; commission: number };
   invoice: HometaxInvoice;
+  /** 매출처: 이 세금계산서가 덮는 판매 기간 */
+  range: DateRange | null;
+  /** 다시 쓸 기록(발행 전 — 매입처는 발행 완료 기록일 수도 있음) */
+  record?: TaxInvoiceRecordRow;
+  /** 같은 거래처·종류의 다른 발행 전 기록(새로 발행하면 취소로 정리) */
+  stale?: TaxInvoiceRecordRow[];
+  /** 정산서 판매 수수료처럼 따로 적어 둔 설명 */
+  note?: string | null;
+  /** 해외 상품 줄 수(계산서로 넣은 것) */
+  overseas?: number;
 };
 
-type MonthCandidates = {
-  writeDate: string | null;
-  supplierProblems: string[];
-  candidates: Candidate[];
-  skipped: Array<{ partnerName: string; kind: TaxInvoiceKind; total: number; reasons: string[] }>;
-  lineCount: number | null;
+type Skipped = { partnerName: string; kind: TaxInvoiceKind; total: number; reasons: string[] };
+
+const recordKey = (kind: string, partnerKey: string) => `${kind}\u0000${partnerKey}`;
+
+async function monthRecords(side: TaxInvoiceSide, month: string) {
+  if (!(await taxInvoiceRecordsReady())) return [];
+  return getDb().select().from(taxInvoiceRecords)
+    .where(and(eq(taxInvoiceRecords.side, side), eq(taxInvoiceRecords.month, month), ne(taxInvoiceRecords.status, "cancelled")))
+    .orderBy(asc(taxInvoiceRecords.partnerName));
+}
+
+// ── 매출처: 기간(덮은 날짜) 계산 ──
+
+type SalesData = Awaited<ReturnType<typeof hometaxInvoicesFor>>;
+type SalesLine = SalesData["detailLines"][number];
+type RangedRecord = { row: TaxInvoiceRecordRow; range: DateRange };
+
+/** 이번에 발행할 수 있는 마지막 날: 지난달 = 말일, 이번 달 = 오늘 */
+function salesLimit(month: string, today: string) {
+  const bounds = taxMonthBounds(month);
+  if (today.slice(0, 7) !== month) return bounds.to;
+  return today < bounds.to ? today : bounds.to;
+}
+
+/** 덮지 않은 첫날 ~ (cap 또는 그 뒤 처음 덮은 날 전날). 없으면 null */
+function openRange(bounds: DateRange, cap: string, covered: DateRange[]): DateRange | null {
+  const sorted = [...covered].sort((first, second) => (first.from < second.from ? -1 : first.from > second.from ? 1 : 0));
+  let from = bounds.from;
+  for (let guard = 0, moved = true; moved && guard < 400; guard += 1) {
+    moved = false;
+    for (const range of sorted) {
+      if (range.from <= from && range.to >= from) {
+        from = shiftTaxDate(range.to, 1);
+        moved = true;
+      }
+    }
+  }
+  if (from > bounds.to) return null;
+  let to = cap < bounds.to ? cap : bounds.to;
+  for (const range of sorted) if (range.from > from && range.from <= to) to = shiftTaxDate(range.from, -1);
+  return from <= to ? { from, to } : null;
+}
+
+function rangeLines(lines: SalesLine[], range: DateRange) {
+  return lines.filter((line) => line.saleDate >= range.from && line.saleDate <= range.to);
+}
+
+/** 그 기간 판매 줄로 이 거래처·종류의 세금계산서(작성일자 = 기간 끝날). 판매가 없거나 공급받는자 정보가 모자라면 null */
+function rangeInvoice(data: SalesData, month: string, kind: TaxInvoiceKind, baseKey: string, lines: SalesLine[], range: DateRange): HometaxInvoice | null {
+  const picked = rangeLines(lines, range);
+  if (picked.length === 0) return null;
+  const built = buildHometaxInvoices({ month, lines: picked, buyers: data.buyers, settings: data.settings, writeDay: Number(range.to.slice(8, 10)) });
+  return (kind === "taxable" ? built.taxable : built.exempt).find((invoice) => invoice.buyerKey === baseKey) ?? null;
+}
+
+type SalesRow = {
+  kind: TaxInvoiceKind;
+  baseKey: string;
+  buyer: HometaxBuyer | null;
+  /** 그 달 전체(지금 판매로 다시 계산) */
+  monthInvoice: HometaxInvoice | null;
+  /** 발행 완료(덮은 기간) · 발행 전 기록 */
+  issued: RangedRecord[];
+  prepared: RangedRecord[];
+  /** 아직 발행하지 않은 기간의 세금계산서(없으면 null) */
+  open: Candidate | null;
+  /** 아직 덮지 않은 첫날(그 달을 다 덮었으면 null) */
+  firstOpen: string | null;
+  /** 공급받는자 정보가 모자라 뺀 까닭(있으면 발행 못 함) */
+  problems: string[] | null;
+  lines: SalesLine[];
 };
 
-async function salesCandidates(month: string): Promise<MonthCandidates> {
+/**
+ * 매출처 그 달 계산: 거래처·종류마다 그 달 판매 · 발행 완료한 기간 · 아직 발행하지 않은 기간(끝날 = to에 고른 날 · 지난달 말일 · 이번 달 오늘).
+ * records = 그 달 기록(취소 뺌).
+ */
+async function salesPlan(month: string, records: TaxInvoiceRecordRow[], options: { to?: Map<string, string>; today?: string } = {}) {
   const data = await hometaxInvoicesFor(month);
-  const toCandidate = (invoice: HometaxInvoice): Candidate => ({
-    kind: invoice.kind,
-    partnerKey: invoice.buyerKey,
-    partnerName: invoice.buyer.companyName || invoice.buyer.name || invoice.buyerKey,
-    businessNumber: invoice.buyer.businessNumber || null,
-    ceoName: invoice.buyer.ceoName || null,
-    email: invoice.buyer.email || null,
-    supply: invoice.supplyTotal,
-    tax: invoice.taxTotal,
-    total: invoice.grossTotal,
-    itemSummary: itemSummaryOf(invoice),
-    receiptType: data.settings.receiptType,
-    invoice
-  });
+  const today = options.today ?? seoulDateKey();
+  const bounds = taxMonthBounds(month);
+  const limit = salesLimit(month, today);
+  const linesByKey = new Map<string, SalesLine[]>();
+  for (const line of data.detailLines) {
+    const key = recordKey(line.isTaxable ? "taxable" : "exempt", line.buyerKey);
+    const list = linesByKey.get(key) ?? [];
+    list.push(line);
+    linesByKey.set(key, list);
+  }
+  const recordsByKey = new Map<string, { issued: RangedRecord[]; prepared: RangedRecord[] }>();
+  for (const row of records) {
+    if (row.kind !== "taxable" && row.kind !== "exempt") continue;
+    const key = recordKey(row.kind, taxBaseKey(row.partnerKey));
+    const entry = recordsByKey.get(key) ?? { issued: [], prepared: [] };
+    const range = taxRecordRange(row.partnerKey, month);
+    (row.status === "issued" ? entry.issued : entry.prepared).push({ row, range: { from: range.from, to: range.to } });
+    recordsByKey.set(key, entry);
+  }
+  const monthInvoices = new Map([...data.taxable, ...data.exempt].map((invoice) => [recordKey(invoice.kind, invoice.buyerKey), invoice]));
+  const skippedReasons = new Map(data.skipped.map((skip) => [recordKey(skip.kind, skip.buyerKey), skip.reasons]));
+  const keys = new Set([...linesByKey.keys(), ...[...recordsByKey].filter(([, entry]) => entry.issued.length > 0).map(([key]) => key)]);
+  const rows: SalesRow[] = [];
+  for (const key of keys) {
+    const cut = key.indexOf("\u0000");
+    const kind = key.slice(0, cut) as TaxInvoiceKind;
+    const baseKey = key.slice(cut + 1);
+    const lines = linesByKey.get(key) ?? [];
+    const entry = recordsByKey.get(key) ?? { issued: [], prepared: [] };
+    entry.issued.sort((first, second) => (first.range.from < second.range.from ? -1 : 1));
+    const covered = entry.issued.map((item) => item.range);
+    const firstOpen = openRange(bounds, bounds.to, covered)?.from ?? null;
+    const wanted = options.to?.get(key);
+    const cap = wanted && wanted < limit ? wanted : limit;
+    const problems = skippedReasons.get(key) ?? null;
+    const range = problems ? null : openRange(bounds, cap, covered);
+    let open: Candidate | null = null;
+    if (range) {
+      const invoice = rangeInvoice(data, month, kind, baseKey, lines, range);
+      if (invoice) {
+        // 다시 쓸 발행 전 기록: 같은 기간 → 가장 최근에 고친 것 · 나머지는 정리할 것
+        const prepared = [...entry.prepared].sort((first, second) => {
+          const same = Number(second.range.from === range.from && second.range.to === range.to) - Number(first.range.from === range.from && first.range.to === range.to);
+          return same || (first.row.updatedAt < second.row.updatedAt ? 1 : -1);
+        });
+        open = {
+          kind,
+          partnerKey: taxPeriodPartnerKey(baseKey, month, range.from, range.to),
+          baseKey,
+          partnerName: invoice.buyer.companyName || invoice.buyer.name || baseKey,
+          businessNumber: invoice.buyer.businessNumber || null,
+          ceoName: invoice.buyer.ceoName || null,
+          email: invoice.buyer.email || null,
+          supply: invoice.supplyTotal,
+          tax: invoice.taxTotal,
+          total: invoice.grossTotal,
+          itemSummary: itemSummaryOf(invoice),
+          receiptType: data.settings.receiptType,
+          invoice,
+          range,
+          record: prepared[0]?.row,
+          stale: prepared.slice(1).map((item) => item.row),
+          overseas: rangeLines(lines, range).filter((line) => line.overseas).length
+        };
+      }
+    }
+    rows.push({ kind, baseKey, buyer: data.buyers.get(baseKey) ?? monthInvoices.get(key)?.buyer ?? null, monthInvoice: monthInvoices.get(key) ?? null, issued: entry.issued, prepared: entry.prepared, open, firstOpen, problems, lines });
+  }
+  // 예전처럼 과세 → 면세, 그 안에서 그 달 금액 큰 순 · 상호 순
+  const amountOf = (row: SalesRow) => row.monthInvoice?.grossTotal ?? row.open?.total ?? sumRecords(row.issued).total;
+  const nameOf = (row: SalesRow) => row.buyer?.companyName || row.baseKey;
+  rows.sort((first, second) => (first.kind === second.kind ? 0 : first.kind === "taxable" ? -1 : 1) || amountOf(second) - amountOf(first) || nameOf(first).localeCompare(nameOf(second), "ko"));
+  const skipped: Skipped[] = data.skipped.map((skip) => ({ partnerName: skip.buyerName, kind: skip.kind, total: skip.grossTotal, reasons: skip.reasons }));
+  return { data, rows, bounds, limit, today, inProgress: month === today.slice(0, 7), skipped };
+}
+
+type SalesPlan = Awaited<ReturnType<typeof salesPlan>>;
+
+/** 발행 완료한 기간 한 장(지금 그 기간 판매로 다시 계산한 금액과 함께) */
+function periodView(plan: SalesPlan, month: string, row: SalesRow, item: RangedRecord): TaxInvoicePeriodView {
+  const current = rangeInvoice(plan.data, month, row.kind, row.baseKey, row.lines, item.range);
+  const total = Number(item.row.totalAmount) || 0;
+  const currentTotal = current?.grossTotal ?? 0;
   return {
-    writeDate: data.writeDate,
-    supplierProblems: hometaxSupplierProblems(data.settings.supplier),
-    candidates: [...data.taxable.map(toCandidate), ...data.exempt.map(toCandidate)],
-    skipped: data.skipped.map((skip) => ({ partnerName: skip.buyerName, kind: skip.kind, total: skip.grossTotal, reasons: skip.reasons })),
-    lineCount: data.lineCount
+    recordId: item.row.id,
+    from: item.range.from,
+    to: item.range.to,
+    status: item.row.status as TaxInvoiceStatus,
+    method: taxInvoiceMethodOf(item.row.method),
+    supply: Number(item.row.supplyAmount) || 0,
+    tax: Number(item.row.taxAmount) || 0,
+    total,
+    issuedAt: item.row.issuedAt,
+    approvalNumber: item.row.approvalNumber ?? null,
+    currentTotal,
+    changed: currentTotal !== total
   };
 }
 
-async function purchaseCandidates(month: string): Promise<MonthCandidates> {
+// ── 매입처: 판매 수수료(월) + 정산서마다 만든 판매 수수료 ──
+
+async function purchaseCandidates(month: string, records: TaxInvoiceRecordRow[]) {
   const [hometax, profiles, list] = await Promise.all([getHometaxSettings(), supplierTaxProfiles(), listSupplierSettlements({ kind: "fee", period: month })]);
+  const byKey = new Map(records.map((row) => [recordKey(row.kind, row.partnerKey), row]));
   const candidates: Candidate[] = [];
-  const skipped: MonthCandidates["skipped"] = [];
+  const skipped: Skipped[] = [];
   for (const row of list.rows) {
     if (!(row.commission > 0)) continue;
     const amounts = commissionInvoiceAmounts(row.commission, hometax.commissionVatIncluded);
@@ -219,6 +406,7 @@ async function purchaseCandidates(month: string): Promise<MonthCandidates> {
     candidates.push({
       kind: "commission",
       partnerKey: row.supplierName,
+      baseKey: row.supplierName,
       partnerName: profile.name || row.supplierName,
       businessNumber: profile.businessNumber || null,
       ceoName: profile.representative || null,
@@ -231,29 +419,43 @@ async function purchaseCandidates(month: string): Promise<MonthCandidates> {
       paid: row.status === "done",
       settlementIssued: Boolean(row.invoice?.issued),
       fee: { saleAmount: row.saleAmount, returnAmount: row.returnAmount, netAmount: row.netAmount, rate: row.commissionRate, commission: row.commission },
-      invoice
+      invoice,
+      range: null,
+      record: byKey.get(recordKey("commission", row.supplierName))
+    });
+  }
+  // 정산서마다 만든 판매 수수료 세금계산서(정산서 창에서 만든 기록 — 기록에 적어 둔 내용 그대로 발행)
+  for (const row of records) {
+    if (row.kind !== "commission" || !isStatementFeePartnerKey(row.partnerKey)) continue;
+    const invoice = payloadOf(row);
+    if (!invoice) continue;
+    candidates.push({
+      kind: "commission",
+      partnerKey: row.partnerKey,
+      baseKey: row.partnerKey,
+      partnerName: row.partnerName,
+      businessNumber: row.businessNumber,
+      ceoName: row.ceoName,
+      email: row.email,
+      supply: Number(row.supplyAmount) || 0,
+      tax: Number(row.taxAmount) || 0,
+      total: Number(row.totalAmount) || 0,
+      itemSummary: row.itemSummary,
+      receiptType: row.receiptType === "01" ? "01" : "02",
+      paid: row.receiptType === "01",
+      settlementIssued: false,
+      invoice,
+      range: null,
+      record: row,
+      note: row.note ?? null
     });
   }
   return {
     writeDate: list.invoice?.writeDate ? list.invoice.writeDate.replace(/-/g, "") : null,
     supplierProblems: hometaxSupplierProblems(hometax.supplier),
     candidates,
-    skipped,
-    lineCount: null
+    skipped
   };
-}
-
-function candidatesFor(side: TaxInvoiceSide, month: string) {
-  return side === "sales" ? salesCandidates(month) : purchaseCandidates(month);
-}
-
-const recordKey = (kind: string, partnerKey: string) => `${kind}\u0000${partnerKey}`;
-
-async function monthRecords(side: TaxInvoiceSide, month: string) {
-  if (!(await taxInvoiceRecordsReady())) return [];
-  return getDb().select().from(taxInvoiceRecords)
-    .where(and(eq(taxInvoiceRecords.side, side), eq(taxInvoiceRecords.month, month), ne(taxInvoiceRecords.status, "cancelled")))
-    .orderBy(asc(taxInvoiceRecords.partnerName));
 }
 
 function totalsOf(list: Array<{ supply: number; tax: number; total: number; status?: TaxInvoiceStatus | null }>): TaxInvoiceMonthTotals {
@@ -267,47 +469,125 @@ function totalsOf(list: Array<{ supply: number; tax: number; total: number; stat
   }), emptyTaxInvoiceTotals());
 }
 
-/** 세금계산서 메뉴의 '이번 달 발행' 칸: 그 달 거래처마다 낼 세금계산서 + 이미 남긴 기록(발행 전·발행 완료) + 엑셀 묶음. */
+function sumRecords(list: RangedRecord[]) {
+  return list.reduce((sum, item) => ({ supply: sum.supply + (Number(item.row.supplyAmount) || 0), tax: sum.tax + (Number(item.row.taxAmount) || 0), total: sum.total + (Number(item.row.totalAmount) || 0) }), { supply: 0, tax: 0, total: 0 });
+}
+
+/**
+ * 세금계산서 메뉴의 발행 칸: 그 달 거래처마다 낼 세금계산서 + 이미 남긴 기록(발행 전·발행 완료) + 엑셀 묶음.
+ * 매출처는 거래처·종류마다 '아직 발행하지 않은 기간'(이번 달은 오늘까지)과 발행 완료한 기간(periods)을 함께 줍니다.
+ */
 export async function getTaxInvoiceMonth(side: unknown, month: unknown) {
   return guarded(async () => {
     assertSide(side);
     assertMonth(month);
-    const [ready, data] = await Promise.all([taxInvoiceRecordsReady(), candidatesFor(side, month)]);
+    const ready = await taxInvoiceRecordsReady();
     const records = ready ? await monthRecords(side, month) : [];
-    const byKey = new Map(records.map((row) => [recordKey(row.kind, row.partnerKey), row]));
-    const items = data.candidates.map((candidate) => {
-      const record = byKey.get(recordKey(candidate.kind, candidate.partnerKey));
-      const issued = record?.status === "issued" || Boolean(candidate.settlementIssued);
-      return {
-        kind: candidate.kind,
-        partnerKey: candidate.partnerKey,
-        partnerName: candidate.partnerName,
-        businessNumber: candidate.businessNumber,
-        ceoName: candidate.ceoName,
-        email: candidate.email,
-        supply: candidate.supply,
-        tax: candidate.tax,
-        total: candidate.total,
-        itemSummary: candidate.itemSummary,
-        receiptType: candidate.receiptType,
-        paid: candidate.paid ?? null,
-        status: (issued ? "issued" : record ? "prepared" : null) as TaxInvoiceStatus | null,
-        // 발행 방법(클로브·홈택스 엑셀) · 국세청 승인번호(클로브 완료 링크·직접 적음)
-        method: record ? taxInvoiceMethodOf(record.method) : null,
-        approvalNumber: record?.approvalNumber ?? null,
-        // 기록한 뒤 판매가 바뀌었으면(취소·반품) 다시 발행 버튼을 누르면 새 금액으로(발행 전 줄만)
-        changed: Boolean(record && record.status !== "issued" && Number(record.totalAmount) !== candidate.total),
-        settlementIssued: Boolean(candidate.settlementIssued),
-        recordId: record?.id ?? null,
-        issuedAt: record?.issuedAt ?? null
-      };
-    });
-    // 기록에는 있는데 지금 계산에는 없는 거래처(판매가 모두 취소되는 등) — 기록은 그대로 보여 줌
-    const seen = new Set(items.map((item) => recordKey(item.kind, item.partnerKey)));
-    const orphans = records.filter((row) => !seen.has(recordKey(row.kind, row.partnerKey))).map(view);
     const kinds = side === "sales" ? (["taxable", "exempt"] as const) : (["commission"] as const);
-    const byKind = Object.fromEntries(kinds.map((kind) => [kind, totalsOf(items.filter((item) => item.kind === kind))])) as Partial<Record<TaxInvoiceKind, TaxInvoiceMonthTotals>>;
-    // 묶음(같은 버튼 한 번): 최근 것부터 — 홈택스 엑셀 묶음은 파일 다시 받기, 클로브 묶음은 요청 링크 다시 만들기·발행 완료 표시
+    let items: Array<Record<string, unknown> & { kind: TaxInvoiceKind; partnerKey: string; supply: number; tax: number; total: number; status: TaxInvoiceStatus | null; month?: { supply: number; tax: number; total: number } }>;
+    let writeDate: string | null;
+    let supplierProblems: string[];
+    let skipped: Skipped[];
+    let lineCount: number | null = null;
+    let extra: Record<string, unknown> = {};
+    const used = new Set<string>();
+    if (side === "sales") {
+      const plan = await salesPlan(month, records);
+      supplierProblems = hometaxSupplierProblems(plan.data.settings.supplier);
+      skipped = plan.skipped;
+      lineCount = plan.data.lineCount;
+      writeDate = plan.inProgress ? plan.limit.replace(/-/g, "") : plan.data.writeDate;
+      extra = {
+        inProgress: plan.inProgress,
+        today: plan.today,
+        limitDate: plan.limit,
+        overseasLines: plan.data.overseasLines,
+        overseasCategories: plan.data.overseasCategories
+      };
+      items = plan.rows.flatMap((row) => {
+        const issuedSum = sumRecords(row.issued);
+        const open = row.open;
+        if (!open && row.issued.length === 0) return [];
+        for (const item of row.issued) used.add(item.row.id);
+        if (open?.record) used.add(open.record.id);
+        for (const stale of open?.stale ?? []) used.add(stale.id);
+        const latest = row.issued.at(-1)?.row ?? null;
+        const shown = open?.record ?? (open ? null : latest);
+        const status: TaxInvoiceStatus | null = open ? (open.record ? "prepared" : null) : "issued";
+        const buyer = row.buyer ?? open?.invoice.buyer ?? null;
+        const monthAmounts = row.monthInvoice ? { supply: row.monthInvoice.supplyTotal, tax: row.monthInvoice.taxTotal, total: row.monthInvoice.grossTotal } : issuedSum;
+        return [{
+          kind: row.kind,
+          partnerKey: row.baseKey,
+          partnerName: open?.partnerName ?? latest?.partnerName ?? (buyer?.companyName || buyer?.name || row.baseKey.replace(/^name:/, "")),
+          businessNumber: open?.businessNumber ?? latest?.businessNumber ?? buyer?.businessNumber ?? null,
+          ceoName: open?.ceoName ?? latest?.ceoName ?? buyer?.ceoName ?? null,
+          email: open?.email ?? latest?.email ?? buyer?.email ?? null,
+          supply: open ? open.supply : issuedSum.supply,
+          tax: open ? open.tax : issuedSum.tax,
+          total: open ? open.total : issuedSum.total,
+          itemSummary: open?.itemSummary ?? latest?.itemSummary ?? null,
+          receiptType: open?.receiptType ?? plan.data.settings.receiptType,
+          paid: null,
+          status,
+          method: shown ? taxInvoiceMethodOf(shown.method) : null,
+          approvalNumber: shown?.approvalNumber ?? null,
+          changed: Boolean(open?.record && Number(open.record.totalAmount) !== open.total),
+          settlementIssued: false,
+          recordId: shown?.id ?? null,
+          issuedAt: shown?.issuedAt ?? null,
+          // 기간 발행: 이번에 낼 기간 · 발행 완료한 기간 · 그 달 전체 금액 · 해외 상품 줄
+          range: open?.range ?? null,
+          firstOpen: row.firstOpen,
+          periods: row.issued.map((item) => periodView(plan, month, row, item)),
+          month: monthAmounts,
+          overseas: open?.overseas ?? 0,
+          note: null
+        }];
+      });
+    } else {
+      const data = await purchaseCandidates(month, records);
+      supplierProblems = data.supplierProblems;
+      skipped = data.skipped;
+      writeDate = data.writeDate;
+      items = data.candidates.map((candidate) => {
+        const record = candidate.record;
+        if (record) used.add(record.id);
+        const issued = record?.status === "issued" || Boolean(candidate.settlementIssued);
+        return {
+          kind: candidate.kind,
+          partnerKey: candidate.partnerKey,
+          partnerName: candidate.partnerName,
+          businessNumber: candidate.businessNumber,
+          ceoName: candidate.ceoName,
+          email: candidate.email,
+          supply: candidate.supply,
+          tax: candidate.tax,
+          total: candidate.total,
+          itemSummary: candidate.itemSummary,
+          receiptType: candidate.receiptType,
+          paid: candidate.paid ?? null,
+          status: (issued ? "issued" : record ? "prepared" : null) as TaxInvoiceStatus | null,
+          method: record ? taxInvoiceMethodOf(record.method) : null,
+          approvalNumber: record?.approvalNumber ?? null,
+          // 기록한 뒤 판매가 바뀌었으면(취소·반품) 다시 발행하면 새 금액으로(발행 전 줄만)
+          changed: Boolean(record && record.status !== "issued" && Number(record.totalAmount) !== candidate.total),
+          settlementIssued: Boolean(candidate.settlementIssued),
+          recordId: record?.id ?? null,
+          issuedAt: record?.issuedAt ?? null,
+          range: null,
+          firstOpen: null,
+          periods: [],
+          month: { supply: candidate.supply, tax: candidate.tax, total: candidate.total },
+          overseas: 0,
+          note: candidate.note ?? null
+        };
+      });
+    }
+    // 기록에는 있는데 지금 계산에는 없는 거래처(판매가 모두 취소되는 등) — 기록은 그대로 보여 줌
+    const orphans = records.filter((row) => !used.has(row.id)).map(view);
+    const byKind = Object.fromEntries(kinds.map((kind) => [kind, totalsOf(items.filter((item) => item.kind === kind).map((item) => ({ ...(item.month ?? item), status: item.status })))])) as Partial<Record<TaxInvoiceKind, TaxInvoiceMonthTotals>>;
+    // 홈택스 엑셀 묶음(바로빌이 막힐 때 쓴 것): 최근 것부터 — 파일 다시 받기
     const batchHeads = [...new Map(records.map((row) => [row.batchId, row])).values()].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
     const batches = batchHeads
       .filter((row) => taxInvoiceMethodOf(row.method) === "hometax_file")
@@ -316,36 +596,21 @@ export async function getTaxInvoiceMonth(side: unknown, month: unknown) {
         const rows = records.filter((record) => record.batchId === row.batchId);
         return { id: row.batchId, createdAt: row.updatedAt, createdBy: row.updatedBy ?? row.createdBy, files: batchFiles(rows), count: rows.length, issued: rows.filter((record) => record.status === "issued").length };
       });
-    const clobeBatches = batchHeads
-      .filter((row) => taxInvoiceMethodOf(row.method) === "clobe")
-      .slice(0, 6)
-      .map((row) => {
-        const rows = records.filter((record) => record.batchId === row.batchId);
-        return {
-          id: row.batchId,
-          createdAt: row.updatedAt,
-          createdBy: row.updatedBy ?? row.createdBy,
-          count: rows.length,
-          issued: rows.filter((record) => record.status === "issued").length,
-          prepared: rows.filter((record) => record.status === "prepared").map((record) => record.id),
-          total: rows.reduce((sum, record) => sum + (Number(record.totalAmount) || 0), 0)
-        };
-      });
     return {
       ready,
       side,
       month,
-      writeDate: data.writeDate,
-      supplierProblems: data.supplierProblems,
-      lineCount: data.lineCount,
+      writeDate,
+      supplierProblems,
+      lineCount,
       items,
       orphans,
-      skipped: data.skipped,
+      skipped,
       totals: totalsOf(items),
       byKind,
       pending: items.filter((item) => item.status !== "issued").length,
       batches,
-      clobeBatches
+      ...extra
     };
   });
 }
@@ -360,19 +625,98 @@ function batchFiles(rows: Array<{ kind: string; partnerName: string }>) {
   return files;
 }
 
+// ─── 발행할 것 고르기(바로빌 발행·홈택스 엑셀 공통) ─────────────────────────────────────────
+
+export type TaxInvoiceIssuePlan = {
+  writeDate: string | null;
+  supplierProblems: string[];
+  candidates: Candidate[];
+  /** 고른 것 중 이번에 낼 것이 없는 것과 그 까닭 */
+  missing: Array<{ target: TaxInvoiceTarget; partnerName: string; reason: string }>;
+  skipped: Skipped[];
+  /** 매출처: 이번 달(진행 중)이면 true · 이번에 낼 수 있는 마지막 날 */
+  inProgress: boolean;
+  limitDate: string | null;
+  /** 이번에 낼 것은 없지만 이미 발행한 거래처 수(원클릭이 '모두 발행 완료'를 알려 주려고) */
+  issuedRows: number;
+};
+
+function cleanTargetsFor(side: TaxInvoiceSide, month: string, targets: TaxInvoiceTarget[] | null | undefined) {
+  if (!targets) return null;
+  const allowed: TaxInvoiceKind[] = side === "sales" ? ["taxable", "exempt"] : ["commission"];
+  const seen = new Map<string, TaxInvoiceTarget>();
+  for (const target of targets) {
+    if (!target || !allowed.includes(target.kind) || typeof target.partnerKey !== "string" || !target.partnerKey) continue;
+    const to = side === "sales" && isTaxDate(target.to) && target.to.slice(0, 7) === month ? target.to : null;
+    seen.set(taxInvoiceTargetKey(target), to ? { kind: target.kind, partnerKey: target.partnerKey, to } : { kind: target.kind, partnerKey: target.partnerKey });
+  }
+  return [...seen.values()];
+}
+
+/**
+ * 이번에 낼 세금계산서(targets = 고른 것 · 없으면 그 달 아직 발행하지 않은 것 모두).
+ * 매출처는 target.to(기간 끝날)까지 — 시작은 그 달에서 아직 덮지 않은 첫날(서버가 정함).
+ */
+export async function taxInvoiceIssuePlan(side: TaxInvoiceSide, month: string, targets: TaxInvoiceTarget[] | null, options: { today?: string } = {}): Promise<TaxInvoiceIssuePlan> {
+  const picked = cleanTargetsFor(side, month, targets);
+  const records = await monthRecords(side, month);
+  if (side === "sales") {
+    const toMap = new Map((picked ?? []).filter((target) => target.to).map((target) => [recordKey(target.kind, target.partnerKey), target.to as string]));
+    const plan = await salesPlan(month, records, { to: toMap, today: options.today });
+    const rows = new Map(plan.rows.map((row) => [recordKey(row.kind, row.baseKey), row]));
+    const candidates: Candidate[] = [];
+    const missing: TaxInvoiceIssuePlan["missing"] = [];
+    const list: TaxInvoiceTarget[] = picked ?? plan.rows.filter((row) => row.open).map((row) => ({ kind: row.kind, partnerKey: row.baseKey }));
+    for (const target of list) {
+      const row = rows.get(recordKey(target.kind, target.partnerKey));
+      if (row?.open) {
+        candidates.push(row.open);
+        continue;
+      }
+      const name = row?.buyer?.companyName || row?.issued.at(-1)?.row.partnerName || target.partnerKey.replace(/^name:/, "");
+      let reason = "이번 계산에서 찾지 못했어요(판매가 바뀌었거나 매출처 정보가 모자라요). 화면을 새로 고친 뒤 다시 골라 주세요.";
+      if (row?.problems) reason = `공급받는자 정보가 모자라요: ${row.problems.join(", ")} — 매출처(셀러) 정보를 채운 뒤 다시 해 주세요.`;
+      else if (row) {
+        const lastTo = row.issued.length > 0 ? row.issued.reduce((max, item) => (item.range.to > max ? item.range.to : max), row.issued[0]!.range.to) : null;
+        if (!row.firstOpen) reason = `${taxInvoiceMonthLabel(month)}은 모두 발행했어요${lastTo ? `(${taxRangeText(plan.bounds.from, lastTo)})` : ""}.`;
+        else if (target.to && target.to < row.firstOpen) reason = `${taxRangeText(plan.bounds.from, shiftTaxDate(row.firstOpen, -1))}까지는 이미 발행했어요 — 끝날을 ${taxRangeText(row.firstOpen, row.firstOpen)} 뒤로 골라 주세요.`;
+        else if (row.firstOpen > plan.limit) reason = `${taxRangeText(plan.bounds.from, shiftTaxDate(row.firstOpen, -1))}까지 발행했어요 — 다음은 ${taxRangeText(row.firstOpen, row.firstOpen)}부터 낼 수 있어요.`;
+        else reason = `${taxRangeText(row.firstOpen, target.to && target.to < plan.limit ? target.to : plan.limit)}에 판매가 없어요(발행할 금액 없음).`;
+      }
+      missing.push({ target, partnerName: name, reason });
+    }
+    return {
+      writeDate: plan.inProgress ? plan.limit.replace(/-/g, "") : plan.data.writeDate,
+      supplierProblems: hometaxSupplierProblems(plan.data.settings.supplier),
+      candidates,
+      missing,
+      skipped: plan.skipped,
+      inProgress: plan.inProgress,
+      limitDate: plan.limit,
+      issuedRows: plan.rows.filter((row) => !row.open && row.issued.length > 0).length
+    };
+  }
+  const data = await purchaseCandidates(month, records);
+  const byKey = new Map(data.candidates.map((candidate) => [taxInvoiceTargetKey({ kind: candidate.kind, partnerKey: candidate.baseKey }), candidate]));
+  const candidates: Candidate[] = [];
+  const missing: TaxInvoiceIssuePlan["missing"] = [];
+  const list: TaxInvoiceTarget[] = picked ?? data.candidates.map((candidate) => ({ kind: candidate.kind, partnerKey: candidate.baseKey }));
+  for (const target of list) {
+    const candidate = byKey.get(taxInvoiceTargetKey(target));
+    if (candidate) candidates.push(candidate);
+    else missing.push({ target, partnerName: target.partnerKey.replace(/#.*$/, ""), reason: "이번 계산에서 찾지 못했어요(판매 수수료가 바뀌었거나 공급사 정보가 모자라요). 화면을 새로 고친 뒤 다시 골라 주세요." });
+  }
+  return { writeDate: data.writeDate, supplierProblems: data.supplierProblems, candidates, missing, skipped: data.skipped, inProgress: false, limitDate: null, issuedRows: 0 };
+}
+
 export type IssueOptions = {
-  /** clobe = 클로브 발행 요청(기록 + 서명 링크) · hometax = 홈택스 일괄발급 엑셀(기본, 예전과 같음) */
-  channel?: TaxInvoiceChannel;
   /** 고른 것만(체크·단건). 비우면 그 달 아직 발행하지 않은 것 모두(원클릭) */
   targets?: TaxInvoiceTarget[] | null;
-  /** 관리자가 연 화면 주소(클로브 요청 링크 앞부분 — 운영은 늘 doogofood.site) */
-  origin?: string | null;
 };
 
 /**
- * '세금계산서 발행': 그 달 아직 발행하지 않은 거래처(또는 고른 것만)의 세금계산서를 기록하고(같은 묶음 id)
- *  · 홈택스 엑셀: 홈택스 일괄발급 엑셀 묶음을 돌려줌(화면이 바로 내려받음)
- *  · 클로브: '클로브 발행 대기'로 기록하고 Claude에게 보낼 서명 요청 링크를 돌려줌(Claude가 클로브 미리보기 → 확인 → 발행 → 완료 링크)
+ * 바로빌이 막힐 때: 그 달 아직 발행하지 않은 거래처(또는 고른 것만)의 세금계산서를 기록하고(같은 묶음 id)
+ * 홈택스 일괄발급 엑셀 묶음을 돌려줌(화면이 바로 내려받음 → 홈택스에 올린 뒤 '발행 완료로 표시').
  * 발행 완료한 거래처(이 메뉴 또는 공급사 정산 화면)는 건너뛰고, 공급받는자 정보가 모자란 거래처는 빼고 알려 줍니다.
  */
 export async function issueTaxInvoiceMonth(side: unknown, month: unknown, by: string | null, options: IssueOptions = {}) {
@@ -381,40 +725,34 @@ export async function issueTaxInvoiceMonth(side: unknown, month: unknown, by: st
     assertMonth(month);
     if (!(await taxInvoiceRecordsReady())) throw new DatabaseError("DATABASE_QUERY_FAILED", NOT_READY, 409);
     if (month > seoulDateKey().slice(0, 7)) throw new DatabaseError("DATABASE_QUERY_FAILED", "아직 오지 않은 달은 발행할 수 없어요.", 400);
-    const channel: TaxInvoiceChannel = options.channel === "clobe" ? "clobe" : "hometax";
-    const data = await candidatesFor(side, month);
-    if (data.supplierProblems.length > 0) throw new DatabaseError("DATABASE_QUERY_FAILED", `공급자(두고푸드) 정보를 먼저 채워 주세요: ${data.supplierProblems.join(", ")}`, 400);
-    const records = await monthRecords(side, month);
-    const byKey = new Map(records.map((row) => [recordKey(row.kind, row.partnerKey), row]));
-    // 고른 것만: 이번 계산에 없는 것(판매가 바뀌었거나 정보가 모자라 빠진 거래처)은 notFound로 알림
-    const wanted = options.targets && options.targets.length > 0 ? new Set(options.targets.map((target) => taxInvoiceTargetKey(target))) : null;
-    const pool = wanted ? data.candidates.filter((candidate) => wanted.has(taxInvoiceTargetKey(candidate))) : data.candidates;
-    const notFound = wanted ? [...wanted].filter((key) => !pool.some((candidate) => taxInvoiceTargetKey(candidate) === key)).length : 0;
+    const wanted = options.targets && options.targets.length > 0 ? options.targets : null;
+    const plan = await taxInvoiceIssuePlan(side, month, wanted);
+    if (plan.supplierProblems.length > 0) throw new DatabaseError("DATABASE_QUERY_FAILED", `공급자(두고푸드) 정보를 먼저 채워 주세요: ${plan.supplierProblems.join(", ")}`, 400);
     const alreadyIssued: string[] = [];
-    const todo: Array<{ candidate: Candidate; existing: TaxInvoiceRecordRow | undefined }> = [];
-    for (const candidate of pool) {
-      const existing = byKey.get(recordKey(candidate.kind, candidate.partnerKey));
-      if (existing?.status === "issued" || candidate.settlementIssued) {
+    const todo: Candidate[] = [];
+    for (const candidate of plan.candidates) {
+      if (candidate.record?.status === "issued" || candidate.settlementIssued) {
         alreadyIssued.push(candidate.partnerName);
         continue;
       }
-      todo.push({ candidate, existing });
+      todo.push(candidate);
     }
+    const notFound = wanted ? plan.missing.length : 0;
     if (todo.length === 0) {
       const reason = wanted
-        ? pool.length === 0 ? "고른 세금계산서를 이번 계산에서 찾지 못했어요(판매가 바뀌었을 수 있어요). 화면을 새로 고친 뒤 다시 골라 주세요." : "고른 세금계산서는 모두 발행 완료했어요."
-        : data.candidates.length === 0
-          ? data.skipped.length > 0 ? `공급받는자 정보가 모자란 거래처만 있어요(${data.skipped.slice(0, 3).map((skip) => skip.partnerName).join(", ")}${data.skipped.length > 3 ? " 외" : ""}).` : `${taxInvoiceMonthLabel(month)}에 낼 세금계산서가 없어요(판매·수수료 없음).`
+        ? plan.candidates.length === 0 ? (plan.missing[0]?.reason ?? "고른 세금계산서를 이번 계산에서 찾지 못했어요(판매가 바뀌었을 수 있어요). 화면을 새로 고친 뒤 다시 골라 주세요.") : "고른 세금계산서는 모두 발행 완료했어요."
+        : plan.candidates.length === 0 && alreadyIssued.length === 0 && plan.issuedRows === 0
+          ? plan.skipped.length > 0 ? `공급받는자 정보가 모자란 거래처만 있어요(${plan.skipped.slice(0, 3).map((skip) => skip.partnerName).join(", ")}${plan.skipped.length > 3 ? " 외" : ""}).` : `${taxInvoiceMonthLabel(month)}에 낼 세금계산서가 없어요(판매·수수료 없음).`
           : `${taxInvoiceMonthLabel(month)} 세금계산서는 모두 발행 완료했어요.`;
       throw new DatabaseError("DATABASE_QUERY_FAILED", reason, 409);
     }
     const batchId = randomUUID();
     const now = nowIso();
     const db = getDb();
-    const method: TaxInvoiceMethod = channel === "clobe" ? "clobe" : "hometax_file";
-    const statements = todo.map(({ candidate, existing }) => {
+    const statements = todo.flatMap((candidate) => {
       const values = {
         batchId,
+        partnerKey: candidate.partnerKey.slice(0, 200),
         partnerName: candidate.partnerName.slice(0, 120),
         businessNumber: candidate.businessNumber,
         ceoName: candidate.ceoName,
@@ -426,37 +764,29 @@ export async function issueTaxInvoiceMonth(side: unknown, month: unknown, by: st
         totalAmount: Math.round(candidate.total),
         itemSummary: candidate.itemSummary,
         status: "prepared",
-        method,
-        fileName: method === "clobe" ? null : fileNameOf(candidate.kind, month),
+        method: "hometax_file",
+        fileName: fileNameOf(candidate.kind, month),
         payload: JSON.stringify(candidate.invoice),
         updatedAt: now,
         updatedBy: by
       };
-      return existing
-        ? db.update(taxInvoiceRecords).set(values).where(eq(taxInvoiceRecords.id, existing.id))
-        : db.insert(taxInvoiceRecords).values({ id: randomUUID(), side, kind: candidate.kind, month, partnerKey: candidate.partnerKey.slice(0, 200), createdAt: now, createdBy: by, ...values });
+      const existing = candidate.record;
+      return [
+        existing
+          ? db.update(taxInvoiceRecords).set(values).where(eq(taxInvoiceRecords.id, existing.id))
+          : db.insert(taxInvoiceRecords).values({ id: randomUUID(), side, kind: candidate.kind, month, createdAt: now, createdBy: by, ...values }),
+        ...(candidate.stale ?? []).map((row) => db.update(taxInvoiceRecords).set({ status: "cancelled", updatedAt: now, updatedBy: by }).where(and(eq(taxInvoiceRecords.id, row.id), eq(taxInvoiceRecords.status, "prepared"))))
+      ];
     });
     await db.batch(statements as unknown as Parameters<typeof db.batch>[0]);
-    const kinds = Object.fromEntries(TAX_INVOICE_KINDS.map((kind) => [kind, todo.filter((entry) => entry.candidate.kind === kind).length])) as Record<TaxInvoiceKind, number>;
-    const totals = totalsOf(todo.map(({ candidate }) => ({ supply: candidate.supply, tax: candidate.tax, total: candidate.total, status: "prepared" as const })));
-    console.info(`[tax-invoice] issue ${side} ${month} ${JSON.stringify({ batch: batchId.slice(0, 8), channel, picked: wanted ? wanted.size : null, ...kinds, already: alreadyIssued.length, skipped: data.skipped.length, notFound })}`);
-    const request = channel === "clobe" ? clobeRequestLink(batchId, options.origin, { side, month, count: todo.length, total: totals.total }) : null;
+    const kinds = Object.fromEntries(TAX_INVOICE_KINDS.map((kind) => [kind, todo.filter((candidate) => candidate.kind === kind).length])) as Record<TaxInvoiceKind, number>;
+    const totals = totalsOf(todo.map((candidate) => ({ supply: candidate.supply, tax: candidate.tax, total: candidate.total, status: "prepared" as const })));
+    console.info(`[tax-invoice] issue ${side} ${month} ${JSON.stringify({ batch: batchId.slice(0, 8), channel: "hometax", picked: wanted ? wanted.length : null, ...kinds, already: alreadyIssued.length, skipped: plan.skipped.length, notFound })}`);
     return {
-      batch: {
-        id: batchId,
-        side,
-        month,
-        channel,
-        createdAt: now,
-        count: todo.length,
-        kinds,
-        totals,
-        files: channel === "clobe" ? [] : batchFiles(todo.map(({ candidate }) => ({ kind: candidate.kind, partnerName: candidate.partnerName })))
-      },
-      request,
+      batch: { id: batchId, side, month, channel: "hometax" as const, createdAt: now, count: todo.length, kinds, totals, files: batchFiles(todo.map((candidate) => ({ kind: candidate.kind, partnerName: candidate.partnerName }))) },
       alreadyIssued,
       notFound,
-      skipped: data.skipped
+      skipped: plan.skipped
     };
   });
 }
@@ -465,6 +795,7 @@ export async function issueTaxInvoiceMonth(side: unknown, month: unknown, by: st
 // 판매수수료 공급사의 발급한 정산서 하나 = 판매 수수료 세금계산서 하나(두고푸드 → 공급사, 과세). 작성일자 = 정산서 끝날, 청구(02).
 // 기록은 같은 표(tax_invoice_records, 매입처·판매 수수료)에 거래처 열쇠 "<공급사>#<정산 기록 열쇠>"로 따로 두어 그 달 월 합산 기록과 섞이지 않고,
 // 이 세금계산서로 청구한 판매 날짜는 월 판매 수수료(수수료 탭·청구 메일·세금계산서 메뉴 매입처)에서 뺍니다. 이미 월 청구한 달의 날짜는 처음부터 넣지 않습니다.
+// 2026-12-10: 발행은 바로빌(기록을 '바로빌 발행 전'으로 만들고 화면이 바로빌 발행 창을 엶) · 바로빌이 막힐 때만 홈택스 엑셀.
 function statementPartnerKey(supplierName: string, recordKey: string) {
   return `${supplierName}#${recordKey}`.slice(0, 200);
 }
@@ -479,16 +810,16 @@ function shortDay(key: string) {
 }
 
 export async function issueStatementFeeInvoice(
-  input: { kind: "weekly" | "monthly" | "daily"; period: string; supplierName: string; channel: "clobe" | "hometax"; origin?: string | null },
+  input: { kind: "weekly" | "monthly" | "daily"; period: string; supplierName: string; channel: "barobill" | "hometax" },
   by: string | null
 ) {
   return guarded(async () => {
     if (!(await taxInvoiceRecordsReady())) throw new DatabaseError("DATABASE_QUERY_FAILED", NOT_READY, 409);
-    const { context, view, statement } = await statementContextFor(input);
+    const { context, view: adjustView, statement } = await statementContextFor(input);
     if (!statement) throw new DatabaseError("DATABASE_QUERY_FAILED", "먼저 정산서를 발급해 주세요.", 400);
     if (context.settings.type !== "commission") throw new DatabaseError("DATABASE_QUERY_FAILED", "판매수수료 공급사만 판매 수수료 세금계산서를 발행해요.", 400);
     if (statement.fee) throw new DatabaseError("DATABASE_QUERY_FAILED", "이 정산서의 판매 수수료 세금계산서를 이미 만들었어요.", 409);
-    const fee = view.fee;
+    const fee = adjustView.fee;
     if (!fee || fee.commission <= 0) {
       throw new DatabaseError("DATABASE_QUERY_FAILED", fee && fee.excludedDays.length > 0 ? "이 정산서의 판매 수수료는 이미 월 판매 수수료로 청구한 달의 판매라 새로 낼 금액이 없어요." : "청구할 판매 수수료가 없어요(판매 수수료 0원).", 400);
     }
@@ -526,14 +857,15 @@ export async function issueStatementFeeInvoice(
     const batchId = randomUUID();
     const now = nowIso();
     const month = writeDay.slice(0, 7);
-    const method: TaxInvoiceMethod = input.channel === "clobe" ? "clobe" : "hometax_file";
+    const method: TaxInvoiceMethod = input.channel === "hometax" ? "hometax_file" : "barobill";
+    const partnerKey = statementPartnerKey(context.supplierName, context.recordKey);
     await getDb().insert(taxInvoiceRecords).values({
       id,
       batchId,
       side: "purchase",
       kind: "commission",
       month,
-      partnerKey: statementPartnerKey(context.supplierName, context.recordKey),
+      partnerKey,
       partnerName: (profile.name || context.supplierName).slice(0, 120),
       businessNumber: profile.businessNumber || null,
       ceoName: profile.representative || null,
@@ -546,7 +878,7 @@ export async function issueStatementFeeInvoice(
       itemSummary: invoice.items[0]?.name ?? null,
       status: "prepared",
       method,
-      fileName: method === "clobe" ? null : fileNameOf("commission", month),
+      fileName: method === "hometax_file" ? fileNameOf("commission", month) : null,
       payload: JSON.stringify(invoice),
       note: `정산서 ${range}${fee.excludedDays.length > 0 ? ` · 이미 월 청구한 ${fee.excludedDays.length}일 뺌` : ""}`.slice(0, 300),
       createdAt: now,
@@ -569,17 +901,17 @@ export async function issueStatementFeeInvoice(
         at: now,
         by: by ? by.slice(0, 120) : null
       },
-      history: [...current.history, { at: now, by: by ? by.slice(0, 120) : null, action: "fee" as const, from: current.from, to: current.to, payout: current.snapshot.payout, note: `판매 수수료 ${amounts.total.toLocaleString("ko-KR")}원(${input.channel === "clobe" ? "클로브" : "홈택스 엑셀"})` }]
+      history: [...current.history, { at: now, by: by ? by.slice(0, 120) : null, action: "fee" as const, from: current.from, to: current.to, payout: current.snapshot.payout, note: `판매 수수료 ${amounts.total.toLocaleString("ko-KR")}원(${input.channel === "hometax" ? "홈택스 엑셀" : "바로빌"})` }]
     }));
     console.info(`[supplier-statement] fee invoice ${JSON.stringify({ record: context.recordKey, channel: input.channel, total: amounts.total, days: fee.days.length, excluded: fee.excludedDays.length })}`);
-    const request = input.channel === "clobe" ? clobeRequestLink(batchId, input.origin, { side: "purchase", month, count: 1, total: amounts.total }) : null;
     return {
       recordId: id,
       batchId,
       channel: input.channel,
       amounts,
-      request,
-      files: input.channel === "clobe" ? [] : batchFiles([{ kind: "commission", partnerName: profile.name }]),
+      // 바로빌 발행 창(세금계산서 메뉴 매입처와 같은 창)이 이 달·이 열쇠로 엽니다
+      barobill: input.channel === "barobill" ? { side: "purchase" as const, month, target: { kind: "commission" as const, partnerKey } } : null,
+      files: input.channel === "hometax" ? batchFiles([{ kind: "commission", partnerName: profile.name }]) : [],
       view: (await statementContextFor(input)).view
     };
   });
@@ -593,7 +925,9 @@ export async function cancelStatementFeeInvoice(input: { kind: "weekly" | "month
     const ready = await taxInvoiceRecordsReady();
     const row = ready ? (await getDb().select().from(taxInvoiceRecords).where(eq(taxInvoiceRecords.id, statement.fee.recordId)).limit(1))[0] : undefined;
     if (row?.status === "issued") {
-      throw new DatabaseError("DATABASE_QUERY_FAILED", "이미 발행 완료한 세금계산서예요. 국세청에 발행했다면 수정세금계산서로 처리하고, 잘못 표시했다면 세금계산서 메뉴에서 '발행 완료 되돌리기'를 한 뒤 취소해 주세요.", 409);
+      throw new DatabaseError("DATABASE_QUERY_FAILED", taxInvoiceMethodOf(row.method) === "barobill"
+        ? "바로빌로 발행한 세금계산서예요. 세금계산서 메뉴 › 매입처 › 바로빌 발행 내역에서 먼저 발행 취소(국세청 전송 전)를 한 뒤 취소해 주세요. 국세청으로 이미 보냈다면 수정세금계산서로 처리해야 해요."
+        : "이미 발행 완료한 세금계산서예요. 국세청에 발행했다면 수정세금계산서로 처리하고, 잘못 표시했다면 세금계산서 메뉴에서 '발행 완료 되돌리기'를 한 뒤 취소해 주세요.", 409);
     }
     const now = nowIso();
     if (row) await getDb().update(taxInvoiceRecords).set({ status: "cancelled", updatedAt: now, updatedBy: by }).where(eq(taxInvoiceRecords.id, row.id));
@@ -629,13 +963,9 @@ export async function taxInvoiceBatchFile(batchId: string, kind: unknown, part: 
     const slice = rows.slice((index - 1) * HOMETAX_MAX_ROWS, index * HOMETAX_MAX_ROWS);
     const sheetKind = kind === "exempt" ? "exempt" : "taxable";
     const cells = slice.flatMap((row) => {
-      try {
-        const invoice = JSON.parse(row.payload ?? "null") as HometaxInvoice | null;
-        if (!invoice || !Array.isArray(invoice.items)) return [];
-        return [hometaxRowCells(sheetKind, invoice, settings.supplier, row.receiptType === "02" ? "02" : row.receiptType === "01" ? "01" : settings.receiptType)];
-      } catch {
-        return [];
-      }
+      const invoice = payloadOf(row);
+      if (!invoice) return [];
+      return [hometaxRowCells(sheetKind, invoice, settings.supplier, row.receiptType === "02" ? "02" : row.receiptType === "01" ? "01" : settings.receiptType)];
     });
     if (cells.length === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", "기록에서 엑셀 내용을 읽지 못했어요. 이 달을 다시 발행해 주세요.", 409);
     const bytes = await hometaxWorkbook(sheetKind, cells);
@@ -643,7 +973,7 @@ export async function taxInvoiceBatchFile(batchId: string, kind: unknown, part: 
   });
 }
 
-/** 상태 바꾸기 공통(관리자 '발행 완료로 표시'·클로브 완료 링크): 매입처(판매 수수료)는 공급사 정산 화면 표시도 같이 */
+/** 상태 바꾸기 공통(관리자 '발행 완료로 표시'·바로빌 발행·상태 확인): 매입처(판매 수수료)는 공급사 정산 화면 표시도 같이 */
 async function applyStatus(rows: TaxInvoiceRecordRow[], status: TaxInvoiceStatus, issuedAt: string | null, by: string | null, approvalNumber?: string | null) {
   const db = getDb();
   const now = nowIso();
@@ -668,7 +998,7 @@ async function applyStatus(rows: TaxInvoiceRecordRow[], status: TaxInvoiceStatus
 }
 
 /**
- * 홈택스·클로브에서 발행한 뒤 '발행 완료로 표시'(issued — 오늘 날짜, 승인번호를 주면 함께) · '발행 전으로 되돌리기'(prepared) · '취소'(cancelled).
+ * 바로빌 밖(홈택스 등)에서 발행한 뒤 '발행 완료로 표시'(issued — 오늘 날짜, 승인번호를 주면 함께) · '발행 전으로 되돌리기'(prepared) · '취소'(cancelled).
  * 매입처(판매 수수료)는 공급사 정산 화면·공급사 센터의 세금계산서 표시(inv:YYYY-MM)도 같이 바꿉니다.
  */
 export async function setTaxInvoiceStatus(input: { ids: string[]; status: unknown; issuedAt?: string | null; approvalNumber?: string | null }, by: string | null) {
@@ -698,31 +1028,30 @@ async function feeInvoiceIssuedNames(month: string) {
 }
 
 /**
- * '발행 완료 되돌리기'(2026-12-06 관리자 요청 "클로브 발행완료라고 하면 뒤로 돌아갈 수가 없는데, 실수로 발행완료라고 해 버리면 더 이상 발행을 못 한다 — 돌릴 수 있게"):
- * 이번 달 발행 칸의 줄(거래처·종류)로 되돌립니다. 기록이 '발행 완료'면 발행 전(클로브 발행 대기 · 홈택스 올리기 전)으로 — 상태 바꾸기 prepared와 같고
+ * '발행 완료 되돌리기'(2026-12-06 관리자 요청 "실수로 발행완료라고 해 버리면 더 이상 발행을 못 한다 — 돌릴 수 있게"):
+ * 발행 칸의 줄(거래처·종류)로 되돌립니다 — recordId를 주면 그 기록(기간 한 장)만, 없으면 그 거래처·종류의 발행 완료 기록 모두.
  * 판매 수수료는 공급사 정산 화면 표시도 함께. 기록 없이 공급사 정산 화면에서만 발행 완료로 표시한 판매 수수료는 그 표시만 지웁니다(→ 아직 발행 전).
- * DB센터 표시만 바꾸고 클로브·홈택스에서 실제로 발행한 세금계산서는 취소하지 않습니다(화면 확인 창이 알림). 승인번호는 기록에 그대로 남깁니다(무엇을 되돌렸는지).
+ * DB센터 표시만 바꾸고 실제로 발행한 세금계산서는 취소하지 않습니다(바로빌 발행은 '바로빌 발행 내역'에서 발행 취소). 승인번호는 기록에 그대로 남깁니다.
  */
 export async function revertTaxInvoiceIssued(input: { side: unknown; month: unknown; targets: TaxInvoiceTarget[] }, by: string | null) {
   return guarded(async () => {
     const { side, month } = input;
     assertSide(side);
     assertMonth(month);
-    const wanted = [...new Map(input.targets.filter((target) => TAX_INVOICE_KINDS.includes(target.kind) && target.partnerKey).map((target) => [taxInvoiceTargetKey(target), target])).values()].slice(0, 500);
+    const wanted = [...new Map(input.targets.filter((target) => TAX_INVOICE_KINDS.includes(target.kind) && target.partnerKey).map((target) => [`${taxInvoiceTargetKey(target)}\u0000${target.recordId ?? ""}`, target])).values()].slice(0, 500);
     if (wanted.length === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", "되돌릴 세금계산서를 골라 주세요.", 400);
     const records = (await taxInvoiceRecordsReady()) ? await monthRecords(side, month) : [];
-    const byKey = new Map(records.map((row) => [recordKey(row.kind, row.partnerKey), row]));
-    const issuedRows: TaxInvoiceRecordRow[] = [];
+    const issuedRows = new Map<string, TaxInvoiceRecordRow>();
     const settlementOnly: string[] = [];
     let notIssued = 0;
     let settled: Set<string> | null = null;
     for (const target of wanted) {
-      const row = byKey.get(recordKey(target.kind, target.partnerKey));
-      if (row?.status === "issued") {
-        issuedRows.push(row);
+      const matches = records.filter((row) => row.status === "issued" && row.kind === target.kind && taxBaseKey(row.partnerKey) === target.partnerKey && (!target.recordId || row.id === target.recordId));
+      if (matches.length > 0) {
+        for (const row of matches) issuedRows.set(row.id, row);
         continue;
       }
-      if (side === "purchase" && target.kind === "commission") {
+      if (side === "purchase" && target.kind === "commission" && !target.recordId) {
         settled ??= await feeInvoiceIssuedNames(month);
         if (settled.has(target.partnerKey)) {
           settlementOnly.push(target.partnerKey);
@@ -731,10 +1060,11 @@ export async function revertTaxInvoiceIssued(input: { side: unknown; month: unkn
       }
       notIssued += 1;
     }
-    if (issuedRows.length === 0 && settlementOnly.length === 0) {
+    const rows = [...issuedRows.values()];
+    if (rows.length === 0 && settlementOnly.length === 0) {
       throw new DatabaseError("DATABASE_QUERY_FAILED", "고른 세금계산서는 발행 완료가 아니에요(이미 되돌렸거나 아직 발행 전). 화면을 새로 고쳐 확인해 주세요.", 409);
     }
-    const warnings = issuedRows.length > 0 ? await applyStatus(issuedRows, "prepared", null, by) : [];
+    const warnings = rows.length > 0 ? await applyStatus(rows, "prepared", null, by) : [];
     let settlementReverted = 0;
     if (settlementOnly.length > 0) {
       try {
@@ -743,58 +1073,17 @@ export async function revertTaxInvoiceIssued(input: { side: unknown; month: unkn
         warnings.push(`${taxInvoiceMonthLabel(month)} 공급사 정산 화면의 발행 완료 표시는 되돌리지 못했어요: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    const reverted = issuedRows.length + settlementReverted;
+    const reverted = rows.length + settlementReverted;
     if (reverted === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", warnings[0] ?? "되돌리지 못했어요.", 409);
-    const withApproval = issuedRows.filter((row) => row.approvalNumber).length;
-    console.info(`[tax-invoice] revert ${side} ${month} ${JSON.stringify({ records: issuedRows.length, settlementOnly: settlementReverted, notIssued, withApproval })}`);
-    return { reverted, records: issuedRows.length, settlementOnly: settlementReverted, notIssued, withApproval, warnings };
+    const withApproval = rows.filter((row) => row.approvalNumber).length;
+    console.info(`[tax-invoice] revert ${side} ${month} ${JSON.stringify({ records: rows.length, settlementOnly: settlementReverted, notIssued, withApproval })}`);
+    return { reverted, records: rows.length, settlementOnly: settlementReverted, notIssued, withApproval, warnings };
   });
 }
 
-// ─── 클로브 발행 요청(Claude가 읽는 서명 링크 · 완료 링크) ───────────────────────────────────
+// ─── 거래처 상세(팝업) ─────────────────────────────────────────────────────────
 
-type RequestSummary = { side: TaxInvoiceSide; month: string; count: number; total: number };
-
-/** 묶음 → Claude에게 보낼 요청 링크·문구(열쇠가 없으면 링크 없이 이유) */
-function clobeRequestLink(batchId: string, origin: string | null | undefined, summary: RequestSummary, now = Date.now()) {
-  const created = createClobeToken(batchId, "read", now + CLOBE_REQUEST_HOURS * 3_600_000);
-  if (!created) return { url: null, expiresAt: null, text: null, reason: "서버에 링크 서명 열쇠(BETTER_AUTH_SECRET)가 없어 클로브 요청 링크를 만들 수 없어요." };
-  const url = `${clobeLinkBase(origin)}${CLOBE_REQUEST_PATH}?t=${encodeURIComponent(created.token)}`;
-  const until = new Date(created.expiresAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-  const sideText = summary.side === "sales" ? "매출처" : "매입처(판매 수수료)";
-  const text = [
-    "두고푸드 DB센터 세금계산서를 클로브로 발행해 줘.",
-    `요청 주소: ${url}`,
-    `(${taxInvoiceMonthLabel(summary.month)} ${sideText} · ${summary.count.toLocaleString("ko-KR")}건 · 합계 ${Math.round(summary.total).toLocaleString("ko-KR")}원 · ${until}까지)`,
-    "요청 주소의 instructions대로 클로브 미리보기를 먼저 보여 주고, 내가 확인한 뒤에만 발행해 줘."
-  ].join("\n");
-  return { url, expiresAt: created.expiresAt, text, reason: null };
-}
-
-/** 관리자: 클로브 묶음의 요청 링크·문구를 다시 만들기(같은 묶음, 새 72시간) */
-export async function clobeRequestForBatch(batchId: unknown, origin: string | null | undefined) {
-  return guarded(async () => {
-    if (!(await taxInvoiceRecordsReady())) throw new DatabaseError("DATABASE_QUERY_FAILED", NOT_READY, 409);
-    if (typeof batchId !== "string" || !/^[0-9a-f-]{36}$/i.test(batchId)) throw new DatabaseError("DATABASE_QUERY_FAILED", "요청 묶음을 확인해 주세요.", 400);
-    const rows = await getDb().select().from(taxInvoiceRecords)
-      .where(and(eq(taxInvoiceRecords.batchId, batchId), eq(taxInvoiceRecords.method, "clobe"), ne(taxInvoiceRecords.status, "cancelled")));
-    if (rows.length === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", "이 묶음에 클로브로 발행할 세금계산서가 없어요(다른 방법으로 다시 발행했거나 취소).", 404);
-    const pending = rows.filter((row) => row.status === "prepared");
-    const first = rows[0]!;
-    return {
-      batchId,
-      count: rows.length,
-      pending: pending.length,
-      request: clobeRequestLink(batchId, origin, { side: first.side as TaxInvoiceSide, month: first.month, count: pending.length || rows.length, total: (pending.length ? pending : rows).reduce((sum, row) => sum + (Number(row.totalAmount) || 0), 0) })
-    };
-  });
-}
-
-function tokenProblem(reason: "invalid" | "expired" | "disabled") {
-  if (reason === "expired") return new DatabaseError("DATABASE_QUERY_FAILED", "요청 링크 기간(72시간)이 지났어요. DB센터 세금계산서 메뉴에서 '요청 다시 만들기'를 눌러 새 링크를 받아 주세요.", 410);
-  if (reason === "disabled") return new DatabaseError("DATABASE_QUERY_FAILED", "이 서버는 클로브 요청 링크를 쓸 수 없어요(서명 열쇠 없음).", 503);
-  return new DatabaseError("DATABASE_QUERY_FAILED", "요청 링크가 올바르지 않아요. 링크 전체를 그대로 복사했는지 확인해 주세요.", 403);
-}
+const DETAIL_LINE_LIMIT = 1500;
 
 function partyOfSupplier(supplier: HometaxSupplier): TaxInvoiceParty {
   return {
@@ -808,139 +1097,6 @@ function partyOfSupplier(supplier: HometaxSupplier): TaxInvoiceParty {
   };
 }
 
-function payloadOf(row: TaxInvoiceRecordRow): HometaxInvoice | null {
-  try {
-    const invoice = JSON.parse(row.payload ?? "null") as HometaxInvoice | null;
-    return invoice && Array.isArray(invoice.items) && invoice.buyer ? invoice : null;
-  } catch {
-    return null;
-  }
-}
-
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-/**
- * 공개(로그인 없음 · 서명 링크): 클로브 발행 요청 — Claude가 읽고 클로브 MCP에 그대로 넣을 수 있는 모양.
- * 읽기만 하고 바꾸는 것은 없습니다. 발행 완료·취소한 건도 상태와 함께 보여 줘(두 번 발행하지 않게) 'skip'으로 표시합니다.
- */
-export async function clobeRequestView(token: string | null | undefined, origin: string | null | undefined, now = Date.now()) {
-  return guarded(async () => {
-    const read = readClobeToken(token, "read", now);
-    if (!read.ok) throw tokenProblem(read.reason);
-    if (!(await taxInvoiceRecordsReady())) throw new DatabaseError("DATABASE_QUERY_FAILED", NOT_READY, 409);
-    const [rows, settings] = await Promise.all([
-      getDb().select().from(taxInvoiceRecords).where(and(eq(taxInvoiceRecords.batchId, read.batchId), eq(taxInvoiceRecords.method, "clobe"))).orderBy(asc(taxInvoiceRecords.kind), asc(taxInvoiceRecords.partnerName)),
-      getHometaxSettings()
-    ]);
-    const done = createClobeToken(read.batchId, "done", Date.parse(read.expiresAt) + CLOBE_DONE_EXTRA_HOURS * 3_600_000);
-    const base = clobeLinkBase(origin);
-    const issuer = partyOfSupplier(settings.supplier);
-    const invoices = rows.map((row, index) => {
-      const status = (TAX_INVOICE_STATUSES.includes(row.status as TaxInvoiceStatus) ? row.status : "prepared") as TaxInvoiceStatus;
-      const kind = row.kind as TaxInvoiceKind;
-      const invoice = payloadOf(row);
-      const buyer = invoice?.buyer;
-      const writtenDate = taxWriteDateIso(row.writeDate ?? invoice?.writeDate) ?? `${row.month}-${String(lastDayOfMonth(row.month)).padStart(2, "0")}`;
-      const items = invoice ? clobeItemsOf(row.month, invoice.items) : [];
-      const businessRegNumber = String(buyer?.businessNumber ?? row.businessNumber ?? "").replace(/\D/g, "");
-      const email = String(buyer?.email ?? row.email ?? "").trim();
-      const warnings: string[] = [];
-      if (!EMAIL.test(email)) warnings.push("공급받는자 이메일이 없어요 — 클로브 거래처의 세금계산서 받는 이메일을 확인해 주세요(없으면 받는 쪽에 메일이 가지 않아요).");
-      if (businessRegNumber.length !== 10) warnings.push("공급받는자 사업자등록번호가 10자리가 아니에요(주민등록번호로 받는 거래처는 클로브에서 직접 확인).");
-      if (!invoice) warnings.push("품목을 읽지 못했어요 — DB센터에서 이 달을 다시 발행(클로브)해 주세요.");
-      const skip = status !== "prepared" || !invoice;
-      const skipReason = status === "issued" ? `이미 발행 완료(${row.issuedAt ?? "날짜 모름"}${row.approvalNumber ? ` · 승인번호 ${row.approvalNumber}` : ""}) — 다시 발행하지 마세요.` : status === "cancelled" ? "DB센터에서 취소한 세금계산서 — 발행하지 마세요." : !invoice ? "품목을 읽지 못해 발행할 수 없어요." : null;
-      const clobe: ClobeInvoiceInput = { taxationType: clobeTaxationType(kind), purposeType: clobePurposeType(row.receiptType), writtenDate, items, remarks: [] };
-      const receiverEntity: ClobeReceiverEntity = {
-        businessRegNumber,
-        name: String(buyer?.companyName || row.partnerName),
-        representativeNames: [String(buyer?.ceoName || row.ceoName || "")].filter(Boolean),
-        taxInvoiceManagerEmails: EMAIL.test(email) ? [email] : [],
-        address: buyer?.address || null,
-        businessType: buyer?.businessType || null,
-        businessItem: buyer?.businessItem || null
-      };
-      return {
-        position: index + 1,
-        recordId: row.id,
-        status,
-        statusText: taxInvoiceStatusText(status, row.method),
-        skip,
-        skipReason,
-        kind,
-        kindLabel: kind === "exempt" ? "계산서(면세)" : kind === "commission" ? "판매 수수료 세금계산서(과세)" : "세금계산서(과세)",
-        month: row.month,
-        partnerName: row.partnerName,
-        receiver: { businessRegNumber, name: receiverEntity.name, representativeName: receiverEntity.representativeNames[0] ?? "", email: EMAIL.test(email) ? email : null },
-        receiverEntity,
-        clobe,
-        totals: { supplyAmount: Number(row.supplyAmount) || 0, taxAmount: Number(row.taxAmount) || 0, totalAmount: Number(row.totalAmount) || 0 },
-        warnings,
-        markIssuedUrl: !skip && done ? `${base}${CLOBE_DONE_PATH}?t=${encodeURIComponent(done.token)}&id=${encodeURIComponent(row.id)}` : null
-      };
-    });
-    const pending = invoices.filter((invoice) => !invoice.skip);
-    console.info(`[tax-invoice] clobe read ${JSON.stringify({ batch: read.batchId.slice(0, 8), invoices: invoices.length, pending: pending.length })}`);
-    return {
-      type: "doogo-tax-invoice-clobe-request",
-      version: 1,
-      batchId: read.batchId,
-      expiresAt: read.expiresAt,
-      issuer: { businessRegNumber: issuer.businessNumber, companyName: issuer.companyName, ceoName: issuer.ceoName, email: issuer.email || null },
-      counts: { invoices: invoices.length, pending: pending.length, totalAmount: pending.reduce((sum, invoice) => sum + invoice.totals.totalAmount, 0) },
-      instructions: [
-        "이 요청은 두고푸드 DB센터가 만든 세금계산서 발행 목록이에요. 발행은 반드시 사용자가 미리보기를 보고 확인한 뒤에만 하세요.",
-        `1) 클로브 get_my_context에서 사업자등록번호가 issuer.businessRegNumber(${issuer.businessNumber || "없음"})와 같은 회사의 companyId를 쓰세요. 같은 회사가 없으면 멈추고 사용자에게 알리세요.`,
-        "2) skip이 true인 건(이미 발행 완료·취소)은 절대 발행하지 마세요. skip이 false인 건만 발행 대상이에요.",
-        "3) 공급받는자는 search_business_entities에 receiver.businessRegNumber로 찾고, 없으면 receiverEntity 내용을 사용자에게 보여 확인받은 뒤 create_business_entity로 등록하세요.",
-        "4) preview_issue_tax_invoices의 invoices에는 각 건의 clobe 값(taxationType·purposeType·writtenDate·items·remarks)을 바꾸지 말고 넣고 companyId·businessEntityId만 채우세요. 면세 계산서는 taxationType TAX_FREE(세액 0), 과세 세금계산서는 NORMAL이에요.",
-        "5) 미리보기의 공급자·공급받는자·작성일·품목·금액·이메일 수신자와 duplicates·lateIssuance·taxAmountWarnings 메시지를 사용자에게 그대로 보여 주고, 명시적으로 확인받은 뒤에만 같은 previewId로 issue_tax_invoices를 부르세요(previewId는 10분·한 번).",
-        "6) get_tax_invoice_issuances로 결과를 확인하고, 발행된 건(SENDING 또는 COMPLETED)마다 그 건의 markIssuedUrl을 한 번 여세요(승인번호를 알면 주소 끝에 &approval=승인번호). 그러면 DB센터 기록이 '발행 완료'가 돼요. 실패한 건은 열지 말고 사용자에게 알리세요.",
-        "7) markIssuedUrl을 열 수 없으면 사용자에게 DB센터 세금계산서 메뉴에서 '발행 완료로 표시'를 눌러 달라고 하세요."
-      ],
-      invoices
-    };
-  });
-}
-
-/**
- * 공개(완료 링크 — 읽기 링크 안에만 있음): Claude가 클로브에서 발행한 건을 DB센터 기록에 '발행 완료'로(승인번호가 있으면 함께).
- * 같은 건을 두 번 열어도 그대로(승인번호만 새로 주면 채움). 취소한 건·다른 묶음 건은 거절합니다.
- */
-export async function markClobeIssued(input: { token: string | null | undefined; id: string | null | undefined; approval?: string | null }, now = Date.now()) {
-  return guarded(async () => {
-    const read = readClobeToken(input.token, "done", now);
-    if (!read.ok) throw tokenProblem(read.reason);
-    if (!(await taxInvoiceRecordsReady())) throw new DatabaseError("DATABASE_QUERY_FAILED", NOT_READY, 409);
-    const id = typeof input.id === "string" ? input.id.trim() : "";
-    if (!id || id.length > 80) throw new DatabaseError("DATABASE_QUERY_FAILED", "세금계산서 기록 id가 없어요(markIssuedUrl 전체를 그대로 여세요).", 400);
-    const approval = typeof input.approval === "string" && input.approval.trim() ? input.approval.trim() : null;
-    if (approval && !isTaxApprovalNumber(approval)) throw new DatabaseError("DATABASE_QUERY_FAILED", "승인번호는 숫자·영문·하이픈 8~40자예요.", 400);
-    const [row] = await getDb().select().from(taxInvoiceRecords).where(and(eq(taxInvoiceRecords.id, id), eq(taxInvoiceRecords.batchId, read.batchId))).limit(1);
-    if (!row || taxInvoiceMethodOf(row.method) !== "clobe") throw new DatabaseError("DATABASE_QUERY_FAILED", "이 요청에 그 세금계산서가 없어요(DB센터에서 다른 방법으로 다시 발행했을 수 있어요).", 404);
-    if (row.status === "cancelled") throw new DatabaseError("DATABASE_QUERY_FAILED", "DB센터에서 취소한 세금계산서예요. 클로브 발행을 확인해 주세요.", 409);
-    const already = row.status === "issued";
-    if (!already || (approval && approval !== row.approvalNumber)) {
-      await applyStatus([row], "issued", already ? row.issuedAt : seoulDateKey(), "클로브(Claude)", approval ?? (already ? row.approvalNumber : null));
-    }
-    console.info(`[tax-invoice] clobe done ${JSON.stringify({ batch: read.batchId.slice(0, 8), record: row.id.slice(0, 8), already, approval: Boolean(approval) })}`);
-    return {
-      ok: true,
-      recordId: row.id,
-      partnerName: row.partnerName,
-      kind: row.kind,
-      status: "issued" as const,
-      issuedAt: already ? row.issuedAt : seoulDateKey(),
-      approvalNumber: approval ?? row.approvalNumber ?? null,
-      message: already ? "이미 DB센터에 발행 완료로 적혀 있어요." : "DB센터 기록을 '발행 완료'로 바꿨어요."
-    };
-  });
-}
-
-// ─── 거래처 상세(팝업) ─────────────────────────────────────────────────────────
-
-const DETAIL_LINE_LIMIT = 1500;
-
 function partyOfBuyer(buyer: { businessNumber?: string; companyName?: string; name?: string; ceoName?: string; address?: string; businessType?: string; businessItem?: string; email?: string } | null | undefined): TaxInvoiceParty {
   return {
     businessNumber: String(buyer?.businessNumber ?? "").replace(/\D/g, ""),
@@ -953,10 +1109,11 @@ function partyOfBuyer(buyer: { businessNumber?: string; companyName?: string; na
   };
 }
 
-function detailInvoiceOf(invoice: HometaxInvoice, kind: TaxInvoiceKind, receiptType: "01" | "02", record: TaxInvoiceRecordRow | undefined, settlementIssued = false): TaxInvoiceDetailInvoice {
-  const issued = record?.status === "issued" || settlementIssued;
+function detailInvoiceOf(input: { invoice: HometaxInvoice; kind: TaxInvoiceKind; receiptType: "01" | "02"; record: TaxInvoiceRecordRow | undefined; settlementIssued?: boolean; range?: DateRange | null; periods?: TaxInvoicePeriodView[] }): TaxInvoiceDetailInvoice {
+  const { invoice, record } = input;
+  const issued = record?.status === "issued" || Boolean(input.settlementIssued);
   return {
-    kind,
+    kind: input.kind,
     supply: invoice.supplyTotal,
     tax: invoice.taxTotal,
     total: invoice.grossTotal,
@@ -964,13 +1121,15 @@ function detailInvoiceOf(invoice: HometaxInvoice, kind: TaxInvoiceKind, receiptT
     shippingTotal: invoice.shippingTotal,
     productCount: invoice.productCount,
     items: invoice.items.map((item) => ({ ...item })),
-    receiptType,
+    receiptType: input.receiptType,
     status: issued ? "issued" : record ? "prepared" : null,
     method: record ? taxInvoiceMethodOf(record.method) : null,
     recordId: record?.id ?? null,
     issuedAt: record?.issuedAt ?? null,
     approvalNumber: record?.approvalNumber ?? null,
-    changed: Boolean(record && record.status !== "issued" && Number(record.totalAmount) !== invoice.grossTotal)
+    changed: Boolean(record && record.status !== "issued" && Number(record.totalAmount) !== invoice.grossTotal),
+    range: input.range ?? null,
+    periods: input.periods ?? []
   };
 }
 
@@ -980,7 +1139,7 @@ function byDate<T extends { date: string }>(list: T[]) {
 
 /**
  * 세금계산서 메뉴 거래처 팝업(2026-12-05 두 번째 요청 "티젠아이를 누르면 며칠에 어떤 상품을 사서, 그래서 세금계산서가 얼마이고, 양식이 이렇게 나간다"):
- *  · 매출처: 그 달 그 매출처의 판매 줄(주문일별, 과세·면세 구분) + 세금계산서(과세)·계산서(면세) 품목·금액 + 기록 상태
+ *  · 매출처: 그 달 그 매출처의 판매 줄(주문일별, 과세·면세 구분 · 발행한 기간 표시 · 해외 상품 표시) + 이번에 낼 세금계산서(과세)·계산서(면세) + 발행한 기간
  *  · 매입처: 그 달 그 공급사의 판매·취소·반품(정산 장부와 같은 날짜) + 판매 수수료 계산 + 판매 수수료 세금계산서
  */
 export async function getTaxInvoiceDetail(side: unknown, month: unknown, partnerKey: unknown): Promise<TaxInvoiceDetailView> {
@@ -990,54 +1149,70 @@ export async function getTaxInvoiceDetail(side: unknown, month: unknown, partner
     if (typeof partnerKey !== "string" || !partnerKey.trim() || partnerKey.length > 200) throw new DatabaseError("DATABASE_QUERY_FAILED", "거래처를 골라 주세요.", 400);
     const key = partnerKey;
     const [ready, settings] = await Promise.all([taxInvoiceRecordsReady(), getHometaxSettings()]);
-    const records = ready ? (await monthRecords(side, month)).filter((row) => row.partnerKey === key) : [];
-    const recordOf = (kind: TaxInvoiceKind) => records.find((row) => row.kind === kind);
+    const records = ready ? await monthRecords(side, month) : [];
     const supplier = partyOfSupplier(settings.supplier);
     const settingsView = { vatIncluded: settings.vatIncluded, includeShipping: settings.includeShipping, commissionVatIncluded: settings.commissionVatIncluded };
     if (side === "sales") {
-      const detail = await hometaxPartnerDetail(month, key);
-      if (detail.invoices.length === 0 && detail.lines.length === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", `${taxInvoiceMonthLabel(month)}에 이 매출처 판매가 없어요.`, 404);
-      const invoices = detail.invoices.map((invoice) => detailInvoiceOf(invoice, invoice.kind, settings.receiptType, recordOf(invoice.kind)));
-      const lines = detail.lines.slice(0, DETAIL_LINE_LIMIT);
+      const plan = await salesPlan(month, records.filter((row) => taxBaseKey(row.partnerKey) === key));
+      const rows = plan.rows.filter((row) => row.baseKey === key);
+      const lines = plan.data.detailLines.filter((line) => line.buyerKey === key);
+      if (rows.length === 0 && lines.length === 0) throw new DatabaseError("DATABASE_QUERY_FAILED", `${taxInvoiceMonthLabel(month)}에 이 매출처 판매가 없어요.`, 404);
+      const invoices = rows.flatMap((row) => {
+        const periods = row.issued.map((item) => periodView(plan, month, row, item));
+        if (row.open) return [detailInvoiceOf({ invoice: row.open.invoice, kind: row.kind, receiptType: row.open.receiptType, record: row.open.record, range: row.open.range, periods })];
+        const last = row.issued.at(-1);
+        const payload = last ? payloadOf(last.row) : null;
+        if (!last || !payload) return [];
+        return [detailInvoiceOf({ invoice: payload, kind: row.kind, receiptType: last.row.receiptType === "02" ? "02" : "01", record: last.row, range: last.range, periods })];
+      });
+      const issuedRanges = new Map(rows.map((row) => [row.kind, row.issued.map((item) => item.range)]));
+      const shown = lines.slice(0, DETAIL_LINE_LIMIT);
       const days = new Map<string, TaxInvoiceDetailDay>();
-      for (const line of lines) {
+      for (const line of shown) {
+        const kind: TaxInvoiceKind = line.isTaxable ? "taxable" : "exempt";
         const day = days.get(line.saleDate) ?? { date: line.saleDate, lines: [], amount: 0, shippingFee: 0 };
         day.lines.push({
-          kind: line.isTaxable ? "taxable" : "exempt",
+          kind,
           name: line.productName,
           orderNo: line.orderId ? orderNumberOf(line.orderId) : null,
           quantity: Math.max(0, line.orderedQuantity),
           netQuantity: Math.max(0, line.quantity),
           unitPrice: line.unitPrice,
           amount: Math.max(0, line.amount),
-          shippingFee: Math.max(0, line.shippingFee)
+          shippingFee: Math.max(0, line.shippingFee),
+          issued: (issuedRanges.get(kind) ?? []).some((range) => line.saleDate >= range.from && line.saleDate <= range.to),
+          overseas: Boolean(line.overseas)
         });
         day.amount += Math.max(0, line.amount);
         day.shippingFee += Math.max(0, line.shippingFee);
         days.set(line.saleDate, day);
       }
-      const buyer = partyOfBuyer(detail.buyer);
-      const problems = detail.skipped.flatMap((skip) => skip.reasons);
+      const buyer = partyOfBuyer(plan.data.buyers.get(key) ?? rows[0]?.buyer ?? null);
+      const problems = plan.data.skipped.filter((skip) => skip.buyerKey === key).flatMap((skip) => skip.reasons);
+      const effective = plan.data.buyers.get(key);
       return {
         side,
         month,
-        writeDate: detail.writeDate,
+        writeDate: plan.inProgress ? plan.limit.replace(/-/g, "") : plan.data.writeDate,
         supplier,
-        partner: { ...buyer, key, name: buyer.companyName || key.replace(/^name:/, ""), problems: [...new Set(problems.length > 0 ? problems : detail.buyer ? hometaxBuyerProblems(detail.buyer) : [])] },
+        partner: { ...buyer, key, name: buyer.companyName || key.replace(/^name:/, ""), problems: [...new Set(problems.length > 0 ? problems : effective ? hometaxBuyerProblems(effective) : [])] },
         invoices,
         days: byDate([...days.values()]),
-        truncated: detail.lines.length > DETAIL_LINE_LIMIT,
+        truncated: lines.length > DETAIL_LINE_LIMIT,
         settings: settingsView,
-        commission: null
+        commission: null,
+        inProgress: plan.inProgress,
+        limitDate: plan.limit
       };
     }
-    // 매입처(판매 수수료)
-    const data = await purchaseCandidates(month);
+    // 매입처(판매 수수료) — 정산서마다 만든 세금계산서는 기록에 적어 둔 내용 그대로
+    const data = await purchaseCandidates(month, records);
     const candidate = data.candidates.find((item) => item.partnerKey === key);
     const skipped = data.skipped.find((item) => item.partnerName === key);
     if (!candidate && !skipped) throw new DatabaseError("DATABASE_QUERY_FAILED", `${taxInvoiceMonthLabel(month)}에 이 공급사의 판매 수수료가 없어요.`, 404);
+    const supplierName = key.replace(/#.*$/, "");
     const range = { start: `${month}-01`, end: `${month}-${String(lastDayOfMonth(month)).padStart(2, "0")}` };
-    const entries = (await loadLedgerEntries({ ...range, supplierName: key })).filter((entry) => entry.kind !== "adjust");
+    const entries = (await loadLedgerEntries({ ...range, supplierName })).filter((entry) => entry.kind !== "adjust");
     const days = new Map<string, TaxInvoiceDetailDay>();
     for (const entry of entries.slice(0, DETAIL_LINE_LIMIT)) {
       const amount = entry.kind === "order" ? entry.saleAmount : -entry.returnAmount;
@@ -1061,12 +1236,14 @@ export async function getTaxInvoiceDetail(side: unknown, month: unknown, partner
       month,
       writeDate: candidate?.invoice.writeDate ?? `${month.replace("-", "")}${String(lastDayOfMonth(month)).padStart(2, "0")}`,
       supplier,
-      partner: { ...partyOfBuyer(profile ?? { companyName: key }), key, name: candidate?.partnerName ?? key, problems: skipped?.reasons ?? [] },
-      invoices: candidate ? [detailInvoiceOf(candidate.invoice, "commission", candidate.receiptType, recordOf("commission"), candidate.settlementIssued)] : [],
+      partner: { ...partyOfBuyer(profile ?? { companyName: supplierName }), key, name: candidate?.partnerName ?? supplierName, problems: skipped?.reasons ?? [] },
+      invoices: candidate ? [detailInvoiceOf({ invoice: candidate.invoice, kind: "commission", receiptType: candidate.receiptType, record: candidate.record, settlementIssued: candidate.settlementIssued })] : [],
       days: byDate([...days.values()]),
       truncated: entries.length > DETAIL_LINE_LIMIT,
       settings: settingsView,
-      commission: candidate?.fee ? { ...candidate.fee, paid: Boolean(candidate.paid) } : null
+      commission: candidate?.fee ? { ...candidate.fee, paid: Boolean(candidate.paid) } : null,
+      inProgress: false,
+      limitDate: null
     };
   });
 }
@@ -1108,7 +1285,7 @@ export async function listTaxInvoiceRecords(query: TaxInvoiceListQuery) {
     const condition = and(...where);
     const db = getDb();
     const [rows, counted, grouped] = await Promise.all([
-      db.select().from(taxInvoiceRecords).where(condition).orderBy(desc(taxInvoiceRecords.month), asc(taxInvoiceRecords.side), asc(taxInvoiceRecords.kind), asc(taxInvoiceRecords.partnerName)).limit(size).offset((page - 1) * size),
+      db.select().from(taxInvoiceRecords).where(condition).orderBy(desc(taxInvoiceRecords.month), asc(taxInvoiceRecords.side), asc(taxInvoiceRecords.kind), asc(taxInvoiceRecords.partnerName), asc(taxInvoiceRecords.partnerKey)).limit(size).offset((page - 1) * size),
       db.select({
         count: sql<number>`count(*)`,
         issued: sql<number>`sum(case when ${taxInvoiceRecords.status} = 'issued' then 1 else 0 end)`,
@@ -1143,15 +1320,10 @@ export async function listTaxInvoiceRecords(query: TaxInvoiceListQuery) {
 
 export const TAX_INVOICE_LABELS = TAX_INVOICE_KIND_LABELS;
 
-// ─── 바로빌로 발행(2026-12-10 바로빌 2단계 — services/barobill-issue.ts)이 쓰는 도우미 ─────────────────────────
+// ─── 바로빌로 발행(2026-12-10 바로빌 — services/barobill-issue.ts)이 쓰는 도우미 ─────────────────────────
 // 운영 서버(BAROBILL_ENV=live) 발행만 이 표에 남깁니다(method "barobill"). 시험 서버 발행은 기록을 바꾸지 않습니다.
 export type TaxInvoiceCandidate = Candidate;
 export const TAX_INVOICE_NOT_READY = NOT_READY;
-
-/** 그 달 발행할 것(발행 칸과 같은 계산) */
-export function taxInvoiceCandidates(side: TaxInvoiceSide, month: string) {
-  return candidatesFor(side, month);
-}
 
 /** 그 달 기록(취소 뺌) — 044 표가 없으면 빈 목록 */
 export function taxInvoiceMonthRecords(side: TaxInvoiceSide, month: string) {
@@ -1160,12 +1332,17 @@ export function taxInvoiceMonthRecords(side: TaxInvoiceSide, month: string) {
 
 export const taxInvoiceRecordKey = recordKey;
 
-/** 바로빌로 보낼 세금계산서를 기록(발행 전 · method barobill) — 이미 있는 줄은 새 금액·내용으로 고쳐 씀(발행 완료 줄은 부르는 쪽에서 건너뜀) */
-export async function saveBarobillTaxInvoiceRecord(side: TaxInvoiceSide, month: string, candidate: Candidate, existing: TaxInvoiceRecordRow | undefined, batchId: string, by: string | null): Promise<TaxInvoiceRecordRow> {
+/**
+ * 바로빌로 보낼 세금계산서를 기록(발행 전 · method barobill) — 다시 쓸 기록(같은 거래처·종류의 발행 전)은 새 기간·금액·내용으로 고쳐 쓰고,
+ * 같은 거래처·종류의 다른 발행 전 기록(예전 기간)은 취소로 정리합니다(바로빌에 살아 있는 발행이 없을 때만 — 부르는 쪽이 확인).
+ */
+export async function saveBarobillTaxInvoiceRecord(side: TaxInvoiceSide, month: string, candidate: Candidate, batchId: string, by: string | null, staleIds: string[] = []): Promise<TaxInvoiceRecordRow> {
   const db = getDb();
   const now = nowIso();
+  const existing = candidate.record;
   const values = {
     batchId,
+    partnerKey: candidate.partnerKey.slice(0, 200),
     partnerName: candidate.partnerName.slice(0, 120),
     businessNumber: candidate.businessNumber,
     ceoName: candidate.ceoName,
@@ -1183,11 +1360,14 @@ export async function saveBarobillTaxInvoiceRecord(side: TaxInvoiceSide, month: 
     updatedAt: now,
     updatedBy: by
   };
+  if (staleIds.length > 0) {
+    await db.update(taxInvoiceRecords).set({ status: "cancelled", updatedAt: now, updatedBy: by }).where(and(inArray(taxInvoiceRecords.id, staleIds), eq(taxInvoiceRecords.status, "prepared")));
+  }
   if (existing) {
     await db.update(taxInvoiceRecords).set(values).where(eq(taxInvoiceRecords.id, existing.id));
     return { ...existing, ...values };
   }
-  const row = { id: randomUUID(), side, kind: candidate.kind, month, partnerKey: candidate.partnerKey.slice(0, 200), createdAt: now, createdBy: by, approvalNumber: null, issuedAt: null, ...values };
+  const row = { id: randomUUID(), side, kind: candidate.kind, month, createdAt: now, createdBy: by, approvalNumber: null, issuedAt: null, ...values };
   await db.insert(taxInvoiceRecords).values(row);
   const [saved] = await db.select().from(taxInvoiceRecords).where(eq(taxInvoiceRecords.id, row.id));
   if (!saved) throw new DatabaseError("DATABASE_QUERY_FAILED", "세금계산서 기록을 남기지 못했어요.", 500);
@@ -1200,7 +1380,7 @@ export async function markTaxInvoiceRecords(rows: TaxInvoiceRecordRow[], status:
   return applyStatus(rows, status, issuedAt, by, approvalNumber);
 }
 
-/** 기록 한 줄 읽기(바로빌 상태 확인이 승인번호를 적을 때) */
+/** 기록 읽기(바로빌 상태 확인이 승인번호를 적을 때) */
 export async function taxInvoiceRecordsById(ids: string[]) {
   if (ids.length === 0 || !(await taxInvoiceRecordsReady())) return [] as TaxInvoiceRecordRow[];
   return getDb().select().from(taxInvoiceRecords).where(inArray(taxInvoiceRecords.id, ids));

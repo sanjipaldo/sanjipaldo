@@ -327,6 +327,8 @@ export type BarobillIssueOutcome = {
   code: number | null;
   message: string;
   late: boolean;
+  /** 매출처 기간 발행이면 그 기간 */
+  range?: { from: string; to: string } | null;
 };
 
 /** 발행 전 확인 창(미리보기) 한 줄 — 바로빌에 묻지 않고 지금 계산·기록·지난 발행으로 */
@@ -351,6 +353,12 @@ export type BarobillPreviewItem = {
   warnings: string[];
   /** 같은 거래처·종류의 가장 최근 바로빌 발행(이 환경) */
   lastDoc: BarobillDocView | null;
+  /** 매출처: 이 세금계산서가 덮는 판매 기간(작성일자 = 끝날) */
+  range?: { from: string; to: string } | null;
+  /** 정산서 판매 수수료처럼 따로 적어 둔 설명 */
+  note?: string | null;
+  /** 해외 상품 줄 수(계산서로 넣은 것) */
+  overseas?: number;
 };
 
 export type BarobillPreviewView = {
@@ -363,11 +371,15 @@ export type BarobillPreviewView = {
   /** 운영 서버인데 세금계산서 기록 표가 없을 때(운영 배포 전) */
   notReady: string | null;
   items: BarobillPreviewItem[];
-  /** 고른 것 중 이번 계산에 없는 것 */
+  /** 고른 것 중 이번 계산에 없는 것(까닭과 함께) */
   notFound: number;
+  missing?: Array<{ kind: TaxInvoiceKind; partnerKey: string; partnerName: string; reason: string }>;
   /** 보낼 수 있는 장 수 */
   issuable: number;
   testEmail: string | null;
+  /** 매출처: 이번 달(진행 중) · 이번에 낼 수 있는 마지막 날 */
+  inProgress?: boolean;
+  limitDate?: string | null;
 };
 
 /** 바로빌 발행 내역(이 환경·이 달) */

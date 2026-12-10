@@ -618,6 +618,19 @@ describe("오늘 지급할 것 · 물품 대금 세금계산서(2026-11-30 '오�
     expect(reported.data.goodsInvoice).toMatchObject({ status: "reported", amount: 43000, approvalNo: "20261130-41000012-34567890", issuedOn: "2026-11-30" });
     expect((await adminRow()).goodsInvoice).toMatchObject({ status: "reported", approvalNo: "20261130-41000012-34567890" });
 
+    // 세금계산서 메뉴 매입처 '공급사 물품 대금 세금계산서 받기'(2026-12-10): 그 달(입금한 날)에 보낸 판매 대금마다 받았는지 · 다른 달 확인 전
+    type Receipts = { month: string; rows: Array<{ supplierName: string; kind: string; period: string; start: string; end: string; paidOn: string | null; info: Invoice }>; totals: { count: number; amount: number; waiting: number; reported: number; confirmed: number }; open: { count: number; amount: number; oldest: string | null; months: string[] } };
+    const receipts = async (month: string) => (await json<Receipts>(await fetchWithAuth(app, admin, `/api/baljuora/admin/tax-invoices/goods?month=${month}`))).data;
+    const nov = await receipts("2026-11");
+    expect(nov.rows).toEqual([expect.objectContaining({ supplierName: "봄날농원(테스트)", kind: "weekly", period: "2026-11-23", start: "2026-11-23", end: "2026-11-29", paidOn: "2026-11-30", info: expect.objectContaining({ status: "reported", amount: 43000 }) })]);
+    expect(nov.totals).toEqual({ count: 1, amount: 43000, waiting: 0, reported: 1, confirmed: 0 });
+    expect(nov.open).toEqual({ count: 1, amount: 43000, oldest: "2026-11-30", months: ["2026-11"] });
+    const dec = await receipts("2026-12");
+    expect(dec.rows).toEqual([]);
+    expect(dec.open.count).toBe(1);
+    expect((await fetchWithAuth(app, admin, "/api/baljuora/admin/tax-invoices/goods?month=2026-1")).status).toBe(400);
+    expect((await app.fetch(new Request("http://localhost/api/baljuora/admin/tax-invoices/goods?month=2026-11"))).status).toBe(401);
+
     // 두고푸드 확인 → 발행 완료(승인번호 그대로), 공급사가 다시 알려도 완료 그대로
     expect((await confirm({ status: "confirmed", approvalNo: "12" })).status).toBe(400);
     const confirmed = await json<{ goodsInvoice: Invoice }>(await confirm({ status: "confirmed" }));
@@ -625,6 +638,8 @@ describe("오늘 지급할 것 · 물품 대금 세금계산서(2026-11-30 '오�
     expect(confirmed.data.goodsInvoice?.confirmedAt).toBeTruthy();
     expect((await json<{ goodsInvoice: Invoice }>(await report({}))).data.goodsInvoice?.status).toBe("confirmed");
     expect((await supplierView())?.goodsInvoice).toMatchObject({ status: "confirmed", amount: 43000 });
+    expect((await receipts("2026-11")).totals).toMatchObject({ reported: 0, confirmed: 1 });
+    expect((await receipts("2026-11")).open.count).toBe(0);
 
     // 되돌리기(발행 대기) → 다시 확인(공급사 알림 없이 두고푸드가 홈택스에서 보고 바로 확인)
     expect((await json<{ goodsInvoice: Invoice }>(await confirm({ status: "waiting" }))).data.goodsInvoice).toMatchObject({ status: "waiting", approvalNo: null });

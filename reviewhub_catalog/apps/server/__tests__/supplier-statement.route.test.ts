@@ -298,6 +298,18 @@ describe("정산서 메일 · 판매 수수료 세금계산서", () => {
     expect(cancelled.status).toBe(200);
     const feeAfter = await json<{ rows: FeeRow[] }>(await send(admin, "/admin/settlements?kind=fee&period=2026-11", "GET"));
     expect(feeAfter.data.rows.find((row) => row.supplierName === NEIGHBOR)).toMatchObject({ commission: 4600, statementFee: null });
+    // 바로빌로(기본 · 2026-12-10 클로브 삭제): 기록 '바로빌 발행 전' + 바로빌 발행 창을 여는 달·열쇠 → 세금계산서 메뉴 매입처와 같은 확인 창에 이 한 장
+    type FeeResult = { recordId: string; channel: string; barobill: { side: string; month: string; target: { kind: string; partnerKey: string } } | null; view: AdjustView };
+    const viaBarobill = await json<FeeResult>(await send(admin, "/admin/settlements/statement/fee", "POST", target("2026-11-16")));
+    expect(viaBarobill.ok).toBe(true);
+    const feeKey = `${NEIGHBOR}#w:2026-11-16`;
+    expect(viaBarobill.data).toMatchObject({ channel: "barobill", barobill: { side: "purchase", month: "2026-11", target: { kind: "commission", partnerKey: feeKey } } });
+    expect(viaBarobill.data.view.statement?.fee).toMatchObject({ channel: "barobill", record: { status: "prepared", method: "barobill" }, barobill: { month: "2026-11", partnerKey: feeKey } });
+    const barobillPreview = await json<{ items: Array<{ kind: string; partnerKey: string; total: number; receiptType: string }>; missing: unknown[] }>(await send(admin, "/admin/tax-invoices/barobill/preview", "POST", { side: "purchase", month: "2026-11", targets: [viaBarobill.data.barobill!.target] }));
+    expect(barobillPreview.ok).toBe(true);
+    expect(barobillPreview.data.items).toEqual([expect.objectContaining({ kind: "commission", partnerKey: feeKey, total: 3200, receiptType: "02" })]);
+    expect(barobillPreview.data.missing).toEqual([]);
+    expect((await send(admin, "/admin/settlements/statement/fee/cancel", "POST", target("2026-11-16"))).status).toBe(200);
     // 11월 판매 수수료를 이미 청구했으면(청구함) 이 정산서 날짜는 모두 빠져 낼 금액이 없음
     expect((await send(admin, "/admin/settlements", "PUT", { supplierName: NEIGHBOR, kind: "fee", period: "2026-11", status: "paid" })).status).toBe(200);
     const view = await json<AdjustView>(await send(admin, query("2026-11-16"), "GET"));

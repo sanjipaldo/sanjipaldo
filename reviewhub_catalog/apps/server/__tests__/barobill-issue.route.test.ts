@@ -17,6 +17,7 @@ const { applyMigrations, fetchWithAuth, resetDatabase, signUpAndGetToken } = awa
 const client = await import("../services/barobill-client");
 const barobill = await import("../services/barobill");
 const records = await import("../services/tax-invoice-records");
+const overseasProducts = await import("../services/overseas-products");
 
 // 시험용 가짜 키(UUID 모양 — 진짜 키 아님). 응답·저장소에 이 글자가 나오면 안 됨
 const FAKE_KEY = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -131,6 +132,7 @@ beforeEach(async () => {
   await resetDatabase();
   records.resetTaxInvoiceRecordsForTest();
   barobill.resetBarobillForTest();
+  overseasProducts.resetOverseasIndexForTest();
   for (const table of ["baljuora_sales_lines", "baljuora_buyers", "baljuora_sync_jobs", "baljuora_sync_store", "tax_invoice_records"]) await executeSql(`DELETE FROM ${table}`);
   calls = [];
   fakeDocs = new Map();
@@ -148,6 +150,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   client.setBarobillTransportForTest(null);
+  vi.useRealTimers();
   vi.restoreAllMocks();
   delete process.env.BAROBILL_CERT_KEY;
   delete process.env.BAROBILL_ENV;
@@ -191,8 +194,10 @@ type Doc = { mgtKey: string; attempt: number; env: string; kind: string; partner
 type Docs = { env: string; docs: Doc[]; checkedAt: string | null; needsCheck: boolean };
 type Outcome = { kind: string; partnerKey: string; result: string; ok: boolean; mgtKey: string | null; code: number | null; message: string; late: boolean };
 type Issue = { env: string; batchId: string; outcomes: Outcome[]; remaining: Array<{ kind: string; partnerKey: string }>; docs: Docs };
-type Preview = { env: string; writeDate: string | null; supplierProblems: string[]; notReady: string | null; items: Array<{ kind: string; partnerKey: string; partnerName: string; supply: number; tax: number; total: number; sendTo: string | null; buyerEmail: string | null; blocked: string | null; warnings: string[]; lastDoc: Doc | null }>; notFound: number; issuable: number; testEmail: string | null };
-type MonthView = { items: Array<{ kind: string; partnerKey: string; status: string | null; method: string | null; approvalNumber: string | null; recordId: string | null; issuedAt: string | null }> };
+type Range = { from: string; to: string } | null;
+type Preview = { env: string; writeDate: string | null; supplierProblems: string[]; notReady: string | null; items: Array<{ kind: string; partnerKey: string; partnerName: string; supply: number; tax: number; total: number; writeDate: string; receiptType: string; sendTo: string | null; buyerEmail: string | null; blocked: string | null; warnings: string[]; lastDoc: Doc | null; range: Range; overseas: number }>; notFound: number; missing: Array<{ kind: string; partnerKey: string; partnerName: string; reason: string }>; issuable: number; testEmail: string | null; inProgress?: boolean; limitDate?: string | null };
+type Period = { recordId: string; from: string; to: string; status: string; method: string | null; total: number };
+type MonthView = { inProgress?: boolean; limitDate?: string | null; overseasLines?: number; items: Array<{ kind: string; partnerKey: string; status: string | null; method: string | null; approvalNumber: string | null; recordId: string | null; issuedAt: string | null; total: number; range?: Range; firstOpen?: string | null; periods?: Period[]; overseas?: number }> };
 
 const issue = (admin: string, targets: unknown[], extra: Record<string, unknown> = {}) => call<Issue>(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "sales", month, targets, ...extra });
 const preview = (admin: string, targets: unknown[], target = month) => call<Preview>(admin, "/admin/tax-invoices/barobill/preview", "POST", { side: "sales", month: target, targets });
@@ -344,12 +349,16 @@ describe("바로빌로 발행 — 운영 서버", () => {
     expect(done.data.outcomes[0]!.mgtKey).toBe(barobillMgtKey(greenRow.recordId!));
     expect(done.data.outcomes[1]!.mgtKey).toBe(barobillMgtKey(healthRow.recordId!));
 
-    // 이미 발행: 미리보기에서 막고, 발행을 눌러도 바로빌에 보내지 않음
+    // 이미 발행(그 달 전체): 미리보기에서 '모두 발행했어요'로 빼고, 발행을 눌러도 바로빌에 보내지 않음
     const seen = await preview(admin, [GREEN]);
-    expect(seen.data.items[0]!.blocked).toContain("바로빌로 이미 발행");
+    expect(seen.data.items).toHaveLength(0);
+    expect(seen.data.issuable).toBe(0);
+    expect(seen.data.missing).toEqual([expect.objectContaining({ kind: "exempt", partnerKey: "s-green" })]);
+    expect(seen.data.missing[0]!.reason).toContain("모두 발행했어요");
     calls = [];
     const again = await issue(admin, [GREEN]);
-    expect(again.data.outcomes[0]!.result).toBe("skipped");
+    expect(again.data.outcomes[0]).toMatchObject({ result: "skipped", partnerKey: "s-green" });
+    expect(again.data.outcomes[0]!.message).toContain("모두 발행했어요");
     expect(registCalls()).toHaveLength(0);
 
     // 국세청 전송 완료 → 승인번호가 기록에
@@ -473,12 +482,13 @@ describe("바로빌로 발행 — 운영 서버", () => {
 });
 
 describe("바로빌로 발행 — 막는 것", () => {
-  it("매입처 400 · 공급자 이메일 없음 400 · 이번 달(작성일자 전)은 건너뜀 · 로그인 없음 401", async () => {
+  it("매입처에 매출처 종류를 고르면 400 · 공급자 이메일 없음 400 · 로그인 없음 401", async () => {
     const admin = await adminToken();
     await setup(admin, { supplier: { email: "" } });
+    // 매입처는 판매 수수료(commission)만 — 매출처 종류(과세·면세)는 고른 것이 없는 것과 같음
     const purchase = await call(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "purchase", month, targets: [GREEN] });
     expect(purchase.status).toBe(400);
-    expect(purchase.message).toContain("다음 단계");
+    expect(purchase.message).toContain("골라 주세요");
     const noEmail = await issue(admin, [GREEN]);
     expect(noEmail.status).toBe(400);
     expect(noEmail.message).toContain("공급자 이메일");
@@ -491,17 +501,144 @@ describe("바로빌로 발행 — 막는 것", () => {
     const docs = await call(null, `/admin/tax-invoices/barobill/docs?side=sales&month=${month}`);
     expect(docs.status).toBe(401);
   });
+});
 
-  it("이번 달 판매는 작성일자(말일)가 지나야 발행 — 미리보기에서 막고 발행해도 보내지 않음", async () => {
+// 2026-12-10 관리자 요청 "누구는 바로바로 발행해 달라고 해 — 12월 1일~11일까지 발행하면, 이어서 쉽게 12일부터 발행할 수 있게"
+describe("바로빌로 발행 — 이번 달(진행 중) 기간 발행", () => {
+  const day = (value: number) => `${thisMonth}-${String(value).padStart(2, "0")}`;
+  const ymd = (value: number) => day(value).replace(/-/g, "");
+
+  it("오늘까지(또는 고른 끝날까지) 한 장 → 다음은 그다음 날부터 · 기간마다 기록 · 작성일자 = 기간 끝날", async () => {
+    // 이번 달 11일 한낮(한국)으로 시계를 맞춤 — 판매는 5·6·7·8일
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${day(11)}T03:00:00.000Z`));
+    process.env.BAROBILL_ENV = "live";
     const admin = await adminToken();
     await setup(admin, { target: thisMonth });
-    const seen = await preview(admin, [GREEN], thisMonth);
-    expect(seen.status, seen.message).toBe(200);
-    expect(seen.data.issuable).toBe(0);
-    expect(seen.data.items[0]!.blocked).toContain("작성일자");
-    const done = await call<Issue>(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "sales", month: thisMonth, targets: [GREEN] });
-    expect(done.status, done.message).toBe(200);
-    expect(done.data.outcomes[0]).toMatchObject({ result: "skipped" });
+
+    const first = await call<Preview>(admin, "/admin/tax-invoices/barobill/preview", "POST", { side: "sales", month: thisMonth, targets: [GREEN] });
+    expect(first.status, first.message).toBe(200);
+    expect(first.data).toMatchObject({ inProgress: true, limitDate: day(11), issuable: 1 });
+    expect(first.data.items[0]).toMatchObject({ partnerKey: "s-green", range: { from: day(1), to: day(11) }, writeDate: ymd(11), total: 90000, blocked: null });
+
+    // 끝날을 5일로: 사과(5일)만 — 52,000원 · 작성일자 5일
+    const toFive = await call<Preview>(admin, "/admin/tax-invoices/barobill/preview", "POST", { side: "sales", month: thisMonth, targets: [{ ...GREEN, to: day(5) }] });
+    expect(toFive.data.items[0]).toMatchObject({ range: { from: day(1), to: day(5) }, writeDate: ymd(5), total: 52000 });
+    const issuedFive = await call<Issue>(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "sales", month: thisMonth, targets: [{ ...GREEN, to: day(5) }] });
+    expect(issuedFive.status, issuedFive.message).toBe(200);
+    expect(issuedFive.data.outcomes[0]).toMatchObject({ result: "issued", partnerKey: "s-green", range: { from: day(1), to: day(5) } });
+    const sent = registCalls().at(-1)!.body;
+    expect(sent).toContain(`<WriteDate>${ymd(5)}</WriteDate>`);
+    expect(sent).toContain("<AmountTotal>52000</AmountTotal>");
+
+    // 다음은 6일부터 오늘(11일)까지 — 배(6일) 38,000원
+    const next = await call<Preview>(admin, "/admin/tax-invoices/barobill/preview", "POST", { side: "sales", month: thisMonth, targets: [GREEN] });
+    expect(next.data.items[0]).toMatchObject({ range: { from: day(6), to: day(11) }, writeDate: ymd(11), total: 38000 });
+    // 이미 낸 날(5일) 앞으로 끝날을 고르면 낼 것이 없다고 알려 줌
+    const before = await call<Preview>(admin, "/admin/tax-invoices/barobill/preview", "POST", { side: "sales", month: thisMonth, targets: [{ ...GREEN, to: day(4) }] });
+    expect(before.data.items).toHaveLength(0);
+    expect(before.data.missing[0]!.reason).toContain("이미 발행했어요");
+    const issuedRest = await call<Issue>(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "sales", month: thisMonth, targets: [GREEN] });
+    expect(issuedRest.data.outcomes[0]).toMatchObject({ result: "issued", range: { from: day(6), to: day(11) } });
+    // 두 장은 서로 다른 관리번호(기간마다 기록이 따로)
+    expect(issuedRest.data.outcomes[0]!.mgtKey).not.toBe(issuedFive.data.outcomes[0]!.mgtKey);
+
+    // 오늘까지 다 냈으면: 다음은 12일부터
+    const done = await call<Preview>(admin, "/admin/tax-invoices/barobill/preview", "POST", { side: "sales", month: thisMonth, targets: [GREEN] });
+    expect(done.data.items).toHaveLength(0);
+    expect(done.data.missing[0]!.reason).toContain(`${Number(thisMonth.slice(5))}월 12일부터`);
+    calls = [];
+    const again = await call<Issue>(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "sales", month: thisMonth, targets: [GREEN] });
+    expect(again.data.outcomes[0]).toMatchObject({ result: "skipped" });
     expect(registCalls()).toHaveLength(0);
+
+    // 발행 칸: 이번 달 진행 중 · 그린마켓은 기간 두 장(발행 완료) · 다른 매출처는 1일부터 그대로
+    const view = await call<MonthView>(admin, `/admin/tax-invoices/month?side=sales&month=${thisMonth}`);
+    expect(view.data).toMatchObject({ inProgress: true, limitDate: day(11) });
+    const green = view.data.items.find((row) => row.partnerKey === "s-green")!;
+    expect(green.periods?.map((period) => [period.from, period.to, period.status, period.method])).toEqual([[day(1), day(5), "issued", "barobill"], [day(6), day(11), "issued", "barobill"]]);
+    // 다음에 낼 첫날 = 12일(오늘 뒤라 지금은 낼 것이 없음)
+    expect(green.firstOpen).toBe(day(12));
+    expect(green.range ?? null).toBe(null);
+    const health = view.data.items.find((row) => row.partnerKey === "s-health")!;
+    expect(health).toMatchObject({ kind: "taxable", total: 33000, range: { from: day(1), to: day(11) } });
+    expect(health.periods ?? []).toEqual([]);
+  });
+
+  it("지난달은 그 달 말일까지 한 장(작성일자 말일) — 이번 달 기간 발행과 따로", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+    const seen = await preview(admin, [GREEN, HEALTH]);
+    expect(seen.data.inProgress).toBe(false);
+    expect(seen.data.items.map((item) => [item.partnerKey, item.writeDate, item.range])).toEqual([
+      ["s-green", writeDate, { from: `${month}-01`, to: `${month}-${String(lastDayOfMonth(month)).padStart(2, "0")}` }],
+      ["s-health", writeDate, { from: `${month}-01`, to: `${month}-${String(lastDayOfMonth(month)).padStart(2, "0")}` }]
+    ]);
+  });
+});
+
+// 2026-12-10 관리자 요청 "판매 수수료 10% 공급사 — 공급사가 10%를 입금하면 두고홀딩스가 영업 대행 수수료 세금계산서를 바로빌로"
+describe("바로빌로 발행 — 매입처 판매 수수료", () => {
+  async function commissionSupplier(admin: string) {
+    await executeSql("INSERT INTO suppliers (id, name, isActive) VALUES ('sup-spring', '봄날농원', 1)");
+    const res = await fetchWithAuth(app, admin, "/api/catalog/admin/suppliers/sup-spring/settlement", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "commission", commissionRate: 10, cycle: "monthly" }) });
+    expect(res.status).toBe(200);
+    await executeSql("UPDATE suppliers SET businessNumber = ?, representative = ?, address = ?, email = ? WHERE id = 'sup-spring'", ["222-33-44444", "봄대표", "충북 청주시 1", "spring@example.com"]);
+  }
+  const COMMISSION = { kind: "commission", partnerKey: "봄날농원" } as const;
+
+  it("미리보기(청구 · 공급사 메일) → 운영 발행 → 기록 발행 완료(바로빌) → 다시 누르면 보내지 않음", async () => {
+    process.env.BAROBILL_ENV = "live";
+    const admin = await adminToken();
+    await setup(admin);
+    await commissionSupplier(admin);
+
+    const seen = await call<Preview>(admin, "/admin/tax-invoices/barobill/preview", "POST", { side: "purchase", month, targets: [COMMISSION] });
+    expect(seen.status, seen.message).toBe(200);
+    // 봄날농원 판매 대금 156,000원(사과 52,000 · 배 38,000 · 홍삼정 33,000 × 2) × 10% = 15,600원(부가세 포함)
+    expect(seen.data.items).toEqual([expect.objectContaining({ kind: "commission", partnerKey: "봄날농원", total: 15600, supply: 14182, tax: 1418, receiptType: "02", buyerEmail: "spring@example.com", blocked: null })]);
+    expect(seen.data.items[0]!.warnings.join(" ")).toContain("청구");
+
+    const done = await call<Issue>(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "purchase", month, targets: [COMMISSION] });
+    expect(done.status, done.message).toBe(200);
+    expect(done.data.outcomes[0]).toMatchObject({ result: "issued", partnerKey: "봄날농원" });
+    const body = registCalls().at(-1)!.body;
+    expect(body).toContain("<PurposeType>2</PurposeType>");
+    expect(body).toContain("<Email>spring@example.com</Email>");
+    const invoicee = /<InvoiceeParty>([\s\S]*?)<\/InvoiceeParty>/.exec(body)![1]!;
+    expect(invoicee).toContain("<CorpNum>2223344444</CorpNum>");
+
+    const view = await call<MonthView>(admin, `/admin/tax-invoices/month?side=purchase&month=${month}`);
+    expect(view.data.items.find((row) => row.partnerKey === "봄날농원")).toMatchObject({ status: "issued", method: "barobill" });
+    const docs = await call<Docs>(admin, `/admin/tax-invoices/barobill/docs?side=purchase&month=${month}`);
+    expect(docs.data.docs.map((doc) => [doc.kind, doc.partnerKey, doc.result])).toEqual([["commission", "봄날농원", "issued"]]);
+
+    calls = [];
+    const again = await call<Issue>(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "purchase", month, targets: [COMMISSION] });
+    expect(again.data.outcomes[0]!.result).toBe("skipped");
+    expect(registCalls()).toHaveLength(0);
+  });
+});
+
+// 2026-12-10 관리자 요청 "해외 상품(🛒 해외직구 · ✈️ 해외 건강식품)은 전자계산서(면세) — 과세·영세율 전자세금계산서가 아님"
+describe("해외 상품은 계산서(면세)", () => {
+  it("🛒 해외직구 상품은 과세 상품이어도 계산서로 — 12월 판매부터", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${thisMonth}-11T03:00:00.000Z`));
+    const admin = await adminToken();
+    await executeSql("INSERT INTO categories (id, name, shippingType, sortOrder, isActive) VALUES ('cat-direct', '🛒 해외직구', 'overseas', 110, 1)");
+    await executeSql("INSERT INTO products (id, productCode, name, costPrice, aPrice, generalPrice, salePrice, salePriceMode, shippingType, categoryId, isVisible, isSoldOut, isAlwaysOnSale, displayOrder) VALUES ('baljuora-bj-ginseng', 'BJ-GINSENG', '홍삼정', 25000, 33000, 33000, NULL, 'autonomous', 'overseas', 'cat-direct', 1, 0, 1, 1)");
+    overseasProducts.resetOverseasIndexForTest();
+    await setup(admin, { target: thisMonth });
+
+    const view = await call<MonthView>(admin, `/admin/tax-invoices/month?side=sales&month=${thisMonth}`);
+    expect(view.status, view.text).toBe(200);
+    // 건강상회 홍삼정(과세 상품) → 해외직구라 계산서(면세): 공급가액 = 금액 그대로 · 세액 0
+    expect(view.data.overseasLines).toBe(2);
+    const health = view.data.items.find((row) => row.partnerKey === "s-health")!;
+    expect(health).toMatchObject({ kind: "exempt", total: 33000, overseas: 1 });
+    expect(view.data.items.some((row) => row.kind === "taxable" && row.partnerKey === "s-health")).toBe(false);
+    const seen = await preview(admin, [{ kind: "exempt", partnerKey: "s-health" }], thisMonth);
+    expect(seen.data.items[0]).toMatchObject({ kind: "exempt", supply: 33000, tax: 0, total: 33000, overseas: 1 });
   });
 });

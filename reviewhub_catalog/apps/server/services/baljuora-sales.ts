@@ -173,6 +173,8 @@ import type { SupplierBankAccount } from "@repo/shared/supplier-invoice";
 import { readSupplierBankAccounts } from "./supplier-invoice";
 import { autoArrangeAfterSalesSync } from "./auto-display-order";
 import { deletedSupplierKeys } from "./supplier-deleted";
+import { isOverseasLine, overseasIndex } from "./overseas-products";
+import { overseasExemptApplies } from "@repo/shared/tax-invoice-records";
 import {
   baljuoraBuyers,
   baljuoraSalesLines,
@@ -1450,11 +1452,15 @@ async function hometaxData(month: string) {
       amount: baljuoraSalesLines.amount,
       salesShippingFee: baljuoraSalesLines.salesShippingFee,
       isTaxable: baljuoraSalesLines.isTaxable,
-      taxSource: baljuoraSalesLines.taxSource
+      taxSource: baljuoraSalesLines.taxSource,
+      categoryId: baljuoraSalesLines.categoryId
     }).from(baljuoraSalesLines).where(and(gte(baljuoraSalesLines.saleDate, start), lte(baljuoraSalesLines.saleDate, end), revenueWhere())),
     db.select().from(baljuoraBuyers),
     getHometaxSettings()
   ]);
+  // 해외 상품(🛒 해외직구·✈️ 해외 건강식품)은 과세 여부와 상관없이 계산서(면세) — 2026-12 판매부터(services/overseas-products.ts)
+  const overseas = overseasExemptApplies(month) ? await overseasIndex() : null;
+  let overseasLines = 0;
   const buyers = new Map<string, HometaxBuyer>();
   for (const row of buyerRows) {
     const effective = effectiveBuyer(row);
@@ -1467,6 +1473,8 @@ async function hometaxData(month: string) {
     const buyerKey = line.sellerId && buyers.has(line.sellerId) ? line.sellerId : buyers.has(nameKey) ? (buyers.get(nameKey) as HometaxBuyer).key : line.sellerId ?? nameKey;
     const source = line.taxSource === "baljuora" || line.taxSource === "category" ? line.taxSource : "default";
     taxSources[source] += 1;
+    const isOverseas = overseas ? isOverseasLine(overseas, line) : false;
+    if (isOverseas) overseasLines += 1;
     return {
       buyerKey,
       productKey: line.productId ?? line.baljuoraProductId ?? line.productName,
@@ -1475,13 +1483,15 @@ async function hometaxData(month: string) {
       unitPrice: line.unitPrice,
       amount: line.amount,
       shippingFee: line.salesShippingFee,
-      isTaxable: Boolean(line.isTaxable)
+      isTaxable: isOverseas ? false : Boolean(line.isTaxable),
+      ...(isOverseas ? { overseas: true } : {})
     };
   });
   const result = buildHometaxInvoices({ month, lines: saleLines, buyers, settings });
   // 세금계산서 메뉴 거래처 팝업(2026-12-05 두 번째 요청): 같은 줄을 날짜·주문과 함께(세금계산서 계산과 같은 줄·같은 매출처 열쇠)
+  // 기간 발행(2026-12-10): 이 줄을 기간으로 골라 다시 계산합니다(services/tax-invoice-records.ts).
   const detailLines = saleLines.map((line, index) => ({ ...line, saleDate: lines[index]!.saleDate, orderId: lines[index]!.orderId, orderedQuantity: lines[index]!.quantity }));
-  return { ...result, settings, lineCount: lines.length, taxSources, buyers, detailLines };
+  return { ...result, settings, lineCount: lines.length, taxSources, buyers, detailLines, overseasLines, overseasCategories: overseas?.rootNames ?? [] };
 }
 
 function invoiceSummary(invoice: HometaxInvoice) {
@@ -2647,7 +2657,7 @@ async function buildAdjustView(context: AdjustContext, query: SettlementAdjustQu
   const supplierRow = settings.supplierId
     ? (await getDb().select({ email: suppliers.email }).from(suppliers).where(eq(suppliers.id, settings.supplierId)).limit(1))[0]
     : undefined;
-  // 판매 수수료 세금계산서 기록 상태(클로브 발행 대기 · 홈택스 엑셀 · 발행 완료) — 044 표가 없으면 null
+  // 판매 수수료 세금계산서 기록 상태(바로빌 발행 전 · 홈택스 엑셀 · 발행 완료) — 044 표가 없으면 null
   const feeRecord = statement?.fee
     ? await getDb().select({ status: taxInvoiceRecords.status, method: taxInvoiceRecords.method, approvalNumber: taxInvoiceRecords.approvalNumber, issuedAt: taxInvoiceRecords.issuedAt, totalAmount: taxInvoiceRecords.totalAmount, batchId: taxInvoiceRecords.batchId })
       .from(taxInvoiceRecords).where(eq(taxInvoiceRecords.id, statement.fee.recordId)).limit(1).then((rows) => rows[0] ?? null).catch(() => null)
@@ -2723,7 +2733,12 @@ async function buildAdjustView(context: AdjustContext, query: SettlementAdjustQu
       snapshot: statement.snapshot,
       changedAfterIssue: !previewing && statement.snapshot.payout !== amounts.payoutAmount,
       mail: statement.mail ? { ...statement.mail, stale: statement.mail.version !== statement.version || statement.mail.payout !== amounts.payoutAmount } : null,
-      fee: statement.fee ? { ...statement.fee, record: feeRecord } : null,
+      // 바로빌 발행 창(세금계산서 메뉴 매입처와 같은 창)을 이 달·이 열쇠로 엽니다 — 열쇠는 tax-invoice-records.ts statementPartnerKey와 같은 모양
+      fee: statement.fee ? {
+        ...statement.fee,
+        record: feeRecord,
+        barobill: { month: statement.fee.writeDate.slice(0, 7), partnerKey: `${supplierName}#${recordKey}`.slice(0, 200) }
+      } : null,
       history: statement.history.slice(-10).reverse()
     } : null,
     fee: feeInfo,

@@ -3,15 +3,17 @@
 // ① 날짜별 구매 내역(매출처) / 날짜별 판매·취소·반품(매입처 판매 수수료) ② 세금계산서 금액 계산 ③ 양식 미리보기(tax-invoice-form.tsx).
 // 한 사업자가 과세·면세를 다 샀으면 위 탭으로 세금계산서(과세) ↔ 계산서(면세)를 바꿔 봄. 아래 버튼으로 이 건만 발행·발행 완료 표시.
 // 2026-12-06 관리자 요청("실수로 발행완료를 누르면 돌릴 수 없다"): 발행 완료한 건은 아래 '발행 완료 되돌리기'(확인 창은 발행 칸이 띄움).
+// 2026-12-10(클로브 삭제 · 바로빌 하나로 · 기간 발행): '이 건 바로빌로 발행' · 이번에 낼 기간 · 발행한 기간 · 날짜별 줄에 '발행함'·'해외 상품' 표시.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CalendarDays, Calculator, CheckCircle2, FileText, Loader2, Undo2, Zap } from "lucide-react";
+import { AlertTriangle, CalendarDays, CalendarRange, Calculator, CheckCircle2, FileText, Loader2, Send, Undo2 } from "lucide-react";
 import {
   formatTaxBusinessNumber,
   isTaxApprovalNumber,
-  TAX_INVOICE_CHANNEL_LABELS,
   TAX_INVOICE_KIND_LABELS,
+  TAX_INVOICE_METHOD_LABELS,
   taxInvoiceMonthLabel,
-  type TaxInvoiceChannel,
+  taxMonthBounds,
+  taxRangeText,
   type TaxInvoiceDetailInvoice,
   type TaxInvoiceDetailLine,
   type TaxInvoiceDetailView,
@@ -46,7 +48,7 @@ function LineRow({ line, side }: { line: TaxInvoiceDetailLine; side: TaxInvoiceS
   return (
     <li className={`tid-line${minus ? " is-minus" : ""}`}>
       <div className="tid-line-main">
-        <strong>{line.name}</strong>
+        <strong>{line.name}{line.overseas ? <em className="tid-tag is-overseas">해외 상품 · 계산서</em> : null}{line.issued ? <em className="tid-tag is-issued">발행함</em> : null}</strong>
         <small>
           {side === "purchase" && <span className={`tid-line-kind is-${line.kind}`}>{LINE_KIND_LABELS[line.kind] ?? line.kind}</span>}
           {side === "sales"
@@ -97,18 +99,17 @@ function CalcRows({ view, invoice }: { view: TaxInvoiceDetailView; invoice: TaxI
 
 function calcNote(view: TaxInvoiceDetailView, invoice: TaxInvoiceDetailInvoice) {
   if (view.side === "purchase") return `판매수수료 방식 공급사의 ${taxInvoiceMonthLabel(view.month)} 판매 대금 × 수수료율 = 판매 수수료 세금계산서(과세)예요. ${view.commission?.paid ? "수수료 입금을 확인해 '영수'로 나가요." : "수수료 입금 전이라 '청구'로 나가요."}`;
-  if (invoice.kind === "exempt") return "면세 상품(농·축·수산물 등)은 세액이 없는 계산서로 나가요 — 공급가액 = 판매 금액.";
+  if (invoice.kind === "exempt") return "면세 상품(농·축·수산물 등)과 해외 상품(🛒 해외직구·✈️ 해외 건강식품)은 세액이 없는 계산서(전자계산서)로 나가요 — 공급가액 = 판매 금액.";
   return view.settings.vatIncluded
     ? "판매 금액은 부가세 포함 금액이라 품목마다 ÷ 1.1 해 공급가액(원 단위 반올림)을 정하고, 나머지를 세액으로 나눠 더했어요."
     : "판매 금액을 공급가액으로 보고 세액 10%를 더했어요.";
 }
 
-export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, channel, busy, onClose, onIssue, onMarkIssued, onRevert }: {
+export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, busy, onClose, onIssue, onMarkIssued, onRevert }: {
   side: TaxInvoiceSide;
   month: string;
   partnerKey: string;
   initialKind?: TaxInvoiceKind | null;
-  channel: TaxInvoiceChannel;
   busy: boolean;
   onClose: () => void;
   onIssue: (targets: TaxInvoiceTarget[]) => void;
@@ -149,6 +150,10 @@ export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, ch
   const title = view?.partner.name ?? (side === "sales" ? "매출처" : "매입처");
   const issued = invoice?.status === "issued";
   const canIssue = Boolean(invoice && !issued && view && view.partner.problems.length === 0);
+  const bounds = taxMonthBounds(month);
+  const partial = Boolean(invoice?.range && (invoice.range.from !== bounds.from || invoice.range.to !== bounds.to));
+  const shownPeriods = (invoice?.periods ?? []).filter((period) => period.from !== bounds.from || period.to !== bounds.to || (invoice?.periods ?? []).length > 1);
+  const formWriteDate = invoice?.range ? invoice.range.to.replace(/-/g, "") : view?.writeDate ?? null;
 
   const footer = invoice ? (
     <div className="tid-foot">
@@ -175,8 +180,8 @@ export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, ch
         )}
         {canIssue && (
           <button type="button" className="primary-action" disabled={busy} onClick={() => onIssue([{ kind: invoice.kind, partnerKey }])}>
-            {busy ? <Loader2 size={15} className="tix-spin" aria-hidden="true" /> : <Zap size={15} aria-hidden="true" />}
-            {invoice.status === "prepared" ? "이 건 다시 발행" : "이 건 발행"} · {TAX_INVOICE_CHANNEL_LABELS[channel]}
+            {busy ? <Loader2 size={15} className="tix-spin" aria-hidden="true" /> : <Send size={15} aria-hidden="true" />}
+            {view?.inProgress ? "지금까지 바로빌로 발행" : invoice.status === "prepared" ? "이 건 다시 바로빌로 발행" : "이 건 바로빌로 발행"}
           </button>
         )}
       </div>
@@ -222,6 +227,26 @@ export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, ch
             </p>
           )}
 
+          {invoice && (partial || shownPeriods.length > 0) && (
+            <div className="tid-periods">
+              {partial && invoice.range && (
+                <p className="tid-period-now"><CalendarRange size={15} aria-hidden="true" /><span>{issued ? "발행한 기간" : "이번에 낼 기간"}: <b>{taxRangeText(invoice.range.from, invoice.range.to)}</b> 판매 · 작성일자 {invoice.range.to.replace(/-/g, ".")}{view.inProgress && !issued ? " (이번 달 진행 중 — 오늘까지)" : ""}</span></p>
+              )}
+              {shownPeriods.length > 0 && (
+                <ul aria-label="발행한 기간">
+                  {shownPeriods.map((period) => (
+                    <li key={period.recordId} className={period.changed ? "is-changed" : ""}>
+                      <CheckCircle2 size={13} aria-hidden="true" />
+                      <b>{taxRangeText(period.from, period.to)}</b>
+                      <span>{won(period.total)} · {TAX_INVOICE_METHOD_LABELS[period.method]}{period.approvalNumber ? ` · 승인 ${period.approvalNumber}` : ""}</span>
+                      {period.changed && <small>발행 뒤 판매가 바뀌었어요(지금 {won(period.currentTotal)})</small>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           <section className="tid-section" aria-label="날짜별 내역">
             <h3><CalendarDays size={17} aria-hidden="true" /> {side === "sales" ? "날짜별 구매 내역" : "날짜별 판매(수수료 기준)"} <small>{days.length.toLocaleString("ko-KR")}일 · {days.reduce((sum, day) => sum + day.lines.length, 0).toLocaleString("ko-KR")}줄</small></h3>
             {days.length === 0 ? (
@@ -260,7 +285,7 @@ export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, ch
                 month={view.month}
                 supplier={view.supplier}
                 receiver={view.partner}
-                writeDate={view.writeDate}
+                writeDate={formWriteDate}
                 items={invoice.items}
                 supply={invoice.supply}
                 tax={invoice.tax}
@@ -270,8 +295,7 @@ export function TaxInvoiceDetailModal({ side, month, partnerKey, initialKind, ch
                 status={invoice.status}
               />
               <p className="tid-note">
-                {view.partner.email ? `발행하면 공급받는자 이메일(${view.partner.email})로 보내져요.` : "공급받는자 이메일이 없어 받는 쪽에 메일이 가지 않아요 — 매출처 정보에 이메일을 넣거나 클로브 거래처에서 받는 이메일을 확인하세요."}
-                {channel === "clobe" ? " 클로브로 발행하면 공급자 칸은 클로브에 등록된 회사 정보로 들어가요." : ""}
+                {view.partner.email ? `바로빌로 발행하면 공급받는자 이메일(${view.partner.email})로 보내져요.` : `공급받는자 이메일이 없어 받는 쪽에 메일이 가지 않아요(국세청에는 전송돼요) — ${side === "sales" ? "매출처(셀러)" : "공급사 관리"} 정보에 이메일을 넣어 주세요.`}
               </p>
             </section>
           )}
