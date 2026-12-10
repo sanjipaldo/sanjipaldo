@@ -1,5 +1,6 @@
 // 세금계산서 메뉴 '바로빌 연결' 칸(2026-12-10 관리자 요청 "세금계산서 발행을 하면 자동으로 바로빌을 연동해서 나갈 수 있게" — 1단계 연결):
-// 준비 안 됨(연동인증키 없음 → 처음 연결하는 법) · 준비됨(접힘·요약) · 인증서 없음 · 설정 저장 · 바로빌 화면 열기(미리 연 창으로 주소) · 다시 확인.
+// 준비 안 됨(연동인증키 없음 → 처음 연결하는 법) · 준비됨(접힘·요약) · 인증서 없음 · 설정 저장 · 바로빌 화면 열기(미리 연 창으로 주소) · 다시 확인 ·
+// 바로빌 아이디 줄(같은 날 -24005: 시험 서버 계정으로 대신 씀 = 노란 줄 · 운영 서버에 없으면 빨간 줄 + 계정마다 '…로 저장').
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BarobillStatusView } from "@repo/shared/barobill";
@@ -35,9 +36,16 @@ function status(partial: Partial<BarobillStatusView>): BarobillStatusView {
     balance: 45200,
     certificate: { ok: true, code: null, message: "공동인증서가 등록되어 있어요(2027-03-31까지).", expireDate: "2027-03-31" },
     ntsOption: { taxation: 1, taxationLateAllowed: false, exemption: 1, exemptionLateAllowed: false },
+    accounts: [{ id: "doogo_holdings", name: "정산 담당" }],
+    account: { ok: true, code: null, message: "바로빌 아이디 'doogo_holdings'를 시험 서버에서 확인했어요.", userId: "doogo_holdings", how: "exact" },
     ready: true,
     ...partial
   };
+}
+
+/** 상태 목록의 '바로빌 아이디' 줄(아래 입력 칸 이름과 글자가 같아 목록 안에서 찾음) */
+function idRow() {
+  return within(screen.getByRole("list", { name: "바로빌 연결 상태" })).getByText("바로빌 아이디").closest("li")!;
 }
 
 beforeEach(() => {
@@ -55,7 +63,7 @@ afterEach(() => {
 describe("바로빌 연결 칸", () => {
   it("연동인증키가 없으면 펼쳐서 처음 연결하는 법을 보여 주고, 바로빌 화면 버튼은 막음", async () => {
     stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill"
-      ? json(status({ keyReady: false, connection: null, balance: null, certificate: null, ntsOption: null, ready: false, checkedAt: null, problems: ["서버에 바로빌 연동인증키가 없어요 — Vercel 환경 변수 BAROBILL_CERT_KEY(테스트용 키)를 넣고 다시 배포해 주세요.", "두고홀딩스 바로빌 아이디를 넣어 주세요(세금계산서 발행·바로빌 화면 열기에 써요)."] }))
+      ? json(status({ keyReady: false, connection: null, balance: null, certificate: null, ntsOption: null, accounts: null, account: null, ready: false, checkedAt: null, problems: ["서버에 바로빌 연동인증키가 없어요 — Vercel 환경 변수 BAROBILL_CERT_KEY(테스트용 키)를 넣고 다시 배포해 주세요.", "두고홀딩스 바로빌 아이디를 넣어 주세요(세금계산서 발행·바로빌 화면 열기에 써요)."] }))
       : undefined);
     render(<BarobillConnectionCard />);
     const toggle = await screen.findByRole("button", { name: /바로빌 연결/ });
@@ -106,6 +114,62 @@ describe("바로빌 연결 칸", () => {
     const warnRow = screen.getByText("공동인증서").closest("li")!;
     expect(warnRow.classList.contains("is-warn")).toBe(true);
     expect(warnRow.textContent).toContain(`${soon}에 만료돼요`);
+  });
+
+  it("바로빌 아이디 줄: 저장한 아이디 그대로면 초록 · 시험 서버 계정으로 대신 쓰면 노란 줄과 요약에 그 아이디", async () => {
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill" ? json(status({ settings: { ...SETTINGS, userId: "doogo_holdings" } })) : undefined);
+    render(<BarobillConnectionCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /바로빌 연결/ }));
+    const okRow = idRow();
+    expect(okRow.classList.contains("is-ok")).toBe(true);
+    expect(okRow.textContent).toContain("바로빌 아이디 'doogo_holdings'를 시험 서버에서 확인했어요.");
+    cleanup();
+
+    const testMessage = "시험 서버에는 'doogobiz' 계정이 없어 시험 서버 계정 'doogo_test'로 써요. 운영으로 바꾸면 저장한 'doogobiz'를 써요.";
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill"
+      ? json(status({ settings: { ...SETTINGS, userId: "doogobiz" }, accounts: [{ id: "doogo_test", name: "두고" }], account: { ok: true, code: null, message: testMessage, userId: "doogo_test", how: "test" } }))
+      : undefined);
+    render(<BarobillConnectionCard />);
+    const toggle = await screen.findByRole("button", { name: /바로빌 연결/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("발행 준비 완료 · doogo_test · 잔액 45,200원");
+    fireEvent.click(toggle);
+    const warnRow = idRow();
+    expect(warnRow.classList.contains("is-warn")).toBe(true);
+    expect(warnRow.textContent).toContain(testMessage);
+    expect(within(warnRow).queryAllByRole("button")).toHaveLength(0);
+    expect((screen.getByRole("button", { name: /공동인증서 등록/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("운영 서버에 저장한 아이디가 없으면 빨간 줄 · 바로빌 화면 버튼 막음 · 계정마다 '…로 저장'(아이디만 바꿔 저장)", async () => {
+    const saved = { userId: "doogobiz", contactName: "정산 담당", contactPhone: "02-000-0000", testEmail: "" };
+    const accounts = [{ id: "doogo_main", name: "대표" }, { id: "doogo_tax", name: "세무" }];
+    const missing = "운영 서버에 바로빌 아이디 'doogobiz'가 없어요. 운영 서버에 있는 아이디: 'doogo_main', 'doogo_tax'. 맞는 아이디로 저장해 주세요.";
+    stubApi((url, method, body) => {
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill" && method === "GET") {
+        return json(status({ env: "live", settings: saved, accounts, account: { ok: false, code: null, message: missing, userId: null, how: "none" }, ready: false }));
+      }
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill/settings" && method === "PUT") {
+        const next = body as typeof saved;
+        return json(status({ env: "live", settings: next, accounts, account: { ok: true, code: null, message: `바로빌 아이디 '${next.userId}'를 운영 서버에서 확인했어요.`, userId: next.userId, how: "exact" } }));
+      }
+      return undefined;
+    });
+    render(<BarobillConnectionCard />);
+    const toggle = await screen.findByRole("button", { name: /바로빌 연결/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toContain(missing);
+    const row = idRow();
+    expect(row.classList.contains("is-fail")).toBe(true);
+    expect((screen.getByRole("button", { name: /공동인증서 등록/ }) as HTMLButtonElement).disabled).toBe(true);
+    // 아래 입력 칸에 다른 값을 적어 둬도 버튼은 아이디만 바꿔 저장
+    fireEvent.change(screen.getByPlaceholderText("비우면 공급자 정보 이메일"), { target: { value: "draft@doogo.test" } });
+    fireEvent.click(within(row).getByRole("button", { name: "'doogo_tax'로 저장" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("바로빌 아이디를 'doogo_tax'로 저장했어요."));
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({ ...saved, userId: "doogo_tax" });
+    expect(screen.getByRole("button", { name: /바로빌 연결/ }).textContent).toContain("발행 준비 완료 · doogo_tax");
+    expect(idRow().classList.contains("is-ok")).toBe(true);
+    expect((screen.getByRole("button", { name: /공동인증서 등록/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("잔액이 적으면: 시험 서버는 '시험용 잔액'(바로빌 고객센터가 채움) · 운영 서버는 충전 안내", async () => {

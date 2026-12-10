@@ -1,6 +1,8 @@
 // 세금계산서 메뉴 '바로빌 연결' 칸(2026-12-10 관리자 요청 "바로빌을 이용해서, 우리가 세금계산서 발행을 하면 자동으로 바로빌을 연동해서
 // 나갈 수 있게" — 1단계 연결). 서버 services/barobill.ts · API /api/baljuora/admin/tax-invoices/barobill(…/settings · …/url).
-//  · 연결 상태: 연동인증키(서버 환경 변수 — 값은 오지 않음) · 회원사 연결 · 공동인증서(만료일) · 충전 잔액 · 국세청 전송설정
+//  · 연결 상태: 연동인증키(서버 환경 변수 — 값은 오지 않음) · 회원사 연결 · 바로빌 아이디 · 공동인증서(만료일) · 충전 잔액 · 국세청 전송설정
+//  · 바로빌 아이디(2026-12-10 -24005 "사업자번호와 아이디가 맞지 않습니다"): 시험 서버와 운영 서버는 계정이 따로라, 서버가 이 환경의 계정 목록으로
+//    실제로 쓸 아이디를 골라 보여 줌(대소문자만 다르면 바로빌 글자 · 시험 서버에 없으면 시험 서버 계정) — 운영에서 없으면 계정마다 '이 아이디로 저장'.
 //  · 설정: 두고홀딩스 바로빌 아이디·담당자·시험 발행 받는 메일(비밀 값 없음)
 //  · 바로빌 화면 바로 열기: 공동인증서 등록·충전하기·국세청 전송설정·매출 목록·사용 내역(주소는 60초만 써서 누를 때마다 새로 받음)
 import { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -54,9 +56,10 @@ function CheckRow({ state, label, value, children }: { state: RowState; label: s
 function summaryOf(status: BarobillStatusView): { text: string; blocked: boolean } {
   if (status.problems.length > 0) return { text: `먼저 해 주세요: ${status.problems[0]}`, blocked: true };
   if (status.connection && !status.connection.ok) return { text: status.connection.message, blocked: true };
+  if (status.account && !status.account.ok) return { text: status.account.message, blocked: true };
   if (status.certificate && !status.certificate.ok) return { text: status.certificate.message, blocked: true };
   if (!status.ready) return { text: "연결을 확인하지 못했어요. '연결 다시 확인'을 눌러 주세요.", blocked: true };
-  const parts = ["발행 준비 완료", status.settings.userId];
+  const parts = ["발행 준비 완료", status.account?.userId ?? status.settings.userId];
   if (status.balance !== null) parts.push(`잔액 ${won(status.balance)}`);
   if (status.certificate?.expireDate) parts.push(`인증서 ${status.certificate.expireDate}까지`);
   return { text: parts.join(" · "), blocked: false };
@@ -103,17 +106,26 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
     }
   };
 
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
+  const saveSettings = async (next: BarobillSettings, done: string) => {
     setSaving(true);
     try {
-      apply(await readData<BarobillStatusView>(await apiFetch(`${STATUS_PATH}/settings`, { ...jsonInit("PUT", draft), silent: true })));
-      toast.success("바로빌 설정을 저장했어요.");
+      apply(await readData<BarobillStatusView>(await apiFetch(`${STATUS_PATH}/settings`, { ...jsonInit("PUT", next), silent: true })));
+      toast.success(done);
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : "바로빌 설정을 저장하지 못했어요.");
     } finally {
       setSaving(false);
     }
+  };
+
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    void saveSettings(draft, "바로빌 설정을 저장했어요.");
+  };
+
+  // 바로빌에 있는 계정 중 하나를 골라 아이디만 바로 저장(운영 서버에 저장한 아이디가 없을 때 — 다른 칸은 저장한 값 그대로)
+  const chooseAccount = (userId: string) => {
+    if (status) void saveSettings({ ...status.settings, userId }, `바로빌 아이디를 '${userId}'로 저장했어요.`);
   };
 
   const openPage = async (page: BarobillPage) => {
@@ -164,8 +176,15 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
 
   const summary = summaryOf(status);
   const canQuery = status.keyReady && status.corpNum.length === 10;
-  const pageBlocked = !canQuery || !status.settings.userId;
-  const pageTitle = !canQuery ? "연동인증키·사업자번호를 먼저 채워 주세요" : !status.settings.userId ? "바로빌 아이디를 먼저 넣어 주세요" : undefined;
+  const accountBlocked = Boolean(status.account && !status.account.ok);
+  const pageBlocked = !canQuery || !status.settings.userId || accountBlocked;
+  const pageTitle = !canQuery
+    ? "연동인증키·사업자번호를 먼저 채워 주세요"
+    : !status.settings.userId
+      ? "바로빌 아이디를 먼저 넣어 주세요"
+      : accountBlocked
+        ? "바로빌 아이디를 먼저 맞춰 주세요"
+        : undefined;
   const pageButton = (page: BarobillPage) => (
     <button key={page} type="button" className="outline-button" onClick={() => void openPage(page)} disabled={pageBlocked || opening !== null} title={pageTitle}>
       {opening === page ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : <ExternalLink size={14} aria-hidden="true" />}
@@ -179,6 +198,16 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
     if (!status.connection) return { state: "idle" as RowState, value: "아직 확인하지 않았어요." };
     return { state: (status.connection.ok ? "ok" : "fail") as RowState, value: `${corp ? `${corp} · ` : ""}${status.connection.message}` };
   })();
+
+  const accountRow = (() => {
+    const account = status.account;
+    if (!canQuery || !status.connection?.ok || !account) return { state: "idle" as RowState, value: status.settings.userId ? `저장한 아이디 '${status.settings.userId}' · 회원사 연결을 확인한 뒤 봐요.` : "회원사 연결을 확인한 뒤 봐요." };
+    if (!account.ok) return { state: "fail" as RowState, value: account.message };
+    // 저장한 아이디 그대로가 아니면(대소문자·시험 서버 계정·목록을 못 읽음) 노란색으로 알려 줌
+    return { state: (account.how === "exact" ? "ok" : "warn") as RowState, value: account.message };
+  })();
+  // 운영 서버에 저장한 아이디가 없으면 그 서버에 있는 계정을 골라 저장할 수 있게(5개까지)
+  const accountChoices = status.account && !status.account.ok && status.accounts ? status.accounts.slice(0, 5) : [];
 
   const certRow = (() => {
     const cert = status.certificate;
@@ -225,6 +254,13 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
           <ul className="tib-rows" aria-label="바로빌 연결 상태">
             <CheckRow state={status.keyReady ? "ok" : "fail"} label="연동인증키" value={status.keyReady ? "서버에 있어요(값은 화면에 보이지 않아요)." : "서버에 없어요 — 아래 '처음 연결하는 법'을 봐 주세요."} />
             <CheckRow state={connectionRow.state} label="두고홀딩스 회원사 연결" value={connectionRow.value} />
+            <CheckRow state={accountRow.state} label="바로빌 아이디" value={accountRow.value}>
+              {accountChoices.map((account) => (
+                <button key={account.id} type="button" className="outline-button" onClick={() => chooseAccount(account.id)} disabled={saving} title={account.name ? `${account.name} 계정` : undefined}>
+                  '{account.id}'로 저장
+                </button>
+              ))}
+            </CheckRow>
             <CheckRow state={certRow.state} label="공동인증서" value={certRow.value}>{pageButton("CERT")}</CheckRow>
             <CheckRow state={balanceRow.state} label="충전 잔액" value={balanceRow.value}>{pageButton("CHRG")}{pageButton("POINT")}</CheckRow>
             <CheckRow state={ntsRow.state} label="국세청 전송설정" value={ntsRow.value}>{pageButton("NTSOPT")}</CheckRow>
@@ -246,7 +282,7 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
               <label>
                 <span>바로빌 아이디<b aria-hidden="true"> *</b></span>
                 <input value={draft.userId} onChange={(event) => setDraft({ ...draft, userId: event.target.value })} placeholder="두고홀딩스 바로빌 로그인 아이디" autoComplete="off" autoCapitalize="off" spellCheck={false} />
-                <small>대소문자를 구분해요 · 세금계산서 발행·바로빌 화면 열기에 써요(비밀번호는 넣지 않아요).</small>
+                <small>운영 바로빌(barobill.co.kr) 로그인 아이디 · 시험 서버는 계정이 따로라 시험 서버 계정을 저절로 찾아 써요 · 비밀번호는 넣지 않아요.</small>
               </label>
               <label>
                 <span>담당자명</span>
