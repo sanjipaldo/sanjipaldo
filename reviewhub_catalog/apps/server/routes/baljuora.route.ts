@@ -75,6 +75,8 @@ import { sendStatementMail } from "../services/settlement-mail";
 import { getBundleOverview } from "../services/baljuora-bundles";
 import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jobs";
 import { getBaljuoraSyncTimes, recordBaljuoraPull } from "../services/baljuora-sync-times";
+import { BAROBILL_PAGES } from "@repo/shared/barobill";
+import { getBarobillPageUrl, getBarobillStatus, saveBarobillSettings } from "../services/barobill";
 
 export const baljuoraRouter = new Hono();
 // 관리자 저장·책갈피 결과가 성공하면 공개 단가표 "바뀜 표시"를 새로 적습니다(services/catalog-version.ts).
@@ -826,6 +828,39 @@ baljuoraRouter.post("/admin/tax-invoices/revert", adminRoute, async (c) => {
   try {
     const user = c.var.currentUser;
     return c.json(apiSuccess(await revertTaxInvoiceIssued(parsed.data, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 바로빌 연결(2026-12-10 관리자 요청 "세금계산서 발행을 하면 자동으로 바로빌을 연동해서 나갈 수 있게" — 1단계 연결):
+// 상태(읽기만 · ?refresh=1이면 1분 기억 없이 바로빌에 다시 물음) · 설정(바로빌 아이디·담당자·시험 발행 받는 메일 — 비밀 값 없음) ·
+// 바로빌 화면 주소(공동인증서 등록·충전 등, 60초 안에 열어야 함). 연동인증키는 서버 환경 변수(BAROBILL_CERT_KEY)에만 있고 응답에 넣지 않습니다.
+baljuoraRouter.get("/admin/tax-invoices/barobill", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await getBarobillStatus({ refresh: c.req.query("refresh") === "1" })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.put("/admin/tax-invoices/barobill/settings", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json(apiFailure("INVALID_INPUT", "바로빌 설정을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    await saveBarobillSettings(body, user?.username || user?.email || null);
+    return c.json(apiSuccess(await getBarobillStatus()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/barobill/url", adminRoute, async (c) => {
+  const parsed = z.object({ page: z.enum(BAROBILL_PAGES) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "열 바로빌 화면을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await getBarobillPageUrl(parsed.data.page)));
   } catch (error) {
     return errorResponse(c, error);
   }

@@ -1,0 +1,193 @@
+// 세금계산서 메뉴 '바로빌 연결' 칸(2026-12-10 관리자 요청 "세금계산서 발행을 하면 자동으로 바로빌을 연동해서 나갈 수 있게" — 1단계 연결):
+// 준비 안 됨(연동인증키 없음 → 처음 연결하는 법) · 준비됨(접힘·요약) · 인증서 없음 · 설정 저장 · 바로빌 화면 열기(미리 연 창으로 주소) · 다시 확인.
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BarobillStatusView } from "@repo/shared/barobill";
+
+const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn(), message: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
+
+import { BarobillConnectionCard } from "@/pages/admin/tax-invoice-barobill";
+
+function json(data: unknown, status = 200) {
+  return new Response(JSON.stringify({ ok: status < 400, data, ...(status >= 400 ? { error: { message: (data as { message?: string })?.message ?? "서버 오류" } } : {}) }), { status, headers: { "Content-Type": "application/json" } });
+}
+
+type Call = { url: URL; method: string; body: unknown };
+const calls: Call[] = [];
+function stubApi(handler: (url: URL, method: string, body: unknown) => Response | undefined) {
+  calls.length = 0;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const url = new URL(raw, "http://localhost");
+    const method = (init?.method ?? "GET").toUpperCase();
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method, body });
+    return handler(url, method, body) ?? json({ message: "없는 주소" }, 404);
+  }));
+}
+
+const SETTINGS = { userId: "", contactName: "", contactPhone: "", testEmail: "" };
+function status(partial: Partial<BarobillStatusView>): BarobillStatusView {
+  return {
+    env: "test", keyReady: true, corpNum: "1112233333", settings: SETTINGS, problems: [], checkedAt: "2026-12-10T01:05:00.000Z",
+    connection: { ok: true, code: null, message: "연동인증키와 두고홀딩스 회원사 연결을 확인했어요." },
+    balance: 45200,
+    certificate: { ok: true, code: null, message: "공동인증서가 등록되어 있어요(2027-03-31까지).", expireDate: "2027-03-31" },
+    ntsOption: { taxation: 1, taxationLateAllowed: false, exemption: 1, exemptionLateAllowed: false },
+    ready: true,
+    ...partial
+  };
+}
+
+beforeEach(() => {
+  toastMock.mockClear();
+  toastMock.success.mockClear();
+  toastMock.error.mockClear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("바로빌 연결 칸", () => {
+  it("연동인증키가 없으면 펼쳐서 처음 연결하는 법을 보여 주고, 바로빌 화면 버튼은 막음", async () => {
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill"
+      ? json(status({ keyReady: false, connection: null, balance: null, certificate: null, ntsOption: null, ready: false, checkedAt: null, problems: ["서버에 바로빌 연동인증키가 없어요 — Vercel 환경 변수 BAROBILL_CERT_KEY(테스트용 키)를 넣고 다시 배포해 주세요.", "두고홀딩스 바로빌 아이디를 넣어 주세요(세금계산서 발행·바로빌 화면 열기에 써요)."] }))
+      : undefined);
+    render(<BarobillConnectionCard />);
+    const toggle = await screen.findByRole("button", { name: /바로빌 연결/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toContain("시험");
+    expect(toggle.textContent).toContain("먼저 해 주세요: 서버에 바로빌 연동인증키가 없어요");
+    expect(screen.getByText("처음 연결하는 법")).toBeTruthy();
+    expect(screen.getByText("BAROBILL_CERT_KEY")).toBeTruthy();
+    expect((screen.getByRole("button", { name: /공동인증서 등록/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /충전하기/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(calls.filter((call) => call.url.pathname.endsWith("/barobill/url"))).toHaveLength(0);
+  });
+
+  it("준비되면 접힌 채 요약(발행 준비 완료·아이디·잔액·인증서 만료일)만", async () => {
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill" ? json(status({ settings: { ...SETTINGS, userId: "doogo_holdings" } })) : undefined);
+    render(<BarobillConnectionCard />);
+    const toggle = await screen.findByRole("button", { name: /바로빌 연결/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("발행 준비 완료 · doogo_holdings · 잔액 45,200원 · 인증서 2027-03-31까지");
+    fireEvent.click(toggle);
+    const rows = screen.getByRole("list", { name: "바로빌 연결 상태" });
+    expect(within(rows).getByText("서버에 있어요(값은 화면에 보이지 않아요).")).toBeTruthy();
+    expect(within(rows).getByText(/111-22-33333 · 연동인증키와 두고홀딩스 회원사 연결을 확인했어요/)).toBeTruthy();
+    expect(within(rows).getByText("45,200원")).toBeTruthy();
+    expect(within(rows).getByText("세금계산서(과세): 다음 영업일 오후 2시 자동 전송 · 계산서(면세): 다음 영업일 오후 2시 자동 전송")).toBeTruthy();
+    expect(screen.queryByText("처음 연결하는 법")).toBeNull();
+  });
+
+  it("공동인증서가 없으면 빨간 줄 · 인증서가 곧 만료되면 주황 줄", async () => {
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill"
+      ? json(status({ settings: { ...SETTINGS, userId: "doogo_holdings" }, certificate: { ok: false, code: -26001, message: "이 환경(시험/운영)의 바로빌에 공동인증서가 등록되어 있지 않아요. '공동인증서 등록'에서 등록해 주세요.", expireDate: null }, ready: false }))
+      : undefined);
+    render(<BarobillConnectionCard />);
+    const toggle = await screen.findByRole("button", { name: /바로빌 연결/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toContain("공동인증서가 등록되어 있지 않아요");
+    const certRow = screen.getByText("공동인증서").closest("li")!;
+    expect(certRow.classList.contains("is-fail")).toBe(true);
+    expect((within(certRow).getByRole("button", { name: /공동인증서 등록/ }) as HTMLButtonElement).disabled).toBe(false);
+    cleanup();
+
+    const soon = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill"
+      ? json(status({ settings: { ...SETTINGS, userId: "doogo_holdings" }, certificate: { ok: true, code: null, message: "공동인증서가 등록되어 있어요.", expireDate: soon } }))
+      : undefined);
+    render(<BarobillConnectionCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /바로빌 연결/ }));
+    const warnRow = screen.getByText("공동인증서").closest("li")!;
+    expect(warnRow.classList.contains("is-warn")).toBe(true);
+    expect(warnRow.textContent).toContain(`${soon}에 만료돼요`);
+  });
+
+  it("설정 저장: 아이디·담당자·시험 메일을 보내고 새 상태로 바꿈 · 잘못된 값이면 서버 안내", async () => {
+    let saved = SETTINGS;
+    stubApi((url, method, body) => {
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill" && method === "GET") return json(status({ settings: saved, problems: ["두고홀딩스 바로빌 아이디를 넣어 주세요(세금계산서 발행·바로빌 화면 열기에 써요)."], ready: false }));
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill/settings" && method === "PUT") {
+        const next = body as typeof SETTINGS;
+        if (next.userId.includes(" ")) return json({ message: "바로빌 아이디는 영문·숫자·._@- 20자까지예요." }, 400);
+        saved = next;
+        return json(status({ settings: next }));
+      }
+      return undefined;
+    });
+    render(<BarobillConnectionCard />);
+    const idInput = await screen.findByPlaceholderText("두고홀딩스 바로빌 로그인 아이디");
+    fireEvent.change(idInput, { target: { value: "doogo holdings" } });
+    fireEvent.click(screen.getByRole("button", { name: "설정 저장" }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("바로빌 아이디는 영문·숫자·._@- 20자까지예요."));
+
+    fireEvent.change(idInput, { target: { value: "doogo_holdings" } });
+    fireEvent.change(screen.getByPlaceholderText("비우면 대표자 성명"), { target: { value: "정산 담당" } });
+    fireEvent.change(screen.getByPlaceholderText("비우면 공급자 정보 이메일"), { target: { value: "me@doogo.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "설정 저장" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("바로빌 설정을 저장했어요."));
+    const put = calls.filter((call) => call.method === "PUT").at(-1)!;
+    expect(put.body).toEqual({ userId: "doogo_holdings", contactName: "정산 담당", contactPhone: "", testEmail: "me@doogo.test" });
+    expect(screen.getByRole("button", { name: /바로빌 연결/ }).textContent).toContain("발행 준비 완료 · doogo_holdings");
+  });
+
+  it("바로빌 화면 열기: 누르는 순간 빈 창을 열고 받은 주소로 보냄 · 실패하면 창을 닫고 안내", async () => {
+    let answer: Response | null = null;
+    stubApi((url, method) => {
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill" && method === "GET") return json(status({ settings: { ...SETTINGS, userId: "doogo_holdings" } }));
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill/url" && method === "POST") return answer ?? json({ page: "CERT", url: "https://test.barobill.co.kr/direct?k=1", env: "test" });
+      return undefined;
+    });
+    const fakeWin = { closed: false, opener: {} as unknown, location: { href: "about:blank" }, document: { title: "", body: { textContent: "" } }, close: vi.fn(() => { fakeWin.closed = true; }) };
+    const open = vi.spyOn(window, "open").mockImplementation(() => fakeWin as unknown as Window);
+    render(<BarobillConnectionCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /바로빌 연결/ }));
+    fireEvent.click(screen.getByRole("button", { name: /공동인증서 등록/ }));
+    expect(open).toHaveBeenCalledWith("about:blank", "_blank");
+    await waitFor(() => expect(fakeWin.location.href).toBe("https://test.barobill.co.kr/direct?k=1"));
+    expect(fakeWin.opener).toBeNull();
+    expect(calls.find((call) => call.url.pathname.endsWith("/barobill/url"))?.body).toEqual({ page: "CERT" });
+
+    answer = json({ message: "공급자 바로빌 아이디가 맞지 않아요." }, 400);
+    fakeWin.closed = false;
+    fakeWin.location.href = "about:blank";
+    fireEvent.click(screen.getByRole("button", { name: /충전하기/ }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("공급자 바로빌 아이디가 맞지 않아요."));
+    expect(fakeWin.close).toHaveBeenCalled();
+    expect(fakeWin.location.href).toBe("about:blank");
+  });
+
+  it("새 창이 막히면 1분 안에 누를 '열기' 알림", async () => {
+    stubApi((url, method) => {
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill" && method === "GET") return json(status({ settings: { ...SETTINGS, userId: "doogo_holdings" } }));
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill/url") return json({ page: "NTSOPT", url: "https://test.barobill.co.kr/nts", env: "test" });
+      return undefined;
+    });
+    vi.spyOn(window, "open").mockImplementation(() => null);
+    render(<BarobillConnectionCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /바로빌 연결/ }));
+    fireEvent.click(screen.getByRole("button", { name: /국세청 전송설정/ }));
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith("국세청 전송설정 화면이 준비됐어요.", expect.objectContaining({ action: expect.objectContaining({ label: "열기" }) })));
+  });
+
+  it("'연결 다시 확인'은 refresh=1로 다시 물음", async () => {
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill" ? json(status({ settings: { ...SETTINGS, userId: "doogo_holdings" } })) : undefined);
+    render(<BarobillConnectionCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /바로빌 연결/ }));
+    fireEvent.click(screen.getByRole("button", { name: /연결 다시 확인/ }));
+    await waitFor(() => expect(calls.some((call) => call.url.searchParams.get("refresh") === "1")).toBe(true));
+    expect(calls[0]!.url.searchParams.get("refresh")).toBeNull();
+  });
+
+  it("상태를 못 읽으면 칸에 이유만(화면은 그대로)", async () => {
+    stubApi(() => json({ message: "서버 오류가 났어요." }, 500));
+    render(<BarobillConnectionCard />);
+    expect(await screen.findByText("서버 오류가 났어요.")).toBeTruthy();
+    expect(toastMock.error).not.toHaveBeenCalled();
+  });
+});

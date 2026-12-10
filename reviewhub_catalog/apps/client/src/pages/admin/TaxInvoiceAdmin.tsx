@@ -16,6 +16,7 @@ import { apiFetch } from "@/lib/api";
 import { SalesSyncCard, jsonInit, monthLabel, readData, type SalesSyncState } from "./sales-admin-shared";
 import { TaxInvoiceIssuePanel } from "./tax-invoice-issue";
 import { TaxInvoiceHistory } from "./tax-invoice-history";
+import { BarobillConnectionCard } from "./tax-invoice-barobill";
 import "./sales-admin.css";
 import "./tax-invoice.css";
 
@@ -167,6 +168,7 @@ export function TaxInvoiceAdmin() {
 
       {tab === "sales" && <SalesSyncCard sync={sync} onDone={() => { void loadSync(); refreshAll(); }} compact />}
       <SupplierSettingsCard onSaved={refreshAll} />
+      <BarobillConnectionCard refreshKey={panelRevision} />
       <div role="tabpanel" aria-label={`${TAX_INVOICE_SIDE_LABELS[tab]} 세금계산서`} key={`${tab}-${panelRevision}`}>
         <TaxInvoiceIssuePanel side={tab} month={month} onChanged={() => setHistoryRevision((value) => value + 1)} />
       </div>
