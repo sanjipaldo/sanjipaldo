@@ -191,8 +191,17 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
 
   const balanceRow = (() => {
     if (status.balance === null) return { state: "idle" as RowState, value: "회원사 연결을 확인한 뒤 봐요." };
-    if (status.balance < LOW_BALANCE) return { state: "warn" as RowState, value: `${won(status.balance)} · 잔액이 적어요. 발행 전에 충전해 주세요.` };
-    return { state: "ok" as RowState, value: won(status.balance) };
+    const test = status.env === "test";
+    // 시험 서버 잔액은 바로빌이 넣어 준 시험용(실제 돈 아님) — 다 쓰면 바로빌 고객센터가 다시 채워 줌
+    if (status.balance < LOW_BALANCE) {
+      return {
+        state: "warn" as RowState,
+        value: test
+          ? `${won(status.balance)}(시험용) · 시험용 잔액이 적어요. 바로빌 고객센터(1544-8385)에 말하면 다시 채워 줘요.`
+          : `${won(status.balance)} · 잔액이 적어요. 세금계산서 한 장에 110원씩 빠지니 '충전하기'로 충전해 주세요.`
+      };
+    }
+    return { state: "ok" as RowState, value: test ? `${won(status.balance)}(시험용 잔액 — 실제 돈이 아니에요)` : won(status.balance) };
   })();
 
   const ntsRow = status.ntsOption

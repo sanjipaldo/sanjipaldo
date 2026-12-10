@@ -79,7 +79,7 @@ describe("바로빌 연결 칸", () => {
     const rows = screen.getByRole("list", { name: "바로빌 연결 상태" });
     expect(within(rows).getByText("서버에 있어요(값은 화면에 보이지 않아요).")).toBeTruthy();
     expect(within(rows).getByText(/111-22-33333 · 연동인증키와 두고홀딩스 회원사 연결을 확인했어요/)).toBeTruthy();
-    expect(within(rows).getByText("45,200원")).toBeTruthy();
+    expect(within(rows).getByText("45,200원(시험용 잔액 — 실제 돈이 아니에요)")).toBeTruthy();
     expect(within(rows).getByText("세금계산서(과세): 다음 영업일 오후 2시 자동 전송 · 계산서(면세): 다음 영업일 오후 2시 자동 전송")).toBeTruthy();
     expect(screen.queryByText("처음 연결하는 법")).toBeNull();
   });
@@ -106,6 +106,25 @@ describe("바로빌 연결 칸", () => {
     const warnRow = screen.getByText("공동인증서").closest("li")!;
     expect(warnRow.classList.contains("is-warn")).toBe(true);
     expect(warnRow.textContent).toContain(`${soon}에 만료돼요`);
+  });
+
+  it("잔액이 적으면: 시험 서버는 '시험용 잔액'(바로빌 고객센터가 채움) · 운영 서버는 충전 안내", async () => {
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill" ? json(status({ settings: { ...SETTINGS, userId: "doogo_holdings" }, balance: 1200 })) : undefined);
+    render(<BarobillConnectionCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /바로빌 연결/ }));
+    const testRow = screen.getByText("충전 잔액").closest("li")!;
+    expect(testRow.classList.contains("is-warn")).toBe(true);
+    expect(testRow.textContent).toContain("1,200원(시험용) · 시험용 잔액이 적어요. 바로빌 고객센터(1544-8385)");
+    cleanup();
+
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill" ? json(status({ env: "live", settings: { ...SETTINGS, userId: "doogo_holdings" }, balance: 1200 })) : undefined);
+    render(<BarobillConnectionCard />);
+    const toggle = await screen.findByRole("button", { name: /바로빌 연결/ });
+    expect(toggle.textContent).toContain("운영");
+    fireEvent.click(toggle);
+    const liveRow = screen.getByText("충전 잔액").closest("li")!;
+    expect(liveRow.textContent).toContain("1,200원 · 잔액이 적어요. 세금계산서 한 장에 110원씩");
+    expect(liveRow.textContent).not.toContain("시험용");
   });
 
   it("설정 저장: 아이디·담당자·시험 메일을 보내고 새 상태로 바꿈 · 잘못된 값이면 서버 안내", async () => {

@@ -8,7 +8,7 @@ export const BAROBILL_ENVS = ["test", "live"] as const;
 export type BarobillEnv = (typeof BAROBILL_ENVS)[number];
 export const BAROBILL_ENV_LABELS: Record<BarobillEnv, string> = { test: "시험(테스트 서버)", live: "운영(실제 발행)" };
 export const BAROBILL_ENV_HINTS: Record<BarobillEnv, string> = {
-  test: "바로빌 시험 서버예요. 발행해도 국세청으로 가지 않고 요금도 들지 않아요(받는 사람 메일은 아래 '시험 발행 받는 메일'로 바꿔 보내요).",
+  test: "바로빌 시험 서버예요. 발행해도 국세청으로 가지 않고 실제 돈도 들지 않아요(바로빌이 시험용 잔액 10,000원을 넣어 둬요). 받는 사람 메일은 아래 '시험 발행 받는 메일'로 바꿔 보내요.",
   live: "바로빌 운영 서버예요. 발행하면 실제 세금계산서가 나가고 다음 영업일 오후 2시에 국세청으로 전송돼요."
 };
 
