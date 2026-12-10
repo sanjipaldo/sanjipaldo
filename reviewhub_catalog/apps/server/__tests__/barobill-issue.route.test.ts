@@ -1,0 +1,507 @@
+// 바로빌 2단계(2026-12-10 — 매출처 세금계산서(과세)·계산서(면세)를 바로빌로 발행 · 국세청 전송 상태·승인번호 · 국세청 전송 전 발행 취소).
+// 진짜 바로빌·발주오라에는 접속하지 않습니다: 가짜 바로빌(SOAP 응답, 관리번호마다 상태를 기억)과 책갈피가 보내는 판매 결과 JSON으로 흉내 냅니다.
+//  · 시험 서버(BAROBILL_ENV 없음 = test): 세금계산서 기록을 바꾸지 않고, 받는 사람 메일은 '시험 발행 받는 메일'로
+//  · 운영 서버(live): 기록 발행 완료 · 승인번호 · 취소하면 발행 전 · 다시 발행은 새 관리번호 · 응답을 못 받은 발행은 다시 보내기 전에 상태로 알아냄
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { barobillMgtKey, barobillRecordMgtKey } from "@repo/shared/barobill";
+import { lastDayOfMonth } from "@repo/shared/baljuora-sales";
+import { nextMonthKey, seoulDateKey } from "@repo/shared/supplier-portal";
+
+process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "barobill-issue-")), "test.db")}`;
+const { default: app } = await import("../_core/create-app");
+const { executeSql } = await import("../_core/db");
+const { applyMigrations, fetchWithAuth, resetDatabase, signUpAndGetToken } = await import("../_test/helpers");
+const client = await import("../services/barobill-client");
+const barobill = await import("../services/barobill");
+const records = await import("../services/tax-invoice-records");
+
+// 시험용 가짜 키(UUID 모양 — 진짜 키 아님). 응답·저장소에 이 글자가 나오면 안 됨
+const FAKE_KEY = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+const SUPPLIER = { businessNumber: "111-22-33333", branchNumber: "", companyName: "㈜두고홀딩스", ceoName: "두대표", address: "서울시 마포구 1", businessType: "도소매", businessItem: "농축수산물", email: "tax@doogo.test" };
+const today = seoulDateKey();
+const thisMonth = today.slice(0, 7);
+// 지난달(작성일자 = 지난달 말일 — 이미 지난 날이라 발행할 수 있음)
+const month = nextMonthKey(thisMonth, -1);
+const writeDate = `${month.replace("-", "")}${String(lastDayOfMonth(month)).padStart(2, "0")}`;
+const at = (date: string, hour = 3) => `${date}T${String(hour).padStart(2, "0")}:00:00.000Z`;
+
+const buyer = (id: string, companyName: string, extra: Record<string, unknown>) => ({ id, companyName, representativeName: "대표", businessNumber: null, businessType: "도소매", businessCategory: "농산물", email: null, phone: null, managerName: null, zipCode: null, address: "서울시 강남구 1", addressDetail: null, groupId: null, groupName: null, status: "ACTIVE", orderAcceptType: null, username: null, lastLoginAt: null, joinedAt: null, ...extra });
+const BUYERS = [
+  buyer("s-green", "그린마켓", { representativeName: "김대표", businessNumber: "123-45-67890", email: "green@example.com" }),
+  buyer("s-health", "건강상회", { representativeName: "이대표", businessNumber: "3334455556", address: "대전시 중구 2" }),
+  buyer("s-noaddr", "주소없는상회", { representativeName: "박대표", businessNumber: "4445566667", address: null })
+];
+
+function line(id: string, date: string, partial: Record<string, unknown>) {
+  return { id, orderId: `o-${id}`, orderedAt: at(date), status: "delivered", productId: "bj-apple", productCode: null, productName: "사과 5kg", supplierId: "bj-sup-1", supplierName: "봄날농원", sellerId: "s-green", sellerName: "그린마켓", quantity: 2, netQuantity: 2, supplyPrice: 26000, purchaseCost: 20000, salesShippingFee: 0, purchaseShippingFee: 0, ...partial };
+}
+
+function linesFor(target: string) {
+  return [
+    // 그린마켓: 면세(사과 2 · 배 1 = 90,000원) · 건강상회: 과세(홍삼정 33,000원 → 공급가액 30,000 · 세액 3,000) · 주소없는상회: 과세지만 주소 없음
+    line(`${target}-1`, `${target}-05`, {}),
+    line(`${target}-2`, `${target}-06`, { productId: "bj-pear", productName: "배 7kg", supplyPrice: 38000, purchaseCost: 30000, quantity: 1, netQuantity: 1 }),
+    line(`${target}-3`, `${target}-07`, { productId: "bj-ginseng", productName: "홍삼정", supplyPrice: 33000, purchaseCost: 25000, quantity: 1, netQuantity: 1, sellerId: "s-health", sellerName: "건강상회" }),
+    line(`${target}-4`, `${target}-08`, { productId: "bj-ginseng", productName: "홍삼정", supplyPrice: 33000, purchaseCost: 25000, quantity: 1, netQuantity: 1, sellerId: "s-noaddr", sellerName: "주소없는상회" })
+  ];
+}
+
+const GREEN = { kind: "exempt", partnerKey: "s-green" } as const;
+const HEALTH = { kind: "taxable", partnerKey: "s-health" } as const;
+const NOADDR = { kind: "taxable", partnerKey: "s-noaddr" } as const;
+
+// ─── 가짜 바로빌: 관리번호마다 상태(1000 임시저장 · 3014 발급완료 · 5031 발급취소)와 국세청 전송 상태를 기억 ───────────
+type FakeDoc = { state: number; nts: number; ntsKey?: string };
+type Call = { url: string; method: string; body: string };
+type RegistMode = "ok" | "throw" | "throw-after" | number;
+let calls: Call[] = [];
+let fakeDocs: Map<string, FakeDoc>;
+let registMode: (body: string) => RegistMode;
+/** 실패 코드를 돌려줄 때 바로빌에 임시저장으로 남김(인증서 오류 뒤 남는 문서 흉내) */
+let keepTempOnFail = false;
+let onRegist: (() => void) | null = null;
+
+function envelope(method: string, inner: string) {
+  return `<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><${method}Response xmlns="http://ws.baroservice.com/"><${method}Result>${inner}</${method}Result></${method}Response></soap:Body></soap:Envelope>`;
+}
+
+function stateXml(mgtKey: string) {
+  const doc = fakeDocs.get(mgtKey);
+  if (!doc) return `<MgtKey>${mgtKey}</MgtKey><BarobillState>-21002</BarobillState><IsOpened>0</IsOpened><IsConfirmed>0</IsConfirmed><NTSSendState>0</NTSSendState>`;
+  return `<MgtKey>${mgtKey}</MgtKey><InvoiceKey>IK-${mgtKey}</InvoiceKey><BarobillState>${doc.state}</BarobillState><IsOpened>0</IsOpened><IsConfirmed>0</IsConfirmed><RegistDT>20261201100000</RegistDT><WriteDate>${writeDate}</WriteDate><IssueDT>20261201100000</IssueDT><NTSSendState>${doc.nts}</NTSSendState><NTSSendKey>${doc.ntsKey ?? ""}</NTSSendKey><NTSSendResult></NTSSendResult><NTSSendDT></NTSSendDT><NTSResultDT></NTSResultDT>`;
+}
+
+const tag = (body: string, name: string) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(body)?.[1] ?? "";
+
+function answer(method: string, body: string): string {
+  switch (method) {
+    case "GetCorpMemberContacts":
+      return "<Contact><ID>doogo_holdings</ID><ContactName>정산 담당</ContactName></Contact>";
+    case "GetErrString":
+      return "알 수 없는 오류 설명";
+    case "RegistAndIssueTaxInvoice": {
+      onRegist?.();
+      const mgtKey = tag(body, "MgtNum");
+      const mode = registMode(body);
+      if (mode === "throw") throw new Error("socket hang up");
+      if (fakeDocs.has(mgtKey)) return "-11024";
+      if (mode === "throw-after") {
+        fakeDocs.set(mgtKey, { state: 3014, nts: 1 });
+        throw new Error("timeout");
+      }
+      if (typeof mode === "number") {
+        if (keepTempOnFail) fakeDocs.set(mgtKey, { state: 1000, nts: 0 });
+        return String(mode);
+      }
+      fakeDocs.set(mgtKey, { state: 3014, nts: 1 });
+      return "1";
+    }
+    case "GetTaxInvoiceStateEX":
+      return stateXml(tag(body, "MgtKey"));
+    case "GetTaxInvoiceStatesEX":
+      return [...body.matchAll(/<string>([^<]*)<\/string>/g)].map((match) => `<TaxInvoiceStateEX>${stateXml(match[1]!)}</TaxInvoiceStateEX>`).join("");
+    case "ProcTaxInvoice": {
+      const doc = fakeDocs.get(tag(body, "MgtKey"));
+      if (!doc || doc.state !== 3014 || doc.nts !== 1) return "-30001";
+      doc.state = 5031;
+      return "1";
+    }
+    case "DeleteTaxInvoice": {
+      const mgtKey = tag(body, "MgtKey");
+      const doc = fakeDocs.get(mgtKey);
+      if (!doc || (doc.state !== 1000 && doc.state !== 5031)) return "-30001";
+      fakeDocs.delete(mgtKey);
+      return doc.state === 1000 ? "1" : "2";
+    }
+    case "GetTaxInvoicePopUpURL":
+      return "https://testws.barobill.co.kr/popup.asp?k=abc&amp;m=1";
+    default:
+      throw new Error(`모르는 메서드 ${method}`);
+  }
+}
+
+beforeAll(async () => {
+  await applyMigrations();
+});
+
+beforeEach(async () => {
+  await resetDatabase();
+  records.resetTaxInvoiceRecordsForTest();
+  barobill.resetBarobillForTest();
+  for (const table of ["baljuora_sales_lines", "baljuora_buyers", "baljuora_sync_jobs", "baljuora_sync_store", "tax_invoice_records"]) await executeSql(`DELETE FROM ${table}`);
+  calls = [];
+  fakeDocs = new Map();
+  registMode = () => "ok";
+  keepTempOnFail = false;
+  onRegist = null;
+  process.env.BAROBILL_CERT_KEY = FAKE_KEY;
+  delete process.env.BAROBILL_ENV;
+  client.setBarobillTransportForTest(async (url, init) => {
+    const method = (init.headers.SOAPAction ?? "").replace(/^"http:\/\/ws\.baroservice\.com\//, "").replace(/"$/, "");
+    calls.push({ url, method, body: init.body });
+    return { status: 200, text: async () => envelope(method, answer(method, init.body)) };
+  });
+});
+
+afterEach(() => {
+  client.setBarobillTransportForTest(null);
+  vi.restoreAllMocks();
+  delete process.env.BAROBILL_CERT_KEY;
+  delete process.env.BAROBILL_ENV;
+});
+
+async function adminToken() {
+  const user = await signUpAndGetToken(app);
+  await executeSql("UPDATE user SET role = ?, emailVerified = 1 WHERE id = ?", ["admin", user.userId!]);
+  return user.token;
+}
+
+async function call<T>(admin: string | null, path: string, method = "GET", body?: unknown) {
+  const init = body === undefined ? { method } : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const res = admin ? await fetchWithAuth(app, admin, `/api/baljuora${path}`, init) : await app.fetch(new Request(`http://localhost/api/baljuora${path}`, init));
+  const text = await res.text();
+  const parsed = JSON.parse(text) as { ok: boolean; data: T; error?: { message?: string } };
+  return { status: res.status, ok: parsed.ok, data: parsed.data, message: parsed.error?.message, text };
+}
+
+async function syncSales(admin: string, target = month) {
+  const created = await call<{ code: string }>(admin, "/admin/jobs", "POST", { type: "sales", months: 3 });
+  expect(created.ok, created.message).toBe(true);
+  const post = (body: unknown) => app.fetch(new Request(`http://localhost/api/baljuora/runner/${created.data.code}/results`, { method: "POST", headers: { "Content-Type": "application/json", origin: "https://console.baljuora.com" }, body: JSON.stringify(body) }));
+  await app.fetch(new Request(`http://localhost/api/baljuora/runner/${created.data.code}`, { headers: { origin: "https://console.baljuora.com" } }));
+  await post({ final: false, buyers: BUYERS });
+  await post({ final: false, productTax: { "bj-apple": false, "bj-pear": false, "bj-ginseng": true } });
+  await post({ final: false, salesLines: linesFor(target) });
+  await post({ final: true, salesDone: { complete: true } });
+}
+
+async function setup(admin: string, options: { supplier?: Record<string, unknown>; target?: string } = {}) {
+  await syncSales(admin, options.target);
+  const hometax = await call(admin, "/admin/hometax/settings", "PUT", { supplier: { ...SUPPLIER, ...options.supplier }, receiptType: "01", vatIncluded: true, includeShipping: true });
+  expect(hometax.ok, hometax.message).toBe(true);
+  const saved = await call(admin, "/admin/tax-invoices/barobill/settings", "PUT", { userId: "doogo_holdings", contactName: "정산 담당", contactPhone: "02-123-4567", testEmail: "me@doogo.test" });
+  expect(saved.ok, saved.message).toBe(true);
+  calls = [];
+}
+
+type Doc = { mgtKey: string; attempt: number; env: string; kind: string; partnerKey: string; recordId: string | null; result: string; state: number | null; ntsState: number | null; ntsSendKey: string | null; email: string | null; total: number; message: string | null };
+type Docs = { env: string; docs: Doc[]; checkedAt: string | null; needsCheck: boolean };
+type Outcome = { kind: string; partnerKey: string; result: string; ok: boolean; mgtKey: string | null; code: number | null; message: string; late: boolean };
+type Issue = { env: string; batchId: string; outcomes: Outcome[]; remaining: Array<{ kind: string; partnerKey: string }>; docs: Docs };
+type Preview = { env: string; writeDate: string | null; supplierProblems: string[]; notReady: string | null; items: Array<{ kind: string; partnerKey: string; partnerName: string; supply: number; tax: number; total: number; sendTo: string | null; buyerEmail: string | null; blocked: string | null; warnings: string[]; lastDoc: Doc | null }>; notFound: number; issuable: number; testEmail: string | null };
+type MonthView = { items: Array<{ kind: string; partnerKey: string; status: string | null; method: string | null; approvalNumber: string | null; recordId: string | null; issuedAt: string | null }> };
+
+const issue = (admin: string, targets: unknown[], extra: Record<string, unknown> = {}) => call<Issue>(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "sales", month, targets, ...extra });
+const preview = (admin: string, targets: unknown[], target = month) => call<Preview>(admin, "/admin/tax-invoices/barobill/preview", "POST", { side: "sales", month: target, targets });
+const monthView = (admin: string) => call<MonthView>(admin, `/admin/tax-invoices/month?side=sales&month=${month}`);
+const registCalls = () => calls.filter((item) => item.method === "RegistAndIssueTaxInvoice");
+
+function order(body: string, names: string[]) {
+  const positions = names.map((name) => body.indexOf(`<${name}>`));
+  expect(positions.every((position) => position >= 0), `칸이 모두 있어야 함: ${names.join(",")}`).toBe(true);
+  expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+}
+
+describe("바로빌로 발행 — 시험 서버", () => {
+  it("미리보기 → 발행: WSDL 칸 순서·값 그대로, 메일은 시험 발행 받는 메일로, 세금계산서 기록은 그대로", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+
+    const seen = await preview(admin, [HEALTH, GREEN, NOADDR, { kind: "taxable", partnerKey: "s-none" }]);
+    expect(seen.status, seen.message).toBe(200);
+    expect(seen.data).toMatchObject({ env: "test", writeDate, supplierProblems: [], notReady: null, notFound: 1, issuable: 2, testEmail: "me@doogo.test" });
+    const green = seen.data.items.find((item) => item.partnerKey === "s-green")!;
+    expect(green).toMatchObject({ kind: "exempt", total: 90000, supply: 90000, tax: 0, sendTo: "me@doogo.test", buyerEmail: "green@example.com", blocked: null });
+    expect(seen.data.items.find((item) => item.partnerKey === "s-health")).toMatchObject({ kind: "taxable", supply: 30000, tax: 3000, total: 33000, blocked: null });
+    expect(seen.data.items.find((item) => item.partnerKey === "s-noaddr")!.blocked).toContain("주소");
+    // 미리보기는 바로빌에 묻지 않음
+    expect(calls).toHaveLength(0);
+
+    const done = await issue(admin, [HEALTH, GREEN, NOADDR]);
+    expect(done.status, done.message).toBe(200);
+    expect(done.data.env).toBe("test");
+    expect(done.data.remaining).toEqual([]);
+    expect(done.data.outcomes.map((item) => [item.partnerKey, item.result])).toEqual([["s-health", "issued"], ["s-green", "issued"], ["s-noaddr", "skipped"]]);
+    for (const outcome of done.data.outcomes.filter((item) => item.ok)) expect(outcome.mgtKey).toMatch(/^DT[0-9A-F]{22}$/);
+    expect(done.text).not.toContain(FAKE_KEY);
+
+    // 요청 모양: 시험 서버 주소 · TaxInvoice 칸 순서(WSDL) · 공급자/공급받는자 칸 순서 · 값
+    const sent = registCalls();
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.url).toBe("https://testws.baroservice.com/TI.asmx");
+    const taxable = sent[0]!.body;
+    order(taxable, ["CERTKEY", "CorpNum", "Invoice", "SendSMS", "ForceIssue"]);
+    order(taxable, ["InvoicerParty", "InvoiceeParty", "IssueDirection", "TaxInvoiceType", "TaxType", "TaxCalcType", "PurposeType", "WriteDate", "AmountTotal", "TaxTotal", "TotalAmount", "TaxInvoiceTradeLineItems"]);
+    const invoicer = /<InvoicerParty>([\s\S]*?)<\/InvoicerParty>/.exec(taxable)![1]!;
+    order(invoicer, ["ContactID", "CorpNum", "MgtNum", "CorpName", "CEOName", "Addr", "BizClass", "BizType", "ContactName", "TEL", "Email"]);
+    expect(invoicer).toContain("<ContactID>doogo_holdings</ContactID>");
+    expect(invoicer).toContain("<CorpNum>1112233333</CorpNum>");
+    // "㈜"는 바로빌이 받지 않아 "(주)"로
+    expect(invoicer).toContain("<CorpName>(주)두고홀딩스</CorpName>");
+    expect(invoicer).toContain("<ContactName>정산 담당</ContactName>");
+    expect(invoicer).toContain("<Email>tax@doogo.test</Email>");
+    const invoicee = /<InvoiceeParty>([\s\S]*?)<\/InvoiceeParty>/.exec(taxable)![1]!;
+    order(invoicee, ["CorpNum", "CorpName", "CEOName", "Addr", "ContactName", "Email"]);
+    expect(invoicee).toContain("<CorpNum>3334455556</CorpNum>");
+    expect(invoicee).toContain("<Addr>대전시 중구 2</Addr>");
+    expect(invoicee).toContain("<Email>me@doogo.test</Email>");
+    expect(taxable).toContain("<IssueDirection>1</IssueDirection><TaxInvoiceType>1</TaxInvoiceType><TaxType>1</TaxType><TaxCalcType>1</TaxCalcType><PurposeType>1</PurposeType>");
+    expect(taxable).toContain(`<WriteDate>${writeDate}</WriteDate><AmountTotal>30000</AmountTotal><TaxTotal>3000</TaxTotal><TotalAmount>33000</TotalAmount>`);
+    const item = /<TaxInvoiceTradeLineItem>([\s\S]*?)<\/TaxInvoiceTradeLineItem>/.exec(taxable)![1]!;
+    order(item, ["PurchaseExpiry", "Name", "ChargeableUnit", "UnitPrice", "Amount", "Tax"]);
+    expect(tagOf(item, "PurchaseExpiry").slice(0, 6)).toBe(writeDate.slice(0, 6));
+    expect(taxable).toContain("<SendSMS>false</SendSMS><ForceIssue>false</ForceIssue>");
+    // 면세 계산서: 형태 2 · 과세형태 3 · 세액 0 · 거래처 메일(green@example.com)은 보내지 않음
+    const exempt = sent[1]!.body;
+    expect(exempt).toContain("<TaxInvoiceType>2</TaxInvoiceType><TaxType>3</TaxType>");
+    expect(exempt).toContain("<AmountTotal>90000</AmountTotal><TaxTotal>0</TaxTotal><TotalAmount>90000</TotalAmount>");
+    expect(exempt).not.toContain("green@example.com");
+    expect(exempt).toContain("<Email>me@doogo.test</Email>");
+
+    // 시험 서버는 세금계산서 기록을 바꾸지 않음
+    const rows = await executeSql("SELECT COUNT(*) AS count FROM tax_invoice_records");
+    expect(Number((rows.rows[0] as Record<string, unknown>).count)).toBe(0);
+    const view = await monthView(admin);
+    expect(view.data.items.map((row) => [row.partnerKey, row.status])).toEqual(expect.arrayContaining([["s-health", null], ["s-green", null]]));
+
+    // 발행 내역(시험 서버)
+    const docs = await call<Docs>(admin, `/admin/tax-invoices/barobill/docs?side=sales&month=${month}`);
+    expect(docs.data.env).toBe("test");
+    expect(docs.data.docs.map((doc) => [doc.partnerKey, doc.result, doc.recordId, doc.email])).toEqual(expect.arrayContaining([["s-health", "issued", null, "me@doogo.test"], ["s-green", "issued", null, "me@doogo.test"]]));
+    expect(docs.data.needsCheck).toBe(true);
+
+    // 시험 서버는 같은 거래처를 다시 발행할 수 있음(안내만)
+    const again = await preview(admin, [GREEN]);
+    expect(again.data.items[0]!.blocked).toBeNull();
+    expect(again.data.items[0]!.warnings.join(" ")).toContain("시험 서버에 이미 발행");
+    const second = await issue(admin, [GREEN]);
+    expect(second.data.outcomes[0]!.result).toBe("issued");
+    expect(second.data.docs.docs.filter((doc) => doc.partnerKey === "s-green")).toHaveLength(2);
+  });
+
+  it("상태 새로 확인: 국세청 전송 완료면 승인번호, 바로빌에서 취소했으면 취소 · 바로빌에서 보기 주소", async () => {
+    const admin = await adminToken();
+    await setup(admin);
+    const done = await issue(admin, [HEALTH, GREEN]);
+    const [health, green] = done.data.outcomes;
+    fakeDocs.get(health!.mgtKey!)!.nts = 4;
+    fakeDocs.get(health!.mgtKey!)!.ntsKey = "20261130-41000012-12345678";
+    fakeDocs.get(green!.mgtKey!)!.state = 5031;
+    calls = [];
+    const checked = await call<Docs>(admin, "/admin/tax-invoices/barobill/check", "POST", { side: "sales", month });
+    expect(checked.status, checked.message).toBe(200);
+    expect(calls.map((item) => item.method)).toEqual(["GetTaxInvoiceStatesEX"]);
+    expect(calls[0]!.body).toContain(`<MgtKeyList><string>${health!.mgtKey}</string><string>${green!.mgtKey}</string></MgtKeyList>`);
+    const byKey = new Map(checked.data.docs.map((doc) => [doc.mgtKey, doc]));
+    expect(byKey.get(health!.mgtKey!)).toMatchObject({ result: "issued", state: 3014, ntsState: 4, ntsSendKey: "20261130-41000012-12345678" });
+    expect(byKey.get(green!.mgtKey!)).toMatchObject({ result: "cancelled", state: 5031 });
+    expect(checked.data.checkedAt).not.toBeNull();
+    expect(checked.data.needsCheck).toBe(false);
+
+    // 끝난 것만 남으면 다시 확인해도 바로빌에 묻지 않음
+    calls = [];
+    await call<Docs>(admin, "/admin/tax-invoices/barobill/check", "POST", { side: "sales", month });
+    expect(calls).toHaveLength(0);
+
+    const url = await call<{ url: string; env: string }>(admin, "/admin/tax-invoices/barobill/doc-url", "POST", { side: "sales", month, mgtKey: health!.mgtKey });
+    expect(url.status, url.message).toBe(200);
+    expect(url.data).toEqual({ url: "https://testws.barobill.co.kr/popup.asp?k=abc&m=1", env: "test" });
+    const popup = calls.find((item) => item.method === "GetTaxInvoicePopUpURL")!;
+    order(popup.body, ["CERTKEY", "CorpNum", "MgtKey", "ID", "PWD"]);
+    expect(popup.body).toContain("<ID>doogo_holdings</ID>");
+    // 우리 발행이 아닌 관리번호는 열지 않음
+    const other = await call(admin, "/admin/tax-invoices/barobill/doc-url", "POST", { side: "sales", month, mgtKey: "DTNOTOURS" });
+    expect(other.status).toBe(404);
+  });
+});
+
+function tagOf(body: string, name: string) {
+  return tag(body, name);
+}
+
+describe("바로빌로 발행 — 운영 서버", () => {
+  it("기록 발행 완료 → 승인번호 → 이미 발행이면 막음 → 국세청 전송 전 취소 → 발행 전 → 다시 발행은 새 관리번호(DR02)", async () => {
+    process.env.BAROBILL_ENV = "live";
+    const admin = await adminToken();
+    await setup(admin);
+    const done = await issue(admin, [GREEN, HEALTH]);
+    expect(done.status, done.message).toBe(200);
+    expect(done.data.env).toBe("live");
+    expect(done.data.outcomes.map((item) => item.result)).toEqual(["issued", "issued"]);
+    expect(registCalls()[0]!.url).toBe("https://ws.baroservice.com/TI.asmx");
+    // 운영은 거래처 메일로
+    expect(registCalls()[0]!.body).toContain("<Email>green@example.com</Email>");
+
+    let view = await monthView(admin);
+    const greenRow = view.data.items.find((row) => row.partnerKey === "s-green")!;
+    const healthRow = view.data.items.find((row) => row.partnerKey === "s-health")!;
+    expect(greenRow).toMatchObject({ status: "issued", method: "barobill", issuedAt: today });
+    expect(healthRow).toMatchObject({ status: "issued", method: "barobill" });
+    // 관리번호 = 기록 id로(같은 기록을 두 번 발행하지 않게)
+    expect(done.data.outcomes[0]!.mgtKey).toBe(barobillMgtKey(greenRow.recordId!));
+    expect(done.data.outcomes[1]!.mgtKey).toBe(barobillMgtKey(healthRow.recordId!));
+
+    // 이미 발행: 미리보기에서 막고, 발행을 눌러도 바로빌에 보내지 않음
+    const seen = await preview(admin, [GREEN]);
+    expect(seen.data.items[0]!.blocked).toContain("바로빌로 이미 발행");
+    calls = [];
+    const again = await issue(admin, [GREEN]);
+    expect(again.data.outcomes[0]!.result).toBe("skipped");
+    expect(registCalls()).toHaveLength(0);
+
+    // 국세청 전송 완료 → 승인번호가 기록에
+    fakeDocs.get(done.data.outcomes[0]!.mgtKey!)!.nts = 4;
+    fakeDocs.get(done.data.outcomes[0]!.mgtKey!)!.ntsKey = "20261130-41000012-12345678";
+    await call<Docs>(admin, "/admin/tax-invoices/barobill/check", "POST", { side: "sales", month });
+    view = await monthView(admin);
+    expect(view.data.items.find((row) => row.partnerKey === "s-green")).toMatchObject({ status: "issued", approvalNumber: "20261130-41000012-12345678" });
+
+    // 국세청으로 보낸 뒤에는 취소할 수 없음
+    const late = await call(admin, "/admin/tax-invoices/barobill/cancel", "POST", { side: "sales", month, mgtKey: done.data.outcomes[0]!.mgtKey });
+    expect(late.status).toBe(409);
+    expect(late.message).toContain("국세청으로 이미 전송");
+
+    // 국세청 전송 전 → 발행 취소 → 기록은 바로빌 발행 전으로
+    calls = [];
+    const cancelled = await call<Docs>(admin, "/admin/tax-invoices/barobill/cancel", "POST", { side: "sales", month, mgtKey: done.data.outcomes[1]!.mgtKey, memo: "금액 정정" });
+    expect(cancelled.status, cancelled.message).toBe(200);
+    const proc = calls.find((item) => item.method === "ProcTaxInvoice")!;
+    order(proc.body, ["CERTKEY", "CorpNum", "MgtKey", "ProcType", "Memo"]);
+    expect(proc.body).toContain("<ProcType>ISSUE_CANCEL</ProcType><Memo>금액 정정</Memo>");
+    expect(cancelled.data.docs.find((doc) => doc.mgtKey === done.data.outcomes[1]!.mgtKey)).toMatchObject({ result: "cancelled", state: 5031 });
+    view = await monthView(admin);
+    expect(view.data.items.find((row) => row.partnerKey === "s-health")).toMatchObject({ status: "prepared", method: "barobill" });
+
+    // 다시 발행: 같은 기록 · 취소한 관리번호는 못 쓰므로 DR02
+    const reissued = await issue(admin, [HEALTH]);
+    expect(reissued.data.outcomes[0]!.result).toBe("issued");
+    expect(reissued.data.outcomes[0]!.mgtKey).toBe(barobillRecordMgtKey(healthRow.recordId!, 2));
+    expect(reissued.data.outcomes[0]!.mgtKey).toMatch(/^DR02/);
+    view = await monthView(admin);
+    expect(view.data.items.find((row) => row.partnerKey === "s-health")).toMatchObject({ status: "issued", recordId: healthRow.recordId });
+  });
+
+  it("응답을 못 받은 발행은 '결과 모름' → 다시 누르면 바로빌 상태로 알아냄(이미 발행이면 보내지 않음 · 없으면 같은 관리번호로)", async () => {
+    process.env.BAROBILL_ENV = "live";
+    const admin = await adminToken();
+    await setup(admin);
+    // ① 바로빌은 발행했는데 응답이 끊김
+    registMode = () => "throw-after";
+    const first = await issue(admin, [GREEN]);
+    expect(first.data.outcomes[0]).toMatchObject({ result: "unknown" });
+    expect(first.data.outcomes[0]!.message).toContain("상태 새로 확인");
+    let view = await monthView(admin);
+    expect(view.data.items.find((row) => row.partnerKey === "s-green")).toMatchObject({ status: "prepared", method: "barobill" });
+    const seen = await preview(admin, [GREEN]);
+    expect(seen.data.items[0]!.warnings.join(" ")).toContain("지난번 발행 결과를 몰라요");
+    registMode = () => "ok";
+    calls = [];
+    const second = await issue(admin, [GREEN]);
+    expect(second.data.outcomes[0]!.result).toBe("skipped");
+    expect(second.data.outcomes[0]!.message).toContain("이미 발행돼 있었어요");
+    expect(registCalls()).toHaveLength(0);
+    view = await monthView(admin);
+    expect(view.data.items.find((row) => row.partnerKey === "s-green")).toMatchObject({ status: "issued" });
+
+    // ② 바로빌에 닿지도 못함 → 다시 누르면 바로빌에 없음을 확인하고 같은 관리번호로 보냄
+    registMode = () => "throw";
+    const lost = await issue(admin, [HEALTH]);
+    expect(lost.data.outcomes[0]!.result).toBe("unknown");
+    registMode = () => "ok";
+    calls = [];
+    const retried = await issue(admin, [HEALTH]);
+    expect(calls.map((item) => item.method)).toEqual(["GetCorpMemberContacts", "GetTaxInvoiceStateEX", "RegistAndIssueTaxInvoice"]);
+    expect(retried.data.outcomes[0]).toMatchObject({ result: "issued", mgtKey: lost.data.outcomes[0]!.mgtKey });
+  });
+
+  it("바로빌이 거절하면 실패 · 가산세(-26012)는 '가산세가 있어도 발급'(ForceIssue)으로 · 임시저장으로 남은 관리번호(-11024)는 지우고 다시", async () => {
+    process.env.BAROBILL_ENV = "live";
+    const admin = await adminToken();
+    await setup(admin);
+    registMode = (body) => (body.includes("<ForceIssue>true</ForceIssue>") ? "ok" : -26012);
+    const late = await issue(admin, [GREEN]);
+    expect(late.data.outcomes[0]).toMatchObject({ result: "failed", code: -26012, late: true });
+    expect(late.data.outcomes[0]!.message).toContain("가산세");
+    let view = await monthView(admin);
+    expect(view.data.items.find((row) => row.partnerKey === "s-green")).toMatchObject({ status: "prepared" });
+    const forced = await issue(admin, [GREEN], { force: true });
+    expect(forced.data.outcomes[0]).toMatchObject({ result: "issued", mgtKey: late.data.outcomes[0]!.mgtKey });
+
+    // 인증서 오류(-26001) 뒤 바로빌에 임시저장으로 남은 관리번호 → 다음 발행은 -11024 → 지우고 같은 관리번호로 다시
+    registMode = () => -26001;
+    keepTempOnFail = true;
+    const cert = await issue(admin, [HEALTH]);
+    expect(cert.data.outcomes[0]).toMatchObject({ result: "failed", code: -26001 });
+    expect(cert.data.outcomes[0]!.message).toContain("공동인증서");
+    registMode = () => "ok";
+    keepTempOnFail = false;
+    calls = [];
+    const fixed = await issue(admin, [HEALTH]);
+    expect(calls.map((item) => item.method)).toEqual(["GetCorpMemberContacts", "RegistAndIssueTaxInvoice", "GetTaxInvoiceStateEX", "DeleteTaxInvoice", "RegistAndIssueTaxInvoice"]);
+    expect(fixed.data.outcomes[0]).toMatchObject({ result: "issued", mgtKey: cert.data.outcomes[0]!.mgtKey });
+    view = await monthView(admin);
+    expect(view.data.items.find((row) => row.partnerKey === "s-health")).toMatchObject({ status: "issued" });
+  });
+
+  it("한 번에 20초까지만 보내고 나머지는 remaining(화면이 이어서 부름) · 기록에는 거래처 이름·메일이 없음", async () => {
+    process.env.BAROBILL_ENV = "live";
+    const admin = await adminToken();
+    await setup(admin);
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    onRegist = () => {
+      now += 21_000;
+    };
+    const logs: string[] = [];
+    vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    });
+    const first = await issue(admin, [GREEN, HEALTH]);
+    expect(first.data.outcomes.map((item) => [item.partnerKey, item.result])).toEqual([["s-green", "issued"]]);
+    expect(first.data.remaining).toEqual([HEALTH]);
+    const rest = await issue(admin, first.data.remaining, { batchId: first.data.batchId });
+    expect(rest.data.outcomes.map((item) => [item.partnerKey, item.result])).toEqual([["s-health", "issued"]]);
+    const issueLogs = logs.filter((text) => text.includes("[barobill] issue"));
+    expect(issueLogs).toHaveLength(2);
+    for (const text of issueLogs) {
+      expect(text).not.toMatch(/그린마켓|건강상회|green@example\.com|doogo_holdings|DG[0-9A-F]{6}/);
+    }
+  });
+});
+
+describe("바로빌로 발행 — 막는 것", () => {
+  it("매입처 400 · 공급자 이메일 없음 400 · 이번 달(작성일자 전)은 건너뜀 · 로그인 없음 401", async () => {
+    const admin = await adminToken();
+    await setup(admin, { supplier: { email: "" } });
+    const purchase = await call(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "purchase", month, targets: [GREEN] });
+    expect(purchase.status).toBe(400);
+    expect(purchase.message).toContain("다음 단계");
+    const noEmail = await issue(admin, [GREEN]);
+    expect(noEmail.status).toBe(400);
+    expect(noEmail.message).toContain("공급자 이메일");
+    const seen = await preview(admin, [GREEN]);
+    expect(seen.data.supplierProblems.join(" ")).toContain("공급자 이메일");
+    expect(registCalls()).toHaveLength(0);
+
+    const unauthorized = await call(null, "/admin/tax-invoices/barobill/issue", "POST", { side: "sales", month, targets: [GREEN] });
+    expect(unauthorized.status).toBe(401);
+    const docs = await call(null, `/admin/tax-invoices/barobill/docs?side=sales&month=${month}`);
+    expect(docs.status).toBe(401);
+  });
+
+  it("이번 달 판매는 작성일자(말일)가 지나야 발행 — 미리보기에서 막고 발행해도 보내지 않음", async () => {
+    const admin = await adminToken();
+    await setup(admin, { target: thisMonth });
+    const seen = await preview(admin, [GREEN], thisMonth);
+    expect(seen.status, seen.message).toBe(200);
+    expect(seen.data.issuable).toBe(0);
+    expect(seen.data.items[0]!.blocked).toContain("작성일자");
+    const done = await call<Issue>(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "sales", month: thisMonth, targets: [GREEN] });
+    expect(done.status, done.message).toBe(200);
+    expect(done.data.outcomes[0]).toMatchObject({ result: "skipped" });
+    expect(registCalls()).toHaveLength(0);
+  });
+});

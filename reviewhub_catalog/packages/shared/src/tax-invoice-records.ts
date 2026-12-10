@@ -15,23 +15,25 @@ export const TAX_INVOICE_STATUS_LABELS: Record<TaxInvoiceStatus, string> = { pre
 
 // 발행 방법(2026-12-05 두 번째 요청 "클로브(MCP 연결됨)를 통해 세금계산서를 발행"):
 //  · hometax_file = 홈택스 일괄발급 엑셀(내려받아 홈택스에 올림) · clobe = 클로브 발행 요청(Claude가 클로브에서 미리보기 → 확인 → 발행)
-//  · api = 전자세금계산서 대행사 직접 연결(나중)
-export const TAX_INVOICE_METHODS = ["hometax_file", "clobe", "api"] as const;
+//  · api = 전자세금계산서 대행사 직접 연결(예전 자리) · barobill = 바로빌로 발행(2026-12-10 바로빌 2단계 — 서버가 바로빌에 바로 발행, 운영 서버만 기록)
+export const TAX_INVOICE_METHODS = ["hometax_file", "clobe", "api", "barobill"] as const;
 export type TaxInvoiceMethod = (typeof TAX_INVOICE_METHODS)[number];
-export const TAX_INVOICE_METHOD_LABELS: Record<TaxInvoiceMethod, string> = { hometax_file: "홈택스 엑셀", clobe: "클로브", api: "대행사" };
-/** 발행 버튼이 받는 길(화면 '발행 방법') */
-export const TAX_INVOICE_CHANNELS = ["clobe", "hometax"] as const;
+export const TAX_INVOICE_METHOD_LABELS: Record<TaxInvoiceMethod, string> = { hometax_file: "홈택스 엑셀", clobe: "클로브", api: "대행사", barobill: "바로빌" };
+/** 발행 버튼이 받는 길(화면 '발행 방법') — barobill은 '/tax-invoices/issue'가 아니라 바로빌 발행 창(/tax-invoices/barobill/issue)으로 */
+export const TAX_INVOICE_CHANNELS = ["clobe", "hometax", "barobill"] as const;
 export type TaxInvoiceChannel = (typeof TAX_INVOICE_CHANNELS)[number];
-export const TAX_INVOICE_CHANNEL_LABELS: Record<TaxInvoiceChannel, string> = { clobe: "클로브로 발행", hometax: "홈택스 엑셀" };
+export const TAX_INVOICE_CHANNEL_LABELS: Record<TaxInvoiceChannel, string> = { clobe: "클로브로 발행", hometax: "홈택스 엑셀", barobill: "바로빌로 발행" };
 
 export function taxInvoiceMethodOf(value: unknown): TaxInvoiceMethod {
   return TAX_INVOICE_METHODS.includes(value as TaxInvoiceMethod) ? (value as TaxInvoiceMethod) : "hometax_file";
 }
 
-/** 상태 글자: 발행 전(prepared)은 길에 따라 '클로브 발행 대기' · '홈택스 올리기 전' */
+/** 상태 글자: 발행 전(prepared)은 길에 따라 '클로브 발행 대기' · '바로빌 발행 전'(실패·취소 뒤) · '홈택스 올리기 전' / 바로빌로 발행 완료면 '바로빌 발행' */
 export function taxInvoiceStatusText(status: TaxInvoiceStatus | null, method?: string | null) {
   if (!status) return "아직 발행 전";
-  if (status === "prepared") return taxInvoiceMethodOf(method) === "clobe" ? "클로브 발행 대기" : TAX_INVOICE_STATUS_LABELS.prepared;
+  const how = taxInvoiceMethodOf(method);
+  if (status === "prepared") return how === "clobe" ? "클로브 발행 대기" : how === "barobill" ? "바로빌 발행 전" : TAX_INVOICE_STATUS_LABELS.prepared;
+  if (status === "issued" && how === "barobill") return "바로빌 발행";
   return TAX_INVOICE_STATUS_LABELS[status];
 }
 

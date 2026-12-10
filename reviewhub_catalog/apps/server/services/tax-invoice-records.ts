@@ -1142,3 +1142,66 @@ export async function listTaxInvoiceRecords(query: TaxInvoiceListQuery) {
 }
 
 export const TAX_INVOICE_LABELS = TAX_INVOICE_KIND_LABELS;
+
+// ─── 바로빌로 발행(2026-12-10 바로빌 2단계 — services/barobill-issue.ts)이 쓰는 도우미 ─────────────────────────
+// 운영 서버(BAROBILL_ENV=live) 발행만 이 표에 남깁니다(method "barobill"). 시험 서버 발행은 기록을 바꾸지 않습니다.
+export type TaxInvoiceCandidate = Candidate;
+export const TAX_INVOICE_NOT_READY = NOT_READY;
+
+/** 그 달 발행할 것(발행 칸과 같은 계산) */
+export function taxInvoiceCandidates(side: TaxInvoiceSide, month: string) {
+  return candidatesFor(side, month);
+}
+
+/** 그 달 기록(취소 뺌) — 044 표가 없으면 빈 목록 */
+export function taxInvoiceMonthRecords(side: TaxInvoiceSide, month: string) {
+  return monthRecords(side, month);
+}
+
+export const taxInvoiceRecordKey = recordKey;
+
+/** 바로빌로 보낼 세금계산서를 기록(발행 전 · method barobill) — 이미 있는 줄은 새 금액·내용으로 고쳐 씀(발행 완료 줄은 부르는 쪽에서 건너뜀) */
+export async function saveBarobillTaxInvoiceRecord(side: TaxInvoiceSide, month: string, candidate: Candidate, existing: TaxInvoiceRecordRow | undefined, batchId: string, by: string | null): Promise<TaxInvoiceRecordRow> {
+  const db = getDb();
+  const now = nowIso();
+  const values = {
+    batchId,
+    partnerName: candidate.partnerName.slice(0, 120),
+    businessNumber: candidate.businessNumber,
+    ceoName: candidate.ceoName,
+    email: candidate.email,
+    writeDate: candidate.invoice.writeDate,
+    receiptType: candidate.receiptType,
+    supplyAmount: Math.round(candidate.supply),
+    taxAmount: Math.round(candidate.tax),
+    totalAmount: Math.round(candidate.total),
+    itemSummary: candidate.itemSummary,
+    status: "prepared",
+    method: "barobill",
+    fileName: null,
+    payload: JSON.stringify(candidate.invoice),
+    updatedAt: now,
+    updatedBy: by
+  };
+  if (existing) {
+    await db.update(taxInvoiceRecords).set(values).where(eq(taxInvoiceRecords.id, existing.id));
+    return { ...existing, ...values };
+  }
+  const row = { id: randomUUID(), side, kind: candidate.kind, month, partnerKey: candidate.partnerKey.slice(0, 200), createdAt: now, createdBy: by, approvalNumber: null, issuedAt: null, ...values };
+  await db.insert(taxInvoiceRecords).values(row);
+  const [saved] = await db.select().from(taxInvoiceRecords).where(eq(taxInvoiceRecords.id, row.id));
+  if (!saved) throw new DatabaseError("DATABASE_QUERY_FAILED", "세금계산서 기록을 남기지 못했어요.", 500);
+  return saved;
+}
+
+/** 기록 상태 바꾸기(바로빌 발행·취소·상태 확인) — 판매 수수료는 공급사 정산 화면 표시도 같이(applyStatus) */
+export async function markTaxInvoiceRecords(rows: TaxInvoiceRecordRow[], status: TaxInvoiceStatus, issuedAt: string | null, by: string | null, approvalNumber?: string | null) {
+  if (rows.length === 0) return [] as string[];
+  return applyStatus(rows, status, issuedAt, by, approvalNumber);
+}
+
+/** 기록 한 줄 읽기(바로빌 상태 확인이 승인번호를 적을 때) */
+export async function taxInvoiceRecordsById(ids: string[]) {
+  if (ids.length === 0 || !(await taxInvoiceRecordsReady())) return [] as TaxInvoiceRecordRow[];
+  return getDb().select().from(taxInvoiceRecords).where(inArray(taxInvoiceRecords.id, ids));
+}

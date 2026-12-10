@@ -77,6 +77,7 @@ import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jo
 import { getBaljuoraSyncTimes, recordBaljuoraPull } from "../services/baljuora-sync-times";
 import { BAROBILL_PAGES } from "@repo/shared/barobill";
 import { getBarobillPageUrl, getBarobillStatus, saveBarobillSettings } from "../services/barobill";
+import { barobillDocUrl, cancelBarobillDoc, checkBarobillDocs, issueWithBarobill, listBarobillDocs, previewBarobillIssue } from "../services/barobill-issue";
 
 export const baljuoraRouter = new Hono();
 // 관리자 저장·책갈피 결과가 성공하면 공개 단가표 "바뀜 표시"를 새로 적습니다(services/catalog-version.ts).
@@ -861,6 +862,80 @@ baljuoraRouter.post("/admin/tax-invoices/barobill/url", adminRoute, async (c) =>
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "열 바로빌 화면을 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await getBarobillPageUrl(parsed.data.page)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 바로빌 2단계(2026-12-10 — 매출처 세금계산서(과세)·계산서(면세)를 바로빌로 발행, services/barobill-issue.ts): 발행 전 확인(미리보기 — 바로빌에 묻지 않음) ·
+// 발행(한 번에 20초까지 · 나머지는 remaining) · 발행 내역 · 상태 새로 확인(국세청 전송·승인번호) · 발행 취소(국세청 전송 전만) · 바로빌에서 보기(60초 주소).
+// 시험 서버(BAROBILL_ENV=test)는 세금계산서 기록을 바꾸지 않고, 받는 사람 메일을 '시험 발행 받는 메일'로 바꿔 보냅니다.
+const BarobillTargetsSchema = z.array(z.object({ kind: z.enum(["taxable", "exempt"]), partnerKey: z.string().min(1).max(200) })).min(1).max(200);
+const BarobillDocSchema = z.object({ side: z.enum(["sales", "purchase"]), month: MonthSchema, mgtKey: z.string().regex(/^[0-9A-Za-z]{1,24}$/) });
+const actor = (c: Context) => {
+  const user = c.var.currentUser;
+  return user?.username || user?.email || null;
+};
+
+baljuoraRouter.post("/admin/tax-invoices/barobill/preview", adminRoute, async (c) => {
+  const parsed = z.object({ side: z.enum(["sales", "purchase"]), month: MonthSchema, targets: BarobillTargetsSchema }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "바로빌로 발행할 세금계산서(매출처, 달, 거래처)를 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await previewBarobillIssue(parsed.data)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/barobill/issue", adminRoute, async (c) => {
+  const parsed = z.object({
+    side: z.enum(["sales", "purchase"]),
+    month: MonthSchema,
+    targets: BarobillTargetsSchema,
+    force: z.boolean().optional(),
+    batchId: z.string().uuid().nullable().optional()
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "바로빌로 발행할 세금계산서(매출처, 달, 거래처)를 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await issueWithBarobill(parsed.data, actor(c))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.get("/admin/tax-invoices/barobill/docs", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await listBarobillDocs(c.req.query("side"), c.req.query("month"))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/barobill/check", adminRoute, async (c) => {
+  const parsed = z.object({ side: z.enum(["sales", "purchase"]), month: MonthSchema }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "매출처와 달을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await checkBarobillDocs(parsed.data, actor(c))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/barobill/cancel", adminRoute, async (c) => {
+  const parsed = BarobillDocSchema.extend({ memo: z.string().max(200).nullable().optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "취소할 바로빌 발행을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await cancelBarobillDoc(parsed.data, actor(c))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/barobill/doc-url", adminRoute, async (c) => {
+  const parsed = BarobillDocSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "열 바로빌 발행을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await barobillDocUrl(parsed.data)));
   } catch (error) {
     return errorResponse(c, error);
   }

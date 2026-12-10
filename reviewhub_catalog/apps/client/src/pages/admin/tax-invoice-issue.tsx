@@ -12,8 +12,11 @@
 //  · 발행 완료한 줄에 '되돌리기'(확인 창) · 발행 완료한 줄도 체크 → 선택 막대 '발행 완료 되돌리기(N)' · 거래처 팝업에도 같은 버튼
 //  · '발행 완료로 표시' 바로 뒤 알림에 '되돌리기'(10초) · 되돌리면 발행 전(클로브 발행 대기·홈택스 올리기 전)으로 돌아가 다시 발행할 수 있어요
 //  · DB센터 표시만 바뀌고 클로브·홈택스에서 실제로 발행한 세금계산서는 취소되지 않아요(승인번호가 있으면 확인 창에서 한 번 더 알림)
+//
+// 2026-12-10 바로빌 2단계(매출처만): 발행 방법 '바로빌로 발행' — 누르면 확인 창(받는 곳·금액·시험/운영 안내) → 바로빌로 바로 발행 →
+// '바로빌 발행 내역'에서 국세청 전송 상태·승인번호 확인·전송 전 발행 취소(tax-invoice-barobill-issue.tsx). 시험 서버는 기록을 바꾸지 않음.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Bot, CheckCircle2, ChevronRight, Download, FileSpreadsheet, Info, Loader2, Search, Undo2, X, Zap } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, ChevronRight, Download, FileSpreadsheet, Info, Loader2, Search, Send, Undo2, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import {
   formatTaxBusinessNumber,
@@ -43,6 +46,8 @@ import { jsonInit, monthLabel, readData, saveResponseFile, won } from "./sales-a
 import { StatusChip } from "./tax-invoice-chips";
 import { ClobeRequestModal, type ClobeRequestInfo } from "./tax-invoice-clobe";
 import { TaxInvoiceDetailModal } from "./tax-invoice-detail";
+import { BarobillDocsPanel, BarobillIssueModal, BarobillStageChip, useBarobillDocs } from "./tax-invoice-barobill-issue";
+import type { BarobillDocView } from "@repo/shared/barobill";
 
 export { StatusChip } from "./tax-invoice-chips";
 
@@ -98,11 +103,15 @@ const CHANNEL_STORE = "doogo:tax-invoice-channel";
 
 function readChannel(): TaxInvoiceChannel {
   try {
-    return window.localStorage.getItem(CHANNEL_STORE) === "hometax" ? "hometax" : "clobe";
+    const saved = window.localStorage.getItem(CHANNEL_STORE);
+    return saved === "hometax" || saved === "barobill" ? saved : "clobe";
   } catch {
     return "clobe";
   }
 }
+
+const CHANNEL_SHORT: Record<TaxInvoiceChannel, string> = { clobe: "클로브", hometax: "엑셀", barobill: "바로빌" };
+const CHANNEL_ROW_TITLE: Record<TaxInvoiceChannel, string> = { clobe: "클로브로 이 건만 발행", hometax: "홈택스 엑셀로 이 건만 발행", barobill: "바로빌로 이 건만 발행(확인 창이 먼저 나와요)" };
 
 function writeChannel(channel: TaxInvoiceChannel) {
   try {
@@ -136,12 +145,14 @@ function kindName(kind: TaxInvoiceKind, side: TaxInvoiceSide) {
   return kind === "taxable" ? "세금계산서" : "계산서";
 }
 
-function PartnerGroupRow({ group, side, selected, busy, channel, onToggle, onOpen, onIssue, onRevert }: {
+function PartnerGroupRow({ group, side, selected, busy, channel, barobillDocs, onToggle, onOpen, onIssue, onRevert }: {
   group: TaxPartnerGroup<TaxMonthItem>;
   side: TaxInvoiceSide;
   selected: Set<string>;
   busy: string;
   channel: TaxInvoiceChannel;
+  /** 거래처·종류마다 가장 최근 바로빌 발행(보여 줄 때만) */
+  barobillDocs: Map<string, BarobillDocView> | null;
   onToggle: (item: TaxMonthItem, checked: boolean) => void;
   onOpen: (partnerKey: string, kind?: TaxInvoiceKind) => void;
   onIssue: (targets: TaxInvoiceTarget[]) => void;
@@ -160,6 +171,7 @@ function PartnerGroupRow({ group, side, selected, busy, channel, onToggle, onOpe
           const key = taxItemKey(item);
           const issuable = isIssuableTaxItem(item);
           const rowBusy = busy === `issue-${key}` || busy === `revert-${key}`;
+          const barobillDoc = barobillDocs?.get(key) ?? null;
           return (
             <li key={key} className={`tix-row${item.status ? ` is-${item.status}` : ""}${selected.has(key) ? " is-checked" : ""}`}>
               <label className="tix-row-check">
@@ -176,13 +188,14 @@ function PartnerGroupRow({ group, side, selected, busy, channel, onToggle, onOpe
               <div className="tix-row-state">
                 {side === "purchase" && <span className={`tix-chip ${item.paid ? "is-paid" : "is-unpaid"}`}>{item.paid ? "입금 · 영수" : "입금 전 · 청구"}</span>}
                 <StatusChip status={item.status} issuedAt={item.issuedAt} method={item.method} />
+                {barobillDoc && <BarobillStageChip doc={barobillDoc} compact />}
                 {item.approvalNumber && (item.status === "issued"
                   ? <small className="tix-approval-no" title="국세청 승인번호">승인 {item.approvalNumber}</small>
                   : <small className="tix-approval-no is-old" title="되돌리기 전에 적힌 승인번호(국세청 세금계산서는 그대로 있어요)">예전 승인 {item.approvalNumber}</small>)}
               </div>
               <div className="tix-row-action">
                 {issuable ? (
-                  <button type="button" className={`tix-row-issue${item.status === "prepared" ? " is-again" : ""}`} onClick={() => onIssue([{ kind: item.kind, partnerKey: item.partnerKey }])} disabled={Boolean(busy)} title={channel === "clobe" ? "클로브로 이 건만 발행" : "홈택스 엑셀로 이 건만 발행"}>
+                  <button type="button" className={`tix-row-issue${item.status === "prepared" ? " is-again" : ""}`} onClick={() => onIssue([{ kind: item.kind, partnerKey: item.partnerKey }])} disabled={Boolean(busy)} title={CHANNEL_ROW_TITLE[channel]}>
                     {rowBusy ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : null}
                     {item.status === "prepared" ? "다시 발행" : "발행"}
                   </button>
@@ -213,6 +226,9 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
   const [filter, setFilter] = useState<TaxIssueFilter>("all");
   const [detail, setDetail] = useState<{ partnerKey: string; kind: TaxInvoiceKind | null } | null>(null);
   const [clobe, setClobe] = useState<ClobeRequestInfo | null>(null);
+  const [barobillTargets, setBarobillTargets] = useState<TaxInvoiceTarget[] | null>(null);
+  // 바로빌은 매출처만(판매 수수료 세금계산서는 다음 단계) — 매입처 탭에서는 클로브로 보임
+  const activeChannel: TaxInvoiceChannel = side === "purchase" && channel === "barobill" ? "clobe" : channel;
 
   const setChannel = (next: TaxInvoiceChannel) => {
     setChannelState(next);
@@ -234,6 +250,8 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
     setFilter("all");
     void load();
   }, [load]);
+  // 운영 서버는 상태 확인이 기록(발행 완료·승인번호·취소)을 바꿀 수 있어 확인 뒤 이 달을 다시 읽음
+  const barobill = useBarobillDocs(side === "sales" ? month : null, () => void load());
 
   const groups = useMemo(() => groupTaxItemsByPartner(view?.items ?? []), [view]);
   const shown = useMemo(() => filterTaxGroups(groups, query, filter), [groups, query, filter]);
@@ -265,10 +283,17 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
 
   /** 발행: targets 없으면 그 달 발행 전 모두(원클릭), 있으면 고른 것만(체크·단건) */
   const issue = async (targets: TaxInvoiceTarget[] | null) => {
+    if (activeChannel === "barobill") {
+      // 바로빌: 바로 보내지 않고 확인 창(받는 곳·금액·메일·시험/운영)부터 — 없으면 이 달 발행 전 모두
+      const list = targets ?? (view?.items ?? []).filter(isIssuableTaxItem).map((item) => ({ kind: item.kind, partnerKey: item.partnerKey }));
+      setDetail(null);
+      if (list.length > 0) setBarobillTargets(list);
+      return;
+    }
     setBusy(targets ? (targets.length === 1 ? `issue-${taxItemKey(targets[0]!)}` : "issue-selected") : "issue");
     setDetail(null);
     try {
-      const result = await readData<IssueResult>(await apiFetch("/baljuora/admin/tax-invoices/issue", jsonInit("POST", { side, month, channel, ...(targets ? { targets } : {}) })));
+      const result = await readData<IssueResult>(await apiFetch("/baljuora/admin/tax-invoices/issue", jsonInit("POST", { side, month, channel: activeChannel, ...(targets ? { targets } : {}) })));
       const count = result.batch.count.toLocaleString("ko-KR");
       if (result.batch.channel === "clobe") {
         setClobe({ batchId: result.batch.id, side, month, count: result.batch.count, total: result.batch.totals.total, url: result.request?.url ?? null, text: result.request?.text ?? null, expiresAt: result.request?.expiresAt ?? null, reason: result.request?.reason ?? null });
@@ -334,6 +359,8 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
       "발행 전(클로브 발행 대기·홈택스 올리기 전)으로 돌아가 다시 발행할 수 있어요.",
       "DB센터 표시만 바뀌어요 — 클로브·홈택스에서 실제로 발행한 세금계산서는 취소되지 않아요."
     ];
+    const viaBarobill = targets.filter((item) => item.method === "barobill").length;
+    if (viaBarobill > 0) lines.push("", `바로빌로 발행한 ${viaBarobill.toLocaleString("ko-KR")}건은 되돌려도 바로빌 세금계산서는 그대로예요 — 취소하려면 '바로빌 발행 내역'에서 발행 취소(국세청 전송 전)를 눌러 주세요. 그대로 두면 다음 상태 확인 때 다시 발행 완료로 보여요.`);
     if (withApproval > 0) lines.push("", `승인번호가 있는 ${withApproval.toLocaleString("ko-KR")}건은 국세청에 발행된 세금계산서예요. 다시 발행하면 같은 세금계산서가 한 번 더 나가요 — 금액을 고칠 때는 클로브·홈택스에서 수정 발행하세요.`);
     if (!window.confirm(lines.join("\n"))) return;
     setBusy(targets.length === 1 ? `revert-${taxItemKey(first)}` : "revert");
@@ -414,25 +441,48 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
       {blocked && <p className="sa-notice is-warn"><AlertTriangle size={15} aria-hidden="true" /><span>공급자(두고푸드) 정보를 먼저 채워 주세요: {view.supplierProblems.join(", ")}{side === "purchase" ? " — 매출처 탭의 '공급자(두고푸드) 정보'에서" : ""}</span></p>}
 
       <div className="tix-issue-actions">
-        <div className="tix-channel" role="radiogroup" aria-label="발행 방법">
+        <div className={`tix-channel${side === "sales" ? " has-three" : ""}`} role="radiogroup" aria-label="발행 방법">
           <span className="tix-channel-label">발행 방법</span>
-          <button type="button" role="radio" aria-checked={channel === "clobe"} className={channel === "clobe" ? "is-on" : ""} onClick={() => setChannel("clobe")}>
+          <button type="button" role="radio" aria-checked={activeChannel === "clobe"} className={activeChannel === "clobe" ? "is-on" : ""} onClick={() => setChannel("clobe")}>
             <Bot size={16} aria-hidden="true" /> 클로브로 발행 <em>추천</em>
           </button>
-          <button type="button" role="radio" aria-checked={channel === "hometax"} className={channel === "hometax" ? "is-on" : ""} onClick={() => setChannel("hometax")}>
+          {side === "sales" && (
+            <button type="button" role="radio" aria-checked={activeChannel === "barobill"} className={activeChannel === "barobill" ? "is-on" : ""} onClick={() => setChannel("barobill")}>
+              <Send size={16} aria-hidden="true" /> 바로빌로 발행{barobill.view ? <em className={`tib-env is-${barobill.view.env}`}>{barobill.view.env === "test" ? "시험" : "운영"}</em> : null}
+            </button>
+          )}
+          <button type="button" role="radio" aria-checked={activeChannel === "hometax"} className={activeChannel === "hometax" ? "is-on" : ""} onClick={() => setChannel("hometax")}>
             <FileSpreadsheet size={16} aria-hidden="true" /> 홈택스 엑셀
           </button>
         </div>
         <small className="tix-channel-help">
-          {channel === "clobe"
+          {activeChannel === "clobe"
             ? <>클로브 전자세금계산서로 발행해요. 누르면 <b>'클로브 발행 대기'</b>로 기록하고 Claude에게 보낼 문구가 나와요 — Claude가 클로브 미리보기를 보여 주고, 확인하면 국세청 발행 + 받는 쪽 이메일 전송.</>
-            : <>홈택스 일괄발급 엑셀을 내려받아요. 홈택스 › 전자(세금)계산서 › 발급 › 일괄발급에 올리면 국세청으로 발행돼요.</>}
+            : activeChannel === "barobill"
+              ? barobill.view?.env === "live"
+                ? <>바로빌로 <b>바로 발행</b>해요. 누르면 받는 곳·금액을 확인하는 창이 먼저 나와요 — 발행하면 거래처 메일로 가고 다음 영업일 오후 2시 국세청으로 전송돼요(그 전에는 '바로빌 발행 내역'에서 발행 취소).</>
+                : <>바로빌 <b>시험 서버</b>로 발행해요 — 국세청으로 가지 않고, 메일은 '시험 발행 받는 메일'로 가요. 세금계산서 기록(발행 완료 표시)은 바뀌지 않아요. 누르면 확인 창이 먼저 나와요.</>
+              : <>홈택스 일괄발급 엑셀을 내려받아요. 홈택스 › 전자(세금)계산서 › 발급 › 일괄발급에 올리면 국세청으로 발행돼요.</>}
         </small>
         <button type="button" className="primary-action tix-issue-button" onClick={() => void issue(null)} disabled={!canIssue || view.pending === 0 || Boolean(busy)}>
           {busy === "issue" ? <Loader2 size={18} className="tix-spin" aria-hidden="true" /> : <Zap size={18} aria-hidden="true" />}
           {view.items.length === 0 ? `${monthLabel(month)} 발행할 세금계산서가 없어요` : view.pending === 0 ? `${monthLabel(month)} 모두 발행 완료` : `${monthLabel(month)} 발행 전 ${view.pending.toLocaleString("ko-KR")}건 모두 발행`}
         </button>
       </div>
+
+      {side === "sales" && (activeChannel === "barobill" || (barobill.view?.docs.length ?? 0) > 0) && (
+        <BarobillDocsPanel
+          month={month}
+          docs={barobill.view}
+          error={barobill.error}
+          checking={barobill.checking}
+          onCheck={() => void barobill.check()}
+          onChanged={(docs) => {
+            barobill.setView(docs);
+            void afterChange();
+          }}
+        />
+      )}
 
       {clobeBatches.length > 0 && (
         <div className="tix-batch is-clobe">
@@ -506,7 +556,7 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
           ) : (
             <ul className="tix-groups" aria-label="거래처별 세금계산서">
               {shown.map((group) => (
-                <PartnerGroupRow key={group.key} group={group} side={side} selected={selected} busy={busy} channel={channel} onToggle={toggle} onOpen={(partnerKey, kind) => setDetail({ partnerKey, kind: kind ?? null })} onIssue={(targets) => void issue(targets)} onRevert={(items) => void revert(items)} />
+                <PartnerGroupRow key={group.key} group={group} side={side} selected={selected} busy={busy} channel={activeChannel} barobillDocs={side === "sales" && (activeChannel === "barobill" || barobill.view?.env === "live") ? barobill.latest : null} onToggle={toggle} onOpen={(partnerKey, kind) => setDetail({ partnerKey, kind: kind ?? null })} onIssue={(targets) => void issue(targets)} onRevert={(items) => void revert(items)} />
               ))}
             </ul>
           )}
@@ -517,7 +567,7 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
               {selectedIssuable.length > 0 && (
                 <button type="button" className="primary-action" disabled={!canIssue || Boolean(busy)} onClick={() => void issue(selectedIssuable.map((item) => ({ kind: item.kind, partnerKey: item.partnerKey })))}>
                   {busy === "issue-selected" ? <Loader2 size={15} className="tix-spin" aria-hidden="true" /> : <Zap size={15} aria-hidden="true" />}
-                  고른 {selectedIssuable.length.toLocaleString("ko-KR")}건 발행 · {channel === "clobe" ? "클로브" : "엑셀"}
+                  고른 {selectedIssuable.length.toLocaleString("ko-KR")}건 발행 · {CHANNEL_SHORT[activeChannel]}
                 </button>
               )}
               {selectedPrepared.length > 0 && (
@@ -546,6 +596,13 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
         </div>
       )}
 
+      {activeChannel === "barobill" && (
+        <details className="tix-auto">
+          <summary>바로빌 발행은 어떻게 돼요?</summary>
+          <p>DB센터 서버가 바로빌(전자세금계산서 대행)에 바로 발행해요. 공급자는 '공급자(두고푸드) 정보'와 '바로빌 연결' 칸의 바로빌 아이디·담당자로, 공급받는자·품목·금액은 이 화면과 같은 계산으로 들어가요(면세 상품은 <b>계산서(면세)</b>, 과세 상품은 <b>세금계산서(과세)</b>). 발행하면 바로빌이 거래처 메일로 보내고, 국세청 전송설정대로 다음 영업일 오후 2시에 국세청으로 보내요 — 그 전에는 '바로빌 발행 내역'에서 <b>발행 취소</b>할 수 있고, 보낸 뒤에는 승인번호가 기록에 적혀요. 월 합계 세금계산서는 다음 달 10일까지 발급해야 해서, 그 뒤에는 바로빌이 가산세를 알려 주고 '가산세가 있어도 발급'을 골라야 나가요. 시험 서버(BAROBILL_ENV=test)에서는 국세청으로 가지 않고, 메일은 '시험 발행 받는 메일'로 가며, 세금계산서 기록은 바뀌지 않아요.</p>
+        </details>
+      )}
+
       <details className="tix-auto">
         <summary>클로브 발행은 어떻게 돼요?</summary>
         <p>DB센터 서버는 클로브를 직접 부를 수 없어서(클로브는 관리자가 연결한 Claude가 씀), '클로브로 발행'을 누르면 발행할 세금계산서를 <b>클로브 발행 대기</b>로 기록하고 Claude에게 보낼 문구(서명한 요청 주소, 72시간)를 보여 줘요. Claude가 클로브에서 공급받는자를 찾고 미리보기(공급자·공급받는자·작성일자·품목·금액·받는 이메일·중복·지연 발급)를 보여 주면, 확인한 뒤에만 발행해요. 발행된 건은 Claude가 완료 링크를 열어 이 화면에 '발행 완료'(승인번호)로 적어요. 면세 상품은 <b>계산서(면세)</b>, 과세 상품·판매 수수료는 <b>세금계산서(과세)</b>로 나가요. 클로브에 전자세금계산서용 공동인증서가 등록돼 있어야 해요.</p>
@@ -557,7 +614,7 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
           month={month}
           partnerKey={detail.partnerKey}
           initialKind={detail.kind}
-          channel={channel}
+          channel={activeChannel}
           busy={Boolean(busy)}
           onClose={() => setDetail(null)}
           onIssue={(targets) => void issue(targets)}
@@ -566,6 +623,18 @@ export function TaxInvoiceIssuePanel({ side, month, onChanged }: { side: TaxInvo
         />
       )}
       {clobe && <ClobeRequestModal info={clobe} preparedIds={clobePrepared} busy={Boolean(busy)} onClose={() => setClobe(null)} onMarkIssued={(ids) => void markIssued(ids)} />}
+      {barobillTargets && (
+        <BarobillIssueModal
+          month={month}
+          targets={barobillTargets}
+          onIssued={(docs) => barobill.setView(docs)}
+          onClose={() => {
+            setBarobillTargets(null);
+            setSelected(new Set());
+            void afterChange();
+          }}
+        />
+      )}
     </section>
   );
 }

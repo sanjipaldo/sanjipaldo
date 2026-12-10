@@ -4,6 +4,8 @@
 //  · 연동인증키(CERTKEY)는 서버 환경 변수(BAROBILL_CERT_KEY)에만 둡니다 — 화면·DB·기록에 넣지 않음.
 //  · 시험(test)·운영(live)은 서버 환경 변수 BAROBILL_ENV로 정합니다(화면에서 바꾸지 않음 — 운영 발행을 실수로 켜지 않게).
 
+import type { TaxInvoiceKind, TaxInvoiceSide } from "./tax-invoice-records";
+
 export const BAROBILL_ENVS = ["test", "live"] as const;
 export type BarobillEnv = (typeof BAROBILL_ENVS)[number];
 export const BAROBILL_ENV_LABELS: Record<BarobillEnv, string> = { test: "시험(테스트 서버)", live: "운영(실제 발행)" };
@@ -139,6 +141,20 @@ const ERROR_TEXT: Record<number, string> = {
   [-11015]: "합계 금액이 잘못되었어요.",
   [-11016]: "세액이 잘못되었어요.",
   [-11019]: "계산서 형태와 과세 형태가 맞지 않아요.",
+  [-11020]: "작성일자가 아직 오지 않은 날이라 발행할 수 없어요. 그 달이 끝난 뒤 발행해 주세요.",
+  [-11022]: "작성일자 모양(YYYYMMDD)이 잘못되었어요.",
+  [-11024]: "관리번호가 이미 쓰였어요(같은 번호로 등록된 세금계산서가 바로빌에 있어요).",
+  [-11101]: "공급자(두고) 사업자등록번호가 잘못되었어요.",
+  [-11104]: "공급자(두고) 주소가 비었거나 잘못되었어요. '공급자(두고푸드) 정보'의 주소를 확인해 주세요.",
+  [-11107]: "공급자 담당자명이 비었거나 잘못되었어요. '바로빌 연결' 칸의 담당자명을 확인해 주세요.",
+  [-11108]: "공급자(두고) 이메일이 비었거나 잘못되었어요. '공급자(두고푸드) 정보'의 이메일을 확인해 주세요.",
+  [-11110]: "공급자와 공급받는자의 사업자등록번호가 같아요.",
+  [-11201]: "공급받는자 사업자등록번호가 잘못되었어요. 매출처(셀러) 정보를 확인해 주세요.",
+  [-11204]: "공급받는자 주소가 비었거나 잘못되었어요. 매출처(셀러) 정보에 사업장 주소를 넣어 주세요.",
+  [-11207]: "공급받는자 담당자명(대표자)이 비었거나 잘못되었어요. 매출처(셀러) 정보를 확인해 주세요.",
+  [-11208]: "공급받는자 이메일 모양이 잘못되었어요. 매출처(셀러) 정보를 확인해 주세요.",
+  [-11814]: "품목의 공급일자가 작성일자와 다른 달이에요.",
+  [-24001]: "공급자 사업자번호와 바로빌 아이디가 맞지 않아요. '바로빌 연결' 칸의 '바로빌 아이디' 줄을 확인해 주세요.",
   [-24005]: "사업자번호와 바로빌 아이디가 맞지 않아요. 시험 서버와 운영 서버는 회원 정보가 따로라 아이디가 다를 수 있어요 — '바로빌 연결' 칸의 '바로빌 아이디' 줄을 확인해 주세요.",
   [-26000]: "이미 발행했거나 임시저장 상태가 아니라 발행할 수 없어요.",
   [-26001]: "이 환경(시험/운영)의 바로빌에 공동인증서가 등록되어 있지 않아요. '공동인증서 등록'에서 등록해 주세요.",
@@ -150,6 +166,8 @@ const ERROR_TEXT: Record<number, string> = {
   [-26011]: "바로빌 연동사 충전 잔액이 부족해요. '충전하기'에서 충전해 주세요.",
   [-26012]: "발급 기한이 지나 가산세가 예상돼요. 그래도 발급하려면 '가산세가 있어도 발급'을 골라 주세요.",
   [-26013]: "과세기간이 끝났거나 발행 대상이 아니에요.",
+  [-26014]: "바로빌 과금 코드를 찾지 못했어요. 바로빌(1544-9256)에 문의해 주세요.",
+  [-25102]: "관리번호가 잘못되었어요.",
   [-31002]: "국세청으로 전송할 수 없는 상태예요.",
   [-31100]: "이 환경(시험/운영)의 바로빌에 공동인증서가 등록되어 있지 않아요. '공동인증서 등록'에서 등록해 주세요.",
   [-32001]: "사업자번호가 올바르지 않아요."
@@ -210,6 +228,167 @@ export function ntsSendStateText(state: number | null | undefined, result?: stri
   const base = NTS_SEND_STATE_LABELS[state] ?? `국세청 상태 ${state}`;
   return state === 5 && result ? `${base} · ${NTS_RESULT_TEXT[result] ?? result}` : base;
 }
+
+// ─── 2단계: 바로빌 발행(매출처 세금계산서·계산서) — 서버 services/barobill-issue.ts · 화면 tax-invoice-barobill-issue.tsx ─────────
+// 바로빌 TaxInvoice 칸 값(문서 세금계산서-API 객체 정보): 세금계산서 형태 1 세금계산서 · 2 계산서 / 과세형태 1 과세 · 3 면세 / 영수 1 · 청구 2
+export function barobillInvoiceType(kind: TaxInvoiceKind) {
+  return kind === "exempt" ? 2 : 1;
+}
+export function barobillTaxType(kind: TaxInvoiceKind) {
+  return kind === "exempt" ? 3 : 1;
+}
+export function barobillPurposeType(receiptType: string | null | undefined) {
+  return receiptType === "02" ? 2 : 1;
+}
+
+/**
+ * 운영 발행 관리번호: 첫 발행 = "DG" + 기록 id 22자(barobillMgtKey) · 취소한 뒤 다시 발행 = "DR" + 두 자리 차례 + 기록 id 20자
+ * (취소·거부된 관리번호는 다시 쓸 수 없어서). 시험 서버는 기록을 만들지 않아 "DT" + 무작위 22자(서버).
+ */
+export function barobillRecordMgtKey(recordId: string, attempt = 1) {
+  if (attempt <= 1) return barobillMgtKey(recordId);
+  const body = recordId.replace(/[^0-9A-Za-z]/g, "").toUpperCase();
+  return `DR${String(Math.min(Math.max(Math.floor(attempt), 2), 99)).padStart(2, "0")}${body}`.slice(0, 24);
+}
+
+/** 바로빌 발행 한 장의 결과: 발행됨 · 실패(바로빌이 거절) · 모름(응답을 못 받음 — 상태 확인으로 알아냄) · 취소 */
+export type BarobillDocResult = "issued" | "failed" | "unknown" | "cancelled";
+export type BarobillDocView = {
+  mgtKey: string;
+  attempt: number;
+  env: BarobillEnv;
+  side: TaxInvoiceSide;
+  kind: TaxInvoiceKind;
+  month: string;
+  partnerKey: string;
+  partnerName: string;
+  businessNumber: string | null;
+  /** 운영 발행만 세금계산서 기록과 이어짐(시험 서버 발행은 기록을 바꾸지 않음) */
+  recordId: string | null;
+  supply: number;
+  tax: number;
+  total: number;
+  writeDate: string;
+  receiptType: "01" | "02";
+  /** 바로빌이 세금계산서 메일을 보낸 곳(시험 서버는 '시험 발행 받는 메일') */
+  email: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  result: BarobillDocResult;
+  code: number | null;
+  message: string | null;
+  state: number | null;
+  ntsState: number | null;
+  /** 국세청 승인번호(전송 완료 뒤) */
+  ntsSendKey: string | null;
+  ntsResult: string | null;
+  ntsSendDT: string | null;
+  ntsResultDT: string | null;
+  issueDT: string | null;
+  checkedAt: string | null;
+  cancelledAt: string | null;
+  cancelledBy: string | null;
+};
+
+export type BarobillDocStage = {
+  key: "waiting" | "sending" | "done" | "nts_failed" | "cancelled" | "failed" | "unknown";
+  label: string;
+  tone: "ok" | "warn" | "fail" | "idle";
+  /** 국세청 전송 전이라 발행 취소할 수 있음 */
+  cancellable: boolean;
+  /** 더 바뀌지 않음(상태 확인을 안 해도 됨) */
+  final: boolean;
+};
+
+/** 화면 한 줄 상태(바로빌 문서 상태조회 안내 그대로: 발급완료 3014 + 국세청 1 전송 전 = 취소 가능 · 2·3 전송 중 · 4 완료 · 5 실패 · 5031 취소) */
+export function barobillDocStage(doc: Pick<BarobillDocView, "result" | "state" | "ntsState" | "ntsResult">): BarobillDocStage {
+  if (doc.result === "failed") return { key: "failed", label: "발행 실패", tone: "fail", cancellable: false, final: true };
+  if (doc.result === "cancelled" || doc.state === 5031) return { key: "cancelled", label: "발행 취소", tone: "idle", cancellable: false, final: true };
+  if (doc.state === null || doc.state === undefined) return { key: "unknown", label: "확인 필요", tone: "warn", cancellable: false, final: false };
+  if (doc.ntsState === 4) return { key: "done", label: "국세청 전송 완료", tone: "ok", cancellable: false, final: true };
+  if (doc.ntsState === 5) return { key: "nts_failed", label: `국세청 전송 실패${doc.ntsResult ? ` · ${NTS_RESULT_TEXT[doc.ntsResult] ?? doc.ntsResult}` : ""}`, tone: "fail", cancellable: false, final: true };
+  if (doc.ntsState === 2 || doc.ntsState === 3) return { key: "sending", label: "국세청 전송 중", tone: "warn", cancellable: false, final: false };
+  if (doc.state !== 3014) return { key: "unknown", label: barobillStateText(doc.state), tone: "warn", cancellable: false, final: false };
+  return { key: "waiting", label: "발행 완료 · 국세청 전송 전", tone: "ok", cancellable: true, final: false };
+}
+
+/**
+ * 발행 한 장의 결과(화면 진행 칸): issued 발행됨 · failed 바로빌이 거절 · skipped 보내지 않음(이미 발행·주소 없음 등) ·
+ * unknown 응답을 못 받음('상태 새로 확인'으로 알아냄). late = 기한이 지나 가산세 예상(-26012, '가산세가 있어도 발급'으로 다시)
+ */
+export type BarobillIssueResult = "issued" | "failed" | "skipped" | "unknown";
+export type BarobillIssueOutcome = {
+  kind: TaxInvoiceKind;
+  partnerKey: string;
+  partnerName: string;
+  result: BarobillIssueResult;
+  ok: boolean;
+  mgtKey: string | null;
+  code: number | null;
+  message: string;
+  late: boolean;
+};
+
+/** 발행 전 확인 창(미리보기) 한 줄 — 바로빌에 묻지 않고 지금 계산·기록·지난 발행으로 */
+export type BarobillPreviewItem = {
+  kind: TaxInvoiceKind;
+  partnerKey: string;
+  partnerName: string;
+  businessNumber: string | null;
+  supply: number;
+  tax: number;
+  total: number;
+  writeDate: string;
+  receiptType: "01" | "02";
+  itemCount: number;
+  itemSummary: string | null;
+  /** 세금계산서 메일이 갈 곳(시험 서버는 '시험 발행 받는 메일' — 거래처 메일로 보내지 않음) */
+  sendTo: string | null;
+  /** 거래처(셀러) 메일 */
+  buyerEmail: string | null;
+  /** 이 까닭으로 보내지 않음(이미 발행·주소 없음·작성일자 전 등) */
+  blocked: string | null;
+  warnings: string[];
+  /** 같은 거래처·종류의 가장 최근 바로빌 발행(이 환경) */
+  lastDoc: BarobillDocView | null;
+};
+
+export type BarobillPreviewView = {
+  env: BarobillEnv;
+  side: TaxInvoiceSide;
+  month: string;
+  writeDate: string | null;
+  /** 공급자(두고) 정보에 모자란 것 — 있으면 발행 못 함 */
+  supplierProblems: string[];
+  /** 운영 서버인데 세금계산서 기록 표가 없을 때(운영 배포 전) */
+  notReady: string | null;
+  items: BarobillPreviewItem[];
+  /** 고른 것 중 이번 계산에 없는 것 */
+  notFound: number;
+  /** 보낼 수 있는 장 수 */
+  issuable: number;
+  testEmail: string | null;
+};
+
+/** 바로빌 발행 내역(이 환경·이 달) */
+export type BarobillDocsView = {
+  env: BarobillEnv;
+  side: TaxInvoiceSide;
+  month: string;
+  docs: BarobillDocView[];
+  checkedAt: string | null;
+  /** 아직 끝나지 않은 발행이 있고 확인한 지 10분이 지남 — 화면이 저절로 '상태 새로 확인' */
+  needsCheck: boolean;
+};
+
+export type BarobillIssueView = {
+  env: BarobillEnv;
+  batchId: string;
+  outcomes: BarobillIssueOutcome[];
+  /** 시간이 모자라 이번에 보내지 못한 것(화면이 이어서 부름) */
+  remaining: Array<{ kind: TaxInvoiceKind; partnerKey: string }>;
+  docs: BarobillDocsView;
+};
 
 // ─── 연결 상태(화면 '바로빌 연결' 칸) ─────────────────────────────────────────────────────────
 export type BarobillCheck = { ok: boolean; code: number | null; message: string };

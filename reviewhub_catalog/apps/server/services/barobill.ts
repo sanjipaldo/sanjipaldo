@@ -276,20 +276,32 @@ export async function getBarobillStatus(options: { refresh?: boolean } = {}): Pr
   return view;
 }
 
-/** 바로빌 화면 주소(60초 안에 열어야 함 — 바로빌 아이디로 로그인된 채 열림) */
-export async function getBarobillPageUrl(page: unknown): Promise<{ page: BarobillPage; url: string; env: BarobillEnv }> {
-  if (!isBarobillPage(page)) fail("열 바로빌 화면을 확인해 주세요.");
+/** 바로빌을 부를 준비물(연동인증키·공급자 사업자번호) — 모자라면 알아듣는 말로 막음(바로빌에 묻지 않음) */
+export async function barobillKeyContext() {
   const env = barobillEnv();
   const key = certKey();
   if (!key) fail("서버에 바로빌 연동인증키가 없어요(Vercel 환경 변수 BAROBILL_CERT_KEY).");
   const [settings, hometax] = await Promise.all([readBarobillSettings(), getHometaxSettings()]);
   const corpNum = hometax.supplier.businessNumber.replace(/\D/g, "");
   if (corpNum.length !== 10) fail("공급자(두고푸드) 정보의 사업자등록번호를 먼저 채워 주세요.");
-  if (!settings.userId) fail("두고홀딩스 바로빌 아이디를 먼저 넣어 주세요.");
-  // 이 환경(시험/운영)에 있는 아이디로 — 계정 목록을 못 읽으면 저장한 아이디 그대로
-  const { accounts, error: readError } = await readAccounts(env, key, corpNum);
-  const account = accountCheck(env, settings.userId, accounts, readError);
+  return { env, key, corpNum, settings, hometax };
+}
+
+/** 바로빌 아이디가 필요한 일(발행·화면 열기) 준비물 — 이 환경(시험/운영)에 있는 아이디로(계정 목록을 못 읽으면 저장한 아이디 그대로) */
+export async function barobillContext() {
+  const base = await barobillKeyContext();
+  if (!base.settings.userId) fail("두고홀딩스 바로빌 아이디를 먼저 넣어 주세요.");
+  const { accounts, error: readError } = await readAccounts(base.env, base.key, base.corpNum);
+  const account = accountCheck(base.env, base.settings.userId, accounts, readError);
   if (!account.ok || !account.userId) fail(account.message);
+  return { ...base, userId: account.userId, how: account.how };
+}
+
+/** 바로빌 화면 주소(60초 안에 열어야 함 — 바로빌 아이디로 로그인된 채 열림) */
+export async function getBarobillPageUrl(page: unknown): Promise<{ page: BarobillPage; url: string; env: BarobillEnv }> {
+  if (!isBarobillPage(page)) fail("열 바로빌 화면을 확인해 주세요.");
+  const { env, key, corpNum, userId, how } = await barobillContext();
+  const account = { userId, how };
   let result: string;
   try {
     result = await callBarobillString(env, "GetBaroBillURL", [["CERTKEY", key], ["CorpNum", corpNum], ["ID", account.userId], ["PWD", ""], ["TOGO", page]]);
