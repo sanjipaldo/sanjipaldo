@@ -1,0 +1,56 @@
+/* 세금계산서 매출처 '발주오라 매출처 정산과 비교'(2026-12-11 세금계산서 점검). 칸 틀·머리·칸 색은 tax-invoice-sections.css(data-sec="check").
+ * 다크 모드는 자동 다크 규칙(postcss-doogo-dark)이 바꾸고, 칸 색만 tax-invoice-sections.css 아래에서 손으로 정합니다. */
+.tbc-summary { display: flex; flex-wrap: wrap; gap: 6px; }
+.tbc-summary span { display: inline-flex; align-items: baseline; gap: 3px; padding: 6px 10px; border-radius: 999px; font-size: 13px; color: #475467; background: #f2f4f7; white-space: nowrap; }
+.tbc-summary span b { font-size: 15px; color: #101828; }
+.tbc-summary .is-same { color: #0d6a30; background: #effaf3; }
+.tbc-summary .is-explained { color: #8f5b07; background: #fcf5ea; }
+.tbc-summary .is-differs { color: #b42a2f; background: #fdf0f0; }
+
+.tbc-meta { display: grid; gap: 6px; font-size: 13.5px; line-height: 1.55; color: #475467; }
+.tbc-meta .is-warn { color: #8f5b07; }
+.tbc-note { margin: 0; font-size: 14px; color: #475467; }
+.tbc-note.is-error { color: #b42a2f; }
+
+.tbc-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0; }
+.tbc-totals div, .tbc-nums div { display: grid; gap: 2px; min-width: 0; padding: 10px 12px; border: 1px solid rgba(14, 15, 12, .12); border-radius: 12px; background: var(--tix-soft); }
+.tbc-totals dt, .tbc-nums dt { font-size: 12px; color: #667085; }
+.tbc-totals dd, .tbc-nums dd { margin: 0; font-size: 16px; font-weight: 700; color: #101828; font-variant-numeric: tabular-nums; word-break: keep-all; }
+.tbc-totals .is-diff dd, .tbc-nums .is-diff dd { color: #b54708; }
+
+.tbc-ok { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; color: #0d6a30; }
+.tbc-ok svg { flex: 0 0 auto; }
+
+.tbc-list { display: grid; gap: 10px; min-width: 0; }
+.tbc-list > ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.tbc-row { display: grid; gap: 8px; min-width: 0; padding: 12px 14px; border: 1px solid rgba(14, 15, 12, .16); border-radius: 14px; background: var(--w-canvas, #fff); }
+.tbc-row.is-differs, .tbc-row.is-onlyDoogo, .tbc-row.is-onlyBaljuora { border-color: rgba(208, 50, 56, .45); }
+.tbc-row-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.tbc-row-head strong { font-size: 15px; color: #101828; overflow-wrap: anywhere; }
+.tbc-chip { padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.tbc-chip.is-same { color: #0d6a30; background: #effaf3; }
+.tbc-chip.is-explained { color: #8f5b07; background: #fcf5ea; }
+.tbc-chip.is-differs, .tbc-chip.is-onlyDoogo, .tbc-chip.is-onlyBaljuora { color: #b42a2f; background: #fdf0f0; }
+
+.tbc-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.tbc-nums div { padding: 8px 10px; }
+.tbc-nums dd { font-size: 14.5px; }
+
+.tbc-alert { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 10px; border-radius: 10px; font-size: 13px; line-height: 1.5; color: #b42a2f; background: #fdf0f0; }
+.tbc-alert svg { flex: 0 0 auto; margin-top: 2px; }
+
+.tbc-reasons { display: grid; gap: 6px; margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.5; color: #344054; }
+.tbc-samples { display: grid; gap: 3px; margin: 4px 0 0; padding: 0; list-style: none; }
+.tbc-samples li { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 12.5px; color: #475467; }
+.tbc-samples b { font-weight: 600; color: #344054; }
+.tbc-samples span { overflow-wrap: anywhere; }
+.tbc-samples em { font-style: normal; font-weight: 700; color: #b54708; font-variant-numeric: tabular-nums; }
+
+.tbc-toggle { justify-self: start; }
+.tbc-foot { margin: 0; font-size: 12.5px; line-height: 1.55; color: #667085; }
+
+@media (max-width: 560px) {
+  .tbc-summary { width: 100%; }
+  .tbc-nums { grid-template-columns: minmax(0, 1fr); }
+  .tbc-nums div { grid-template-columns: auto auto; align-items: baseline; justify-content: space-between; }
+}

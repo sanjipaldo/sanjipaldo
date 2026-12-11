@@ -79,6 +79,7 @@ import { BAROBILL_PAGES } from "@repo/shared/barobill";
 import { getBarobillPageUrl, getBarobillStatus, saveBarobillSettings } from "../services/barobill";
 import { barobillDocUrl, cancelBarobillDoc, checkBarobillDocs, issueBarobillModify, issueWithBarobill, listBarobillDocs, previewBarobillIssue, previewBarobillModify } from "../services/barobill-issue";
 import { listGoodsInvoiceReceipts } from "../services/goods-invoice-receipts";
+import { getSellerSettlementCheck } from "../services/seller-settlement";
 
 export const baljuoraRouter = new Hono();
 // 관리자 저장·책갈피 결과가 성공하면 공개 단가표 "바뀜 표시"를 새로 적습니다(services/catalog-version.ts).
@@ -974,6 +975,15 @@ baljuoraRouter.get("/admin/tax-invoices/goods", adminRoute, async (c) => {
   }
 });
 
+// 발주오라 매출처 정산과 비교(2026-12-11 세금계산서 점검 — 그 달 매출처마다 발주오라 합계 · DB센터 판매 줄 · 세금계산서와 차이 까닭, 읽기만)
+baljuoraRouter.get("/admin/tax-invoices/baljuora-check", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await getSellerSettlementCheck(c.req.query("month"))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
 baljuoraRouter.get("/admin/tax-invoices", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await listTaxInvoiceRecords({
@@ -1331,6 +1341,8 @@ baljuoraRouter.post("/runner/:code/results", publicRoute, async (c) => {
       // 발주오라 매입처관리대장(1.19.0, 정산서 금액 맞춤 — 서비스에서 칸을 정리함)
       supplierLedger: Array.isArray(body.supplierLedger) ? body.supplierLedger : undefined,
       supplierLedgerDone: body.supplierLedgerDone && typeof body.supplierLedgerDone === "object" && !Array.isArray(body.supplierLedgerDone) ? body.supplierLedgerDone : undefined,
+      // 발주오라 매출처 정산(1.23.0, 세금계산서 점검 — 서비스에서 칸을 정리함)
+      sellerSettlement: Array.isArray(body.sellerSettlement) ? body.sellerSettlement : undefined,
       // 발주오라 묶음상품(1.16.0 — 서비스에서 칸을 정리함): 비교 때 읽은 묶음 · 다 읽음 · 보내기 결과
       bundles: Array.isArray(body.bundles) ? body.bundles : undefined,
       bundlesDone: body.bundlesDone && typeof body.bundlesDone === "object" && !Array.isArray(body.bundlesDone) ? body.bundlesDone as { complete?: unknown; error?: unknown; shape?: unknown } : undefined,

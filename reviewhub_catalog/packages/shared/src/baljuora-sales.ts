@@ -732,6 +732,28 @@ export function netSalesShippingFee(line: { salesShippingFee: number | null | un
   return (Number(line.netQuantity) || 0) > 0 ? fee : 0;
 }
 
+/**
+ * 세금계산서에 넣을 한 판매 줄의 상품 금액(2026-12-11 세금계산서 점검 — "발주오라와 금액이 같아야 세금으로 손해가 없다").
+ * 발주오라 취소·반품 요청 금액을 아는 줄(migration 039 csSalesAmount)은 발주오라 실매출처럼 공급가 × 주문 수량 − 요청의 상품 환불 금액
+ * (부분 환불·금액을 고친 환불까지 발주오라 금액 그대로 — 운영 기록에서 이 계산이 발주오라 11·12월 취소/반품 금액과 1원까지 같음),
+ * 모르는 예전 줄은 저장된 금액(공급가 × 남은 수량). 0원 아래로 내려가지 않습니다.
+ */
+export function taxSaleGoodsAmount(line: { unitPrice: number | null | undefined; quantity: number | null | undefined; amount: number | null | undefined; csSalesAmount?: number | null; csSalesShipping?: number | null }) {
+  if (line.csSalesAmount !== null && line.csSalesAmount !== undefined && Number.isFinite(Number(line.csSalesAmount))) {
+    const refund = Number(line.csSalesAmount) - (Number(line.csSalesShipping) || 0);
+    return Math.max(0, Math.round((Number(line.unitPrice) || 0) * (Number(line.quantity) || 0) - refund));
+  }
+  return Math.round(Number(line.amount) || 0);
+}
+
+/** 판매 줄 → 세금계산서 매출처 열쇠(발주오라 매출처 id → 없으면 같은 상호의 매출처 → 그래도 없으면 매출처 id 또는 "name:상호") */
+export function hometaxBuyerKeyOf(buyers: Map<string, HometaxBuyer>, sellerId: string | null | undefined, sellerName: string | null | undefined) {
+  const nameKey = `name:${sellerName ?? ""}`;
+  if (sellerId && buyers.has(sellerId)) return sellerId;
+  if (buyers.has(nameKey)) return (buyers.get(nameKey) as HometaxBuyer).key;
+  return sellerId ?? nameKey;
+}
+
 export type HometaxItem = { day: string; name: string; spec: string; quantity: number | null; unitPrice: number | null; supply: number; tax: number; note: string };
 export type HometaxInvoice = {
   kind: HometaxKind;

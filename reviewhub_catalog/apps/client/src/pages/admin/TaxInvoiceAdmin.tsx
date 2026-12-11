@@ -11,6 +11,7 @@
 //  · 같은 날 "이미 발행 완료된 건은 완료 부분에 정확하게, 발행해야 할 것들은 따로 — 메뉴 하나로 충분하면 하나로": 매출처/매입처 탭 아래
 //    큰 스위치 '발행할 것 N건 · 발행 완료 N장'(주소 ?view=done). 발행할 것 = 준비 칸 · 발행 전/대기 줄 · 발행 버튼 · 물품 대금 확인할 것 · 발행 순서,
 //    발행 완료 = 발행 완료 줄(되돌리기) · 기간 발행 기록 · 바로빌 발행 내역(국세청 전송) · 받은 물품 대금 · 발행 기록(여러 달)
+//  · 같은 날 세금계산서 점검("10월부터 발주오라와 금액이 같은지 다시 확인"): 매출처 탭에 '발주오라 매출처 정산과 비교'(tax-invoice-baljuora-check.tsx)
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AlertTriangle, Building2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileCheck2, ListChecks } from "lucide-react";
@@ -25,6 +26,7 @@ import { TaxInvoiceGoodsPanel } from "./tax-invoice-goods";
 import { TaxInvoiceHistory } from "./tax-invoice-history";
 import { BarobillConnectionCard } from "./tax-invoice-barobill";
 import { TixSectionHead } from "./tax-invoice-section";
+import { TaxInvoiceBaljuoraCheck } from "./tax-invoice-baljuora-check";
 import "./sales-admin.css";
 import "./tax-invoice.css";
 import "./tax-invoice-sections.css";
@@ -242,6 +244,8 @@ export function TaxInvoiceAdmin() {
         </div>
       )}
       {view === "todo" && tab === "sales" && <SalesSyncCard sync={sync} onDone={() => { void loadSync(); refreshAll(); }} compact />}
+      {/* 발주오라 매출처 정산과 비교(2026-12-11 세금계산서 점검) — 발행할 것·발행 완료 모두 */}
+      {tab === "sales" && <TaxInvoiceBaljuoraCheck key={`check-${month}-${panelRevision}`} month={month} />}
       {view === "todo" && <SupplierSettingsCard onSaved={refreshAll} />}
       {view === "todo" && <BarobillConnectionCard refreshKey={panelRevision} />}
       <div role="tabpanel" aria-label={`${TAX_INVOICE_SIDE_LABELS[tab]} 세금계산서 — ${view === "todo" ? "발행할 것" : "발행 완료"}`} key={`${tab}-${view}-${panelRevision}`}>

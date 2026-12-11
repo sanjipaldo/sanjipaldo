@@ -62,6 +62,8 @@ import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSalesLines, baljuoraSyncJobs, baljuoraSyncStore, categories, externalProductLinks, products, shippingPolicies, type BaljuoraSyncJob } from "../db/schema";
 import { finishSupplierLedger, ingestSupplierLedger, supplierLedgerReady, supplierLedgerStepNames } from "./baljuora-supplier-ledger";
 import { settlementStartDate } from "./supplier-settlement";
+import { sellerSettlementMonths, taxSyncStart } from "@repo/shared/seller-settlement";
+import { ingestSellerSettlement, type SellerSettlementSyncResult } from "./seller-settlement";
 import { addSuppliersFromSalesLines, finalizeSalesSync, ingestBaljuoraDashboard, ingestBaljuoraSuppliers, ingestBuyers, ingestPriorCsLines, ingestProductTax, ingestSalesLines, isMissingSalesTable, knownTaxProductIds, orderSyncFacts, salesRangeFor } from "./baljuora-sales";
 import { asProductInput } from "./catalog-excel";
 import { createCategoryFallback } from "./category-fallback";
@@ -171,7 +173,8 @@ export type PushPlanItem = {
 // purchases(책갈피 1.17.0, 2026-12-01 '발주일 기준 주 정산'): 발주일 기준으로도 한 번 더 읽어 기간 앞에 주문했지만 기간 안에 발주한 줄까지 받음
 // supplierLedger(책갈피 1.19.0, 2026-12-04 '정산서 = 발주오라 매입처관리대장'): 발주오라 정산 > 매입처관리대장을 매입처마다 start~end로 읽음.
 //   names = 이 기간 DB센터 판매 줄의 매입처 이름(발주오라 정산 목록에 안 보여도 그 매입처는 읽음)
-export type SalesStep = { start: string; end: string; buyers: boolean; knownTax: string[]; suppliers?: boolean; dashboard?: boolean; priorCs?: { start: string; end: string } | null; purchases?: boolean; supplierLedger?: { start: string; end: string; names: string[] } | null };
+// sellerSettlement(책갈피 1.23.0, 2026-12-11 세금계산서 점검): 발주오라 정산 > 매출처 정산을 달마다(months) 읽어 매출처별 판매·취소/반품·전표·합계를 보냄
+export type SalesStep = { start: string; end: string; buyers: boolean; knownTax: string[]; suppliers?: boolean; dashboard?: boolean; priorCs?: { start: string; end: string } | null; purchases?: boolean; supplierLedger?: { start: string; end: string; names: string[] } | null; sellerSettlement?: { months: string[] } | null };
 // 운영 홈 동기화 버튼(2026-11-27): orders = 주문 동기화(발주오라 → DB센터 주문·매출처·매입처), products = 상품 동기화(비교 → DB센터 변경 보내기)
 // full = 전체 동기화(2026-11-30): 비교 + 주문·매출처·매입처를 한 번에 읽고 → 발주오라 변경을 DB센터에 반영 → 같은 창에서 DB센터 변경 보내기
 export type OpsSyncKind = "orders" | "products" | "full";
@@ -243,6 +246,8 @@ export type RunnerResultInput = {
   // 발주오라 매입처관리대장(1.19.0): 매입처마다 { supplierId, name, from, to, complete, underlyingBond, items } · 다 읽음 { complete, error, from, to, list }
   supplierLedger?: unknown[];
   supplierLedgerDone?: unknown;
+  // 발주오라 매출처 정산(1.23.0, 2026-12-11 세금계산서 점검): 달마다 { month, from, to, complete, error, rows, fields }
+  sellerSettlement?: unknown[];
   // 발주오라 묶음상품(1.16.0): 비교 때 읽은 묶음(여러 번에 나눠 옴) · 다 읽음(complete·error·등록 본문 모양) · 보내기 결과
   bundles?: unknown[];
   bundlesDone?: { complete?: unknown; error?: unknown; shape?: unknown } | null;
@@ -274,7 +279,7 @@ type JobResults = {
   received: number;
   bundles?: number;
   categoryTree?: CategoryTreeResult;
-  sales?: { lines: number; buyers: number; taxRead: number; done: boolean; complete: boolean; error: string | null; suppliers?: SupplierSyncResult; dashboard?: { read: number; failed: number }; priorCs?: number; supplierLedger?: SupplierLedgerSyncResult };
+  sales?: { lines: number; buyers: number; taxRead: number; done: boolean; complete: boolean; error: string | null; suppliers?: SupplierSyncResult; dashboard?: { read: number; failed: number }; priorCs?: number; supplierLedger?: SupplierLedgerSyncResult; sellerSettlement?: SellerSettlementSyncResult };
   // 비교 때 읽은 발주오라 상품 수(묶음 제외): 전체 · 판매중 · 품절 · 노출 · 미노출 · 미노출이면서 품절(2026-11-27)
   states?: BaljuoraStateCounts;
   // 비교 중에만: 발주오라 상품 id → [등록일시 ms, 목록 순서]. 끝까지 읽으면 STORE_ORDER로 옮기고 작업 기록에서는 뺍니다.
@@ -768,9 +773,19 @@ async function buildBundleReadStep(relations: "all" | "changed"): Promise<Bundle
 }
 
 // 판매·매출처 읽기 범위(이번 달 포함 최근 N개월). 판매 표(036)가 없으면(운영 배포 전) 판매는 빼고 null.
+// 테스트용: 세금계산서 때문에 늘 다시 읽는 첫날을 정함(null = 실제 규칙 taxSyncStart(오늘) · "9999-12-31"처럼 먼 날이면 기간을 늘리지 않음)
+let taxSyncStartOverride: string | null = null;
+export function setTaxSyncStartForTest(value: string | null) {
+  taxSyncStartOverride = value;
+}
+
 async function buildSalesStep(months: number): Promise<SalesStep | null> {
   try {
-    const range = salesRangeFor(months);
+    // 세금계산서(2026-12-11 점검): 지금 부가세 신고 기간(신고 전이면 지난 기간)의 주문은 '판매 개월 수'와 상관없이 늘 다시 읽습니다
+    // — 예전에는 기본 2개월이라 12월부터 10월 주문을 다시 읽지 않아, 10월 주문을 나중에 취소·반품해도 DB센터에 들어오지 않았습니다.
+    const base = salesRangeFor(months);
+    const taxStart = taxSyncStartOverride ?? taxSyncStart(base.end);
+    const range = taxStart < base.start ? { start: taxStart, end: base.end } : base;
     // dashboard: 발주오라 대시보드 숫자(statistics/…)도 함께 읽어 DB센터 판매 숫자와 맞춰 봅니다(책갈피 1.11.0).
     // priorCs: 앞 달 1일 ~ 기간 시작 전날 주문의 취소·반품 요청(책갈피 1.13.1, 처리일 기준 취소·반품 규칙용)
     const priorCs = { start: `${nextMonthKey(range.start.slice(0, 7), -1)}-01`, end: addDays(range.start, -1) };
@@ -778,7 +793,9 @@ async function buildSalesStep(months: number): Promise<SalesStep | null> {
     // supplierLedger: 정산서를 발주오라 매입처관리대장과 같게(2026-12-04) — 기간 앞 주(정산 기간이 걸친 주)부터, 정산 시작일 전은 읽지 않음
     const ledgerStart = addDays(range.start, -7) < settlementStartDate() ? settlementStartDate() : addDays(range.start, -7);
     const supplierLedger = ledgerStart <= range.end && (await supplierLedgerReady()) ? { start: ledgerStart, end: range.end, names: await supplierLedgerStepNames(ledgerStart) } : null;
-    return { ...range, buyers: true, knownTax: await knownTaxProductIds(), dashboard: true, priorCs, purchases: true, supplierLedger };
+    // sellerSettlement: 발주오라 매출처 정산(매출처관리대장 달 합계)을 읽는 기간과 같은 달마다 — 세금계산서 화면 '발주오라와 비교'(2026-12-11)
+    const sellerSettlement = { months: sellerSettlementMonths(range.start, range.end) };
+    return { ...range, buyers: true, knownTax: await knownTaxProductIds(), dashboard: true, priorCs, purchases: true, supplierLedger, sellerSettlement };
   } catch (error) {
     if (isMissingSalesTable(error)) return null;
     throw error;
@@ -1788,6 +1805,21 @@ export async function ingestRunnerResults(code: string, input: RunnerResultInput
           console.warn("[baljuora-supplier-ledger] 저장하지 못했어요", ledgerState.error);
         }
         sales.supplierLedger = ledgerState;
+      }
+      // 발주오라 매출처 정산(1.23.0) — 세금계산서 화면 '발주오라와 비교'. 못 읽어도 주문 동기화는 그대로 끝납니다.
+      if (salesStep.sellerSettlement && Array.isArray(input.sellerSettlement) && input.sellerSettlement.length > 0) {
+        const settlementState: SellerSettlementSyncResult = sales.sellerSettlement ?? { months: 0, rows: 0, failed: 0, error: null };
+        try {
+          const got = await ingestSellerSettlement(row.id, salesStep.sellerSettlement.months, input.sellerSettlement);
+          settlementState.months += got.months;
+          settlementState.rows += got.rows;
+          settlementState.failed += got.failed;
+          if (got.error) settlementState.error = collapseName(got.error).slice(0, 300);
+        } catch (error) {
+          settlementState.error = collapseName(error instanceof Error ? error.message : String(error)).slice(0, 300);
+          console.warn("[seller-settlement] 저장하지 못했어요", settlementState.error);
+        }
+        sales.sellerSettlement = settlementState;
       }
       const finishing = Boolean(input.salesDone) || (Boolean(input.final) && (sales.lines > 0 || sales.buyers > 0));
       if (finishing && !sales.done) {

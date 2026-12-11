@@ -16,6 +16,10 @@ import { addDays, nextMonthKey, seoulDateKey } from "@repo/shared/supplier-porta
 
 process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "baljuora-numbers-")), "test.db")}`;
 const { default: app } = await import("../_core/create-app");
+// 이 파일의 시나리오는 주문 동기화 기간 = '판매 개월 수'(예전 규칙)로 짰습니다. 세금계산서 때문에 부가세 신고 기간 첫날부터 늘 다시 읽는
+// 규칙(2026-12-11, taxSyncStart)은 seller-settlement.route.test.ts에서 따로 봅니다.
+const { setTaxSyncStartForTest } = await import("../services/baljuora-sync");
+setTaxSyncStartForTest("9999-12-31");
 const { executeSql } = await import("../_core/db");
 const { applyMigrations, fetchWithAuth, resetDatabase, signUpAndGetToken } = await import("../_test/helpers");
 

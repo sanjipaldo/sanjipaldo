@@ -38,11 +38,15 @@
  *     오른쪽 아래 동기화 버튼 위 '동기화 취소'(작업 중·로그인 기다리는 중) · 진행 패널 '동기화 취소' → 확인 → 이 창의 요청을 바로 끊고
  *     DB센터에 POST /runner/:code/cancel(지금 작업·이어 가는 작업·로그인 기다리던 작업·앞 작업 뒤에 기다리던 작업) → 버튼 '동기화 취소됨'.
  *     DB센터 운영 홈에서 취소하면 진행 알림의 409를 보고 바로 멈추고, 오류(빨강)가 아니라 '동기화 취소됨'으로 끝납니다.
+ * 17) (1.23.0) 세금계산서 점검(2026-12-11 관리자 요청 "DB센터에서 세금계산서를 발행하니 발주오라와 금액이 같아야 한다 · 10월부터 다시 확인"):
+ *     주문 동기화·전체 동기화 때 발주오라 정산 > 매출처 정산(GET merchant/settlements/sellers?startDate&endDate)을 달마다 읽어
+ *     매출처마다 판매·취소/반품·전표·합계만 보냅니다(연락처·주소·계좌·메모는 보내지 않음, 못 읽어도 주문 동기화는 그대로).
+ *     주문 기간이 길어 발주오라가 거절하면(400) 한 달씩 나눠 읽습니다(DB센터가 부가세 신고 기간 첫날부터 읽게 해서 기간이 길어짐).
  */
 (function () {
   "use strict";
 
-  var VERSION = "1.22.0";
+  var VERSION = "1.23.0";
   var API_BASE = "https://api.baljuora.com/";
   var PRICE_FIELDS = ["supplyPrice", "consumerPrice", "purchaseCost", "groupPrice"];
   // 상품명은 상품 정보 저장(PUT products/:id/info), 카테고리는 상품 수정(PUT products/:id)으로 따로 보냅니다(1.9.1, 아래 applyCategory).
@@ -1101,6 +1105,56 @@
     var known = SETTLEMENT_ACTIVITY_FIELDS.filter(function (key) { return key in record; });
     var active = known.length === 0 ? null : known.some(function (key) { var value = toNumber(record[key]); return value !== null && value !== 0; });
     return { id: id, name: name, active: active };
+  }
+
+  // 정산 매출처 목록(merchant/settlements/sellers, 1.23.0) 한 줄 → 매출처 id·상호·사업자번호(숫자)와 금액 칸만(매입처 쪽과 같은 모양:
+  // salesAmount·csAmount·voucherAmount·salesTotal·totalPaymentAmount — 칸 이름이 다르면 비슷한 이름을 찾고, 못 찾으면 null).
+  function settlementSellerRowOf(record) {
+    if (!isObject(record)) return null;
+    var nested = isObject(record.seller) ? record.seller : null;
+    var id = pickString(record, ["sellerId"]) || (nested ? pickString(nested, ["id"]) : null) || pickString(record, ["id"]);
+    if (!id) return null;
+    function amount(keys) {
+      for (var index = 0; index < keys.length; index += 1) {
+        if (keys[index] in record) {
+          var value = toNumber(record[keys[index]]);
+          if (value !== null) return value;
+        }
+      }
+      return null;
+    }
+    var business = pickString(record, ["businessNumber"]) || (nested ? pickString(nested, ["businessNumber"]) : null);
+    return {
+      id: id,
+      name: pickString(record, ["companyName", "sellerName", "name"]) || (nested ? pickString(nested, ["companyName", "name"]) : null) || "",
+      businessNumber: business ? String(business).replace(/\D/g, "").slice(0, 13) : null,
+      sales: amount(["salesAmount", "saleAmount", "sellAmount", "orderAmount", "totalSalesAmount"]),
+      cs: amount(["csAmount", "salesCsAmount", "cancelAmount", "returnAmount"]),
+      voucher: amount(["voucherAmount", "salesVoucherAmount"]),
+      total: amount(["salesTotal", "saleTotal", "salesTotalAmount", "totalSales"]),
+      payment: amount(["totalPaymentAmount", "totalDepositAmount", "depositAmount", "totalCollectionAmount", "paymentAmount", "receivedAmount"])
+    };
+  }
+
+  // 달(YYYY-MM)의 마지막 날 · 기간을 달마다 나누기(1.23.0)
+  function monthLastDay(month) {
+    var year = Number(month.slice(0, 4));
+    var value = Number(month.slice(5, 7));
+    var day = new Date(Date.UTC(year, value, 0)).getUTCDate();
+    return month + "-" + (day < 10 ? "0" + day : String(day));
+  }
+  function monthChunks(start, end) {
+    var chunks = [];
+    var month = start.slice(0, 7);
+    for (var guard = 0; guard < 36 && month <= end.slice(0, 7); guard += 1) {
+      var from = month === start.slice(0, 7) ? start : month + "-01";
+      var last = monthLastDay(month);
+      chunks.push({ start: from, end: last < end ? last : end });
+      var year = Number(month.slice(0, 4));
+      var value = Number(month.slice(5, 7));
+      month = value === 12 ? (year + 1) + "-01" : year + "-" + (value + 1 < 10 ? "0" + (value + 1) : String(value + 1));
+    }
+    return chunks;
   }
 
   // 상품명 비교(1.9.2): 발주오라는 상품명이 같은 상품의 신규 등록을 거절합니다("이미 존재하는 상품 명 입니다: …").
@@ -2324,6 +2378,63 @@
       return out;
     }
 
+    // 매출처 정산(1.23.0, 세금계산서 점검): 달마다 발주오라 정산 > 매출처 정산을 읽어 그 달 한 묶음씩 보냅니다.
+    // 기간 조건(startDate·endDate)은 꼭 보냅니다 — 빼고 읽으면 전체 기간 숫자가 와서 달 비교가 틀어지므로, 거절되면 그 달은 '못 읽음'으로 둡니다.
+    async function readSellerSettlement(settlementStep, report) {
+      var out = { months: 0, rows: 0, failed: 0, error: null };
+      var months = (settlementStep.months || []).filter(function (month) { return /^\d{4}-\d{2}$/.test(month); }).slice(-12);
+      for (var index = 0; index < months.length; index += 1) {
+        var month = months[index];
+        var entry = { month: month, from: month + "-01", to: monthLastDay(month), complete: false, error: null, rows: [], fields: [] };
+        report.progress(index, months.length, "발주오라 매출처 정산(" + month + ")을 읽는 중…");
+        try {
+          var raw = await listAll("merchant/settlements/sellers", { startDate: entry.from, endDate: entry.to }, {
+            limit: 100,
+            maxPages: 50,
+            onStructure: function (shape) { if (!state.structure.settlementSellers) state.structure.settlementSellers = shape; }
+          });
+          var first = raw.find(isObject);
+          entry.fields = first ? Object.keys(first).slice(0, 40) : [];
+          entry.rows = raw.map(settlementSellerRowOf).filter(Boolean).slice(0, 3000);
+          entry.complete = true;
+          out.months += 1;
+          out.rows += entry.rows.length;
+        } catch (error) {
+          if (error && error.status === 401) throw error;
+          out.failed += 1;
+          entry.error = describeError(error);
+          if (state.errors.length < 30) state.errors.push({ path: "GET merchant/settlements/sellers", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+        }
+        await sendResults(report, { final: false, sellerSettlement: [entry] });
+      }
+      if (out.failed > 0) out.error = "매출처 정산 " + out.failed + "개월을 읽지 못했습니다.";
+      report.log("발주오라 매출처 정산 " + out.months + "개월(" + out.rows + "곳)을 보냈습니다." + (out.failed ? " 못 읽은 달 " + out.failed + "개월" : ""), out.failed > 0);
+      return out;
+    }
+
+    // 주문 상품 줄 읽기(1.23.0): 기간이 길어 발주오라가 거절하면(400) 한 달씩 나눠 읽고 같은 줄은 한 번만 둡니다.
+    async function readOrderRange(rangeType, start, end, options) {
+      try {
+        return await listAll("orders/items", { rangeType: rangeType, startDate: start, endDate: end }, options);
+      } catch (error) {
+        var chunks = monthChunks(start, end);
+        if (!error || error.status !== 400 || chunks.length < 2) throw error;
+        state.errors.push({ path: "GET orders/items (" + rangeType + " range)", status: 400, messages: ["한 달씩 나눠 읽음"].concat(messagesOf(error).slice(0, 2)) });
+        var seenIds = {};
+        var all = [];
+        for (var index = 0; index < chunks.length; index += 1) {
+          var part = await listAll("orders/items", { rangeType: rangeType, startDate: chunks[index].start, endDate: chunks[index].end }, Object.assign({}, options, { onStructure: index === 0 ? options.onStructure : undefined }));
+          part.forEach(function (item) {
+            var id = isObject(item) && item.id ? String(item.id) : null;
+            if (id && seenIds[id]) return;
+            if (id) seenIds[id] = true;
+            all.push(item);
+          });
+        }
+        return all;
+      }
+    }
+
     async function runSales(step, report, options) {
       var opts = options || {};
       if (!opts.taxMap) watchThrottle(report, { done: 0, total: 0, label: "판매·매출처 읽기" });
@@ -2413,7 +2524,7 @@
       var lines = [];
       var statusPairs = null;
       try {
-        var rawItems = await listAll("orders/items", { rangeType: "order", startDate: step.start, endDate: step.end }, {
+        var rawItems = await readOrderRange("order", step.start, step.end, {
           limit: 100,
           maxPages: 3000,
           optionalParams: ["rangeType"],
@@ -2447,7 +2558,7 @@
         try {
           var readIds = {};
           lines.forEach(function (line) { readIds[line.id] = true; });
-          var purchaseRaw = await listAll("orders/items", { rangeType: "purchase", startDate: step.start, endDate: step.end }, {
+          var purchaseRaw = await readOrderRange("purchase", step.start, step.end, {
             limit: 100,
             maxPages: 3000,
             optionalParams: ["rangeType"],
@@ -2524,11 +2635,22 @@
           } catch (ignored) { /* 끝 보고가 실패해도 주문 동기화는 계속 */ }
         }
       }
+      // 1.23.0: 발주오라 정산 > 매출처 정산(세금계산서 화면 '발주오라와 비교'). 못 읽어도 주문 동기화는 그대로.
+      var settlementStats = null;
+      if (step.sellerSettlement && Array.isArray(step.sellerSettlement.months) && step.sellerSettlement.months.length > 0) {
+        try {
+          settlementStats = await readSellerSettlement(step.sellerSettlement, report);
+        } catch (error) {
+          state.errors.push({ path: "sellerSettlement", status: error.status || 0, messages: messagesOf(error).slice(0, 3) });
+          report.log("매출처 정산을 읽지 못했습니다(주문 동기화는 그대로): " + describeError(error), true);
+          settlementStats = { error: describeError(error) };
+        }
+      }
       var isFinal = opts.final !== false;
       await sendResults(report, {
         final: isFinal,
         salesDone: { complete: result.complete, error: result.error },
-        diagnostics: isFinal ? diagnostics({ sales: { start: step.start, end: step.end, lines: result.lines, buyers: result.buyers, suppliers: result.suppliers, taxRead: unknown.length, complete: result.complete, csLines: lines.filter(function (line) { return line.cs && line.cs.length > 0; }).length, priorCsLines: priorCount, statusPairs: statusPairs, purchase: purchaseStats(lines, purchaseExtra), supplierLedger: ledgerStats } }) : undefined
+        diagnostics: isFinal ? diagnostics({ sales: { start: step.start, end: step.end, lines: result.lines, buyers: result.buyers, suppliers: result.suppliers, taxRead: unknown.length, complete: result.complete, csLines: lines.filter(function (line) { return line.cs && line.cs.length > 0; }).length, priorCsLines: priorCount, statusPairs: statusPairs, purchase: purchaseStats(lines, purchaseExtra), supplierLedger: ledgerStats, sellerSettlement: settlementStats } }) : undefined
       });
       return result;
     }

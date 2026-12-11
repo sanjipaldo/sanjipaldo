@@ -16,6 +16,8 @@
 /* '발행 완료' 보기(2026-12-11 두 번째): 발행 완료 칸 초록 · 발행 기록 하늘색(같은 보기에서 초록 칸과 섞이지 않게) */
 .tix-page [data-sec="done"] { --tix-tone: #16a34a; --tix-ink: #0d6a30; --tix-soft: #effaf3; --tix-soft-2: #d9f2e2; --tix-line: rgba(22, 163, 74, .42); }
 .tix-page [data-sec="history"] { --tix-tone: #0284c7; --tix-ink: #025f8f; --tix-soft: #eef7fc; --tix-soft-2: #d7ebf6; --tix-line: rgba(2, 132, 199, .42); }
+/* 매출처 탭 '발주오라 매출처 정산과 비교'(2026-12-11 세금계산서 점검 — 매출처 탭에서 쓰지 않는 주황) */
+.tix-page [data-sec="check"] { --tix-tone: #ea580c; --tix-ink: #9a3412; --tix-soft: #fff4ec; --tix-soft-2: #ffe6d5; --tix-line: rgba(234, 88, 12, .42); }
 /* 매출처 탭 '판매·매출처 불러오기'(공용 SalesSyncCard — 모양은 다른 화면 그대로, 이 화면에서만 칸 틀을 맞춤) */
 .tix-page > .sa-sync-card { --tix-tone: #0891b2; --tix-ink: #05677f; --tix-soft: #eaf6f8; --tix-soft-2: #d7edf3; --tix-line: rgba(8, 145, 178, .42); }
 /* 먼저 채워야 하는 칸(공급자 정보 · 바로빌 연결이 막힘)은 빨간 띠 */
@@ -162,6 +164,7 @@ html[data-theme="dark"] .tix-page [data-sec="goods"] { --tix-tone: #fbbf24; --ti
 html[data-theme="dark"] .tix-page [data-sec="howto"] { --tix-tone: #a5b4fc; --tix-ink: #c7d2fe; --tix-soft: #232a3f; --tix-soft-2: #343d55; --tix-line: rgba(165, 180, 252, .36); }
 html[data-theme="dark"] .tix-page [data-sec="done"] { --tix-tone: #4ade80; --tix-ink: #86efac; --tix-soft: #16302a; --tix-soft-2: #1b4634; --tix-line: rgba(74, 222, 128, .36); }
 html[data-theme="dark"] .tix-page [data-sec="history"] { --tix-tone: #38bdf8; --tix-ink: #7dd3fc; --tix-soft: #172b3b; --tix-soft-2: #1c3f54; --tix-line: rgba(56, 189, 248, .36); }
+html[data-theme="dark"] .tix-page [data-sec="check"] { --tix-tone: #fb923c; --tix-ink: #fdba74; --tix-soft: #2c2219; --tix-soft-2: #46301f; --tix-line: rgba(251, 146, 60, .36); }
 html[data-theme="dark"] .tix-view { --view-tone: #fb923c; --view-ink: #fdba74; --view-soft: #2e2420; --view-soft-2: #47302a; border-color: rgba(238, 242, 247, .18); color: #eef2f7; background: #141b26; }
 html[data-theme="dark"] .tix-view.is-done { --view-tone: #4ade80; --view-ink: #86efac; --view-soft: #16302a; --view-soft-2: #1b4634; }
 html[data-theme="dark"] .tix-view.is-on { border-color: var(--view-tone); background: var(--view-soft); box-shadow: inset 0 0 0 1px var(--view-tone); }

@@ -42,7 +42,9 @@ import {
   MAX_SUPPLIERS_PER_POST,
   SALES_EXCLUDED_STATUSES,
   buildHometaxInvoices,
+  hometaxBuyerKeyOf,
   netSalesShippingFee,
+  taxSaleGoodsAmount,
   DEFAULT_CS_RULE,
   cleanCsRequests,
   csAmountsOf,
@@ -1457,11 +1459,11 @@ async function hometaxData(month: string) {
   };
   const where = and(gte(baljuoraSalesLines.saleDate, start), lte(baljuoraSalesLines.saleDate, end), revenueWhere());
   // 취소·반품 배송비 환불(migration 039 csSalesShipping, 2026-12-11 씽포유) — 039 전 DB(운영 DB를 쓰는 미리보기)면 그 칸 없이 읽고 예전 규칙(전량 취소·반품 줄 0원)
-  type Line = Awaited<ReturnType<typeof selectBase>>[number] & { csSalesShipping?: number | null };
+  type Line = Awaited<ReturnType<typeof selectBase>>[number] & { csSalesAmount?: number | null; csSalesShipping?: number | null };
   function selectBase() { return db.select(fields).from(baljuoraSalesLines).where(where); }
   const withCs = await salesCsColumnsReady();
   const [rawLines, buyerRows, settings] = await Promise.all([
-    withCs ? db.select({ ...fields, csSalesShipping: baljuoraSalesLines.csSalesShipping }).from(baljuoraSalesLines).where(where) : selectBase(),
+    withCs ? db.select({ ...fields, csSalesAmount: baljuoraSalesLines.csSalesAmount, csSalesShipping: baljuoraSalesLines.csSalesShipping }).from(baljuoraSalesLines).where(where) : selectBase(),
     db.select().from(baljuoraBuyers),
     getHometaxSettings()
   ]);
@@ -1477,8 +1479,7 @@ async function hometaxData(month: string) {
   }
   const taxSources = { baljuora: 0, category: 0, default: 0 };
   const saleLines: HometaxSaleLine[] = lines.map((line) => {
-    const nameKey = `name:${line.sellerName ?? ""}`;
-    const buyerKey = line.sellerId && buyers.has(line.sellerId) ? line.sellerId : buyers.has(nameKey) ? (buyers.get(nameKey) as HometaxBuyer).key : line.sellerId ?? nameKey;
+    const buyerKey = hometaxBuyerKeyOf(buyers, line.sellerId, line.sellerName);
     const source = line.taxSource === "baljuora" || line.taxSource === "category" ? line.taxSource : "default";
     taxSources[source] += 1;
     const isOverseas = overseas ? isOverseasLine(overseas, line) : false;
@@ -1489,7 +1490,8 @@ async function hometaxData(month: string) {
       productName: line.productName,
       quantity: line.netQuantity,
       unitPrice: line.unitPrice,
-      amount: line.amount,
+      // 발주오라 취소·반품 요청의 상품 환불 금액 그대로(부분 환불 포함) — 예전 줄은 공급가 × 남은 수량(2026-12-11 세금계산서 점검)
+      amount: taxSaleGoodsAmount({ unitPrice: line.unitPrice, quantity: line.quantity, amount: line.amount, csSalesAmount: line.csSalesAmount ?? null, csSalesShipping: line.csSalesShipping ?? null }),
       // 취소·반품 배송비 환불(− 회수비)을 뺀 배송비 — 100% 환불한 주문은 0원(2026-12-11 씽포유)
       shippingFee: netSalesShippingFee({ salesShippingFee: line.salesShippingFee, netQuantity: line.netQuantity, csSalesShipping: line.csSalesShipping ?? null }),
       isTaxable: isOverseas ? false : Boolean(line.isTaxable),

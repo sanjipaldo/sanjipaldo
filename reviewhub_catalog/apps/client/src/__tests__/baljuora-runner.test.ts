@@ -1584,7 +1584,7 @@ describe("주소의 작업 코드(#doogo-sync=)", () => {
 
 // ─── 판매·매출처 읽기(1.7.0, 2026-11-23 관리자 요청 "1차 개발") ─────────────────
 // 발주오라 주문 목록 화면 공용 코드(GET orders/items, 커서 meta.nextCursor)와 매출처 상세 화면 칸(merchant/sellers)을 흉내 냅니다.
-function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCursor?: string; suppliers?: any[] | "fail"; priorStart?: string; priorItems?: any[] | "fail"; purchaseItems?: any[] | "fail"; settlementSuppliers?: any[] | "fail"; ledger?: Record<string, any[] | "fail"> } = {}) {
+function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCursor?: string; suppliers?: any[] | "fail"; priorStart?: string; priorItems?: any[] | "fail"; purchaseItems?: any[] | "fail"; settlementSuppliers?: any[] | "fail"; ledger?: Record<string, any[] | "fail">; settlementSellers?: Record<string, any[] | "fail">; maxOrderRangeDays?: number } = {}) {
   const sellers: any[] = [
     {
       id: "s-1", merchantId: "m-1", groupId: "grp-1", username: "greenmarket", name: "박담당", phone: "010-1111-2222", email: "green@example.com",
@@ -1631,6 +1631,12 @@ function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCurso
       if (!options.settlementSuppliers || options.settlementSuppliers === "fail") return jsonResponse(500, { statusCode: 500, message: "Internal Server Error" });
       return jsonResponse(200, { statusCode: 200, data: { items: options.settlementSuppliers, meta: { nextCursor: null } } });
     }
+    // 발주오라 정산 > 매출처 정산(1.23.0): 기간(startDate·endDate)마다 매출처별 판매·취소/반품·전표·합계 — 이 흉내는 시작 달로 고름
+    if (method === "GET" && path === "merchant/settlements/sellers") {
+      const rows = options.settlementSellers?.[(url.searchParams.get("startDate") ?? "").slice(0, 7)];
+      if (!rows || rows === "fail") return jsonResponse(500, { statusCode: 500, message: "Internal Server Error" });
+      return jsonResponse(200, { statusCode: 200, data: { items: rows, meta: { nextCursor: null } } });
+    }
     if (method === "GET" && path.startsWith("merchant/settlements/ledger/supplier/")) {
       const id = decodeURIComponent(path.slice("merchant/settlements/ledger/supplier/".length));
       const rows = options.ledger?.[id];
@@ -1650,6 +1656,11 @@ function createSalesFake(options: { rejectRangeType?: boolean; failOrdersAtCurso
       return detail ? jsonResponse(200, { statusCode: 200, data: detail }) : jsonResponse(404, { statusCode: 404, message: "Not Found" });
     }
     if (method === "GET" && path === "orders/items") {
+      // 기간이 길면 거절하는 발주오라(1.23.0 대비 — 실제 한도는 모름): 그러면 책갈피가 한 달씩 나눠 읽음
+      if (options.maxOrderRangeDays !== undefined) {
+        const days = (Date.parse(url.searchParams.get("endDate") ?? "") - Date.parse(url.searchParams.get("startDate") ?? "")) / 86_400_000;
+        if (days > options.maxOrderRangeDays) return jsonResponse(400, { statusCode: 400, message: ["조회 기간은 최대 2개월까지 가능합니다."], error: "Bad Request" });
+      }
       if (options.rejectRangeType && url.searchParams.has("rangeType")) return jsonResponse(400, { statusCode: 400, message: ["rangeType must be one of the following values: accepted, purchase, shipping"], error: "Bad Request" });
       const cursor = url.searchParams.get("cursor");
       // 앞 달 취소·반품(1.13.1): 그 달 1일부터 읽으면 앞 달 주문
@@ -1770,6 +1781,104 @@ describe("매입처관리대장 읽기(1.19.0)", () => {
     expect(fake.calls.filter((call) => call.url.pathname === "/merchant/suppliers").length).toBe(1);
     const batches = report.posted.filter((body) => body.supplierLedger).flatMap((body) => body.supplierLedger);
     expect(batches.map((entry: any) => [entry.supplierId, entry.name, entry.items.length])).toEqual([["sup-3", "쉬는농장", 1]]);
+  });
+});
+
+// 2026-12-11 관리자 요청 "DB센터에서 세금계산서를 발행하니 발주오라와 금액이 같아야 한다 — 10월부터 다시 확인":
+// 책갈피 1.23.0은 주문 동기화(step.sellerSettlement) 때 발주오라 정산 > 매출처 정산을 달마다 읽어 매출처별 금액만 보내고,
+// 주문 기간이 길어 발주오라가 거절하면(400) 한 달씩 나눠 읽습니다.
+describe("매출처 정산 읽기 · 긴 주문 기간 나눠 읽기(1.23.0)", () => {
+  const baseStep = { start: "2026-11-01", end: "2026-12-11", buyers: false, knownTax: ["bj-a", "bj-b", "bj-c"] };
+  const settlementRow = (extra: Record<string, unknown>) => ({
+    id: "s-1", companyName: "그린마켓", businessNumber: "123-45-67890", underlyingBond: 0, salesAmount: 93000, csAmount: -38000, voucherAmount: 0, salesTotal: 55000,
+    totalPaymentAmount: 50000, outstandingBond: 5000, status: "ACTIVE", remark: "비고 메모", memo: "비밀 메모", phone: "010-1111-2222", email: "green@example.com", address: "서울시 강남구", ...extra
+  });
+
+  it("달마다 기간 조건(startDate·endDate)을 붙여 읽고, 매출처 id·상호·사업자번호(숫자)·판매·취소/반품·전표·합계·입금만 판매 줄 다음·끝 보고 앞에 한 달씩 보냅니다", async () => {
+    const fake = createSalesFake({
+      settlementSellers: {
+        "2026-10": [settlementRow({})],
+        "2026-11": [
+          settlementRow({ salesAmount: 26000, csAmount: 0, salesTotal: 26000 }),
+          { seller: { id: "s-2", companyName: "바다상회" }, salesAmount: "36,000", csAmount: "0", voucherAmount: "-13,800", salesTotal: "22,200", bankAccount: { accountNumber: "999" } },
+          { companyName: "아이디 없음", salesAmount: 1000 }
+        ]
+      }
+    });
+    const report = createReport();
+    const result = await salesRunner(fake).runSales({ ...baseStep, sellerSettlement: { months: ["2026-10", "2026-11", "잘못된 달"] } }, report, { final: true });
+    expect(result).toMatchObject({ complete: true, lines: 5 });
+    const calls = fake.calls.filter((call) => call.url.pathname === "/merchant/settlements/sellers");
+    expect(calls.map((call) => [call.url.searchParams.get("startDate"), call.url.searchParams.get("endDate"), call.url.searchParams.get("limit")])).toEqual([["2026-10-01", "2026-10-31", "100"], ["2026-11-01", "2026-11-30", "100"]]);
+    expect(fake.calls.some((call) => call.method !== "GET" && call.url.origin === "https://api.baljuora.com")).toBe(false);
+    const batches = report.posted.filter((body) => body.sellerSettlement).map((body) => body.sellerSettlement);
+    // 한 번에 한 달씩
+    expect(batches.map((list: any[]) => list.length)).toEqual([1, 1]);
+    const [october, november] = batches.map((list: any[]) => list[0]);
+    expect(october).toMatchObject({ month: "2026-10", from: "2026-10-01", to: "2026-10-31", complete: true, error: null });
+    expect(october.rows).toEqual([{ id: "s-1", name: "그린마켓", businessNumber: "1234567890", sales: 93000, cs: -38000, voucher: 0, total: 55000, payment: 50000 }]);
+    expect(october.fields).toEqual(expect.arrayContaining(["salesAmount", "csAmount", "voucherAmount", "salesTotal", "totalPaymentAmount"]));
+    expect(november.rows).toEqual([
+      { id: "s-1", name: "그린마켓", businessNumber: "1234567890", sales: 26000, cs: 0, voucher: 0, total: 26000, payment: 50000 },
+      { id: "s-2", name: "바다상회", businessNumber: null, sales: 36000, cs: 0, voucher: -13800, total: 22200, payment: null }
+    ]);
+    // 값은 금액만 — 연락처·주소·계좌·메모는 보내지 않음(칸 이름만 fields에)
+    expect(JSON.stringify(batches)).not.toMatch(/비밀 메모|비고 메모|010-|green@|강남|"999"/);
+    const kinds = report.posted.map((body) => body.productTax ? "tax" : body.salesLines ? "lines" : body.sellerSettlement ? "settlement" : body.salesDone ? "done" : "other");
+    expect(kinds.slice(kinds.indexOf("lines"))).toEqual(["lines", "settlement", "settlement", "done"]);
+    const last = report.posted[report.posted.length - 1];
+    expect(last).toMatchObject({ final: true, salesDone: { complete: true } });
+    expect(last.diagnostics.extra.sales.sellerSettlement).toEqual({ months: 2, rows: 3, failed: 0, error: null });
+    expect(last.diagnostics.structure.settlementSellers).toMatchObject({ salesAmount: "number" });
+    expect(JSON.stringify(last.diagnostics)).not.toMatch(/비밀 메모|010-1111|green@/);
+  });
+
+  it("한 달을 못 읽으면 그 달만 '못 읽음'(complete false · 까닭)으로 보내고 다음 달·주문 동기화는 그대로 — 단계가 없으면 읽지 않음", async () => {
+    const fake = createSalesFake({ settlementSellers: { "2026-10": "fail", "2026-11": [settlementRow({})] } });
+    const report = createReport();
+    const result = await salesRunner(fake).runSales({ ...baseStep, sellerSettlement: { months: ["2026-10", "2026-11"] } }, report, { final: true });
+    expect(result).toMatchObject({ complete: true });
+    const entries = report.posted.filter((body) => body.sellerSettlement).flatMap((body) => body.sellerSettlement);
+    expect(entries.map((entry: any) => [entry.month, entry.complete, entry.rows.length])).toEqual([["2026-10", false, 0], ["2026-11", true, 1]]);
+    expect(entries[0].error).toContain("500");
+    const last = report.posted[report.posted.length - 1];
+    expect(last).toMatchObject({ final: true, salesDone: { complete: true } });
+    expect(last.diagnostics.extra.sales.sellerSettlement).toMatchObject({ months: 1, rows: 1, failed: 1, error: expect.stringContaining("1개월") });
+    expect(report.logs.some((text) => text.includes("못 읽은 달 1개월"))).toBe(true);
+
+    const plain = createSalesFake({ settlementSellers: { "2026-11": [settlementRow({})] } });
+    const plainReport = createReport();
+    await salesRunner(plain).runSales(baseStep, plainReport, { final: true });
+    expect(plain.calls.some((call) => call.url.pathname === "/merchant/settlements/sellers")).toBe(false);
+    expect(plainReport.posted.some((body) => body.sellerSettlement)).toBe(false);
+  });
+
+  it("주문 기간이 길어 발주오라가 거절하면(400) 한 달씩 나눠 읽고 같은 줄은 한 번만 — 발주일 기준 읽기도 같음", async () => {
+    const fake = createSalesFake({ maxOrderRangeDays: 62 });
+    const report = createReport();
+    const result = await salesRunner(fake).runSales({ ...baseStep, start: "2026-10-01", end: "2026-12-11", purchases: true }, report, { final: true });
+    expect(result).toMatchObject({ complete: true, lines: 5 });
+    const ranges = (rangeType: string) => fake.calls
+      .filter((call) => call.url.pathname === "/orders/items" && call.url.searchParams.get("rangeType") === rangeType && !call.url.searchParams.get("cursor"))
+      .map((call) => `${call.url.searchParams.get("startDate")}~${call.url.searchParams.get("endDate")}`);
+    // 처음에는 전체 기간(쪽 크기를 줄여 가며 거절) → 10월 · 11월 · 12월 1~11일
+    for (const rangeType of ["order", "purchase"]) {
+      const asked = ranges(rangeType);
+      expect(asked.filter((range) => range === "2026-10-01~2026-12-11").length).toBeGreaterThan(0);
+      expect(asked.filter((range) => range !== "2026-10-01~2026-12-11")).toEqual(["2026-10-01~2026-10-31", "2026-11-01~2026-11-30", "2026-12-01~2026-12-11"]);
+    }
+    // 같은 흉내 줄이 달마다 와도 한 번만 보냄
+    const sent = report.posted.filter((body) => body.salesLines).flatMap((body) => body.salesLines);
+    expect(sent.map((line: any) => line.id).sort()).toEqual(["i-1", "i-2", "i-3", "i-4", "i-5"]);
+    const last = report.posted[report.posted.length - 1];
+    expect(last.diagnostics.errors).toEqual(expect.arrayContaining([expect.objectContaining({ path: "GET orders/items (order range)", status: 400, messages: expect.arrayContaining(["한 달씩 나눠 읽음"]) })]));
+
+    // 한 달 안 기간이 거절되면 나눌 것이 없어 예전처럼 '주문을 끝까지 못 읽음'
+    const short = createSalesFake({ maxOrderRangeDays: -1 });
+    const shortReport = createReport();
+    const shortResult = await salesRunner(short).runSales({ ...baseStep, start: "2026-12-01", end: "2026-12-11" }, shortReport, { final: true });
+    expect(shortResult.complete).toBe(false);
+    expect(shortResult.error).toContain("400");
   });
 });
 
@@ -2390,7 +2499,7 @@ describe("운영 홈 상품 동기화: 읽기가 끝나면 같은 창에서 보�
     expect(panelText).toContain("발주오라에서 바뀐 상품 반영 25 / 60");
     expect(panelText).toContain("DB센터 반영을 마쳤습니다");
     expect(panelText).toContain("성공 1개");
-    expect(internals.VERSION).toBe("1.22.0");
+    expect(internals.VERSION).toBe("1.23.0");
   }, 10_000);
 
   it("보낼 변경이 없으면 보내지 않고 그 안내로 끝냅니다", async () => {
