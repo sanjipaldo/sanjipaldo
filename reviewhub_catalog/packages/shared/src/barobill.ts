@@ -332,6 +332,41 @@ export function isBarobillModifyCode(value: unknown): value is BarobillModifyCod
 }
 export const BAROBILL_MODIFY_PART_LABELS: Record<BarobillModifyPart, string> = { cancel: "당초분 취소(−)", correct: "올바른 세금계산서(+)", delta: "늘거나 준 금액" };
 
+/** 발주오라가 처리한 취소·반품 하나(처리한 날 YYYY-MM-DD · 금액 = 상품 + 배송비 환불 − 회수비 · 종류 cancel/return/exchange) */
+export type BarobillCsEvent = { date: string; amount: number; type: string };
+
+/**
+ * 수정세금계산서 작성일자 기본값과 안내(2026-12-11 관리자 결정 — 달을 넘긴 취소·반품은 지금처럼 주문한 달 세금계산서에서 빼고,
+ * 그 달을 이미 냈으면 수정세금계산서로 고침). 환입·공급가액 변동·계약의 해제의 작성일자는 그 일이 생긴 날이라, 당초(또는 마지막 수정세금계산서)
+ * 작성일자 뒤에 발주오라가 처리한 취소·반품이 있으면 작성일자 기본값 = 그중 마지막 처리일(오늘 기본값이면 늦게 낼 때 다른 부가세 신고 기간에
+ * 들어갈 수 있음). 처리한 달이 둘 이상이면 달마다 나눠 내라고 알리고, 모두 반품인데 '공급가액 변동'을 골랐으면 '재화의 환입'을 알려 줍니다.
+ * handledUntil·minDate·today는 YYYY-MM-DD. 처리한 취소·반품이 없으면 예전처럼 오늘.
+ */
+export function barobillModifyEventHints(input: { events: BarobillCsEvent[]; handledUntil: string; minDate: string; today: string; code: BarobillModifyCode }) {
+  const after = input.events
+    .filter((event) => /^\d{4}-\d{2}-\d{2}$/.test(event.date) && event.date > input.handledUntil && event.date <= input.today && Math.round(event.amount) !== 0)
+    .sort((first, second) => first.date.localeCompare(second.date));
+  if (after.length === 0) return { writeDate: input.today, warnings: [] as string[], events: after };
+  const last = after[after.length - 1]!.date;
+  const writeDate = last < input.minDate ? input.minDate : last;
+  const won = (value: number) => `${Math.round(value).toLocaleString("ko-KR")}원`;
+  const dayText = (date: string) => `${Number(date.slice(5, 7))}.${Number(date.slice(8, 10))}`;
+  const typeText = (type: string) => (type === "cancel" ? "취소" : type === "exchange" ? "교환" : "반품");
+  const warnings: string[] = [];
+  if (BAROBILL_MODIFY_REASONS[input.code].date === "event") {
+    const shown = after.slice(-3).map((event) => `${dayText(event.date)} ${typeText(event.type)} ${won(event.amount)}`).join(" · ");
+    warnings.push(`발주오라가 취소·반품을 처리한 날: ${shown}${after.length > 3 ? ` 외 ${after.length - 3}건` : ""} — 작성일자 기본값을 처리한 날(${Number(writeDate.slice(5, 7))}월 ${Number(writeDate.slice(8, 10))}일)로 맞췄어요.`);
+  }
+  const months = new Map<string, number>();
+  for (const event of after) months.set(event.date.slice(0, 7), (months.get(event.date.slice(0, 7)) ?? 0) + event.amount);
+  if (months.size > 1) {
+    const names = [...months.keys()].map((month) => `${Number(month.slice(5, 7))}월`);
+    warnings.push(`취소·반품을 처리한 달이 ${names.join("·")}로 나뉘어 있어요 — 작성일자가 다른 달이면 부가세 신고 기간이 달라질 수 있으니 달마다 금액을 나눠 따로 내 주세요(${[...months].map(([month, sum]) => `${Number(month.slice(5, 7))}월 ${won(sum)}`).join(" · ")}).`);
+  }
+  if (input.code === "2" && after.every((event) => event.type === "return")) warnings.push("모두 반품이에요 — 수정 사유는 '재화의 환입(반품)'이 더 맞아요.");
+  return { writeDate, warnings, events: after };
+}
+
 /** 수정세금계산서 관리번호 = "DM" + 두 자리 차례 + 당초 관리번호 끝 20자(24자 · 당초 하나에 99장까지) */
 export function barobillModifyMgtKey(originalMgtKey: string, seq: number) {
   const body = originalMgtKey.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(-20);
@@ -384,7 +419,7 @@ export type BarobillModifyPreviewView = {
   /** 이 까닭으로 낼 수 없음 */
   blocked: string | null;
   warnings: string[];
-  /** 칸 기본값: 금액(지금 계산 − 지금 금액) · 작성일자(오늘) */
+  /** 칸 기본값: 금액(지금 계산 − 지금 금액) · 작성일자(당초 뒤에 발주오라가 처리한 취소·반품이 있으면 그 마지막 처리일, 없으면 오늘) */
   defaults: { amount: number; writeDate: string };
   /** 작성일자로 고를 수 있는 날(당초 작성일자 ~ 오늘, YYYY-MM-DD) */
   minDate: string;

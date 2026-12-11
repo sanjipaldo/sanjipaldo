@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { barobillMgtKey, barobillModifyMgtKey, barobillNetAmounts, barobillRecordMgtKey } from "@repo/shared/barobill";
+import { barobillModifyEventHints, barobillMgtKey, barobillModifyMgtKey, barobillNetAmounts, barobillRecordMgtKey } from "@repo/shared/barobill";
 import { lastDayOfMonth } from "@repo/shared/baljuora-sales";
 import { nextMonthKey, seoulDateKey } from "@repo/shared/supplier-portal";
 
@@ -808,6 +808,76 @@ describe("수정세금계산서(국세청 전송 뒤) — 운영 서버", () => 
 
   // 2026-12-11 관리자 신고(씽포유): 발행·국세청 전송 뒤 매출처가 100% 환불 → 계약의 해제(−당초 금액)를 낸 뒤에도
   // '지금 3,500원(배송비) · 발행 0원 · 차이 3,500원 — 수정 발급'이 남던 것. 환불한 배송비까지 빼서 지금 판매는 0원.
+  it("달을 넘긴 반품(2026-12-11 관리자 결정 — 주문한 달에서 빼고 이미 낸 달은 수정세금계산서): 작성일자 기본값 = 발주오라가 처리한 날 · 환입 안내 · 낸 뒤에는 다시 오늘", async () => {
+    process.env.BAROBILL_ENV = "live";
+    const admin = await adminToken();
+    const { health } = await issuedPair(admin);
+    fakeDocs.get(health.mgtKey)!.nts = 4;
+    fakeDocs.get(health.mgtKey)!.ntsKey = NTS_KEY;
+    await call<Docs>(admin, "/admin/tax-invoices/barobill/check", "POST", { side: "sales", month });
+
+    // 지난달 건강상회 홍삼정(33,000) 중 11,000원을 이번 달 1일에 반품 처리 → 주문 동기화
+    const returned = { type: "return", status: "confirmed", quantity: 0, at: at(`${thisMonth}-01`, 1), confirmedAt: at(`${thisMonth}-01`, 2), supply: 11000, purchase: 8000, salesShip: null, salesCollect: null, purchaseShip: 0, purchaseCollect: null };
+    const lines = linesFor(month).map((item) => (item.id === `${month}-3` ? { ...item, cs: [returned] } : item));
+    const created = await call<{ code: string }>(admin, "/admin/jobs", "POST", { type: "sales", months: 3 });
+    const post = (body: unknown) => app.fetch(new Request(`http://localhost/api/baljuora/runner/${created.data.code}/results`, { method: "POST", headers: { "Content-Type": "application/json", origin: "https://console.baljuora.com" }, body: JSON.stringify(body) }));
+    await app.fetch(new Request(`http://localhost/api/baljuora/runner/${created.data.code}`, { headers: { origin: "https://console.baljuora.com" } }));
+    await post({ final: false, buyers: BUYERS });
+    await post({ final: false, productTax: { "bj-apple": false, "bj-pear": false, "bj-ginseng": true } });
+    await post({ final: false, salesLines: lines });
+    await post({ final: true, salesDone: { complete: true } });
+
+    // 환입: 작성일자를 고르지 않으면 반품 처리한 날(오늘이 아님) · 금액 = 반품 11,000원
+    const back = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "3" });
+    expect(back.status, back.message).toBe(200);
+    expect(back.data).toMatchObject({ blocked: null, net: { total: 33000 }, current: { total: 22000 }, defaults: { amount: 11000, writeDate: `${thisMonth}-01` } });
+    expect(back.data.lines).toEqual([expect.objectContaining({ part: "delta", writeDate: `${thisMonth.replace("-", "")}01`, supply: -10000, tax: -1000, total: -11000 })]);
+    expect(back.data.warnings.join(" ")).toContain(`발주오라가 취소·반품을 처리한 날: ${Number(thisMonth.slice(5, 7))}.1 반품 11,000원`);
+    // 공급가액 변동을 고르면 '재화의 환입'이 더 맞다고 알려 줌 · 고른 작성일자는 그대로
+    const delta = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "2" });
+    expect(delta.data.warnings.join(" ")).toContain("재화의 환입");
+    const picked = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "3", writeDate: today });
+    expect(picked.data.lines[0]!.writeDate).toBe(today.replace(/-/g, ""));
+
+    // 작성일자를 보내지 않고 발행 → 처리한 날로 바로빌에
+    calls = [];
+    const issued = await modifyIssue(admin, { mgtKey: health.mgtKey, code: "3" });
+    expect(issued.status, issued.message).toBe(200);
+    expect(issued.data.outcomes).toEqual([expect.objectContaining({ result: "issued", ok: true })]);
+    const body = registCalls()[0]!.body;
+    expect(body).toContain("<ModifyCode>3</ModifyCode>");
+    expect(body).toContain(`<WriteDate>${thisMonth.replace("-", "")}01</WriteDate>`);
+    // 낸 뒤에는 그 반품을 다시 세지 않음 → 기본값은 다시 오늘
+    const after = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "2" });
+    expect(after.data.defaults.writeDate).toBe(today);
+    expect(after.data.net.total).toBe(22000);
+  });
+
+  it("작성일자 기본값 규칙(공용): 마지막 처리일 · 이미 고친 날까지는 빼고 · 처리한 달이 둘이면 나눠 내라고 · 없으면 오늘", () => {
+    const events = [
+      { date: "2026-12-20", amount: 38000, type: "return" },
+      { date: "2027-01-05", amount: 12000, type: "cancel" },
+      { date: "2026-11-28", amount: 5000, type: "return" }
+    ];
+    const both = barobillModifyEventHints({ events, handledUntil: "2026-11-30", minDate: "2026-11-30", today: "2027-01-10", code: "3" });
+    expect(both.writeDate).toBe("2027-01-05");
+    expect(both.events.map((event) => event.date)).toEqual(["2026-12-20", "2027-01-05"]);
+    expect(both.warnings.join(" ")).toContain("12.20 반품 38,000원 · 1.5 취소 12,000원");
+    expect(both.warnings.join(" ")).toContain("12월·1월로 나뉘어 있어요");
+    expect(both.warnings.join(" ")).toContain("12월 38,000원 · 1월 12,000원");
+    // 12월 20일분은 이미 수정세금계산서를 냄 → 1월 5일만
+    const later = barobillModifyEventHints({ events, handledUntil: "2026-12-20", minDate: "2026-11-30", today: "2027-01-10", code: "2" });
+    expect(later).toMatchObject({ writeDate: "2027-01-05", events: [expect.objectContaining({ date: "2027-01-05" })] });
+    expect(later.warnings.join(" ")).not.toContain("나뉘어");
+    expect(later.warnings.join(" ")).not.toContain("재화의 환입");
+    // 모두 반품인데 공급가액 변동 → 환입 안내 · 착오·정정(당초 작성일자)이면 처리한 날 안내 없음
+    expect(barobillModifyEventHints({ events: [events[0]!], handledUntil: "2026-11-30", minDate: "2026-11-30", today: "2027-01-10", code: "2" }).warnings.join(" ")).toContain("재화의 환입");
+    expect(barobillModifyEventHints({ events: [events[0]!], handledUntil: "2026-11-30", minDate: "2026-11-30", today: "2027-01-10", code: "1" }).warnings.join(" ")).not.toContain("처리한 날");
+    // 처리한 취소·반품이 없거나 오늘 뒤 날짜뿐이면 오늘
+    expect(barobillModifyEventHints({ events: [], handledUntil: "2026-11-30", minDate: "2026-11-30", today: "2027-01-10", code: "3" })).toEqual({ writeDate: "2027-01-10", warnings: [], events: [] });
+    expect(barobillModifyEventHints({ events: [{ date: "2027-02-01", amount: 1000, type: "return" }], handledUntil: "2026-11-30", minDate: "2026-11-30", today: "2027-01-10", code: "3" }).writeDate).toBe("2027-01-10");
+  });
+
   it("100% 취소·환불한 기간: 지금 판매 0원(배송비 환불까지) · 공급가액 변동 기본 금액 = −당초 금액 · '계약의 해제' 안내 → 계약의 해제 뒤 금액 0원 = 판매 0원", async () => {
     process.env.BAROBILL_ENV = "live";
     const admin = await adminToken();

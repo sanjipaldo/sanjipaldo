@@ -30,6 +30,7 @@ import {
   type HometaxInvoice,
   type HometaxSupplier
 } from "@repo/shared/baljuora-sales";
+import type { BarobillCsEvent } from "@repo/shared/barobill";
 import { orderNumberOf } from "@repo/shared/supplier-invoice";
 import { COMMISSION_INVOICE_ITEM, commissionInvoiceAmounts, seoulDateKey } from "@repo/shared/supplier-portal";
 import {
@@ -1399,7 +1400,7 @@ export function taxInvoiceRecordInvoice(row: TaxInvoiceRecordRow) {
  * invoice = 다시 계산한 세금계산서(없으면 null) · empty = 그 기간 판매가 모두 취소·반품돼 지금 판매가 0원(공급받는자 정보가 모자라 못 만든 것과 가름 —
  * 같은 날 씽포유: 100% 환불한 주문은 '지금 0원 · 차이 −당초 금액'으로). 정산서 판매 수수료는 기록 내용 그대로(다시 계산하지 않음).
  */
-export async function taxInvoiceCurrentFor(record: TaxInvoiceRecordRow): Promise<{ invoice: HometaxInvoice | null; empty: boolean }> {
+export async function taxInvoiceCurrentFor(record: TaxInvoiceRecordRow): Promise<{ invoice: HometaxInvoice | null; empty: boolean; events: BarobillCsEvent[] }> {
   const side: TaxInvoiceSide = record.side === "purchase" ? "purchase" : "sales";
   const records = await monthRecords(side, record.month);
   if (side === "sales") {
@@ -1408,17 +1409,19 @@ export async function taxInvoiceCurrentFor(record: TaxInvoiceRecordRow): Promise
       if (row.kind !== record.kind) continue;
       const hit = [...row.issued, ...row.prepared].find((item) => item.row.id === record.id);
       if (!hit) continue;
-      const invoice = rangeInvoice(plan.data, record.month, row.kind, row.baseKey, row.lines, hit.range);
-      if (invoice) return { invoice, empty: false };
-      // 못 만든 까닭: 판매가 남아 있는데 공급받는자 정보가 모자라면 empty 아님
       const picked = rangeLines(row.lines, hit.range);
+      // 그 기간 판매 줄의 처리한 취소·반품 — 수정세금계산서 작성일자 기본값(2026-12-11 관리자 결정: 달을 넘긴 취소·반품은 주문한 달에서 빼고, 이미 냈으면 수정세금계산서)
+      const events: BarobillCsEvent[] = picked.flatMap((line) => line.csEvents ?? []);
+      const invoice = rangeInvoice(plan.data, record.month, row.kind, row.baseKey, row.lines, hit.range);
+      if (invoice) return { invoice, empty: false, events };
+      // 못 만든 까닭: 판매가 남아 있는데 공급받는자 정보가 모자라면 empty 아님
       const built = picked.length > 0 ? buildHometaxInvoices({ month: record.month, lines: picked, buyers: plan.data.buyers, settings: plan.data.settings }) : null;
       const skipped = built?.skipped.some((skip) => skip.kind === row.kind && skip.buyerKey === row.baseKey) ?? false;
-      return { invoice: null, empty: !skipped };
+      return { invoice: null, empty: !skipped, events };
     }
-    return { invoice: null, empty: false };
+    return { invoice: null, empty: false, events: [] };
   }
   const data = await purchaseCandidates(record.month, records);
   const invoice = data.candidates.find((candidate) => candidate.kind === record.kind && candidate.partnerKey === record.partnerKey)?.invoice ?? null;
-  return { invoice, empty: false };
+  return { invoice, empty: false, events: [] };
 }

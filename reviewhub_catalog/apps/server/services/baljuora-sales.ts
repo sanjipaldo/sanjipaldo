@@ -48,6 +48,9 @@ import {
   DEFAULT_CS_RULE,
   cleanCsRequests,
   csAmountsOf,
+  csRequestAmounts,
+  csRequestDate,
+  csRequestDone,
   describeCsRule,
   describeRecentWindow,
   hometaxBuyerProblems,
@@ -1437,6 +1440,29 @@ export async function saveHometaxSettings(input: unknown) {
   return next;
 }
 
+/** 발주오라 매출처관리대장처럼 취소·반품을 처리한 날(처리 시각, 없으면 접수 시각) — 완료된 요청만 · 교환 포함 */
+const TAX_CS_EVENT_RULE: CsRule = { date: "confirmed", status: "done", exchange: true, lines: "counted" };
+
+/** 판매 줄 하나의 처리한 취소·반품(날·금액 = 상품 + 배송비 환불 − 회수비·종류). 요청을 모르는 예전 줄은 빈 목록 */
+function taxCsEventsOf(csJson: string | null | undefined, unitPrice: number, orderDate: string): Array<{ date: string; amount: number; type: string }> {
+  if (!csJson) return [];
+  let requests: ReturnType<typeof cleanCsRequests> = null;
+  try {
+    requests = cleanCsRequests(JSON.parse(csJson));
+  } catch {
+    return [];
+  }
+  const events: Array<{ date: string; amount: number; type: string }> = [];
+  for (const request of requests ?? []) {
+    if (!csRequestDone(request)) continue;
+    const one = csRequestAmounts(request, unitPrice, null);
+    const amount = one.salesGoods + one.salesShipping;
+    if (amount === 0) continue;
+    events.push({ date: csRequestDate(request, TAX_CS_EVENT_RULE, orderDate), amount, type: String(request.type ?? "") });
+  }
+  return events;
+}
+
 async function hometaxData(month: string) {
   const db = getDb();
   const { start, end } = monthRange(month);
@@ -1459,11 +1485,11 @@ async function hometaxData(month: string) {
   };
   const where = and(gte(baljuoraSalesLines.saleDate, start), lte(baljuoraSalesLines.saleDate, end), revenueWhere());
   // 취소·반품 배송비 환불(migration 039 csSalesShipping, 2026-12-11 씽포유) — 039 전 DB(운영 DB를 쓰는 미리보기)면 그 칸 없이 읽고 예전 규칙(전량 취소·반품 줄 0원)
-  type Line = Awaited<ReturnType<typeof selectBase>>[number] & { csSalesAmount?: number | null; csSalesShipping?: number | null };
+  type Line = Awaited<ReturnType<typeof selectBase>>[number] & { csSalesAmount?: number | null; csSalesShipping?: number | null; csJson?: string | null };
   function selectBase() { return db.select(fields).from(baljuoraSalesLines).where(where); }
   const withCs = await salesCsColumnsReady();
   const [rawLines, buyerRows, settings] = await Promise.all([
-    withCs ? db.select({ ...fields, csSalesAmount: baljuoraSalesLines.csSalesAmount, csSalesShipping: baljuoraSalesLines.csSalesShipping }).from(baljuoraSalesLines).where(where) : selectBase(),
+    withCs ? db.select({ ...fields, csSalesAmount: baljuoraSalesLines.csSalesAmount, csSalesShipping: baljuoraSalesLines.csSalesShipping, csJson: baljuoraSalesLines.csJson }).from(baljuoraSalesLines).where(where) : selectBase(),
     db.select().from(baljuoraBuyers),
     getHometaxSettings()
   ]);
@@ -1502,7 +1528,8 @@ async function hometaxData(month: string) {
   // 세금계산서 메뉴 거래처 팝업(2026-12-05 두 번째 요청): 같은 줄을 날짜·주문과 함께(세금계산서 계산과 같은 줄·같은 매출처 열쇠)
   // 기간 발행(2026-12-10): 이 줄을 기간으로 골라 다시 계산합니다(services/tax-invoice-records.ts).
   // shippingCharged = 주문 때 배송비(거래처 팝업에 '배송비 3,500원 모두 환불'처럼 보이게)
-  const detailLines = saleLines.map((line, index) => ({ ...line, saleDate: lines[index]!.saleDate, orderId: lines[index]!.orderId, orderedQuantity: lines[index]!.quantity, shippingCharged: Number(lines[index]!.salesShippingFee) || 0 }));
+  // csEvents = 발주오라가 처리한 취소·반품(처리한 날·금액) — 발행한 달의 수정세금계산서 작성일자 기본값(2026-12-11, barobill-issue.ts modifyPlan)
+  const detailLines = saleLines.map((line, index) => ({ ...line, saleDate: lines[index]!.saleDate, orderId: lines[index]!.orderId, orderedQuantity: lines[index]!.quantity, shippingCharged: Number(lines[index]!.salesShippingFee) || 0, csEvents: taxCsEventsOf(lines[index]!.csJson, Number(lines[index]!.unitPrice) || 0, lines[index]!.saleDate) }));
   return { ...result, settings, lineCount: lines.length, taxSources, buyers, detailLines, overseasLines, overseasCategories: overseas?.rootNames ?? [] };
 }
 

@@ -12,6 +12,7 @@
 //  · 한 번 부를 때 20초 안에서만 새로 보내고 나머지는 remaining으로 돌려줌(화면이 이어서 부름 — Vercel 함수 60초).
 import { randomBytes, randomUUID } from "node:crypto";
 import {
+  barobillModifyEventHints,
   BAROBILL_MODIFY_PART_LABELS,
   BAROBILL_MODIFY_REASONS,
   barobillDocStage,
@@ -926,7 +927,7 @@ async function modifyPlan(input: {
   const cancelled = alive.find((doc) => doc.modify && CANCELS_ORIGINAL.has(doc.modify.code));
   if (cancelled?.modify) return { ...plan, blocked: `이미 당초분을 취소하는 수정세금계산서(${BAROBILL_MODIFY_REASONS[cancelled.modify.code].label})를 냈어요 — 더 고칠 것은 바로빌 사이트에서 해 주세요.` };
   const net = barobillNetAmounts(original, alive);
-  const currentState = await taxInvoiceCurrentFor(record).catch(() => ({ invoice: null, empty: false }));
+  const currentState = await taxInvoiceCurrentFor(record).catch(() => ({ invoice: null, empty: false, events: [] }));
   const current = currentState.invoice;
   // 100% 취소·환불(2026-12-11 씽포유): 지금 판매 0원으로 셈 → 공급가액 변동 기본 금액 = −당초 금액
   const soldOut = !current && currentState.empty;
@@ -934,10 +935,14 @@ async function modifyPlan(input: {
   const sendTo = env === "live" ? emailOrUndefined(buyer.email) ?? null : emailOrUndefined(input.testEmail) ?? emailOrUndefined(input.supplierEmail) ?? null;
   const kind = original.kind;
   const reason = BAROBILL_MODIFY_REASONS[code];
-  const writeDate = reason.date === "original" ? original.writeDate : (input.writeDate && /^\d{4}-\d{2}-\d{2}$/.test(input.writeDate) ? input.writeDate : today).replace(/-/g, "");
+  // 작성일자 기본값: 당초(또는 마지막으로 낸 수정세금계산서) 작성일자 뒤에 발주오라가 처리한 취소·반품이 있으면 그 마지막 처리일(2026-12-11 관리자 결정 —
+  // 달을 넘긴 취소·반품은 주문한 달에서 빼고 이미 낸 달은 수정세금계산서로 · 환입·공급가액 변동의 작성일자는 그 일이 생긴 날), 없으면 오늘
+  const handledUntil = dashed(alive.reduce((latest, doc) => (doc.writeDate > latest ? doc.writeDate : latest), original.writeDate));
+  const hints = barobillModifyEventHints({ events: currentState.events, handledUntil, minDate, today, code });
+  const writeDate = reason.date === "original" ? original.writeDate : (input.writeDate && /^\d{4}-\d{2}-\d{2}$/.test(input.writeDate) ? input.writeDate : hints.writeDate).replace(/-/g, "");
   const currentAmounts = current ? { supply: current.supplyTotal, tax: kind === "exempt" ? 0 : current.taxTotal, total: current.supplyTotal + (kind === "exempt" ? 0 : current.taxTotal) } : soldOut ? { supply: 0, tax: 0, total: 0 } : null;
   const defaultAmount = code === "3" ? Math.max(0, net.total - (currentAmounts?.total ?? 0)) : currentAmounts ? currentAmounts.total - net.total : 0;
-  const next: ModifyPlan = { ...plan, net, current, empty: soldOut, sendTo, defaults: { amount: defaultAmount, writeDate: today } };
+  const next: ModifyPlan = { ...plan, net, current, empty: soldOut, sendTo, defaults: { amount: defaultAmount, writeDate: hints.writeDate } };
   const block = (why: string) => ({ ...next, blocked: why });
 
   if (reason.date === "event" && (dashed(writeDate) < minDate || dashed(writeDate) > today)) return block(`작성일자는 당초 작성일자(${minDate})부터 오늘(${today})까지 골라 주세요.`);
@@ -981,6 +986,7 @@ async function modifyPlan(input: {
     next.lines = [cancelLine(writeDate)];
   }
   if (soldOut && code !== "4" && code !== "6" && net.total > 0) next.warnings.push("이 기간 판매가 모두 취소·환불돼 지금 판매는 0원이에요 — 거래가 취소된 것이면 '계약의 해제'(당초분 전액 −)가 맞아요.");
+  next.warnings.push(...hints.warnings);
   if (env === "live" && !sendTo) next.warnings.push("거래처 메일 주소가 없어 수정세금계산서 메일은 가지 않아요(국세청에는 전송돼요).");
   if (writeDate.slice(0, 6) !== original.writeDate.slice(0, 6)) next.warnings.push(`작성일자가 ${Number(writeDate.slice(4, 6))}월이라 그 달 부가세 신고에 들어가요.`);
   return next;

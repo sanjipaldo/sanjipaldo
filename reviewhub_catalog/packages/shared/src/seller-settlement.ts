@@ -160,7 +160,7 @@ export function sellerCheckReasonText(reason: SellerCheckReason, month: string):
     case "csEarlier":
       return `앞 달 주문을 ${monthNumber}월에 취소·반품 ${reason.count}건 ${won(reason.amount)} — 발주오라는 ${monthNumber}월에서 빼고, DB센터 세금계산서는 주문한 달에서 빼요`;
     case "csLater":
-      return `${monthNumber}월 주문을 다음 달 뒤에 취소·반품 ${reason.count}건 ${won(reason.amount)} — 발주오라는 처리한 달에서 빼고, DB센터 세금계산서는 ${monthNumber}월에서 이미 빼요`;
+      return `${monthNumber}월 주문을 다음 달 뒤에 취소·반품 ${reason.count}건 ${won(reason.amount)} — 발주오라는 처리한 달에서 빼고, DB센터 세금계산서는 ${monthNumber}월에서 빼요(${monthNumber}월분을 이미 냈으면 '발행 완료'에서 수정세금계산서 — 작성일자는 처리한 날)`;
     case "voucher":
       return `발주오라 매출전표 ${reason.amount > 0 ? "+" : ""}${won(reason.amount)} — DB센터 세금계산서에는 없어요(발주오라에서 무슨 전표인지 확인해 주세요)`;
     case "pending":
