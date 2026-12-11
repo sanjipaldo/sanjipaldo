@@ -6,11 +6,14 @@
 .tib-env { padding: 2px 9px; border-radius: 999px; font-size: 11px; font-style: normal; font-weight: 800; letter-spacing: 0; }
 .tib-env.is-test { color: #1d4f91; background: #e3eefc; }
 .tib-env.is-live { color: #8a1c1c; background: #fde6e6; }
+/* 운영 서버가 잘 작동(발행 준비 완료)하면 연한 연두색 — 면세 칩과 같은 색 */
+.tib-env.is-live-ok { color: #2f6a12; background: #e8f5dd; }
 
 .tib-body { display: grid; gap: 14px; margin-top: 14px; }
 .tib-hint { margin: 0; padding: 10px 12px; border-radius: 12px; color: var(--w-body, #454745); background: var(--w-soft-2, #f2f4f1); font-size: 12.5px; line-height: 1.55; }
 .tib-hint.is-test { color: #1d3f6e; background: #eef4fd; }
 .tib-hint.is-live { color: #7a1d1d; background: #fdf0f0; }
+.tib-hint.is-live-ok { color: #2b5a12; background: #f0f8e8; }
 
 .tib-rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .tib-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--w-line, #d8dcd5); border-radius: 14px; background: #fff; }

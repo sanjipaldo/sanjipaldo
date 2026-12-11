@@ -11,7 +11,7 @@ export type BarobillEnv = (typeof BAROBILL_ENVS)[number];
 export const BAROBILL_ENV_LABELS: Record<BarobillEnv, string> = { test: "시험(테스트 서버)", live: "운영(실제 발행)" };
 export const BAROBILL_ENV_HINTS: Record<BarobillEnv, string> = {
   test: "바로빌 시험 서버예요. 발행해도 국세청으로 가지 않고 실제 돈도 들지 않아요(바로빌이 시험용 잔액 10,000원을 넣어 둬요). 받는 사람 메일은 아래 '시험 발행 받는 메일'로 바꿔 보내요.",
-  live: "바로빌 운영 서버예요. 발행하면 실제 세금계산서가 나가고 다음 영업일 오후 2시에 국세청으로 전송돼요."
+  live: "바로빌 운영 서버예요. 발행하면 실제 세금계산서가 나가고, 국세청에는 바로빌 '국세청 전송설정'대로 전송돼요."
 };
 
 export function isBarobillEnv(value: unknown): value is BarobillEnv {
@@ -434,6 +434,17 @@ export type BarobillStatusView = {
   /** 모두 준비되어 발행할 수 있는지 */
   ready: boolean;
 };
+
+/**
+ * 운영 서버 국세청 전송 시점 안내(바로빌 '국세청 전송설정' 그대로) — 2026-12-11 두고 계정은 '발급 즉시 전송'이라
+ * 예전 문구 '다음 영업일 오후 2시'가 틀렸음. 전송 뒤에는 발행 취소가 안 되고 수정세금계산서로 고침.
+ */
+export function barobillNtsSendNote(option: BarobillNtsOption | null): string {
+  if (!option) return "국세청에는 바로빌 '국세청 전송설정'대로 전송돼요 — 국세청에 전송되기 전에만 발행 취소할 수 있고, 그 뒤에는 수정세금계산서로 고쳐요.";
+  if (option.taxation === 2 && option.exemption === 2) return "국세청에는 발급 즉시 전송돼요 — 전송된 뒤에는 발행 취소가 안 되니, 틀리면 수정세금계산서로 고쳐요.";
+  if (option.taxation === 1 && option.exemption === 1) return "국세청에는 다음 영업일 오후 2시에 전송돼요 — 그 전에는 '바로빌 발행 내역'에서 발행 취소할 수 있어요.";
+  return `국세청 전송: 세금계산서(과세) ${ntsOptionText(option.taxation)} · 계산서(면세) ${ntsOptionText(option.exemption)} — 국세청에 전송되기 전에만 발행 취소할 수 있어요.`;
+}
 
 export function ntsOptionText(value: number) {
   return value === 2 ? "발급 즉시 전송" : value === 1 ? "다음 영업일 오후 2시 자동 전송" : `설정 ${value}`;

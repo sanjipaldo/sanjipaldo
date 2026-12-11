@@ -12,6 +12,7 @@ import {
   BAROBILL_ENV_HINTS,
   BAROBILL_PAGE_LABELS,
   DEFAULT_BAROBILL_SETTINGS,
+  barobillNtsSendNote,
   ntsOptionText,
   type BarobillPage,
   type BarobillSettings,
@@ -50,6 +51,24 @@ function CheckRow({ state, label, value, children }: { state: RowState; label: s
       {children && <div className="tib-row-actions">{children}</div>}
     </li>
   );
+}
+
+/**
+ * 시험/운영 칩·안내 줄 색(2026-12-11 관리자 요청 "운영이 잘 작동하면 연한 연두색으로") —
+ * 시험 = 파랑 · 운영이고 발행 준비 완료 = 연한 연두(잘 작동) · 운영인데 막힘 = 빨강(실제 발행 서버인데 안 됨)
+ */
+type EnvTone = "test" | "live-ok" | "live";
+
+function envToneOf(status: BarobillStatusView, blocked: boolean): EnvTone {
+  if (status.env !== "live") return "test";
+  return blocked ? "live" : "live-ok";
+}
+
+/** 안내 줄: 운영이 잘 작동하면 연결됐다는 말 + 실제 국세청 전송설정(발급 즉시/다음 영업일)대로 */
+function envHintText(status: BarobillStatusView, tone: EnvTone) {
+  if (tone === "test") return `${BAROBILL_ENV_HINTS.test} 시험 서버에는 공동인증서를 운영과 따로 등록해야 해요.`;
+  if (tone === "live-ok") return `바로빌 운영 서버에 잘 연결돼 있어요. 발행하면 실제 세금계산서가 나가요. ${barobillNtsSendNote(status.ntsOption)}`;
+  return BAROBILL_ENV_HINTS.live;
 }
 
 /** 칸 머리 한 줄 요약(무엇이 막혔는지 먼저) */
@@ -175,6 +194,7 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
   }
 
   const summary = summaryOf(status);
+  const envTone = envToneOf(status, summary.blocked);
   const canQuery = status.keyReady && status.corpNum.length === 10;
   const accountBlocked = Boolean(status.account && !status.account.ok);
   const pageBlocked = !canQuery || !status.settings.userId || accountBlocked;
@@ -242,14 +262,14 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
       <button type="button" className="sa-settings-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
         <PlugZap size={18} aria-hidden="true" />
         <span>
-          <strong>바로빌 연결 <em className={`tib-env is-${status.env}`}>{status.env === "live" ? "운영" : "시험"}</em></strong>
+          <strong>바로빌 연결 <em className={`tib-env is-${envTone}`} title={envTone === "live-ok" ? "바로빌 운영 서버에 잘 연결돼 있어요" : undefined}>{status.env === "live" ? "운영" : "시험"}</em></strong>
           <small>{summary.text}</small>
         </span>
         <ChevronDown size={16} className={open ? "sa-rotate" : ""} aria-hidden="true" />
       </button>
       {open && (
         <div className="tib-body">
-          <p className={`tib-hint is-${status.env}`}>{BAROBILL_ENV_HINTS[status.env]}{status.env === "test" ? " 시험 서버에는 공동인증서를 운영과 따로 등록해야 해요." : ""}</p>
+          <p className={`tib-hint is-${envTone}`}>{envHintText(status, envTone)}</p>
 
           <ul className="tib-rows" aria-label="바로빌 연결 상태">
             <CheckRow state={status.keyReady ? "ok" : "fail"} label="연동인증키" value={status.keyReady ? "서버에 있어요(값은 화면에 보이지 않아요)." : "서버에 없어요 — 아래 '처음 연결하는 법'을 봐 주세요."} />

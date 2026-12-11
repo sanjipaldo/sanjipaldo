@@ -198,7 +198,10 @@ describe("매출처 '바로빌로 발행'", () => {
     fireEvent.click(within(groups).getAllByRole("button", { name: /^다시 발행$|^발행$/ })[0]!);
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByText("실제 세금계산서가 발행돼요");
-    expect(within(dialog).getByText(/다음 영업일 오후 2시에 국세청으로 전송돼요/)).toBeTruthy();
+    // 국세청 전송은 바로빌 '국세청 전송설정'대로(2026-12-11 두고 계정은 발급 즉시 전송 — 고정 '다음 영업일 오후 2시' 문구 없앰)
+    expect(within(dialog).getByText(/국세청에는 '바로빌 연결' 칸의/)).toBeTruthy();
+    expect(within(dialog).getByText(/국세청에 전송되기 전에만/)).toBeTruthy();
+    expect(within(dialog).queryByText(/다음 영업일 오후 2시에 국세청으로 전송돼요/)).toBeNull();
     expect(within(dialog).getByRole("button", { name: /2장 바로빌로 발행/ })).toBeTruthy();
   });
 

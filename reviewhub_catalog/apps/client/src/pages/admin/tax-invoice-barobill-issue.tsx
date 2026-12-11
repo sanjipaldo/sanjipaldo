@@ -335,8 +335,8 @@ export function BarobillIssueModal({ side, month, targets, onClose, onIssued }: 
             <div className="tbi-env is-live">
               <strong>실제 세금계산서가 발행돼요</strong>
               <ul>
-                <li>발행하면 바로 {side === "sales" ? "거래처" : "공급사"} 메일로 가고, 다음 영업일 오후 2시에 국세청으로 전송돼요.</li>
-                <li>국세청 전송 전에는 아래 '바로빌 발행 내역'에서 <b>발행 취소</b>할 수 있어요(그 뒤에는 수정세금계산서).</li>
+                <li>발행하면 바로 {side === "sales" ? "거래처" : "공급사"} 메일로 가고, 국세청에는 '바로빌 연결' 칸의 <b>국세청 전송설정</b>대로 전송돼요(발급 즉시 전송이면 곧바로).</li>
+                <li>국세청에 전송되기 전에만 아래 '바로빌 발행 내역'에서 <b>발행 취소</b>할 수 있어요 — 전송된 뒤에는 수정세금계산서로 고쳐요.</li>
                 <li>한 장마다 바로빌 발행 요금이 충전 잔액에서 빠져요.</li>
               </ul>
             </div>

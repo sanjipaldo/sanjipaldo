@@ -92,6 +92,42 @@ describe("바로빌 연결 칸", () => {
     expect(screen.queryByText("처음 연결하는 법")).toBeNull();
   });
 
+  it("운영 서버가 잘 작동하면 '운영' 칩·안내 줄이 연한 연두색 + 실제 국세청 전송설정(발급 즉시) 안내 · 막히면 빨강(2026-12-11)", async () => {
+    const live = { env: "live" as const, settings: { ...SETTINGS, userId: "doogobiz" }, balance: 9570, ntsOption: { taxation: 2, taxationLateAllowed: false, exemption: 2, exemptionLateAllowed: false }, account: { ok: true, code: null, message: "바로빌 아이디 'doogobiz'를 운영 서버에서 확인했어요.", userId: "doogobiz", how: "exact" as const } };
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill" ? json(status(live)) : undefined);
+    render(<BarobillConnectionCard />);
+    const toggle = await screen.findByRole("button", { name: /바로빌 연결/ });
+    const chip = toggle.querySelector(".tib-env")!;
+    expect(chip.textContent).toBe("운영");
+    expect(chip.classList.contains("is-live-ok")).toBe(true);
+    expect(chip.classList.contains("is-live")).toBe(false);
+    expect(toggle.textContent).toContain("발행 준비 완료 · doogobiz · 잔액 9,570원");
+    fireEvent.click(toggle);
+    const hint = screen.getByText(/바로빌 운영 서버에 잘 연결돼 있어요/);
+    expect(hint.classList.contains("is-live-ok")).toBe(true);
+    expect(hint.textContent).toContain("국세청에는 발급 즉시 전송돼요 — 전송된 뒤에는 발행 취소가 안 되니, 틀리면 수정세금계산서로 고쳐요.");
+    expect(hint.textContent).not.toContain("다음 영업일 오후 2시");
+    cleanup();
+
+    // 다음 영업일 전송으로 바꿔 두었으면 그 시각과 취소할 수 있다는 안내
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill" ? json(status({ ...live, ntsOption: { taxation: 1, taxationLateAllowed: false, exemption: 1, exemptionLateAllowed: false } })) : undefined);
+    render(<BarobillConnectionCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /바로빌 연결/ }));
+    expect(screen.getByText(/바로빌 운영 서버에 잘 연결돼 있어요/).textContent).toContain("국세청에는 다음 영업일 오후 2시에 전송돼요 — 그 전에는 '바로빌 발행 내역'에서 발행 취소할 수 있어요.");
+    cleanup();
+
+    // 운영인데 연결이 막히면 빨간 칩(실제 발행 서버인데 안 됨)
+    stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill"
+      ? json(status({ ...live, connection: { ok: false, code: -10002, message: "연동인증키를 찾을 수 없어요." }, certificate: null, balance: null, ntsOption: null, account: null, ready: false }))
+      : undefined);
+    render(<BarobillConnectionCard />);
+    const blocked = await screen.findByRole("button", { name: /바로빌 연결/ });
+    expect(blocked.querySelector(".tib-env")!.classList.contains("is-live")).toBe(true);
+    expect(blocked.querySelector(".tib-env")!.classList.contains("is-live-ok")).toBe(false);
+    const redHint = screen.getByText(/바로빌 운영 서버예요/);
+    expect(redHint.classList.contains("is-live")).toBe(true);
+  });
+
   it("공동인증서가 없으면 빨간 줄 · 인증서가 곧 만료되면 주황 줄", async () => {
     stubApi((url) => url.pathname === "/api/baljuora/admin/tax-invoices/barobill"
       ? json(status({ settings: { ...SETTINGS, userId: "doogo_holdings" }, certificate: { ok: false, code: -26001, message: "이 환경(시험/운영)의 바로빌에 공동인증서가 등록되어 있지 않아요. '공동인증서 등록'에서 등록해 주세요.", expireDate: null }, ready: false }))
