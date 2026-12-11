@@ -1266,7 +1266,8 @@ export async function listTaxInvoiceRecords(query: TaxInvoiceListQuery) {
     const months = monthsBetween(from, to);
     const range = { from: months[0] ?? to, to: months[months.length - 1] ?? to };
     const ready = await taxInvoiceRecordsReady();
-    const size = int(query.size, 20, 5, 100);
+    // 2026-12-11: 화면이 기본 10개씩 · 페이지당 개수를 직접 넣으니(1개도) 그 값 그대로(100개까지)
+    const size = int(query.size, 10, 1, 100);
     const page = int(query.page, 1, 1, 10_000);
     const empty = { ready, from: range.from, to: range.to, months: months.map((month) => ({ month, sales: { taxable: emptyTaxInvoiceTotals(), exempt: emptyTaxInvoiceTotals() }, purchase: { commission: emptyTaxInvoiceTotals() } })), items: [] as TaxInvoiceRecordView[], total: 0, page, size, totals: emptyTaxInvoiceTotals() };
     if (!ready) return empty;
@@ -1384,4 +1385,29 @@ export async function markTaxInvoiceRecords(rows: TaxInvoiceRecordRow[], status:
 export async function taxInvoiceRecordsById(ids: string[]) {
   if (ids.length === 0 || !(await taxInvoiceRecordsReady())) return [] as TaxInvoiceRecordRow[];
   return getDb().select().from(taxInvoiceRecords).where(inArray(taxInvoiceRecords.id, ids));
+}
+
+/** 기록에 적어 둔 발행 내용(그때 바로빌로 낸 세금계산서 그대로) — 수정세금계산서의 당초분(2026-12-11) */
+export function taxInvoiceRecordInvoice(row: TaxInvoiceRecordRow) {
+  return payloadOf(row);
+}
+
+/**
+ * 수정세금계산서(2026-12-11): 발행한 기록의 그 기간(매출처)·그 달(매입처 판매 수수료)을 지금 판매·지금 거래처 정보로 다시 계산한 세금계산서.
+ * 판매가 없어졌거나 공급받는자 정보가 모자라면 null. 정산서 판매 수수료는 기록 내용 그대로(다시 계산하지 않음).
+ */
+export async function taxInvoiceCurrentFor(record: TaxInvoiceRecordRow): Promise<HometaxInvoice | null> {
+  const side: TaxInvoiceSide = record.side === "purchase" ? "purchase" : "sales";
+  const records = await monthRecords(side, record.month);
+  if (side === "sales") {
+    const plan = await salesPlan(record.month, records);
+    for (const row of plan.rows) {
+      if (row.kind !== record.kind) continue;
+      const hit = [...row.issued, ...row.prepared].find((item) => item.row.id === record.id);
+      if (hit) return rangeInvoice(plan.data, record.month, row.kind, row.baseKey, row.lines, hit.range);
+    }
+    return null;
+  }
+  const data = await purchaseCandidates(record.month, records);
+  return data.candidates.find((candidate) => candidate.kind === record.kind && candidate.partnerKey === record.partnerKey)?.invoice ?? null;
 }

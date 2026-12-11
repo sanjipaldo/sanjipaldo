@@ -288,6 +288,114 @@ export type BarobillDocView = {
   checkedAt: string | null;
   cancelledAt: string | null;
   cancelledBy: string | null;
+  /** 수정세금계산서면 당초 세금계산서·수정 사유(2026-12-11) — 기록(recordId)과는 잇지 않음(당초 기록의 승인번호를 덮지 않게) */
+  modify?: BarobillModifyInfo | null;
+};
+
+// ─── 수정세금계산서(2026-12-11 관리자 요청 "국세청 발행을 했는데 수정 계산서 발급을 해야 한다면, 수정 계산서 발급으로") ───────────
+// 바로빌 문서(세금계산서를 잘못 발급한 경우): 국세청 전송 뒤에는 취소가 안 되고 수정세금계산서를 발급. 일반 발행과 같은 RegistAndIssueTaxInvoice에
+// 수정사유(ModifyCode) + 비고1(Remark1) = 당초 국세청 승인번호. 당초 세금계산서가 바로빌로 낸 것이어야 함(-11323). 내국신용장 사후개설(5)은 쓰지 않음.
+export const BAROBILL_MODIFY_CODES = ["1", "2", "3", "4", "6"] as const;
+export type BarobillModifyCode = (typeof BAROBILL_MODIFY_CODES)[number];
+/** 수정세금계산서 한 장의 몫: 당초분 취소(−) · 올바른 세금계산서(+, 착오·정정) · 늘거나 준 금액(공급가액 변동·환입) */
+export type BarobillModifyPart = "cancel" | "correct" | "delta";
+export type BarobillModifyInfo = {
+  code: BarobillModifyCode;
+  part: BarobillModifyPart;
+  /** 당초 세금계산서(바로빌 관리번호 · 국세청 승인번호 · 기록) */
+  originalMgtKey: string;
+  originalNtsSendKey: string;
+  recordId: string | null;
+  /** 한 번에 낸 묶음(착오·정정은 2장) */
+  batchId: string;
+};
+export type BarobillModifyReason = {
+  label: string;
+  /** 언제 고르는지 */
+  hint: string;
+  /** 무엇을 몇 장 내는지 */
+  how: string;
+  /** 작성일자: 당초와 같게(original) · 그 일이 생긴 날(event) */
+  date: "original" | "event";
+  /** 금액 칸: 없음(당초 그대로) · 늘거나 준 금액(+/−) · 돌려받은 금액(−로 나감) */
+  amount: "none" | "signed" | "minus";
+};
+export const BAROBILL_MODIFY_REASONS: Record<BarobillModifyCode, BarobillModifyReason> = {
+  "1": { label: "기재사항 착오·정정", hint: "상호·주소·대표자·품목·금액을 잘못 적었을 때(매출처 정보를 고친 뒤)", how: "당초분 취소(−) 1장 + 지금 정보로 올바른 세금계산서 1장 = 2장 · 작성일자는 당초와 같아요", date: "original", amount: "none" },
+  "2": { label: "공급가액 변동", hint: "발행한 뒤 금액이 늘거나 줄었을 때(취소·에누리·추가 주문)", how: "늘거나 준 금액만큼 1장(+ 또는 −) · 작성일자는 금액이 바뀐 날이에요", date: "event", amount: "signed" },
+  "3": { label: "재화의 환입(반품)", hint: "공급한 상품이 반품됐을 때", how: "반품된 금액만큼 (−) 1장 · 작성일자는 반품된 날이에요", date: "event", amount: "minus" },
+  "4": { label: "계약의 해제", hint: "거래가 취소돼 공급하지 않았을 때", how: "당초분 전액 (−) 1장 · 작성일자는 계약을 해제한 날이에요", date: "event", amount: "none" },
+  "6": { label: "착오에 의한 이중발급", hint: "같은 세금계산서를 두 번 냈거나, 면세를 과세로(과세를 면세로) 잘못 냈을 때", how: "당초분 전액 (−) 1장 · 작성일자는 당초와 같아요", date: "original", amount: "none" }
+};
+export function isBarobillModifyCode(value: unknown): value is BarobillModifyCode {
+  return typeof value === "string" && (BAROBILL_MODIFY_CODES as readonly string[]).includes(value);
+}
+export const BAROBILL_MODIFY_PART_LABELS: Record<BarobillModifyPart, string> = { cancel: "당초분 취소(−)", correct: "올바른 세금계산서(+)", delta: "늘거나 준 금액" };
+
+/** 수정세금계산서 관리번호 = "DM" + 두 자리 차례 + 당초 관리번호 끝 20자(24자 · 당초 하나에 99장까지) */
+export function barobillModifyMgtKey(originalMgtKey: string, seq: number) {
+  const body = originalMgtKey.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(-20);
+  return `DM${String(Math.min(Math.max(Math.floor(seq), 1), 99)).padStart(2, "0")}${body}`.slice(0, 24);
+}
+
+/** 당초 세금계산서 + 살아 있는 수정세금계산서(발행·결과 모름 — 실패·취소 뺌)를 더한 지금 금액 */
+export function barobillNetAmounts(original: Pick<BarobillDocView, "supply" | "tax" | "total">, modifications: Array<Pick<BarobillDocView, "supply" | "tax" | "total" | "result" | "state">>) {
+  const alive = modifications.filter((doc) => doc.result === "issued" || doc.result === "unknown").filter((doc) => doc.state !== 5031);
+  return alive.reduce((sum, doc) => ({ supply: sum.supply + doc.supply, tax: sum.tax + doc.tax, total: sum.total + doc.total }), { supply: original.supply, tax: original.tax, total: original.total });
+}
+
+export type BarobillModifyLine = {
+  part: BarobillModifyPart;
+  writeDate: string;
+  supply: number;
+  tax: number;
+  total: number;
+  itemCount: number;
+  itemSummary: string | null;
+  /** 공급받는자(착오·정정의 올바른 세금계산서는 지금 매출처 정보) */
+  buyerName: string;
+  businessNumber: string | null;
+};
+
+export type BarobillModifyPreviewView = {
+  env: BarobillEnv;
+  side: TaxInvoiceSide;
+  month: string;
+  code: BarobillModifyCode;
+  original: {
+    mgtKey: string;
+    kind: TaxInvoiceKind;
+    partnerName: string;
+    businessNumber: string | null;
+    writeDate: string;
+    receiptType: "01" | "02";
+    supply: number;
+    tax: number;
+    total: number;
+    ntsSendKey: string | null;
+  };
+  /** 당초 + 이미 낸 수정세금계산서 */
+  net: { supply: number; tax: number; total: number };
+  /** 지금 판매로 다시 계산한 그 기간 세금계산서(판매가 없어졌으면 null) */
+  current: { supply: number; tax: number; total: number } | null;
+  /** 이번에 낼 수정세금계산서(착오·정정은 2장) */
+  lines: BarobillModifyLine[];
+  sendTo: string | null;
+  /** 이 까닭으로 낼 수 없음 */
+  blocked: string | null;
+  warnings: string[];
+  /** 칸 기본값: 금액(지금 계산 − 지금 금액) · 작성일자(오늘) */
+  defaults: { amount: number; writeDate: string };
+  /** 작성일자로 고를 수 있는 날(당초 작성일자 ~ 오늘, YYYY-MM-DD) */
+  minDate: string;
+  maxDate: string;
+};
+
+export type BarobillModifyIssueView = {
+  env: BarobillEnv;
+  batchId: string;
+  outcomes: BarobillIssueOutcome[];
+  docs: BarobillDocsView;
 };
 
 export type BarobillDocStage = {

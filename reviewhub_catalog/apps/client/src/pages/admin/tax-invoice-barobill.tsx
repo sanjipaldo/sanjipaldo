@@ -184,10 +184,10 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
 
   if (!status) {
     return (
-      <section className="admin-card sa-settings tib-card is-loading" aria-busy={!loadError}>
+      <section className="admin-card sa-settings tix-sec tib-card is-loading" data-sec="barobill" aria-busy={!loadError}>
         <div className="sa-settings-toggle">
-          <PlugZap size={18} aria-hidden="true" />
-          <span><strong>바로빌 연결</strong><small>{loadError || "바로빌 연결 상태를 확인하는 중…"}</small></span>
+          <span className="tix-sec-icon" aria-hidden="true"><PlugZap size={20} strokeWidth={2.2} /></span>
+          <span><strong><em className="tix-sec-tag">준비</em>바로빌 연결</strong><small>{loadError || "바로빌 연결 상태를 확인하는 중…"}</small></span>
         </div>
       </section>
     );
@@ -258,11 +258,11 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
     : { state: "idle" as RowState, value: status.connection?.ok ? "전송설정을 읽지 못했어요." : "회원사 연결을 확인한 뒤 봐요." };
 
   return (
-    <section className={`admin-card sa-settings tib-card ${summary.blocked ? "is-blocked" : "is-ready"}`}>
+    <section className={`admin-card sa-settings tix-sec tib-card ${summary.blocked ? "is-blocked" : "is-ready"}`} data-sec="barobill">
       <button type="button" className="sa-settings-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <PlugZap size={18} aria-hidden="true" />
+        <span className="tix-sec-icon" aria-hidden="true"><PlugZap size={20} strokeWidth={2.2} /></span>
         <span>
-          <strong>바로빌 연결 <em className={`tib-env is-${envTone}`} title={envTone === "live-ok" ? "바로빌 운영 서버에 잘 연결돼 있어요" : undefined}>{status.env === "live" ? "운영" : "시험"}</em></strong>
+          <strong><em className="tix-sec-tag">준비</em>바로빌 연결 <em className={`tib-env is-${envTone}`} title={envTone === "live-ok" ? "바로빌 운영 서버에 잘 연결돼 있어요" : undefined}>{status.env === "live" ? "운영" : "시험"}</em></strong>
           <small>{summary.text}</small>
         </span>
         <ChevronDown size={16} className={open ? "sa-rotate" : ""} aria-hidden="true" />

@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { barobillMgtKey, barobillRecordMgtKey } from "@repo/shared/barobill";
+import { barobillMgtKey, barobillModifyMgtKey, barobillRecordMgtKey } from "@repo/shared/barobill";
 import { lastDayOfMonth } from "@repo/shared/baljuora-sales";
 import { nextMonthKey, seoulDateKey } from "@repo/shared/supplier-portal";
 
@@ -640,5 +640,169 @@ describe("해외 상품은 계산서(면세)", () => {
     expect(view.data.items.some((row) => row.kind === "taxable" && row.partnerKey === "s-health")).toBe(false);
     const seen = await preview(admin, [{ kind: "exempt", partnerKey: "s-health" }], thisMonth);
     expect(seen.data.items[0]).toMatchObject({ kind: "exempt", supply: 33000, tax: 0, total: 33000, overseas: 1 });
+  });
+});
+
+// ─── 수정세금계산서(2026-12-11 관리자 요청 "국세청 발행을 했는데 수정 계산서 발급을 해야 한다면, 수정 계산서 발급으로") ───
+describe("수정세금계산서(국세청 전송 뒤) — 운영 서버", () => {
+  type ModifyPreview = { env: string; code: string; original: { mgtKey: string; writeDate: string; total: number; ntsSendKey: string | null }; net: { supply: number; tax: number; total: number }; current: { total: number } | null; lines: Array<{ part: string; writeDate: string; supply: number; tax: number; total: number; itemCount: number; businessNumber: string | null }>; sendTo: string | null; blocked: string | null; warnings: string[]; defaults: { amount: number; writeDate: string }; minDate: string; maxDate: string };
+  type ModifyDoc = Doc & { supply: number; tax: number; writeDate: string; modify?: { code: string; part: string; originalMgtKey: string; originalNtsSendKey: string; recordId: string | null; batchId: string } | null };
+  type ModifyIssue = { env: string; batchId: string; outcomes: Outcome[]; docs: { docs: ModifyDoc[] } };
+  const NTS_KEY = "202612114100001212345678";
+  const modifyPreview = (admin: string, body: Record<string, unknown>) => call<ModifyPreview>(admin, "/admin/tax-invoices/barobill/modify/preview", "POST", { side: "sales", month, ...body });
+  const modifyIssue = (admin: string, body: Record<string, unknown>) => call<ModifyIssue>(admin, "/admin/tax-invoices/barobill/modify", "POST", { side: "sales", month, ...body });
+
+  async function issuedPair(admin: string) {
+    await setup(admin);
+    const done = await issue(admin, [GREEN, HEALTH]);
+    expect(done.data.outcomes.map((item) => item.result)).toEqual(["issued", "issued"]);
+    const view = await monthView(admin);
+    const green = { mgtKey: done.data.outcomes[0]!.mgtKey!, recordId: view.data.items.find((row) => row.partnerKey === "s-green")!.recordId! };
+    const health = { mgtKey: done.data.outcomes[1]!.mgtKey!, recordId: view.data.items.find((row) => row.partnerKey === "s-health")!.recordId! };
+    return { green, health };
+  }
+
+  it("전송 전이면 '발행 취소'로 · 전송 뒤 공급가액 변동(−) 1장: ModifyCode·당초 승인번호(비고1)·WSDL 순서 · 당초 기록은 그대로", async () => {
+    process.env.BAROBILL_ENV = "live";
+    const admin = await adminToken();
+    const { health } = await issuedPair(admin);
+
+    // 국세청 전송 전: 수정세금계산서 대신 발행 취소
+    const early = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "2", amount: -11000 });
+    expect(early.status, early.message).toBe(200);
+    expect(early.data.blocked).toContain("발행 취소");
+    expect(early.data.lines).toEqual([]);
+
+    // 국세청 전송 완료 → 승인번호
+    fakeDocs.get(health.mgtKey)!.nts = 4;
+    fakeDocs.get(health.mgtKey)!.ntsKey = NTS_KEY;
+    await call<Docs>(admin, "/admin/tax-invoices/barobill/check", "POST", { side: "sales", month });
+
+    const seen = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "2", amount: -11000, writeDate: today });
+    expect(seen.data.blocked).toBeNull();
+    expect(seen.data).toMatchObject({ env: "live", code: "2", original: { mgtKey: health.mgtKey, writeDate, total: 33000, ntsSendKey: NTS_KEY }, net: { total: 33000 }, current: { total: 33000 }, minDate: `${writeDate.slice(0, 4)}-${writeDate.slice(4, 6)}-${writeDate.slice(6, 8)}`, maxDate: today });
+    expect(seen.data.lines).toEqual([expect.objectContaining({ part: "delta", writeDate: today.replace(/-/g, ""), supply: -10000, tax: -1000, total: -11000, itemCount: 1, businessNumber: "3334455556" })]);
+    expect(seen.data.warnings.join(" ")).toContain("메일 주소가 없어");
+    // 미리보기는 바로빌에 묻지 않음
+    calls = [];
+    await modifyPreview(admin, { mgtKey: health.mgtKey, code: "3" });
+    expect(calls).toHaveLength(0);
+    // 작성일자는 당초 작성일자 ~ 오늘
+    const future = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "2", amount: -1000, writeDate: "2099-01-01" });
+    expect(future.data.blocked).toContain("작성일자");
+
+    calls = [];
+    const issued = await modifyIssue(admin, { mgtKey: health.mgtKey, code: "2", amount: -11000, writeDate: today });
+    expect(issued.status, issued.message).toBe(200);
+    expect(issued.data.outcomes).toEqual([expect.objectContaining({ result: "issued", ok: true, mgtKey: barobillModifyMgtKey(health.mgtKey, 1) })]);
+    expect(issued.text).not.toContain(FAKE_KEY);
+    // 당초 상태를 먼저 새로 묻고 → 발행
+    expect(calls.map((item) => item.method).filter((method) => method !== "GetCorpMemberContacts")).toEqual(["GetTaxInvoiceStateEX", "RegistAndIssueTaxInvoice"]);
+    const body = registCalls()[0]!.body;
+    order(body, ["InvoicerParty", "InvoiceeParty", "IssueDirection", "TaxInvoiceType", "TaxType", "TaxCalcType", "PurposeType", "ModifyCode", "WriteDate", "AmountTotal", "TaxTotal", "TotalAmount", "Remark1", "TaxInvoiceTradeLineItems"]);
+    expect(body).toContain("<PurposeType>1</PurposeType><ModifyCode>2</ModifyCode>");
+    expect(body).toContain(`<WriteDate>${today.replace(/-/g, "")}</WriteDate><AmountTotal>-10000</AmountTotal><TaxTotal>-1000</TaxTotal><TotalAmount>-11000</TotalAmount><Remark1>${NTS_KEY}</Remark1>`);
+    expect(body).toContain(`<MgtNum>${barobillModifyMgtKey(health.mgtKey, 1)}</MgtNum>`);
+    expect(tag(body, "Name")).toContain("공급가액 감소분");
+    expect(body).not.toContain("<ChargeableUnit>");
+
+    const docs = issued.data.docs.docs;
+    const modDoc = docs.find((doc) => doc.mgtKey === barobillModifyMgtKey(health.mgtKey, 1))!;
+    expect(modDoc).toMatchObject({ result: "issued", recordId: null, total: -11000, supply: -10000, tax: -1000, modify: { code: "2", part: "delta", originalMgtKey: health.mgtKey, originalNtsSendKey: NTS_KEY, recordId: health.recordId } });
+
+    // 수정세금계산서가 국세청에 가도 당초 기록의 승인번호는 그대로(기록과 잇지 않음)
+    fakeDocs.get(modDoc.mgtKey)!.nts = 4;
+    fakeDocs.get(modDoc.mgtKey)!.ntsKey = "202612124100001299999999";
+    await call<Docs>(admin, "/admin/tax-invoices/barobill/check", "POST", { side: "sales", month });
+    const view = await monthView(admin);
+    expect(view.data.items.find((row) => row.partnerKey === "s-health")).toMatchObject({ status: "issued", approvalNumber: NTS_KEY, recordId: health.recordId });
+
+    // 다음 미리보기: 지금 금액 = 당초 + 수정분(22,000) · 계약의 해제는 남은 22,000원을 한 줄로(−)
+    const cancelAll = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "4", writeDate: today });
+    expect(cancelAll.data.net.total).toBe(22000);
+    expect(cancelAll.data.lines).toEqual([expect.objectContaining({ part: "cancel", total: -22000, itemCount: 1 })]);
+    // 반품은 지금 금액보다 많이 할 수 없음
+    const tooMuch = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "3", amount: 50000 });
+    expect(tooMuch.data.blocked).toContain("반품 금액");
+    // 수정세금계산서를 다시 수정하지 않음
+    const nested = await modifyPreview(admin, { mgtKey: modDoc.mgtKey, code: "2", amount: 1000 });
+    expect(nested.data.blocked).toContain("다시 수정할 수 없어요");
+  });
+
+  it("착오·정정 2장(취소분 → 올바른 것): 둘째 장이 가산세로 막히면 같은 묶음으로 '가산세가 있어도 발급' → 첫 장은 다시 보내지 않음 · 그 뒤 더 고치지 않음", async () => {
+    process.env.BAROBILL_ENV = "live";
+    const admin = await adminToken();
+    const { green } = await issuedPair(admin);
+    fakeDocs.get(green.mgtKey)!.nts = 4;
+    fakeDocs.get(green.mgtKey)!.ntsKey = NTS_KEY;
+    await call<Docs>(admin, "/admin/tax-invoices/barobill/check", "POST", { side: "sales", month });
+
+    const seen = await modifyPreview(admin, { mgtKey: green.mgtKey, code: "1" });
+    expect(seen.data.blocked).toBeNull();
+    expect(seen.data.lines.map((line) => [line.part, line.writeDate, line.total])).toEqual([["cancel", writeDate, -90000], ["correct", writeDate, 90000]]);
+    expect(seen.data.warnings.join(" ")).toContain("당초와 같아요");
+
+    let count = 0;
+    registMode = () => (++count === 2 ? -26012 : "ok");
+    calls = [];
+    const first = await modifyIssue(admin, { mgtKey: green.mgtKey, code: "1" });
+    expect(first.status, first.message).toBe(200);
+    expect(first.data.outcomes.map((item) => [item.result, item.late])).toEqual([["issued", false], ["failed", true]]);
+    const [cancelBody, correctBody] = registCalls().map((item) => item.body);
+    // 취소분: 당초 품목 그대로 부호만(면세 · 사과 −52,000 · 배 −38,000) · 수량·단가 없음 · 작성일자 당초
+    expect(cancelBody).toContain("<TaxInvoiceType>2</TaxInvoiceType><TaxType>3</TaxType>");
+    expect(cancelBody).toContain(`<ModifyCode>1</ModifyCode><WriteDate>${writeDate}</WriteDate><AmountTotal>-90000</AmountTotal><TaxTotal>0</TaxTotal><TotalAmount>-90000</TotalAmount><Remark1>${NTS_KEY}</Remark1>`);
+    expect([...cancelBody!.matchAll(/<Amount>(-?\d+)<\/Amount>/g)].map((match) => Number(match[1])).sort((a, b) => a - b)).toEqual([-52000, -38000]);
+    expect(cancelBody).not.toContain("<UnitPrice>");
+    // 올바른 것: 지금 계산(+) · 같은 수정사유·당초 승인번호 · 거래처 메일
+    expect(correctBody).toContain(`<ModifyCode>1</ModifyCode><WriteDate>${writeDate}</WriteDate><AmountTotal>90000</AmountTotal>`);
+    expect(correctBody).toContain(`<Remark1>${NTS_KEY}</Remark1>`);
+    expect(correctBody).toContain("<Email>green@example.com</Email>");
+
+    // 같은 묶음으로 다시(가산세가 있어도 발급) → 취소분은 건너뛰고 올바른 것만
+    registMode = () => "ok";
+    calls = [];
+    const retry = await modifyIssue(admin, { mgtKey: green.mgtKey, code: "1", force: true, batchId: first.data.batchId });
+    expect(retry.status, retry.message).toBe(200);
+    expect(retry.data.outcomes.map((item) => item.result)).toEqual(["skipped", "issued"]);
+    expect(registCalls()).toHaveLength(1);
+    expect(registCalls()[0]!.body).toContain("<ForceIssue>true</ForceIssue>");
+    const mods = retry.data.docs.docs.filter((doc) => doc.modify?.originalMgtKey === green.mgtKey);
+    expect(mods.map((doc) => [doc.modify!.part, doc.result, doc.modify!.batchId === first.data.batchId])).toEqual(expect.arrayContaining([["cancel", "issued", true], ["correct", "failed", true], ["correct", "issued", true]]));
+
+    // 당초분을 모두 취소하는 수정 뒤에는 더 고치지 않음
+    const after = await modifyPreview(admin, { mgtKey: green.mgtKey, code: "2", amount: 1000 });
+    expect(after.data.blocked).toContain("이미 당초분을 취소하는 수정세금계산서");
+  });
+
+  it("이중발급은 당초 작성일자로 전액(−) · 수정세금계산서도 국세청 전송 전이면 발행 취소(당초 기록은 그대로) · 404·400·401", async () => {
+    process.env.BAROBILL_ENV = "live";
+    const admin = await adminToken();
+    const { health } = await issuedPair(admin);
+    fakeDocs.get(health.mgtKey)!.nts = 4;
+    fakeDocs.get(health.mgtKey)!.ntsKey = NTS_KEY;
+    await call<Docs>(admin, "/admin/tax-invoices/barobill/check", "POST", { side: "sales", month });
+
+    const dup = await modifyIssue(admin, { mgtKey: health.mgtKey, code: "6", writeDate: "2026-01-01" });
+    expect(dup.status, dup.message).toBe(200);
+    const body = registCalls().at(-1)!.body;
+    expect(body).toContain(`<ModifyCode>6</ModifyCode><WriteDate>${writeDate}</WriteDate><AmountTotal>-30000</AmountTotal><TaxTotal>-3000</TaxTotal><TotalAmount>-33000</TotalAmount>`);
+    const modKey = dup.data.outcomes[0]!.mgtKey!;
+
+    // 수정세금계산서도 국세청 전송 전이면 일반 발행처럼 취소 — 당초 기록은 발행 완료 그대로
+    const cancelled = await call<Docs>(admin, "/admin/tax-invoices/barobill/cancel", "POST", { side: "sales", month, mgtKey: modKey });
+    expect(cancelled.status, cancelled.message).toBe(200);
+    expect(cancelled.data.docs.find((doc) => doc.mgtKey === modKey)).toMatchObject({ result: "cancelled" });
+    const view = await monthView(admin);
+    expect(view.data.items.find((row) => row.partnerKey === "s-health")).toMatchObject({ status: "issued", approvalNumber: NTS_KEY });
+    // 취소한 수정은 '당초 취소'로 보지 않아 다시 낼 수 있음(다음 관리번호)
+    const again = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "6" });
+    expect(again.data.blocked).toBeNull();
+    const second = await modifyIssue(admin, { mgtKey: health.mgtKey, code: "6" });
+    expect(second.data.outcomes[0]!.mgtKey).toBe(barobillModifyMgtKey(health.mgtKey, 2));
+
+    expect((await modifyPreview(admin, { mgtKey: "DGNOTOURS", code: "2" })).status).toBe(404);
+    expect((await modifyPreview(admin, { mgtKey: health.mgtKey, code: "5" })).status).toBe(400);
+    expect((await call(null, "/admin/tax-invoices/barobill/modify/preview", "POST", { side: "sales", month, mgtKey: health.mgtKey, code: "2" })).status).toBe(401);
   });
 });

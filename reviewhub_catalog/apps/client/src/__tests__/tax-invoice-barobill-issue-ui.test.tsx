@@ -93,11 +93,12 @@ describe("매출처 '바로빌로 발행'", () => {
       }
       return undefined;
     });
-    const { container } = render(<TaxInvoiceIssuePanel side="sales" month="2026-11" />);
-    // 발행 방법 고르기 없이 바로빌 하나 · 시험/운영 표시(발행 내역 응답의 env)
-    await screen.findByRole("region", { name: "바로빌 발행 내역" });
+    const { container, rerender } = render(<TaxInvoiceIssuePanel side="sales" month="2026-11" />);
+    // 발행 방법 고르기 없이 바로빌 하나 · 시험/운영 표시(발행 내역 응답의 env) · 발행 내역 칸은 '발행 완료' 보기에
+    await screen.findByRole("region", { name: "2026년 11월 매출처 세금계산서·계산서" });
     const line = container.querySelector(".tix-barobill-line") as HTMLElement;
     await waitFor(() => expect(within(line).getByText("시험")).toBeTruthy());
+    expect(screen.queryByRole("region", { name: "바로빌 발행 내역" })).toBeNull();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(within(line).getByText(/국세청으로 가지 않고, 메일은 '시험 발행 받는 메일'로 가요/)).toBeTruthy();
 
@@ -134,8 +135,9 @@ describe("매출처 '바로빌로 발행'", () => {
     fireEvent.click(within(dialog).getAllByRole("button", { name: "닫기" }).at(-1)!);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(callsTo("/month").length).toBeGreaterThan(monthCalls));
-    // 발행 내역에 바로 보임(발행 응답의 docs)
-    const panel = screen.getByRole("region", { name: "바로빌 발행 내역" });
+    // '발행 완료' 보기의 발행 내역에 바로 보임(발행 응답의 docs — 같은 칸 그대로 보기만 바꿈)
+    rerender(<TaxInvoiceIssuePanel side="sales" month="2026-11" mode="done" />);
+    const panel = await screen.findByRole("region", { name: "바로빌 발행 내역" });
     expect(within(panel).getAllByText(/발행 완료 · 국세청 전송 전/).length).toBeGreaterThan(0);
   });
 
@@ -154,7 +156,7 @@ describe("매출처 '바로빌로 발행'", () => {
       if (url.pathname === `${BASE}/barobill/doc-url` && method === "POST") return json({ url: "https://www.barobill.co.kr/popup?x=1", env: "live" });
       return undefined;
     });
-    render(<TaxInvoiceIssuePanel side="sales" month="2026-11" />);
+    const { unmount } = render(<TaxInvoiceIssuePanel side="sales" month="2026-11" mode="done" />);
     const panel = await screen.findByRole("region", { name: "바로빌 발행 내역" });
     expect(within(panel).getByText("운영")).toBeTruthy();
     // 확인한 지 오래돼 화면을 열 때 한 번 저절로 상태 확인(운영은 확인 뒤 이 달을 다시 읽음)
@@ -165,12 +167,9 @@ describe("매출처 '바로빌로 발행'", () => {
     expect(within(panel).getByText("승인 20261130-41000012-12345678")).toBeTruthy();
     expect(within(panel).getByText("발행 실패")).toBeTruthy();
     expect(within(panel).getByText("공급받는자 주소가 비었거나 잘못되었어요.")).toBeTruthy();
-    // 줄에도 바로빌 단계 칩(운영은 국세청 단계만 짧게 — 기록 칩이 '바로빌 발행')
-    const groups = screen.getByRole("list", { name: "거래처별 세금계산서" });
-    expect(within(groups).getByText("국세청 전송 완료")).toBeTruthy();
-    expect(within(groups).getByText("국세청 전송 전")).toBeTruthy();
-    // 국세청 전송 전 한 장만 발행 취소 버튼 · 실패한 것은 바로빌에서 보기 없음
+    // 국세청 전송 전 한 장만 발행 취소 버튼 · 전송 완료는 수정 발급 · 실패한 것은 바로빌에서 보기 없음
     expect(within(panel).getAllByRole("button", { name: /발행 취소/ })).toHaveLength(1);
+    expect(within(panel).getAllByRole("button", { name: /수정 발급/ })).toHaveLength(1);
     expect(within(panel).getAllByRole("button", { name: /바로빌에서 보기/ })).toHaveLength(2);
 
     // 바로빌에서 보기: 누르는 순간 빈 창 → 받은 주소로
@@ -194,7 +193,12 @@ describe("매출처 '바로빌로 발행'", () => {
     await waitFor(() => expect(callsTo("/month").length).toBeGreaterThan(before));
     expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("발행 취소했어요"));
 
-    // 운영 확인 창 안내
+    // '발행할 것' 보기 줄에도 바로빌 단계 칩(운영은 국세청 단계만 짧게 — 기록 칩이 '바로빌 발행') · 운영 확인 창 안내
+    unmount();
+    render(<TaxInvoiceIssuePanel side="sales" month="2026-11" />);
+    const groups = await screen.findByRole("list", { name: "거래처별 세금계산서" });
+    await waitFor(() => expect(within(groups).getByText("국세청 전송 완료")).toBeTruthy());
+    expect(within(groups).getByText("국세청 전송 전")).toBeTruthy();
     fireEvent.click(within(groups).getAllByRole("button", { name: /^다시 발행$|^발행$/ })[0]!);
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByText("실제 세금계산서가 발행돼요");
@@ -216,10 +220,13 @@ describe("매출처 '바로빌로 발행'", () => {
       void body;
       return undefined;
     });
+    const { unmount } = render(<TaxInvoiceIssuePanel side="purchase" month="2026-11" mode="done" />);
+    const donePanel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서 — 발행 완료" });
+    expect(await within(donePanel).findByRole("region", { name: "바로빌 발행 내역" })).toBeTruthy();
+    expect(callsTo("/barobill/docs").at(-1)!.url.searchParams.get("side")).toBe("purchase");
+    unmount();
     render(<TaxInvoiceIssuePanel side="purchase" month="2026-11" />);
     const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
-    expect(await within(panel).findByRole("region", { name: "바로빌 발행 내역" })).toBeTruthy();
-    expect(callsTo("/barobill/docs").at(-1)!.url.searchParams.get("side")).toBe("purchase");
     expect(screen.queryByRole("radio")).toBeNull();
     expect(within(panel).getByText("입금 전 · 청구")).toBeTruthy();
 
@@ -266,7 +273,7 @@ describe("매출처 '바로빌로 발행'", () => {
     expect(within(panel).queryByRole("button", { name: /모두 바로빌로 발행/ })).toBeNull();
     const green = within(panel).getByRole("button", { name: "그린마켓 자세히 보기" }).closest(".tix-group") as HTMLElement;
     expect(within(green).getByText(/12월 4일 ~ 12월 5일 \(오늘까지\)/)).toBeTruthy();
-    expect(within(within(green).getByRole("list", { name: "발행한 기간" })).getByText("12월 1일 ~ 12월 3일")).toBeTruthy();
+    expect(green.querySelector(".tix-period-hint")?.textContent).toContain("앞서 발행: 12월 1일 ~ 12월 3일");
 
     fireEvent.click(within(green).getByRole("button", { name: "지금까지 발행" }));
     const dialog = await screen.findByRole("dialog", { name: "2026년 12월 세금계산서 시험 발행" });
@@ -288,5 +295,186 @@ describe("매출처 '바로빌로 발행'", () => {
     const missing = await within(dialog).findByRole("list", { name: "이번에 낼 것이 없는 세금계산서" });
     expect(within(missing).getByText(/12월 1일 ~ 12월 3일까지는 이미 발행했어요/)).toBeTruthy();
     expect((within(dialog).getByRole("button", { name: "시험 서버로 0장 발행" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+// ─── 2026-12-11 "국세청 전송 전이면 여기서 바로 취소 · 국세청에 간 뒤에는 수정 계산서 발급" ───
+describe("발행 완료 줄: 발행 취소(국세청 전송 전) · 수정세금계산서(전송 뒤)", () => {
+  const NTS = "202612104100001212345678";
+  const issuedPeriod = (recordId: string, total: number, currentTotal: number, supply: number, tax: number) => ({ recordId, from: "2026-11-01", to: "2026-11-30", status: "issued", method: "barobill", supply, tax, total, issuedAt: "2026-12-10", approvalNumber: null, currentTotal, changed: currentTotal !== total });
+  const doneMonth = {
+    ...salesMonth,
+    items: [
+      item({ kind: "taxable", partnerKey: "s-health", partnerName: "건강상회", businessNumber: "3334455556", ceoName: "이대표", supply: 30000, tax: 3000, total: 33000, itemSummary: "홍삼정", status: "issued", method: "barobill", recordId: "r-health", issuedAt: "2026-12-10", approvalNumber: NTS, periods: [issuedPeriod("r-health", 33000, 22000, 30000, 3000)] }),
+      item({ kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", supply: 90000, total: 90000, itemSummary: "사과 5kg 외 1건", status: "issued", method: "barobill", recordId: "r-green", issuedAt: "2026-12-10", periods: [issuedPeriod("r-green", 90000, 90000, 90000, 0)] })
+    ],
+    pending: 0
+  };
+  const healthDoc = doc({ env: "live", mgtKey: "DGHEALTH0001", recordId: "r-health", ntsState: 4, ntsSendKey: NTS });
+  const greenDoc = doc({ env: "live", mgtKey: "DGGREEN0001", kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", businessNumber: "1234567890", recordId: "r-green", supply: 90000, tax: 0, total: 90000, email: "green@example.com" });
+  const modDoc = doc({ env: "live", mgtKey: "DM01HEALTH0001", recordId: null, supply: -10000, tax: -1000, total: -11000, writeDate: "20261211", modify: { code: "2", part: "delta", originalMgtKey: "DGHEALTH0001", originalNtsSendKey: NTS, recordId: "r-health", batchId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" } });
+
+  function modifyPreview(code: string, amount: number | null) {
+    const value = amount ?? -11000;
+    const lines = code === "1"
+      ? [{ part: "cancel", writeDate: "20261130", supply: -30000, tax: -3000, total: -33000, itemCount: 1, itemSummary: "홍삼정", buyerName: "건강상회", businessNumber: "3334455556" }, { part: "correct", writeDate: "20261130", supply: 20000, tax: 2000, total: 22000, itemCount: 1, itemSummary: "홍삼정", buyerName: "건강상회", businessNumber: "3334455556" }]
+      : [{ part: "delta", writeDate: "20261211", supply: Math.round(value / 1.1), tax: value - Math.round(value / 1.1), total: value, itemCount: 1, itemSummary: "공급가액 감소분(11.30 발행분)", buyerName: "건강상회", businessNumber: "3334455556" }];
+    return { env: "live", side: "sales", month: "2026-11", code, original: { mgtKey: "DGHEALTH0001", kind: "taxable", partnerName: "건강상회", businessNumber: "3334455556", writeDate: "20261130", receiptType: "01", supply: 30000, tax: 3000, total: 33000, ntsSendKey: NTS }, net: { supply: 30000, tax: 3000, total: 33000 }, current: { supply: 20000, tax: 2000, total: 22000 }, lines, sendTo: null, blocked: null, warnings: ["거래처 메일 주소가 없어 수정세금계산서 메일은 가지 않아요(국세청에는 전송돼요)."], defaults: { amount: -11000, writeDate: "2026-12-11" }, minDate: "2026-11-30", maxDate: "2026-12-11" };
+  }
+
+  it("국세청 전송 전 줄 '발행 취소' → 확인 → 취소 → 이 달 다시 읽음 · 바로빌로 낸 줄은 '되돌리기' 대신 · 거절되면(이미 전송) 내역을 다시 읽어 '수정 발급'", async () => {
+    let green = { ...greenDoc };
+    let refuse = false;
+    stubApi((url, method, body) => {
+      if (url.pathname === `${BASE}/month`) return json(doneMonth);
+      if (url.pathname === `${BASE}/barobill/docs`) return json(docsView("live", [healthDoc, green]));
+      if (url.pathname === `${BASE}/barobill/cancel` && method === "POST") {
+        if (refuse) {
+          green = { ...green, ntsState: 4, ntsSendKey: "202612104100001299990000" };
+          return json({ message: "국세청으로 이미 전송했거나 전송 중이라 취소할 수 없어요. 고치려면 이 세금계산서의 '수정 발급'으로 수정세금계산서를 내 주세요." }, 409);
+        }
+        return json(docsView("live", [healthDoc, { ...green, result: "cancelled", state: 5031 }]));
+      }
+      void body;
+      return undefined;
+    });
+    render(<TaxInvoiceIssuePanel side="sales" month="2026-11" mode="done" />);
+    const list = await screen.findByRole("list", { name: "발행 완료한 세금계산서" });
+    const cancel = await within(list).findByRole("button", { name: "그린마켓 계산서(면세) 발행 취소" });
+    // 바로빌로 낸 줄은 DB센터 표시만 바꾸는 '되돌리기' 대신 바로빌 동작
+    expect(within(list).queryByRole("button", { name: /발행 완료 되돌리기/ })).toBeNull();
+    expect(within(list).getByRole("button", { name: "건강상회 세금계산서(과세) 수정세금계산서 발급" })).toBeTruthy();
+
+    const confirmSpy = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirmSpy);
+    fireEvent.click(cancel);
+    expect(String((confirmSpy.mock.calls[0] as unknown[])[0])).toContain("국세청으로 보내기 전이라 취소할 수 있어요");
+    expect(callsTo("/barobill/cancel", "POST")).toHaveLength(0);
+    confirmSpy.mockReturnValue(true);
+    await waitFor(() => expect((cancel as HTMLButtonElement).disabled).toBe(false));
+    const before = callsTo("/month").length;
+    fireEvent.click(cancel);
+    await waitFor(() => expect(callsTo("/barobill/cancel", "POST")).toHaveLength(1));
+    expect(callsTo("/barobill/cancel", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", mgtKey: "DGGREEN0001" });
+    await waitFor(() => expect(callsTo("/month").length).toBeGreaterThan(before));
+    expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("발행 취소했어요"));
+
+    // 이미 국세청으로 갔으면 거절 → 내역을 다시 읽어 그 줄에 '수정 발급'
+    cleanup();
+    green = { ...greenDoc };
+    refuse = true;
+    render(<TaxInvoiceIssuePanel side="sales" month="2026-11" mode="done" />);
+    const list2 = await screen.findByRole("list", { name: "발행 완료한 세금계산서" });
+    const docsBefore = callsTo("/barobill/docs").length;
+    fireEvent.click(await within(list2).findByRole("button", { name: "그린마켓 계산서(면세) 발행 취소" }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("수정 발급")));
+    await waitFor(() => expect(callsTo("/barobill/docs").length).toBeGreaterThan(docsBefore));
+    expect(await within(list2).findByRole("button", { name: "그린마켓 계산서(면세) 수정세금계산서 발급" })).toBeTruthy();
+  });
+
+  it("이번 달 기간 발행(12.1~12.10)을 바로빌로 냈으면 기간 줄에 '발행 취소' · 줄 '되돌리기'는 숨김(씽포유) — 발행 내역을 읽기 전에도 · 홈택스로 표시한 줄은 되돌리기 그대로", async () => {
+    const decPeriod = (recordId: string, method: string, to: string, total: number) => ({ recordId, from: "2026-12-01", to, status: "issued", method, supply: total, tax: 0, total, issuedAt: "2026-12-11", approvalNumber: null, currentTotal: total, changed: false });
+    const decMonth = {
+      ...salesMonth, month: "2026-12", writeDate: "20261210", pending: 0,
+      items: [
+        item({ kind: "taxable", partnerKey: "s-sing", partnerName: "씽포유", businessNumber: "4622401391", ceoName: "김인상", supply: 3182, tax: 318, total: 3500, itemSummary: "배송비", status: "issued", method: "barobill", recordId: "r-sing", issuedAt: "2026-12-11", periods: [{ ...decPeriod("r-sing", "barobill", "2026-12-10", 3500), supply: 3182, tax: 318 }] }),
+        item({ kind: "exempt", partnerKey: "s-green", partnerName: "그린마켓", supply: 90000, total: 90000, status: "issued", method: "hometax_file", recordId: "r-green12", issuedAt: "2026-12-06", periods: [decPeriod("r-green12", "hometax_file", "2026-12-05", 90000)] })
+      ]
+    };
+    const singDoc = doc({ env: "live", month: "2026-12", mgtKey: "DGSING0001", partnerKey: "s-sing#p:2026-12-01~2026-12-10", partnerName: "씽포유", businessNumber: "4622401391", recordId: "r-sing", supply: 3182, tax: 318, total: 3500, writeDate: "20261210", email: null });
+    let releaseDocs: () => void = () => {};
+    const docsGate = new Promise<void>((resolve) => { releaseDocs = resolve; });
+    stubApi((url) => {
+      if (url.pathname === `${BASE}/month`) return json(decMonth);
+      // 바로빌 발행 내역은 늦게 옴 — 그 사이에도 바로빌로 낸 줄에 '되돌리기'가 보이지 않아야
+      if (url.pathname === `${BASE}/barobill/docs`) return docsGate.then(() => json({ ...docsView("live", [singDoc]), month: "2026-12" })) as unknown as Response;
+      return undefined;
+    });
+    render(<TaxInvoiceIssuePanel side="sales" month="2026-12" mode="done" />);
+    const list = await screen.findByRole("list", { name: "발행 완료한 세금계산서" });
+    const sing = (await within(list).findByRole("button", { name: "씽포유 자세히 보기" })).closest(".tix-group") as HTMLElement;
+    const green = within(list).getByRole("button", { name: "그린마켓 자세히 보기" }).closest(".tix-group") as HTMLElement;
+    expect(within(sing).queryByRole("button", { name: /되돌리기/ })).toBeNull();
+    expect(within(green).getByRole("button", { name: "그린마켓 계산서(면세) 발행 완료 되돌리기" })).toBeTruthy();
+    expect(within(green).getByRole("button", { name: /^그린마켓 12월 1일 ~ 12월 5일 발행 완료 되돌리기$/ })).toBeTruthy();
+
+    releaseDocs();
+    const cancel = await within(sing).findByRole("button", { name: /^씽포유 12월 1일 ~ 12월 10일 발행 취소$/ });
+    expect(cancel.closest(".tix-periods")).toBeTruthy();
+    expect(within(sing).queryByRole("button", { name: /되돌리기/ })).toBeNull();
+    expect(within(sing).queryByRole("button", { name: /수정세금계산서 발급/ })).toBeNull();
+  });
+
+  it("'수정 발급' → 창: 사유 고르기 · 금액(지금 − 발행) · 작성일자 → 낼 장 확인 → 발행 → 줄 아래 수정분 · 판매가 바뀐 안내 사라짐 · 가산세면 같은 묶음으로 다시", async () => {
+    let docs = [healthDoc, { ...greenDoc, ntsState: 4, ntsSendKey: "202612104100001299990000" }];
+    let modifyRound = 0;
+    stubApi((url, method, body) => {
+      if (url.pathname === `${BASE}/month`) return json(doneMonth);
+      if (url.pathname === `${BASE}/barobill/docs`) return json(docsView("live", docs));
+      if (url.pathname === `${BASE}/barobill/modify/preview` && method === "POST") return json(modifyPreview(String(body?.code), typeof body?.amount === "number" ? body.amount : null));
+      if (url.pathname === `${BASE}/barobill/modify` && method === "POST") {
+        modifyRound += 1;
+        if (modifyRound === 1) return json({ env: "live", batchId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", outcomes: [outcome({ kind: "taxable", partnerKey: "s-health", result: "failed", code: -26012, late: true, message: "발급 기한이 지나 가산세가 예상돼요." })], docs: docsView("live", docs) });
+        docs = [...docs, modDoc];
+        return json({ env: "live", batchId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", outcomes: [outcome({ kind: "taxable", partnerKey: "s-health", result: "issued", mgtKey: "DM01HEALTH0001", message: "수정세금계산서(공급가액 변동 · 늘거나 준 금액)를 발행했어요." })], docs: docsView("live", docs) });
+      }
+      return undefined;
+    });
+    render(<TaxInvoiceIssuePanel side="sales" month="2026-11" mode="done" />);
+    const list = await screen.findByRole("list", { name: "발행 완료한 세금계산서" });
+    const health = (await within(list).findByRole("button", { name: "건강상회 자세히 보기" })).closest(".tix-group") as HTMLElement;
+    // 판매가 바뀜(발행 33,000 → 지금 22,000) 안내 + 그 자리 '수정 발급'
+    await waitFor(() => expect(health.querySelector(".tix-period-warn")?.textContent).toContain("지금 22,000원 · 발행 33,000원 · 차이 −11,000원"));
+
+    fireEvent.click(within(health).getByRole("button", { name: "건강상회 세금계산서(과세) 수정세금계산서 발급" }));
+    const dialog = await screen.findByRole("dialog", { name: "건강상회 수정세금계산서" });
+    await waitFor(() => expect(callsTo("/barobill/modify/preview", "POST")).toHaveLength(1));
+    expect(callsTo("/barobill/modify/preview", "POST")[0]!.body).toEqual({ side: "sales", month: "2026-11", mgtKey: "DGHEALTH0001", code: "2" });
+    // 기본 = 공급가액 변동 · 금액은 지금 − 발행(−11,000) · 작성일자 오늘
+    expect((within(dialog).getByRole("radio", { name: /공급가액 변동/ }) as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect((within(dialog).getByLabelText("늘거나 준 금액") as HTMLInputElement).value).toBe("-11000"));
+    expect((within(dialog).getByLabelText("수정세금계산서 작성일자") as HTMLInputElement).value).toBe("2026-12-11");
+    const lines = within(dialog).getByRole("list", { name: "낼 수정세금계산서" });
+    expect(within(lines).getByText("늘거나 준 금액")).toBeTruthy();
+    expect(within(lines).getByText("−11,000원")).toBeTruthy();
+    expect(within(dialog).getByText(NTS)).toBeTruthy();
+
+    // 착오·정정 = 2장(취소분 −33,000 · 올바른 것 22,000)
+    fireEvent.click(within(dialog).getByRole("radio", { name: /기재사항 착오·정정/ }));
+    await waitFor(() => expect(callsTo("/barobill/modify/preview", "POST").at(-1)!.body).toMatchObject({ code: "1" }));
+    expect(await within(dialog).findByText("당초분 취소(−)")).toBeTruthy();
+    expect(within(dialog).getByText("올바른 세금계산서(+)")).toBeTruthy();
+    expect(within(dialog).queryByLabelText("늘거나 준 금액")).toBeNull();
+
+    // 다시 공급가액 변동 · 금액을 고치면 그 금액으로 다시 확인
+    fireEvent.click(within(dialog).getByRole("radio", { name: /공급가액 변동/ }));
+    await waitFor(() => expect((within(dialog).getByLabelText("늘거나 준 금액") as HTMLInputElement).value).toBe("-11000"));
+    fireEvent.change(within(dialog).getByLabelText("늘거나 준 금액"), { target: { value: "-5,500" } });
+    await waitFor(() => expect(callsTo("/barobill/modify/preview", "POST").at(-1)!.body).toMatchObject({ code: "2", amount: -5500 }));
+    fireEvent.change(within(dialog).getByLabelText("늘거나 준 금액"), { target: { value: "-11000" } });
+    await waitFor(() => expect(callsTo("/barobill/modify/preview", "POST").at(-1)!.body).toMatchObject({ code: "2", amount: -11000 }));
+
+    // 발행: 확인 창 → 가산세 → 같은 묶음으로 '가산세가 있어도 발급'
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirmSpy);
+    fireEvent.click(await within(dialog).findByRole("button", { name: "수정세금계산서 1장 발행" }));
+    expect(String((confirmSpy.mock.calls[0] as unknown[])[0])).toContain("수정 사유: 공급가액 변동");
+    await waitFor(() => expect(callsTo("/barobill/modify", "POST")).toHaveLength(1));
+    expect(callsTo("/barobill/modify", "POST")[0]!.body).toMatchObject({ side: "sales", month: "2026-11", mgtKey: "DGHEALTH0001", code: "2", amount: -11000, writeDate: "2026-12-11", force: false, batchId: null });
+    fireEvent.click(await within(dialog).findByRole("button", { name: /가산세가 있어도 발급/ }));
+    await waitFor(() => expect(callsTo("/barobill/modify", "POST")).toHaveLength(2));
+    expect(callsTo("/barobill/modify", "POST")[1]!.body).toMatchObject({ force: true, batchId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc" });
+    expect(await within(dialog).findByText(/수정세금계산서\(공급가액 변동 · 늘거나 준 금액\)를 발행했어요/)).toBeTruthy();
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "닫기" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // 줄 아래 수정분(−11,000원) · 발행 + 수정 = 지금 판매(22,000원)라 판매가 바뀐 안내는 사라짐
+    const mods = await within(health).findByRole("list", { name: "수정세금계산서" });
+    expect(within(mods).getByText("−11,000원")).toBeTruthy();
+    expect(mods.textContent).toContain("공급가액 변동 · 늘거나 준 금액");
+    expect(health.querySelector(".tix-period-warn")).toBeNull();
+    // 발행 내역에도 '수정' 표시
+    const panel = screen.getByRole("region", { name: "바로빌 발행 내역" });
+    expect(within(panel).getByText("수정 · 공급가액 변동")).toBeTruthy();
   });
 });

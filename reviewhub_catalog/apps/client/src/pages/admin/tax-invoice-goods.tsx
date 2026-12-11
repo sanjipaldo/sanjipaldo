@@ -4,14 +4,18 @@
 //  · 판매수수료 공급사: 판매 대금 전액을 먼저 보내면 그 금액으로 공급사 → 두고푸드 세금계산서(판매 수수료 세금계산서는 우리가 냄 — 위 칸)
 // 그 달에 보낸(입금 기록한) 정산마다 발행 대기 → 공급사 발행 알림(공급사 센터 '발행했어요') → 발행 확인(홈택스 매입 목록에서 보고 '발행 확인').
 // 서버 GET /baljuora/admin/tax-invoices/goods?month(읽기만) · 발행 확인·되돌리기는 공급사 정산과 같은 PUT /baljuora/admin/settlements/goods-invoice.
-import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Inbox, Loader2, RefreshCw } from "lucide-react";
+// 2026-12-11: 목록은 10개씩(페이지당 개수는 목록 위 오른쪽에서 · 이 브라우저에 기억) + 아래 1/2/3 쪽 · 칸 머리 '받기'(tax-invoice-section.tsx).
+// 같은 날 '발행할 것 / 발행 완료' 두 보기: mode "todo" = 아직 안 옴·공급사 알림(확인할 것) · mode "done" = 받음(발행 확인한 것).
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Inbox, Loader2, MailCheck, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { type GoodsInvoiceView } from "@repo/shared/supplier-portal";
 import { apiFetch } from "@/lib/api";
+import { ListPager, ListPageSize, useListPaging } from "@/components/list-paging";
 import { GoodsInvoiceChip, GoodsInvoiceConfirmModal, type GoodsInvoiceConfirmTarget, type GoodsInvoiceConfirmValue } from "./supplier-goods-invoice-admin";
 import { jsonInit, monthLabel, readData, won } from "./sales-admin-shared";
 import { shortDay } from "./settlement-labels";
+import { TixListHead, TixSectionHead } from "./tax-invoice-section";
 
 type ReceiptRow = {
   supplierName: string;
@@ -43,12 +47,17 @@ function periodText(row: ReceiptRow) {
 
 const rowKey = (row: ReceiptRow) => `${row.supplierName}|${row.recordKey}`;
 
-export function TaxInvoiceGoodsPanel({ month, onPickMonth }: { month: string; onPickMonth: (month: string) => void }) {
+export function TaxInvoiceGoodsPanel({ month, mode = "todo", onPickMonth }: { month: string; mode?: "todo" | "done"; onPickMonth: (month: string) => void }) {
   const [view, setView] = useState<ReceiptsView | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
   const [confirmFor, setConfirmFor] = useState<(GoodsInvoiceConfirmTarget & { row: ReceiptRow }) | null>(null);
+  const done = mode === "done";
+  // 확인할 것 = 아직 안 옴 · 공급사 알림 / 받음 = 발행 확인 끝
+  const rows = useMemo(() => (view?.rows ?? []).filter((row) => (row.info.status === "confirmed") === done), [view, done]);
+  const paging = useListPaging(rows, done ? "tax-invoice-goods-done" : "tax-invoice-goods");
+  const { resetPage } = paging;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -61,10 +70,12 @@ export function TaxInvoiceGoodsPanel({ month, onPickMonth }: { month: string; on
       setLoading(false);
     }
   }, [month]);
+  // 달을 바꾸면 첫 쪽부터(발행 확인·되돌리기로 다시 읽을 때는 보던 쪽 그대로)
   useEffect(() => {
     setView(null);
+    resetPage();
     void load();
-  }, [load]);
+  }, [load, resetPage]);
 
   const save = async (row: ReceiptRow, status: "confirmed" | "waiting", value?: GoodsInvoiceConfirmValue) => {
     setBusy(rowKey(row));
@@ -86,35 +97,48 @@ export function TaxInvoiceGoodsPanel({ month, onPickMonth }: { month: string; on
   };
 
   const openHere = view ? view.totals.waiting + view.totals.reported : 0;
+  const rowsAmount = rows.reduce((sum, row) => sum + row.info.amount, 0);
   const otherOpen = view ? Math.max(0, view.open.count - openHere) : 0;
   const otherMonths = view ? view.open.months.filter((item) => item !== month) : [];
 
   return (
-    <section className="admin-card tix-issue is-purchase tig-panel" aria-label={`${monthLabel(month)} 공급사 물품 대금 세금계산서 받기`}>
-      <div className="tix-issue-head">
-        <div>
-          <span className="tix-eyebrow">{monthLabel(month)} · 두고푸드가 보낸 판매 대금 · 공급사 → 두고푸드</span>
-          <h2>공급사 물품 대금 세금계산서 받기</h2>
-          <p>공급사 정산에서 <b>지급 완료</b>(입금 기록)한 정산마다, 공급사가 그 금액으로 두고푸드에 세금계산서(면세 상품은 계산서)를 보냈는지 봐요. 도매 공급사는 원물 + 배송비, 판매수수료 공급사는 판매 대금 전액이에요.</p>
-        </div>
-        {view && (
+    <section className={`admin-card tix-sec tix-issue is-purchase tig-panel${done ? " is-done-view" : ""}`} data-sec="goods" aria-label={`${monthLabel(month)} 공급사 물품 대금 세금계산서 ${done ? "받음" : "받기"}`}>
+      <TixSectionHead
+        icon={done ? MailCheck : Inbox}
+        tag={done ? "받음" : "확인할 것"}
+        eyebrow={`${monthLabel(month)} · 두고푸드가 보낸 판매 대금 · 공급사 → 두고푸드`}
+        title={done ? "받은 공급사 물품 대금 세금계산서" : "공급사 물품 대금 세금계산서 받기"}
+        description={done
+          ? <>공급사가 보낸 물품 대금 세금계산서 중 홈택스 매입 목록에서 확인하고 <b>발행 확인</b>을 누른 것이에요. 잘못 눌렀으면 '되돌리기'로 확인할 것에 다시 넣어요.</>
+          : <>공급사 정산에서 <b>지급 완료</b>(입금 기록)한 정산마다, 공급사가 그 금액으로 두고푸드에 세금계산서(면세 상품은 계산서)를 보냈는지 봐요. 도매 공급사는 원물 + 배송비, 판매수수료 공급사는 판매 대금 전액이에요.</>}
+        aside={view ? (
           <dl className="tix-kpis">
-            <div>
-              <dt>보낸 판매 대금</dt>
-              <dd>{view.totals.count.toLocaleString("ko-KR")}건 · {won(view.totals.amount)}</dd>
-              <small>입금한 날이 {monthLabel(month)}인 정산</small>
-            </div>
-            <div className={view.totals.waiting > 0 ? "tig-kpi-warn" : ""}>
-              <dt>아직 안 옴</dt>
-              <dd>{view.totals.waiting.toLocaleString("ko-KR")}건</dd>
-              <small>공급사 알림 {view.totals.reported.toLocaleString("ko-KR")} · 받음 {view.totals.confirmed.toLocaleString("ko-KR")}</small>
-            </div>
+            {done ? (
+              <div>
+                <dt>받음(발행 확인)</dt>
+                <dd>{view.totals.confirmed.toLocaleString("ko-KR")}건 · {won(rowsAmount)}</dd>
+                <small>보낸 판매 대금 {view.totals.count.toLocaleString("ko-KR")}건 중</small>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <dt>보낸 판매 대금</dt>
+                  <dd>{view.totals.count.toLocaleString("ko-KR")}건 · {won(view.totals.amount)}</dd>
+                  <small>입금한 날이 {monthLabel(month)}인 정산</small>
+                </div>
+                <div className={view.totals.waiting > 0 ? "tig-kpi-warn" : ""}>
+                  <dt>아직 안 옴</dt>
+                  <dd>{view.totals.waiting.toLocaleString("ko-KR")}건</dd>
+                  <small>공급사 알림 {view.totals.reported.toLocaleString("ko-KR")} · 받음 {view.totals.confirmed.toLocaleString("ko-KR")}</small>
+                </div>
+              </>
+            )}
           </dl>
-        )}
-      </div>
+        ) : null}
+      />
 
       {error && <p className="sa-notice is-warn"><AlertTriangle size={15} aria-hidden="true" /><span>{error}</span></p>}
-      {otherOpen > 0 && (
+      {!done && otherOpen > 0 && (
         <div className="tig-other">
           <AlertTriangle size={15} aria-hidden="true" />
           <span>다른 달에도 아직 받았다고 확인하지 않은 것이 <b>{otherOpen.toLocaleString("ko-KR")}건</b> 있어요{view?.open.oldest ? ` (가장 오래된 것 ${shortDay(view.open.oldest)} 보냄)` : ""}.</span>
@@ -128,40 +152,50 @@ export function TaxInvoiceGoodsPanel({ month, onPickMonth }: { month: string; on
 
       {!view && !error ? (
         <p className="tig-loading"><Loader2 size={16} className="tix-spin" aria-hidden="true" /> 보낸 판매 대금을 읽는 중…</p>
-      ) : view && view.rows.length === 0 ? (
+      ) : view && rows.length === 0 ? (
         <div className="tig-empty">
           <Inbox size={22} aria-hidden="true" />
-          <span>{monthLabel(month)}에 지급 완료(입금 기록)한 공급사 정산이 없어요. 공급사 정산에서 '지급 완료'로 입금을 적으면 여기에 나와요.</span>
+          <span>{view.rows.length === 0
+            ? `${monthLabel(month)}에 지급 완료(입금 기록)한 공급사 정산이 없어요. 공급사 정산에서 '지급 완료'로 입금을 적으면 여기에 나와요.`
+            : done
+              ? `${monthLabel(month)}에 받았다고 확인한 물품 대금 세금계산서가 아직 없어요.`
+              : `${monthLabel(month)}에 확인할 물품 대금 세금계산서가 없어요 — 모두 받았어요('발행 완료'에서 보기).`}</span>
         </div>
       ) : view ? (
-        <ul className="tig-list">
-          {view.rows.map((row) => {
-            const late = row.info.status === "waiting" && (row.daysSincePaid ?? 0) >= LATE_DAYS;
-            return (
-              <li key={rowKey(row)} className={`tig-row is-${row.info.status}${late ? " is-late" : ""}`}>
-                <div className="tig-who">
-                  <strong>{row.supplierName}</strong>
-                  <small>{row.typeLabel} · {periodText(row)} 판매분</small>
-                </div>
-                <div className="tig-paid">
-                  <span>보낸 날</span>
-                  <b>{row.paidOn ? shortDay(row.paidOn) : "모름"}</b>
-                  {row.daysSincePaid !== null && <small className={late ? "is-late" : ""}>{row.daysSincePaid === 0 ? "오늘" : `${row.daysSincePaid.toLocaleString("ko-KR")}일 전`}{late ? " · 아직 안 옴" : ""}</small>}
-                </div>
-                <div className="tig-amount"><span>세금계산서 금액</span><b>{won(row.info.amount)}</b></div>
-                <div className="tig-state">
-                  <GoodsInvoiceChip
-                    info={row.info}
-                    busy={busy === rowKey(row)}
-                    supplierName={row.supplierName}
-                    onConfirm={() => setConfirmFor({ supplierName: row.supplierName, periodLabel: `${periodText(row)} 판매분`, info: row.info, row })}
-                    onUndo={() => undo(row)}
-                  />
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="tix-list" ref={paging.listRef}>
+          <TixListHead title={done ? "받은 세금계산서" : "확인할 정산(아직 안 옴 · 공급사 알림)"} note={`${rows.length.toLocaleString("ko-KR")}건`}>
+            <ListPageSize paging={paging} label="페이지당 정산 수" className="tix-page-size" />
+          </TixListHead>
+          <ul className="tig-list">
+            {paging.shown.map((row) => {
+              const late = row.info.status === "waiting" && (row.daysSincePaid ?? 0) >= LATE_DAYS;
+              return (
+                <li key={rowKey(row)} className={`tig-row is-${row.info.status}${late ? " is-late" : ""}`}>
+                  <div className="tig-who">
+                    <strong>{row.supplierName}</strong>
+                    <small>{row.typeLabel} · {periodText(row)} 판매분</small>
+                  </div>
+                  <div className="tig-paid">
+                    <span>보낸 날</span>
+                    <b>{row.paidOn ? shortDay(row.paidOn) : "모름"}</b>
+                    {row.daysSincePaid !== null && <small className={late ? "is-late" : ""}>{row.daysSincePaid === 0 ? "오늘" : `${row.daysSincePaid.toLocaleString("ko-KR")}일 전`}{late ? " · 아직 안 옴" : ""}</small>}
+                  </div>
+                  <div className="tig-amount"><span>세금계산서 금액</span><b>{won(row.info.amount)}</b></div>
+                  <div className="tig-state">
+                    <GoodsInvoiceChip
+                      info={row.info}
+                      busy={busy === rowKey(row)}
+                      supplierName={row.supplierName}
+                      onConfirm={() => setConfirmFor({ supplierName: row.supplierName, periodLabel: `${periodText(row)} 판매분`, info: row.info, row })}
+                      onUndo={() => undo(row)}
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <ListPager paging={paging} label="물품 대금 세금계산서 쪽" unit="건" className="tix-pager" />
+        </div>
       ) : null}
 
       <div className="tig-foot">

@@ -77,7 +77,7 @@ import { startBundlePush, startBundleRead } from "../services/baljuora-bundle-jo
 import { getBaljuoraSyncTimes, recordBaljuoraPull } from "../services/baljuora-sync-times";
 import { BAROBILL_PAGES } from "@repo/shared/barobill";
 import { getBarobillPageUrl, getBarobillStatus, saveBarobillSettings } from "../services/barobill";
-import { barobillDocUrl, cancelBarobillDoc, checkBarobillDocs, issueWithBarobill, listBarobillDocs, previewBarobillIssue } from "../services/barobill-issue";
+import { barobillDocUrl, cancelBarobillDoc, checkBarobillDocs, issueBarobillModify, issueWithBarobill, listBarobillDocs, previewBarobillIssue, previewBarobillModify } from "../services/barobill-issue";
 import { listGoodsInvoiceReceipts } from "../services/goods-invoice-receipts";
 
 export const baljuoraRouter = new Hono();
@@ -922,6 +922,33 @@ baljuoraRouter.post("/admin/tax-invoices/barobill/cancel", adminRoute, async (c)
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "취소할 바로빌 발행을 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await cancelBarobillDoc(parsed.data, actor(c))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 수정세금계산서(2026-12-11): 국세청 전송이 끝난 바로빌 발행만 — 확인 창(미리보기) → 발행(착오·정정은 2장)
+const BarobillModifySchema = BarobillDocSchema.extend({
+  code: z.enum(["1", "2", "3", "4", "6"]),
+  amount: z.number().int().min(-100_000_000_000).max(100_000_000_000).nullable().optional(),
+  writeDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+});
+
+baljuoraRouter.post("/admin/tax-invoices/barobill/modify/preview", adminRoute, async (c) => {
+  const parsed = BarobillModifySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "수정할 세금계산서와 수정 사유를 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await previewBarobillModify(parsed.data)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/barobill/modify", adminRoute, async (c) => {
+  const parsed = BarobillModifySchema.extend({ force: z.boolean().optional(), batchId: z.string().uuid().nullable().optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "수정할 세금계산서와 수정 사유를 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await issueBarobillModify(parsed.data, actor(c))));
   } catch (error) {
     return errorResponse(c, error);
   }

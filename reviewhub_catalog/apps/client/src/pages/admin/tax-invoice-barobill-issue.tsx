@@ -8,20 +8,27 @@
 //    바로빌에서 보기 · 국세청 전송 전이면 발행 취소. 확인한 지 10분이 지났고 끝나지 않은 발행이 있으면 화면을 열 때 저절로 한 번 확인.
 //  · 시험 서버는 국세청으로 가지 않고, 메일은 '시험 발행 받는 메일'로 가며, 세금계산서 기록(발행 완료 표시)은 바뀌지 않아요.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, CircleDashed, Clock3, ExternalLink, Loader2, MinusCircle, RefreshCw, Send, Undo2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleDashed, Clock3, ExternalLink, FilePenLine, Info, Loader2, MinusCircle, RefreshCw, Send, Undo2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import {
+  BAROBILL_MODIFY_CODES,
+  BAROBILL_MODIFY_PART_LABELS,
+  BAROBILL_MODIFY_REASONS,
   barobillDocStage,
   type BarobillDocsView,
   type BarobillDocView,
   type BarobillEnv,
   type BarobillIssueOutcome,
   type BarobillIssueView,
+  type BarobillModifyCode,
+  type BarobillModifyIssueView,
+  type BarobillModifyPreviewView,
   type BarobillPreviewItem,
   type BarobillPreviewView
 } from "@repo/shared/barobill";
 import { formatTaxBusinessNumber, taxBaseKey, taxInvoiceTargetKey, taxRangeText, taxRecordRange, type TaxInvoiceKind, type TaxInvoiceSide, type TaxInvoiceTarget } from "@repo/shared/tax-invoice-records";
 import { apiFetch } from "@/lib/api";
+import { ListPager, ListPageSize, useListPaging } from "@/components/list-paging";
 import { AdminSheetModal } from "./admin-sheet-modal";
 import { jsonInit, monthLabel, readData, won } from "./sales-admin-shared";
 import "./tax-invoice-barobill-issue.css";
@@ -31,7 +38,6 @@ const KIND_TEXT: Record<TaxInvoiceKind, string> = { taxable: "세금계산서 ·
 export const BAROBILL_ENV_SHORT: Record<BarobillEnv, string> = { test: "시험 서버", live: "운영" };
 /** 한 번 발행에 서버를 부르는 횟수 한도(한 번에 20초씩 — 200장도 넉넉히) */
 const MAX_ROUNDS = 40;
-const DOCS_PREVIEW = 5;
 
 const RESULT_TEXT: Record<BarobillIssueOutcome["result"], string> = { issued: "발행", failed: "실패", skipped: "건너뜀", unknown: "확인 필요" };
 
@@ -133,21 +139,116 @@ export function useBarobillDocs(side: TaxInvoiceSide, month: string | null, onCh
     void reload();
   }, [reload]);
 
-  /** 거래처·종류마다 가장 최근 발행(줄 칩 — 기간 발행은 거래처 열쇠로 묶음) */
+  /** 거래처·종류마다 가장 최근 발행(줄 칩 — 기간 발행은 거래처 열쇠로 묶음 · 수정세금계산서는 빼고) */
   const latest = useMemo(() => {
     const map = new Map<string, BarobillDocView>();
-    for (const doc of [...(view?.docs ?? [])].reverse()) map.set(targetKey(doc), doc);
+    for (const doc of [...(view?.docs ?? [])].reverse()) if (!doc.modify) map.set(targetKey(doc), doc);
     return map;
   }, [view]);
 
   /** 세금계산서 기록마다 가장 최근 발행(운영 발행만 기록과 이어짐 — 발행한 기간 줄의 칩) */
   const byRecord = useMemo(() => {
     const map = new Map<string, BarobillDocView>();
-    for (const doc of [...(view?.docs ?? [])].reverse()) if (doc.recordId) map.set(doc.recordId, doc);
+    for (const doc of [...(view?.docs ?? [])].reverse()) if (doc.recordId && !doc.modify) map.set(doc.recordId, doc);
     return map;
   }, [view]);
 
-  return { view, error, checking, reload, check, setView, latest, byRecord };
+  /** 당초 발행(관리번호)마다 수정세금계산서(오래된 것부터) — 2026-12-11 */
+  const mods = useMemo(() => {
+    const map = new Map<string, BarobillDocView[]>();
+    for (const doc of [...(view?.docs ?? [])].reverse()) {
+      if (!doc.modify) continue;
+      const list = map.get(doc.modify.originalMgtKey) ?? [];
+      list.push(doc);
+      map.set(doc.modify.originalMgtKey, list);
+    }
+    return map;
+  }, [view]);
+
+  return { view, error, checking, reload, check, setView, latest, byRecord, mods };
+}
+
+/**
+ * 발행 취소(국세청 전송 전) — 확인 창 → 바로빌 취소. 줄(발행 완료 보기)·발행 내역 공용(2026-12-11 "국세청 전송 전이면 여기서 바로 취소").
+ * 돌려줌: 새 발행 내역 · 'failed'(바로빌이 거절 — 이미 국세청으로 갔으면 서버가 새 상태를 적어 둠, 부르는 쪽이 내역을 다시 읽음) · null(그만둠)
+ */
+export async function cancelBarobillDocFlow(side: TaxInvoiceSide, month: string, doc: BarobillDocView): Promise<BarobillDocsView | "failed" | null> {
+  const what = doc.modify ? `수정세금계산서(${BAROBILL_MODIFY_REASONS[doc.modify.code].label})` : KIND_TEXT[doc.kind];
+  const lines = [
+    `${doc.partnerName} ${what}${docRangeText(doc) ? `(${docRangeText(doc)})` : ""} ${signedWon(doc.total)}을 발행 취소할까요?`,
+    "",
+    doc.env === "test" ? "시험 서버 발행을 취소해요(국세청과 상관없어요)." : "국세청으로 보내기 전이라 취소할 수 있어요. 바로빌이 거래처에 취소 메일을 보내요.",
+    doc.modify ? "당초 세금계산서는 그대로예요." : docRangeText(doc) ? "취소한 기간은 다시 '아직 발행하지 않은 기간'이 돼서 '발행할 것'으로 돌아가요." : "취소하면 '발행할 것'으로 돌아가 다시 발행할 수 있어요(새 관리번호)."
+  ];
+  if (!window.confirm(lines.join("\n"))) return null;
+  try {
+    const next = await readData<BarobillDocsView>(await apiFetch(`${BASE}/cancel`, { ...jsonInit("POST", { side, month, mgtKey: doc.mgtKey }), silent: true }));
+    toast.success(`${doc.partnerName} ${what}을 발행 취소했어요.${doc.env === "live" && !doc.modify ? " '발행할 것'에서 다시 발행할 수 있어요." : ""}`);
+    return next;
+  } catch (failure) {
+    toast.error(failure instanceof Error ? failure.message : "발행 취소하지 못했어요.");
+    return "failed";
+  }
+}
+
+/** +/− 붙은 금액(수정세금계산서) */
+export function signedWon(value: number) {
+  return value < 0 ? `−${won(Math.abs(value))}` : won(value);
+}
+
+/** 발행 완료 보기 줄·기간 줄의 바로빌 동작: 국세청 전송 전 '발행 취소' · 전송 뒤 '수정 발급'(당초 세금계산서만) */
+export function BarobillDocActions({ doc, label, busy, onCancel, onModify }: {
+  doc: BarobillDocView;
+  /** 화면 읽기 이름 앞부분(거래처·종류·기간) */
+  label: string;
+  busy: boolean;
+  onCancel: (doc: BarobillDocView) => void;
+  onModify?: (doc: BarobillDocView) => void;
+}) {
+  const stage = barobillDocStage(doc);
+  const canModify = Boolean(onModify) && !doc.modify && stage.key === "done" && Boolean(doc.ntsSendKey);
+  if (!stage.cancellable && !canModify) return null;
+  return (
+    <span className="tbi-row-actions">
+      {stage.cancellable && (
+        <button type="button" className="tbi-row-cancel" onClick={() => onCancel(doc)} disabled={busy} aria-label={`${label} 발행 취소`} title="국세청에 전송되기 전이라 바로빌에서 취소할 수 있어요">
+          <XCircle size={13} aria-hidden="true" /> 발행 취소
+        </button>
+      )}
+      {canModify && (
+        <button type="button" className="tbi-row-modify" onClick={() => onModify?.(doc)} disabled={busy} aria-label={`${label} 수정세금계산서 발급`} title="국세청에 전송된 뒤에는 수정세금계산서로 고쳐요">
+          <FilePenLine size={13} aria-hidden="true" /> 수정 발급
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** 당초 세금계산서 아래 수정세금계산서 줄(사유 · 몫 · 금액 · 작성일자 · 상태 · 전송 전이면 취소) */
+export function BarobillModList({ docs, busy, onCancel }: { docs: BarobillDocView[]; busy: boolean; onCancel: (doc: BarobillDocView) => void }) {
+  if (docs.length === 0) return null;
+  return (
+    <ul className="tbi-mods" aria-label="수정세금계산서">
+      {docs.map((doc) => {
+        const info = doc.modify!;
+        const stage = barobillDocStage(doc);
+        return (
+          <li key={doc.mgtKey} className={`tbi-mod is-${stage.tone}`}>
+            <FilePenLine size={13} aria-hidden="true" />
+            <span className="tbi-mod-what"><b>수정</b> {BAROBILL_MODIFY_REASONS[info.code].label} · {BAROBILL_MODIFY_PART_LABELS[info.part]}</span>
+            <span className={`tbi-mod-amount${doc.total < 0 ? " is-minus" : ""}`}>{signedWon(doc.total)}</span>
+            <small>작성일자 {writeDateText(doc.writeDate)}{doc.ntsSendKey && doc.ntsState === 4 ? ` · 승인 ${doc.ntsSendKey}` : ""}</small>
+            <BarobillStageChip doc={doc} compact />
+            {stage.cancellable && (
+              <button type="button" className="tbi-row-cancel" onClick={() => onCancel(doc)} disabled={busy} aria-label={`${doc.partnerName} 수정세금계산서 발행 취소`}>
+                <XCircle size={13} aria-hidden="true" /> 발행 취소
+              </button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 /** 발행 칸 줄에 붙는 짧은 글자(운영은 줄의 기록 칩이 '바로빌 발행'이라 국세청 단계만 · 시험은 '시험'을 붙임) */
@@ -405,7 +506,7 @@ function PreviewRow({ item, env, outcome }: { item: BarobillPreviewItem; env: Ba
 
 // ─── 바로빌 발행 내역 ────────────────────────────────────────────────────────────────
 
-export function BarobillDocsPanel({ side, month, docs, error, checking, onCheck, onChanged }: {
+export function BarobillDocsPanel({ side, month, docs, error, checking, onCheck, onChanged, onReload, onModify }: {
   side: TaxInvoiceSide;
   month: string;
   docs: BarobillDocsView | null;
@@ -414,13 +515,19 @@ export function BarobillDocsPanel({ side, month, docs, error, checking, onCheck,
   onCheck: () => void;
   /** 취소한 뒤(기록·줄 칩 새로 고침) */
   onChanged: (docs: BarobillDocsView) => void;
+  /** 취소가 거절된 뒤(이미 국세청으로 갔으면 서버가 새 상태를 적어 둠) 내역 다시 읽기 */
+  onReload?: () => void;
+  /** 국세청 전송 뒤 수정세금계산서(2026-12-11) */
+  onModify?: (doc: BarobillDocView) => void;
 }) {
   const [busy, setBusy] = useState("");
-  const [showAll, setShowAll] = useState(false);
+  // 2026-12-11: 최근 5장 + '모두 보기' 대신 10장씩 · 페이지당 개수(오른쪽 위) · 아래 1/2/3 쪽 — 달·구분을 바꾸면 첫 쪽부터
+  const paging = useListPaging(docs?.docs ?? [], "tax-invoice-barobill-docs");
+  const { resetPage } = paging;
+  useEffect(() => { resetPage(); }, [side, month, resetPage]);
   if (!docs) {
     return error ? <p className="sa-notice is-warn tbi-docs-error"><AlertTriangle size={15} aria-hidden="true" /><span>{error}</span></p> : null;
   }
-  const list = showAll ? docs.docs : docs.docs.slice(0, DOCS_PREVIEW);
   const open = docs.docs.filter((doc) => !barobillDocStage(doc).final).length;
 
   const viewDoc = (doc: BarobillDocView) => {
@@ -429,50 +536,44 @@ export function BarobillDocsPanel({ side, month, docs, error, checking, onCheck,
   };
 
   const cancelDoc = async (doc: BarobillDocView) => {
-    const lines = [
-      `${doc.partnerName} ${KIND_TEXT[doc.kind]}${docRangeText(doc) ? `(${docRangeText(doc)})` : ""} ${won(doc.total)}을 발행 취소할까요?`,
-      "",
-      doc.env === "test" ? "시험 서버 발행을 취소해요(국세청과 상관없어요)." : "국세청으로 보내기 전이라 취소할 수 있어요. 바로빌이 거래처에 취소 메일을 보내요.",
-      docRangeText(doc) ? "취소한 기간은 다시 '아직 발행하지 않은 기간'이 돼서 다음 발행 때 그 날부터 다시 내요." : "취소한 뒤 다시 발행할 수 있어요(새 관리번호)."
-    ];
-    if (!window.confirm(lines.join("\n"))) return;
     setBusy(`cancel-${doc.mgtKey}`);
     try {
-      const next = await readData<BarobillDocsView>(await apiFetch(`${BASE}/cancel`, { ...jsonInit("POST", { side, month, mgtKey: doc.mgtKey }), silent: true }));
-      toast.success(`${doc.partnerName} ${KIND_TEXT[doc.kind]}을 발행 취소했어요.${doc.env === "live" ? " 다시 발행할 수 있어요." : ""}`);
-      onChanged(next);
-    } catch (failure) {
-      toast.error(failure instanceof Error ? failure.message : "발행 취소하지 못했어요.");
+      const next = await cancelBarobillDocFlow(side, month, doc);
+      if (next === "failed") onReload?.();
+      else if (next) onChanged(next);
     } finally {
       setBusy("");
     }
   };
 
   return (
-    <section className="tbi-docs" aria-label="바로빌 발행 내역">
+    <section className="tbi-docs" aria-label="바로빌 발행 내역" ref={paging.listRef}>
       <div className="tbi-docs-head">
         <div className="tbi-docs-title">
           <strong>바로빌 발행 내역</strong>
-          <em className={`tib-env is-${docs.env}`}>{BAROBILL_ENV_SHORT[docs.env]}</em>
+          <em className={`tib-env is-${docs.env === "live" ? "live-ok" : docs.env}`}>{BAROBILL_ENV_SHORT[docs.env]}</em>
           <small>{docs.docs.length.toLocaleString("ko-KR")}장{open > 0 ? ` · 진행 중 ${open.toLocaleString("ko-KR")}` : ""}{docs.checkedAt ? ` · 상태 확인 ${timeText(docs.checkedAt)}` : ""}</small>
         </div>
-        <button type="button" className="outline-button" onClick={onCheck} disabled={checking || docs.docs.length === 0}>
-          {checking ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />} 상태 새로 확인
-        </button>
+        <div className="tbi-docs-tools">
+          {docs.docs.length > 0 && <ListPageSize paging={paging} label="페이지당 발행 내역 수" className="tix-page-size" />}
+          <button type="button" className="outline-button" onClick={onCheck} disabled={checking || docs.docs.length === 0}>
+            {checking ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />} 상태 새로 확인
+          </button>
+        </div>
       </div>
       {error && <p className="sa-notice is-warn"><AlertTriangle size={15} aria-hidden="true" /><span>{error}</span></p>}
       {docs.docs.length === 0 ? (
         <p className="tbi-docs-empty">{monthLabel(month)}에 바로빌로 발행한 세금계산서가 아직 없어요.</p>
       ) : (
         <ul className="tbi-doc-list">
-          {list.map((doc) => {
+          {paging.shown.map((doc) => {
             const stage = barobillDocStage(doc);
             return (
-              <li key={doc.mgtKey} className={`tbi-doc is-${stage.tone}`}>
+              <li key={doc.mgtKey} className={`tbi-doc is-${stage.tone}${doc.modify ? " is-modify" : ""}`}>
                 <div className="tbi-doc-main">
-                  <span className="tbi-doc-name"><strong>{doc.partnerName}</strong><span className={`tix-kind is-${doc.kind}`}>{doc.kind === "exempt" ? "면세" : doc.kind === "commission" ? "수수료" : "과세"}</span></span>
+                  <span className="tbi-doc-name"><strong>{doc.partnerName}</strong><span className={`tix-kind is-${doc.kind}`}>{doc.kind === "exempt" ? "면세" : doc.kind === "commission" ? "수수료" : "과세"}</span>{doc.modify ? <em className="tbi-doc-modify">수정 · {BAROBILL_MODIFY_REASONS[doc.modify.code].label}</em> : null}</span>
                   <small>
-                    {docRangeText(doc) ? <><b className="tbi-doc-range">{docRangeText(doc)}</b> · </> : null}{won(doc.total)} · {timeText(doc.createdAt)}{doc.email ? ` · 메일 ${doc.email}` : ""}
+                    {docRangeText(doc) ? <><b className="tbi-doc-range">{docRangeText(doc)}</b> · </> : null}{signedWon(doc.total)} · {doc.modify ? `작성일자 ${writeDateText(doc.writeDate)} · ` : ""}{timeText(doc.createdAt)}{doc.email ? ` · 메일 ${doc.email}` : ""}
                     {doc.ntsSendKey && doc.ntsState === 4 ? <> · <b className="tbi-approval">승인 {doc.ntsSendKey}</b></> : null}
                   </small>
                   {doc.message && stage.key !== "done" && stage.key !== "waiting" && <small className={`tbi-doc-msg${stage.tone === "fail" ? " is-fail" : ""}`}>{doc.message}</small>}
@@ -490,17 +591,235 @@ export function BarobillDocsPanel({ side, month, docs, error, checking, onCheck,
                       {busy === `cancel-${doc.mgtKey}` ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : <Undo2 size={14} aria-hidden="true" />} 발행 취소
                     </button>
                   )}
+                  {onModify && !doc.modify && stage.key === "done" && doc.ntsSendKey && (
+                    <button type="button" className="outline-button tbi-modify" onClick={() => onModify(doc)} disabled={Boolean(busy)}>
+                      <FilePenLine size={14} aria-hidden="true" /> 수정 발급
+                    </button>
+                  )}
                 </div>
               </li>
             );
           })}
         </ul>
       )}
-      {docs.docs.length > DOCS_PREVIEW && (
-        <button type="button" className="tbi-docs-more" onClick={() => setShowAll((value) => !value)}>
-          {showAll ? "최근 것만 보기" : `모두 보기 (${docs.docs.length.toLocaleString("ko-KR")}장)`}
+      <ListPager paging={paging} label="바로빌 발행 내역 쪽" unit="장" className="tix-pager" />
+    </section>
+  );
+}
+
+// ─── 수정세금계산서(2026-12-11 관리자 요청 "국세청 발행을 했는데 수정 계산서 발급을 해야 한다면, 수정 계산서 발급으로") ─────────
+// 국세청 전송이 끝난 바로빌 발행 한 장 → 수정 사유 고르기(착오·정정 2장 · 공급가액 변동 · 환입 · 계약의 해제 · 이중발급) → 금액·작성일자 →
+// 서버 확인(낼 장마다 금액·작성일자·공급받는자) → 확인 창 → 발행 → 결과(가산세가 예상되면 같은 묶음으로 '가산세가 있어도 발급').
+
+/** 금액 칸 글자 → 원(−·쉼표 허용) */
+function parseWon(text: string) {
+  const cleaned = text.replace(/[,\s원]/g, "").replace(/[−–]/g, "-");
+  if (!/^-?\d+$/.test(cleaned)) return null;
+  const value = Number(cleaned);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+export function BarobillModifyModal({ side, month, doc, initialCode = "2", onClose, onDone }: {
+  side: TaxInvoiceSide;
+  month: string;
+  /** 당초 세금계산서(바로빌 발행 한 장) */
+  doc: BarobillDocView;
+  initialCode?: BarobillModifyCode;
+  onClose: () => void;
+  /** 발행한 뒤 새 발행 내역(줄 아래 수정분이 바로 보이게) */
+  onDone: (docs: BarobillDocsView) => void;
+}) {
+  const [code, setCode] = useState<BarobillModifyCode>(initialCode);
+  const [amountText, setAmountText] = useState("");
+  const [amountTouched, setAmountTouched] = useState(false);
+  const [writeDate, setWriteDate] = useState("");
+  const [preview, setPreview] = useState<BarobillModifyPreviewView | null>(null);
+  const [error, setError] = useState("");
+  const [phase, setPhase] = useState<"preview" | "issuing" | "done">("preview");
+  const [result, setResult] = useState<BarobillModifyIssueView | null>(null);
+  const running = useRef(false);
+  const reason = BAROBILL_MODIFY_REASONS[code];
+  const amount = reason.amount === "none" || !amountTouched ? null : parseWon(amountText);
+
+  useEffect(() => {
+    let alive = true;
+    setError("");
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const body = { side, month, mgtKey: doc.mgtKey, code, ...(amount !== null ? { amount: reason.amount === "minus" ? Math.abs(amount) : amount } : {}), ...(reason.date === "event" && writeDate ? { writeDate } : {}) };
+          const next = await readData<BarobillModifyPreviewView>(await apiFetch(`${BASE}/modify/preview`, { ...jsonInit("POST", body), silent: true }));
+          if (!alive) return;
+          setPreview(next);
+          if (!amountTouched) setAmountText(next.defaults.amount ? String(next.defaults.amount) : "");
+          if (!writeDate) setWriteDate(next.defaults.writeDate);
+        } catch (failure) {
+          if (alive) setError(failure instanceof Error ? failure.message : "확인 창을 만들지 못했어요.");
+        }
+      })();
+    }, 250);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+    // amountText는 amount로만 봄(같은 값을 다시 묻지 않게)
+  }, [side, month, doc.mgtKey, code, amount, writeDate, reason.amount, reason.date, amountTouched]);
+
+  const pickCode = (next: BarobillModifyCode) => {
+    setCode(next);
+    setAmountTouched(false);
+    setPreview(null);
+  };
+
+  const lines = preview?.lines ?? [];
+  const ready = Boolean(preview && !preview.blocked && lines.length > 0 && preview.code === code);
+  const late = (result?.outcomes ?? []).some((outcome) => outcome.late);
+
+  const send = async (force: boolean) => {
+    if (running.current || !preview) return;
+    const first = [
+      force ? "기한이 지난 수정세금계산서를 그래도 발급할까요? 가산세가 나올 수 있어요(바로빌이 알려 준 내용)." : `${doc.partnerName} 수정세금계산서 ${lines.length}장을 발행할까요?`,
+      "",
+      ...lines.map((line) => `· ${BAROBILL_MODIFY_PART_LABELS[line.part]} ${signedWon(line.total)} · 작성일자 ${writeDateText(line.writeDate)}`),
+      "",
+      `수정 사유: ${reason.label} · 당초 승인번호 ${preview.original.ntsSendKey ?? "-"}`,
+      preview.env === "live" ? "발행하면 거래처 메일로 가고 국세청으로 전송돼요. 한 장마다 바로빌 발행 요금이 빠져요." : "시험 서버로 발행해요(국세청으로 가지 않아요)."
+    ];
+    if (!window.confirm(first.join("\n"))) return;
+    running.current = true;
+    setPhase("issuing");
+    try {
+      const body = { side, month, mgtKey: doc.mgtKey, code, force, batchId: result?.batchId ?? null, ...(amount !== null ? { amount: reason.amount === "minus" ? Math.abs(amount) : amount } : {}), ...(reason.date === "event" && writeDate ? { writeDate } : {}) };
+      const next = await readData<BarobillModifyIssueView>(await apiFetch(`${BASE}/modify`, { ...jsonInit("POST", body), silent: true }));
+      setResult(next);
+      onDone(next.docs);
+      const issued = next.outcomes.filter((outcome) => outcome.result === "issued").length;
+      if (issued > 0) toast.success(`수정세금계산서 ${issued}장을 발행했어요.`);
+      if (next.outcomes.some((outcome) => outcome.result === "failed")) toast.error("수정세금계산서를 다 내지 못했어요. 아래 까닭을 봐 주세요.");
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : "수정세금계산서를 발행하지 못했어요.";
+      setError(message);
+      toast.error(message);
+    } finally {
+      running.current = false;
+      setPhase("done");
+    }
+  };
+
+  const close = () => {
+    if (running.current) {
+      toast.info("바로빌로 보내는 중이에요. 끝날 때까지 이 창을 닫지 말아 주세요.");
+      return;
+    }
+    onClose();
+  };
+
+  const footer = phase === "done" && result ? (
+    <div className="tbi-foot">
+      {late && (
+        <button type="button" className="outline-button tbi-force" onClick={() => void send(true)}>
+          <AlertTriangle size={15} aria-hidden="true" /> 가산세가 있어도 발급
         </button>
       )}
-    </section>
+      <button type="button" className="primary-action" onClick={close}>닫기</button>
+    </div>
+  ) : (
+    <div className="tbi-foot">
+      <span className="tbi-foot-sum">{preview && ready ? <><b>{lines.length}장</b> · {lines.map((line) => signedWon(line.total)).join(" / ")}</> : phase === "issuing" ? <><Loader2 size={16} className="tix-spin" aria-hidden="true" /> 바로빌로 보내는 중</> : "확인하는 중…"}</span>
+      <button type="button" className="outline-button" onClick={close}>닫기</button>
+      <button type="button" className={`primary-action tbi-send${preview?.env === "live" ? " is-live" : ""}`} onClick={() => void send(false)} disabled={!ready || phase === "issuing"}>
+        <FilePenLine size={16} aria-hidden="true" /> 수정세금계산서 {lines.length || ""}장 발행
+      </button>
+    </div>
+  );
+
+  return (
+    <AdminSheetModal
+      kicker={preview ? <span className={`tib-env is-${preview.env === "live" ? "live-ok" : preview.env}`}>{BAROBILL_ENV_SHORT[preview.env]}</span> : "바로빌"}
+      title={`${doc.partnerName} 수정세금계산서`}
+      description={`${KIND_TEXT[doc.kind]}${docRangeText(doc) ? ` · ${docRangeText(doc)}` : ""} · 당초 ${won(doc.total)} · 작성일자 ${writeDateText(doc.writeDate)}`}
+      onClose={close}
+      footer={footer}
+      wide
+      className="tbi-modal tbm-modal"
+    >
+      <div className="tbm-original">
+        <div><span>당초 세금계산서</span><b>{won(doc.total)}</b><small>{doc.kind === "exempt" ? `공급가액 ${won(doc.supply)} · 세액 없음` : `공급가액 ${won(doc.supply)} · 세액 ${won(doc.tax)}`}</small></div>
+        <div><span>국세청 승인번호</span><b className="tbm-key">{doc.ntsSendKey ?? "-"}</b><small>작성일자 {writeDateText(doc.writeDate)}</small></div>
+        {preview && preview.net.total !== doc.total && <div><span>지금 금액(수정 반영)</span><b>{won(preview.net.total)}</b><small>앞서 낸 수정세금계산서를 더한 금액</small></div>}
+        {preview && <div><span>지금 판매로 다시 계산</span><b>{preview.current ? won(preview.current.total) : "판매 없음"}</b><small>{preview.current && preview.current.total !== preview.net.total ? `차이 ${signedWon(preview.current.total - preview.net.total)}` : "차이 없음"}</small></div>}
+      </div>
+
+      <fieldset className="tbm-reasons">
+        <legend>수정 사유</legend>
+        {BAROBILL_MODIFY_CODES.map((value) => {
+          const item = BAROBILL_MODIFY_REASONS[value];
+          return (
+            <label key={value} className={`tbm-reason${code === value ? " is-on" : ""}`}>
+              <input type="radio" name="tbm-reason" value={value} checked={code === value} onChange={() => pickCode(value)} />
+              <span><strong>{item.label}</strong><small>{item.hint}</small></span>
+            </label>
+          );
+        })}
+      </fieldset>
+      <p className="tbm-how"><Info size={14} aria-hidden="true" /><span>{reason.how}</span></p>
+
+      {(reason.amount !== "none" || reason.date === "event") && (
+        <div className="tbm-fields">
+          {reason.amount !== "none" && (
+            <label>
+              <span>{reason.amount === "minus" ? "반품된 금액(합계 · 세액 포함)" : "늘거나 준 금액(합계 · 세액 포함 · 줄었으면 −)"}</span>
+              <input inputMode="numeric" value={amountText} onChange={(event) => { setAmountTouched(true); setAmountText(event.target.value); }} aria-label={reason.amount === "minus" ? "반품된 금액" : "늘거나 준 금액"} placeholder={reason.amount === "minus" ? "예: 11000" : "예: -11000"} />
+              {amountTouched && amountText && parseWon(amountText) === null && <small className="tbm-bad">숫자로 넣어 주세요(쉼표·− 가능).</small>}
+            </label>
+          )}
+          {reason.date === "event" && (
+            <label>
+              <span>작성일자({code === "3" ? "반품된 날" : code === "4" ? "계약을 해제한 날" : "금액이 바뀐 날"})</span>
+              <input type="date" value={writeDate} min={preview?.minDate} max={preview?.maxDate} onChange={(event) => setWriteDate(event.target.value)} aria-label="수정세금계산서 작성일자" />
+            </label>
+          )}
+        </div>
+      )}
+
+      {!preview && !error && <div className="admin-loading inline"><div className="spinner" /><span>수정세금계산서를 계산하는 중…</span></div>}
+      {error && <p className="sa-notice is-warn"><AlertTriangle size={15} aria-hidden="true" /><span>{error}</span></p>}
+      {preview && preview.code === code && (
+        <>
+          {preview.blocked && <p className="tbi-note is-block"><XCircle size={14} aria-hidden="true" /><span>{preview.blocked}</span></p>}
+          {lines.length > 0 && (
+            <ul className="tbm-lines" aria-label="낼 수정세금계산서">
+              {lines.map((line) => {
+                const outcome = result?.outcomes.find((item, index) => index === lines.indexOf(line)) ?? null;
+                return (
+                  <li key={line.part} className={`tbm-line is-${line.part}${outcome ? ` is-${outcome.result}` : ""}`}>
+                    <div className="tbm-line-head">
+                      <strong>{BAROBILL_MODIFY_PART_LABELS[line.part]}</strong>
+                      {outcome && <span className={`tbi-result is-${outcome.result}`}>{RESULT_TEXT[outcome.result]}</span>}
+                      <b className={line.total < 0 ? "is-minus" : ""}>{signedWon(line.total)}</b>
+                    </div>
+                    <small>작성일자 {writeDateText(line.writeDate)} · {doc.kind === "exempt" ? `공급가액 ${signedWon(line.supply)} · 세액 없음` : `공급가액 ${signedWon(line.supply)} · 세액 ${signedWon(line.tax)}`} · 품목 {line.itemCount}줄{line.itemSummary ? ` (${line.itemSummary})` : ""}</small>
+                    <small>공급받는자 {line.buyerName} · {formatTaxBusinessNumber(line.businessNumber)}</small>
+                    {outcome && outcome.result !== "issued" && <p className={`tbi-note ${outcome.result === "failed" ? "is-block" : "is-warn"}`}><AlertTriangle size={14} aria-hidden="true" /><span>{outcome.message}</span></p>}
+                    {outcome?.result === "issued" && <p className="tbi-note is-ok"><CheckCircle2 size={14} aria-hidden="true" /><span>{outcome.message}{outcome.mgtKey ? ` · 관리번호 ${outcome.mgtKey}` : ""}</span></p>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {!result && preview.warnings.map((warning) => <p key={warning} className="tbi-note is-warn"><AlertTriangle size={14} aria-hidden="true" /><span>{warning}</span></p>)}
+          <small className="tbi-mail">메일 → {preview.sendTo ?? "보내지 않음"}</small>
+          {preview.env === "live" && !result && (
+            <div className="tbi-env is-live">
+              <strong>실제 수정세금계산서가 발행돼요</strong>
+              <ul>
+                <li>발행하면 거래처 메일로 가고 국세청으로 전송돼요(당초 승인번호 {preview.original.ntsSendKey}에 이어서).</li>
+                <li>국세청에 전송되기 전에는 이 세금계산서 아래 수정 줄에서 발행 취소할 수 있어요.</li>
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+    </AdminSheetModal>
   );
 }

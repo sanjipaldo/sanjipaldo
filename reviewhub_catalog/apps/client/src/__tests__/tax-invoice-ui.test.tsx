@@ -156,9 +156,13 @@ describe("세금계산서 메뉴", () => {
     renderPage();
 
     expect(screen.getByRole("heading", { name: "세금계산서" })).toBeTruthy();
-    const tabs = screen.getAllByRole("tab");
+    const tabs = within(screen.getByRole("tablist", { name: "세금계산서 받는 곳" })).getAllByRole("tab");
     expect(tabs.map((tab) => tab.querySelector("strong")?.textContent)).toEqual(["매출처", "매입처"]);
     expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+    // 2026-12-11 "발행 완료된 건은 완료 부분에, 발행해야 할 것은 따로": 한 메뉴 안에서 '발행할 것 · 발행 완료' 두 보기(처음은 발행할 것)
+    const views = within(screen.getByRole("tablist", { name: "발행할 것 · 발행 완료" })).getAllByRole("tab");
+    expect(views.map((tab) => tab.querySelector("strong")?.textContent)).toEqual(["발행할 것", "발행 완료"]);
+    expect(views[0]!.getAttribute("aria-selected")).toBe("true");
 
     // 이번 달(12월) 진행 중: 오늘까지 · 한 번에 모두 내는 버튼 대신 '지금까지 발행'
     const december = await screen.findByRole("region", { name: "2026년 12월 매출처 세금계산서·계산서" });
@@ -168,18 +172,20 @@ describe("세금계산서 메뉴", () => {
     expect(within(december).queryByRole("button", { name: /모두 바로빌로 발행/ })).toBeNull();
     expect(within(december).getByText(/이번 달은 진행 중이라 한 번에 모두 내지 않아요/)).toBeTruthy();
     expect(within(december).getAllByRole("button", { name: "지금까지 발행" })).toHaveLength(2);
-    // 그린마켓: 1~3일은 바로빌로 냈고(발행한 기간) 이번에는 4~5일
+    // 그린마켓: 1~3일은 바로빌로 냈고(발행 완료 보기에) 이번에는 4~5일 — 발행할 것에는 앞서 낸 기간을 한 줄로만
     const green = within(december).getByRole("button", { name: "그린마켓 자세히 보기" }).closest(".tix-group") as HTMLElement;
     expect(within(green).getByText(/12월 4일 ~ 12월 5일 \(오늘까지\)/)).toBeTruthy();
-    const periods = within(green).getByRole("list", { name: "발행한 기간" });
-    expect(within(periods).getByText("12월 1일 ~ 12월 3일")).toBeTruthy();
-    expect(within(periods).getByText(/38,000원 · 바로빌 · 12.04 발행/)).toBeTruthy();
-    // 바로빌로 낸 기간은 여기서 되돌리지 않음(바로빌 발행 내역에서 발행 취소)
-    expect(within(periods).queryByRole("button", { name: /되돌리기/ })).toBeNull();
-    // 국세청 전송 칩은 1~3일 기간 줄에만 — 아직 발행 전인 4~5일 줄(줄 상태)에는 붙지 않음
-    expect(await within(periods).findByText("국세청 전송 완료")).toBeTruthy();
+    expect(within(green).queryByRole("list", { name: "발행한 기간" })).toBeNull();
+    expect(green.querySelector(".tix-period-hint")?.textContent).toBe("앞서 발행: 12월 1일 ~ 12월 3일 · 1장 · 38,000원 — 자세히는 '발행 완료'에서");
+    // 국세청 전송 칩(1~3일 발행)은 아직 발행 전인 4~5일 줄에 붙지 않음 — 바로빌 내역을 읽은 뒤(시험 표시)에도
+    await waitFor(() => expect(within(december.querySelector(".tix-barobill-line") as HTMLElement).getByText("시험")).toBeTruthy());
     expect(within(green.querySelector(".tix-row-state") as HTMLElement).queryByText("국세청 전송 완료")).toBeNull();
     expect(within(green.querySelector(".tix-row-state") as HTMLElement).getByText("아직 발행 전")).toBeTruthy();
+    // 스위치 숫자: 발행할 것 2건(그린마켓 4~5일 · 건강상회) · 발행 완료 1장(그린마켓 1~3일)
+    await waitFor(() => expect(views.map((tab) => tab.querySelector(".tix-view-count")?.textContent)).toEqual(["2건", "1장"]));
+    // 바로빌 발행 내역·발행 기록은 '발행 완료' 보기에
+    expect(screen.queryByRole("region", { name: "바로빌 발행 내역" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "세금계산서 발행 기록" })).toBeNull();
     // 해외 상품 안내
     expect(within(december).getByText(/해외 상품\(🛒 해외직구\) 판매 1줄은 과세 여부와 상관없이/)).toBeTruthy();
     expect(within(december).getByText(/해외 상품 1줄 포함/)).toBeTruthy();
@@ -200,10 +206,10 @@ describe("세금계산서 메뉴", () => {
     expect(within(list).getAllByText("아직 발행 전")).toHaveLength(2);
     expect(within(panel).getByText("정보가 모자라 뺀 거래처 1곳")).toBeTruthy();
     expect(within(panel).getByText("해변상점")).toBeTruthy();
-    // 발행 방법 고르기(클로브·홈택스)는 없음 — 바로빌 하나
+    // 발행 방법 고르기(클로브·홈택스)는 없음 — 바로빌 하나 · 발행 내역은 '발행 완료'에
     expect(within(panel).queryByRole("radiogroup")).toBeNull();
     expect(within(panel).queryByText(/클로브/)).toBeNull();
-    expect(within(panel).getByRole("region", { name: "바로빌 발행 내역" })).toBeTruthy();
+    expect(within(panel).queryByRole("region", { name: "바로빌 발행 내역" })).toBeNull();
 
     // 원클릭 = 바로빌 확인 창(바로 보내지 않음)
     fireEvent.click(within(panel).getByRole("button", { name: "2026년 11월 발행 전 2건 모두 바로빌로 발행" }));
@@ -229,8 +235,12 @@ describe("세금계산서 메뉴", () => {
     fireEvent.click(within(fallback).getByRole("button", { name: /발행 완료로 표시 \(2건\)/ }));
     await waitFor(() => expect(within(panel).getByRole("button", { name: /2026년 11월 모두 발행 완료/ })).toBeTruthy());
     expect(callsTo("/baljuora/admin/tax-invoices/status", "POST")[0]!.body).toEqual({ ids: ["r-health", "r-green"], status: "issued" });
-    expect(within(panel).getAllByText("발행 완료 · 12.05")).toHaveLength(2);
     expect((within(panel).getByRole("button", { name: /모두 발행 완료/ }) as HTMLButtonElement).disabled).toBe(true);
+    // 발행 완료한 줄은 '발행할 것'에서 빠지고 '발행 완료'로(스위치 숫자 0건 · 2장)
+    expect(within(panel).queryByRole("list", { name: "거래처별 세금계산서" })).toBeNull();
+    expect(within(panel).getByText("2026년 11월에 발행할 세금계산서가 없어요 — 모두 발행했어요(발행 완료 2장은 '발행 완료'에서).")).toBeTruthy();
+    // 스위치 숫자는 이 칸이 달을 다시 읽은 뒤 한 번 더 그려져서 기다림
+    await waitFor(() => expect(views.map((tab) => tab.querySelector(".tix-view-count")?.textContent)).toEqual(["0건", "2장"]));
 
     // 잘못 눌렀으면 알림의 '되돌리기'(10초)로 바로 — 같은 기록을 발행 전으로 → 다시 '발행 완료로 표시'할 수 있음
     const marked = toastMock.success.mock.calls.find(([message]) => message === "2건을 발행 완료로 표시했어요.");
@@ -298,12 +308,12 @@ describe("세금계산서 메뉴", () => {
     expect(within(panel).getByText("봄날농원")).toBeTruthy();
     expect(within(panel).getByText("입금 전 · 청구")).toBeTruthy();
     expect(within(panel).getByText("9,000원")).toBeTruthy();
-    expect(within(panel).getByRole("region", { name: "바로빌 발행 내역" })).toBeTruthy();
     expect(callsTo("/baljuora/admin/tax-invoices/month").at(-1)!.url.searchParams.get("side")).toBe("purchase");
-    expect(callsTo("/baljuora/admin/tax-invoices/barobill/docs").at(-1)!.url.searchParams.get("side")).toBe("purchase");
-    // 매입처 탭에서는 판매 불러오기 칸을 보이지 않고, 발행 기록도 매입처만
+    // 줄 칩용 바로빌 내역은 매입처로 읽지만, 발행 내역 칸은 '발행 완료' 보기에
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/barobill/docs").at(-1)!.url.searchParams.get("side")).toBe("purchase"));
+    expect(within(panel).queryByRole("region", { name: "바로빌 발행 내역" })).toBeNull();
+    // 매입처 탭에서는 판매 불러오기 칸을 보이지 않음
     expect(screen.queryByText("발주오라에서 판매·매출처 불러오기")).toBeNull();
-    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices").at(-1)!.url.searchParams.get("side")).toBe("purchase"));
 
     // 판매 수수료 '발행' → 바로빌 확인 창(매입처)
     fireEvent.click(within(panel).getByRole("button", { name: "발행" }));
@@ -332,28 +342,49 @@ describe("세금계산서 메뉴", () => {
     await waitFor(() => expect(callsTo("/baljuora/admin/settlements/goods-invoice", "PUT")).toHaveLength(1));
     expect(callsTo("/baljuora/admin/settlements/goods-invoice", "PUT")[0]!.body).toEqual({ supplierName: "봄날농원", kind: "monthly", period: "2026-11", status: "confirmed", approvalNo: "20261201-41000012-34567890", issuedOn: "2026-12-01" });
     expect(toastMock.success).toHaveBeenCalledWith("봄날농원: 세금계산서를 받았다고 표시했어요.");
-    await waitFor(() => expect(within(goodsPanel).getByText("세금계산서 발행 완료")).toBeTruthy());
-    // 되돌리기(확인 창) → 발행 대기로
+    // 받은 것은 '확인할 것'에서 빠지고 '발행 완료' 보기의 '받음'으로
+    await waitFor(() => expect(within(goodsPanel).queryByText("봄날농원")).toBeNull());
+    expect(within(goodsPanel).getByText("바다상회")).toBeTruthy();
+
+    // '발행 완료' 보기: 판매 수수료 발행 완료 칸 · 바로빌 발행 내역(매입처) · 받은 물품 대금 세금계산서 · 발행 기록(매입처만)
+    fireEvent.click(within(screen.getByRole("tablist", { name: "발행할 것 · 발행 완료" })).getByRole("tab", { name: /발행 완료/ }));
+    expect(screen.getByTestId("location").textContent).toBe("?tab=purchase&view=done");
+    const donePanel = await screen.findByRole("region", { name: "2026년 12월 매입처 판매 수수료 세금계산서 — 발행 완료" });
+    expect(within(donePanel).getByText("2026년 12월에 발행 완료한 세금계산서가 아직 없어요.")).toBeTruthy();
+    expect(await within(donePanel).findByRole("region", { name: "바로빌 발행 내역" })).toBeTruthy();
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices").at(-1)!.url.searchParams.get("side")).toBe("purchase"));
+    const received = await screen.findByRole("region", { name: "2026년 12월 공급사 물품 대금 세금계산서 받음" });
+    await within(received).findByText("봄날농원");
+    expect(within(received).queryByText("바다상회")).toBeNull();
+    expect(within(received).getByText("세금계산서 발행 완료")).toBeTruthy();
+    // 되돌리기(확인 창) → 발행 대기로 → '받음'에서 빠짐
     vi.stubGlobal("confirm", vi.fn(() => true));
-    fireEvent.click(within(goodsPanel).getByRole("button", { name: "봄날농원 세금계산서 발행 완료 되돌리기" }));
+    fireEvent.click(within(received).getByRole("button", { name: "봄날농원 세금계산서 발행 완료 되돌리기" }));
     await waitFor(() => expect(callsTo("/baljuora/admin/settlements/goods-invoice", "PUT")).toHaveLength(2));
     expect(callsTo("/baljuora/admin/settlements/goods-invoice", "PUT")[1]!.body).toMatchObject({ supplierName: "봄날농원", status: "waiting" });
+    expect(await within(received).findByText("2026년 12월에 받았다고 확인한 물품 대금 세금계산서가 아직 없어요.")).toBeTruthy();
 
-    // 다른 달 보기 → 그 달로
-    fireEvent.click(within(goodsPanel).getByRole("button", { name: "2026년 11월 보기" }));
+    // 다시 '발행할 것' → 다른 달 보기 → 그 달로
+    fireEvent.click(within(screen.getByRole("tablist", { name: "발행할 것 · 발행 완료" })).getByRole("tab", { name: /발행할 것/ }));
+    expect(screen.getByTestId("location").textContent).toBe("?tab=purchase");
+    const backGoods = await screen.findByRole("region", { name: "2026년 12월 공급사 물품 대금 세금계산서 받기" });
+    fireEvent.click(await within(backGoods).findByRole("button", { name: "2026년 11월 보기" }));
     await screen.findByRole("region", { name: "2026년 11월 공급사 물품 대금 세금계산서 받기" });
     await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/goods").at(-1)!.url.searchParams.get("month")).toBe("2026-11"));
     expect(await screen.findByText(/2026년 11월에 지급 완료\(입금 기록\)한 공급사 정산이 없어요/)).toBeTruthy();
   });
 
-  it("발행 기록: 몇 월 ~ 몇 월 · 달마다 합계 · 검색 · 기간 바로 고르기 · 고른 줄 상태 바꾸기", async () => {
+  it("발행 기록('발행 완료' 보기): 몇 월 ~ 몇 월 · 달마다 합계 · 검색 · 기간 바로 고르기 · 고른 줄 상태 바꾸기", async () => {
     standardApi({ sales: "prepared" });
-    renderPage();
+    renderPage("/admin/taxInvoices?view=done");
     const history = await screen.findByRole("region", { name: "세금계산서 발행 기록" });
     await within(history).findByText("2026년 1월 ~ 2026년 12월");
-    // 매출처 탭에서 열면 매출처만
+    // 매출처 탭에서 열면 매출처만 · 처음은 발행 완료만 · 10줄씩(2026-12-11)
     const first = callsTo("/baljuora/admin/tax-invoices")[0]!.url.searchParams;
-    expect([first.get("from"), first.get("to"), first.get("side"), first.get("page"), first.get("size")]).toEqual(["2026-01", "2026-12", "sales", "1", "20"]);
+    expect([first.get("from"), first.get("to"), first.get("side"), first.get("status"), first.get("page"), first.get("size")]).toEqual(["2026-01", "2026-12", "sales", "issued", "1", "10"]);
+    // 상태 '전체(취소 빼고)'로
+    fireEvent.change(within(history).getByRole("combobox", { name: "상태" }), { target: { value: "all" } });
+    await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices").at(-1)!.url.searchParams.get("status")).toBeNull());
 
     // 구분을 '매출처 + 매입처'로 → 두 줄
     fireEvent.change(within(history).getByRole("combobox", { name: "구분" }), { target: { value: "all" } });
@@ -416,7 +447,10 @@ describe("세금계산서 메뉴", () => {
     // 공급자 정보 칸은 처음부터 펼쳐짐
     expect(await screen.findByText("먼저 채워 주세요: 사업자등록번호, 대표자 성명")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: /사업자등록번호/ })).toBeTruthy();
-    const history = screen.getByRole("region", { name: "세금계산서 발행 기록" });
+    // 발행 기록은 '발행 완료' 보기에
+    expect(screen.queryByRole("region", { name: "세금계산서 발행 기록" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("tablist", { name: "발행할 것 · 발행 완료" })).getByRole("tab", { name: /발행 완료/ }));
+    const history = await screen.findByRole("region", { name: "세금계산서 발행 기록" });
     expect(await within(history).findByText("발행 기록은 운영 배포 뒤부터 쌓여요(새 표 migration 044).")).toBeTruthy();
   });
 });
@@ -551,7 +585,7 @@ describe("세금계산서 — 사업자 묶음 · 체크 · 거래처 팝업 · 
     expect([...list.querySelectorAll(".tix-row-title strong")].map((node) => node.textContent)).toEqual(["계산서"]);
     expect(within(list).getByText("바로빌 발행 전")).toBeTruthy();
     expect(within(list).getByRole("button", { name: "다시 발행" })).toBeTruthy();
-    fireEvent.click(within(panel).getByRole("tab", { name: /^전체/ }));
+    fireEvent.click(within(panel).getByRole("tab", { name: /^발행할 것 전체/ }));
     // 검색
     fireEvent.change(within(panel).getByRole("searchbox", { name: "거래처 검색" }), { target: { value: "그린" } });
     expect([...list.querySelectorAll(".tix-group-name strong")].map((node) => node.textContent)).toEqual(["그린마켓"]);
@@ -656,19 +690,23 @@ function revertApi(reverted: Set<string>) {
 
 const rowOf = (panel: HTMLElement, name: string) => within(panel).getByRole("button", { name: `${name} 자세히 보기` }).closest(".tix-group") as HTMLElement;
 
-describe("세금계산서 — 발행 완료 되돌리기(2026-12-06)", () => {
-  it("발행 완료한 줄마다 '되돌리기' → 확인 창('아니오'면 그대로) → 발행 전으로 돌아가 '다시 발행'(바로빌)", async () => {
+describe("세금계산서 — 발행 완료 되돌리기(2026-12-06 · 2026-12-11부터 '발행 완료' 보기에서)", () => {
+  const viewTab = (name: RegExp) => within(screen.getByRole("tablist", { name: "발행할 것 · 발행 완료" })).getByRole("tab", { name });
+  const viewCounts = () => within(screen.getByRole("tablist", { name: "발행할 것 · 발행 완료" })).getAllByRole("tab").map((tab) => tab.querySelector(".tix-view-count")?.textContent);
+
+  it("발행 완료한 줄마다 '되돌리기' → 확인 창('아니오'면 그대로) → 발행 전으로 돌아가 '발행할 것'에서 '다시 발행'(바로빌)", async () => {
     const reverted = new Set<string>();
     revertApi(reverted);
-    renderPage("/admin/taxInvoices?tab=purchase");
+    renderPage("/admin/taxInvoices?tab=purchase&view=done");
     fireEvent.click(await screen.findByRole("button", { name: "지난달 2026년 11월" }));
-    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
-    // 발행 완료 3건: 발행 버튼 없이 '되돌리기' · 체크는 됨 · 큰 버튼은 '모두 발행 완료'(누를 수 없음)
+    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서 — 발행 완료" });
+    // 발행 완료 3건: 발행 버튼 없이 '되돌리기' · 체크는 됨 · 발행 버튼 묶음(모두 발행)은 '발행할 것'에만
     expect(within(panel).getAllByRole("button", { name: /발행 완료 되돌리기$/ })).toHaveLength(3);
     expect(within(panel).queryByRole("button", { name: "발행" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /모두 바로빌로 발행|모두 발행 완료/ })).toBeNull();
     expect((within(panel).getByRole("checkbox", { name: "봄날농원 판매 수수료 세금계산서 고르기" }) as HTMLInputElement).disabled).toBe(false);
-    expect((within(panel).getByRole("button", { name: /2026년 11월 모두 발행 완료/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(rowOf(panel, "바다상회")).getByText("승인 20261201-41000099-00000009")).toBeTruthy();
+    await waitFor(() => expect(viewCounts()).toEqual(["0건", "3장"]));
 
     const confirmSpy = vi.fn(() => false);
     vi.stubGlobal("confirm", confirmSpy);
@@ -687,29 +725,40 @@ describe("세금계산서 — 발행 완료 되돌리기(2026-12-06)", () => {
     await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")).toHaveLength(1));
     expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")[0]!.body).toEqual({ side: "purchase", month: "2026-11", targets: [{ kind: "commission", partnerKey: "sup-spring" }] });
     expect(toastMock.success).toHaveBeenCalledWith("1건의 발행 완료를 되돌렸어요. 다시 발행할 수 있어요.");
-    // 다시 읽은 뒤: 봄날농원은 '발행 전(예전 클로브 요청)' + '다시 발행' · 나머지는 그대로 발행 완료
-    await waitFor(() => expect(rowOf(panel, "봄날농원").querySelector(".tix-chip.is-prepared")?.textContent).toBe("발행 전(예전 클로브 요청)"));
-    expect(within(rowOf(panel, "봄날농원")).getByRole("button", { name: "다시 발행" })).toBeTruthy();
+    // 다시 읽은 뒤: 봄날농원은 '발행 완료'에서 빠지고 '발행할 것'으로 · 나머지는 그대로
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: "봄날농원 자세히 보기" })).toBeNull());
     expect(within(panel).getAllByRole("button", { name: /발행 완료 되돌리기$/ })).toHaveLength(2);
-    expect(within(panel).getByRole("button", { name: "2026년 11월 발행 전 1건 모두 바로빌로 발행" })).toBeTruthy();
+    await waitFor(() => expect(viewCounts()).toEqual(["1건", "2장"]));
 
-    // 발행 대기·발행 완료가 섞여 있으면: '고른 N건 발행'은 발행할 수 있는 것만(1건) · 발행 완료로 표시(1) · 발행 완료 되돌리기(2)
-    fireEvent.click(within(panel).getByRole("checkbox", { name: /전체 선택/ }));
-    const bar = within(panel).getByRole("toolbar", { name: "고른 세금계산서" });
-    expect(within(bar).getByText("3건")).toBeTruthy();
+    // '발행 완료' 줄 고르기 → 되돌리기만(2)
+    fireEvent.click(within(panel).getByRole("checkbox", { name: /이 쪽 모두 선택/ }));
+    const doneBar = within(panel).getByRole("toolbar", { name: "고른 세금계산서" });
+    expect(within(doneBar).getByText("2건")).toBeTruthy();
+    expect(within(doneBar).queryByRole("button", { name: /바로빌로 발행/ })).toBeNull();
+    expect(within(doneBar).getByRole("button", { name: /발행 완료 되돌리기 \(2\)/ })).toBeTruthy();
+
+    // '발행할 것': 봄날농원 '발행 전(예전 클로브 요청)' + '다시 발행' · 고르면 발행(1) · 발행 완료로 표시(1)
+    fireEvent.click(viewTab(/발행할 것/));
+    const todo = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
+    await waitFor(() => expect(rowOf(todo, "봄날농원").querySelector(".tix-chip.is-prepared")?.textContent).toBe("발행 전(예전 클로브 요청)"));
+    expect(within(rowOf(todo, "봄날농원")).getByRole("button", { name: "다시 발행" })).toBeTruthy();
+    expect(within(todo).getByRole("button", { name: "2026년 11월 발행 전 1건 모두 바로빌로 발행" })).toBeTruthy();
+    expect(within(todo).queryByRole("button", { name: "바다상회 자세히 보기" })).toBeNull();
+    fireEvent.click(within(todo).getByRole("checkbox", { name: /전체 선택/ }));
+    const bar = within(todo).getByRole("toolbar", { name: "고른 세금계산서" });
+    expect(within(bar).getByText("1건")).toBeTruthy();
     expect(within(bar).getByRole("button", { name: "고른 1건 바로빌로 발행" })).toBeTruthy();
     expect(within(bar).getByRole("button", { name: /발행 완료로 표시 \(1\)/ })).toBeTruthy();
-    expect(within(bar).getByRole("button", { name: /발행 완료 되돌리기 \(2\)/ })).toBeTruthy();
+    expect(within(bar).queryByRole("button", { name: /되돌리기/ })).toBeNull();
   });
 
-  it("발행 완료 거르기 → 전체 선택 → '발행 완료 되돌리기 (3)' · 승인번호가 있으면 확인 창에서 한 번 더 알림", async () => {
+  it("발행 완료 보기 → 이 쪽 모두 선택 → '발행 완료 되돌리기 (3)' · 승인번호가 있으면 확인 창에서 한 번 더 알림", async () => {
     const reverted = new Set<string>();
     revertApi(reverted);
-    renderPage("/admin/taxInvoices?tab=purchase");
+    renderPage("/admin/taxInvoices?tab=purchase&view=done");
     fireEvent.click(await screen.findByRole("button", { name: "지난달 2026년 11월" }));
-    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
-    fireEvent.click(within(panel).getByRole("tab", { name: /발행 완료/ }));
-    fireEvent.click(within(panel).getByRole("checkbox", { name: /전체 선택/ }));
+    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서 — 발행 완료" });
+    fireEvent.click(within(panel).getByRole("checkbox", { name: /이 쪽 모두 선택/ }));
     const bar = within(panel).getByRole("toolbar", { name: "고른 세금계산서" });
     expect(within(bar).getByText("3건")).toBeTruthy();
     // 발행 완료만 골랐으니 '발행' 버튼은 없고 되돌리기만
@@ -726,17 +775,19 @@ describe("세금계산서 — 발행 완료 되돌리기(2026-12-06)", () => {
     ]);
     expect(toastMock.success).toHaveBeenCalledWith("3건의 발행 완료를 되돌렸어요. 다시 발행할 수 있어요.");
     await waitFor(() => expect(within(panel).queryByRole("toolbar")).toBeNull());
-    // 되돌린 뒤 바다상회의 승인번호는 '예전 승인'으로 흐리게(국세청 세금계산서는 그대로라는 뜻)
-    fireEvent.click(within(panel).getByRole("tab", { name: /^전체/ }));
-    await waitFor(() => expect(within(rowOf(panel, "바다상회")).getByText("예전 승인 20261201-41000099-00000009")).toBeTruthy());
+    expect(await within(panel).findByText("2026년 11월에 발행 완료한 세금계산서가 아직 없어요.")).toBeTruthy();
+    // 되돌린 뒤 바다상회의 승인번호는 '발행할 것'에서 '예전 승인'으로 흐리게(국세청 세금계산서는 그대로라는 뜻)
+    fireEvent.click(viewTab(/발행할 것/));
+    const todo = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
+    await waitFor(() => expect(within(rowOf(todo, "바다상회")).getByText("예전 승인 20261201-41000099-00000009")).toBeTruthy());
   });
 
-  it("거래처 팝업: 발행 완료한 건은 '발행 완료 되돌리기' → 확인 → 팝업 닫히고 발행 전으로", async () => {
+  it("거래처 팝업: 발행 완료한 건은 '발행 완료 되돌리기' → 확인 → 팝업 닫히고 '발행할 것'으로", async () => {
     const reverted = new Set<string>();
     revertApi(reverted);
-    renderPage("/admin/taxInvoices?tab=purchase");
+    renderPage("/admin/taxInvoices?tab=purchase&view=done");
     fireEvent.click(await screen.findByRole("button", { name: "지난달 2026년 11월" }));
-    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
+    const panel = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서 — 발행 완료" });
     fireEvent.click(within(panel).getByRole("button", { name: "봄날농원 자세히 보기" }));
     const dialog = await screen.findByRole("dialog", { name: "봄날농원" });
     await within(dialog).findByText("이렇게 계산했어요");
@@ -747,6 +798,9 @@ describe("세금계산서 — 발행 완료 되돌리기(2026-12-06)", () => {
     expect(String((confirmSpy.mock.calls[0] as unknown[])[0])).toContain("봄날농원 판매 수수료 세금계산서의 '발행 완료'를 되돌릴까요?");
     await waitFor(() => expect(callsTo("/baljuora/admin/tax-invoices/revert", "POST")[0]!.body).toEqual({ side: "purchase", month: "2026-11", targets: [{ kind: "commission", partnerKey: "sup-spring" }] }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "봄날농원" })).toBeNull());
-    await waitFor(() => expect(rowOf(panel, "봄날농원").querySelector(".tix-chip.is-prepared")?.textContent).toBe("발행 전(예전 클로브 요청)"));
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: "봄날농원 자세히 보기" })).toBeNull());
+    fireEvent.click(viewTab(/발행할 것/));
+    const todo = await screen.findByRole("region", { name: "2026년 11월 매입처 판매 수수료 세금계산서" });
+    await waitFor(() => expect(rowOf(todo, "봄날농원").querySelector(".tix-chip.is-prepared")?.textContent).toBe("발행 전(예전 클로브 요청)"));
   });
 });

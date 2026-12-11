@@ -12,20 +12,29 @@
 //  · 한 번 부를 때 20초 안에서만 새로 보내고 나머지는 remaining으로 돌려줌(화면이 이어서 부름 — Vercel 함수 60초).
 import { randomBytes, randomUUID } from "node:crypto";
 import {
+  BAROBILL_MODIFY_PART_LABELS,
+  BAROBILL_MODIFY_REASONS,
   barobillDocStage,
   barobillInvoiceType,
+  barobillModifyMgtKey,
+  barobillNetAmounts,
   barobillPurposeType,
   barobillRecordMgtKey,
   barobillTaxType,
+  isBarobillModifyCode,
   type BarobillDocsView,
   type BarobillDocView,
   type BarobillEnv,
   type BarobillIssueOutcome,
   type BarobillIssueView,
+  type BarobillModifyCode,
+  type BarobillModifyIssueView,
+  type BarobillModifyPart,
+  type BarobillModifyPreviewView,
   type BarobillPreviewItem,
   type BarobillPreviewView
 } from "@repo/shared/barobill";
-import { hometaxSupplierProblems, normalizeBusinessNumber, truncateHometax, type HometaxInvoice, type HometaxSupplier } from "@repo/shared/baljuora-sales";
+import { hometaxSupplierProblems, normalizeBusinessNumber, truncateHometax, type HometaxInvoice, type HometaxItem, type HometaxSupplier } from "@repo/shared/baljuora-sales";
 import { seoulDateKey } from "@repo/shared/supplier-portal";
 import {
   isTaxApprovalNumber,
@@ -47,7 +56,9 @@ import { readSyncStore, writeSyncStore } from "./baljuora-sync";
 import {
   markTaxInvoiceRecords,
   saveBarobillTaxInvoiceRecord,
+  taxInvoiceCurrentFor,
   taxInvoiceIssuePlan,
+  taxInvoiceRecordInvoice,
   taxInvoiceRecordsById,
   taxInvoiceRecordsReady,
   TAX_INVOICE_NOT_READY,
@@ -116,7 +127,8 @@ function docsView(env: BarobillEnv, side: TaxInvoiceSide, month: string, store: 
 
 /** 이 거래처·종류의 바로빌 발행(오래된 것부터 · 기간 발행 모두) */
 function docsFor(docs: BarobillDocView[], kind: TaxInvoiceKind, baseKey: string) {
-  return docs.filter((doc) => doc.kind === kind && taxBaseKey(doc.partnerKey) === baseKey);
+  // 수정세금계산서는 당초 세금계산서에 딸린 것이라 새 발행의 '지난 발행'으로 보지 않음
+  return docs.filter((doc) => doc.kind === kind && taxBaseKey(doc.partnerKey) === baseKey && !doc.modify);
 }
 
 /** 이 기록들(다시 쓸 발행 전 기록 · 정리할 예전 기록)의 바로빌 발행 */
@@ -268,7 +280,7 @@ function emailOrUndefined(value: string | null | undefined) {
   return EMAIL_PATTERN.test(text) && text.length <= 100 ? text : undefined;
 }
 
-function invoiceFields(input: { kind: TaxInvoiceKind; invoice: HometaxInvoice; receiptType: "01" | "02"; mgtKey: string; sendTo: string | null; settings: IssueSettings }): SoapFields {
+function invoiceFields(input: { kind: TaxInvoiceKind; invoice: HometaxInvoice; receiptType: "01" | "02"; mgtKey: string; sendTo: string | null; settings: IssueSettings; modify?: { code: string; originalNtsSendKey: string } }): SoapFields {
   const { kind, invoice, settings } = input;
   const { supplier } = settings;
   const exempt = kind === "exempt";
@@ -321,10 +333,13 @@ function invoiceFields(input: { kind: TaxInvoiceKind; invoice: HometaxInvoice; r
     // 세율계산방법(바로빌 예제 주석 "1-절상, 2-절사, 3-반올림", 문서 표에는 없음 · WSDL 필수) — 세액은 품목마다 직접 넣어 이 값으로 다시 계산하지 않음
     ["TaxCalcType", 1],
     ["PurposeType", barobillPurposeType(input.receiptType)],
+    // 수정세금계산서(2026-12-11): 수정사유 · 비고1 = 당초 국세청 승인번호(바로빌 문서 TaxInvoice.Remark1) — WSDL 순서대로 PurposeType 다음·TotalAmount 다음
+    ["ModifyCode", input.modify?.code],
     ["WriteDate", invoice.writeDate],
     ["AmountTotal", String(supply)],
     ["TaxTotal", String(tax)],
     ["TotalAmount", String(supply + tax)],
+    ["Remark1", input.modify?.originalNtsSendKey],
     ["TaxInvoiceTradeLineItems", items]
   ];
 }
@@ -770,7 +785,7 @@ export async function cancelBarobillDoc(input: { side: unknown; month: unknown; 
   if (state.state !== 3014 || state.ntsState !== 1) {
     await saveDocs(env, side, monthKey, [fresh]);
     const why = state.ntsState === 2 || state.ntsState === 3 || state.ntsState === 4
-      ? "국세청으로 이미 전송했거나 전송 중이라 취소할 수 없어요. 고치려면 수정세금계산서를 발행해야 해요(바로빌 화면 › 매출 목록)."
+      ? "국세청으로 이미 전송했거나 전송 중이라 취소할 수 없어요. 고치려면 이 세금계산서의 '수정 발급'으로 수정세금계산서를 내 주세요."
       : "지금 상태에서는 발행 취소를 할 수 없어요. '바로빌에서 보기'로 상태를 확인해 주세요.";
     fail(why, 409);
   }
@@ -811,4 +826,332 @@ export async function barobillDocUrl(input: { side: unknown; month: unknown; mgt
   if (code !== null) fail(code === NOT_FOUND_CODE ? "바로빌에 없는 발행이에요(등록되지 않았어요)." : await barobillErrorMessage(env, code));
   if (!/^https?:\/\//i.test(result)) fail("바로빌이 주소를 돌려주지 않았어요. 잠시 뒤 다시 해 주세요.", 502);
   return { url: result, env };
+}
+
+// ─── 수정세금계산서(2026-12-11 관리자 요청 "국세청 발행을 했는데 수정 계산서 발급을 해야 한다면, 수정 계산서 발급으로") ─────────────
+// 국세청 전송이 끝난 바로빌 발행(승인번호 있음)만 고칠 수 있음. 당초 내용 = 그 기록에 적어 둔 발행 내용(payload) · 착오·정정의 올바른 세금계산서 =
+// 지금 판매·지금 매출처 정보로 다시 계산. 수정세금계산서는 당초 기록과 잇지 않고(recordId null · modify.recordId) 발행 내역에만 남깁니다 —
+// 화면이 당초 줄 아래에 수정분을 보여 주고 금액을 더해 봄(barobillNetAmounts). 발행·상태 확인·발행 취소는 일반 발행과 같은 길.
+
+type ModifyInput = { side: unknown; month: unknown; mgtKey: string; code: unknown; amount?: number | null; writeDate?: string | null };
+type ModifyLine = { part: BarobillModifyPart; invoice: HometaxInvoice; supply: number; tax: number; total: number };
+type ModifyPlan = {
+  original: BarobillDocView;
+  code: BarobillModifyCode;
+  net: { supply: number; tax: number; total: number };
+  current: HometaxInvoice | null;
+  lines: ModifyLine[];
+  sendTo: string | null;
+  blocked: string | null;
+  warnings: string[];
+  defaults: { amount: number; writeDate: string };
+  minDate: string;
+  maxDate: string;
+};
+
+/** 당초분을 모두 취소하는 수정(착오·정정 · 계약의 해제 · 이중발급) 뒤에는 더 고치지 않음(바로빌 사이트에서) */
+const CANCELS_ORIGINAL = new Set<BarobillModifyCode>(["1", "4", "6"]);
+
+function dashed(compact: string) {
+  return /^\d{8}$/.test(compact) ? `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}` : compact;
+}
+
+function sumItems(items: HometaxItem[]) {
+  const supply = items.reduce((sum, item) => sum + Math.round(item.supply), 0);
+  const tax = items.reduce((sum, item) => sum + Math.round(item.tax), 0);
+  return { supply, tax, total: supply + tax };
+}
+
+/** 품목을 그대로(또는 한 줄로) 쓴 수정세금계산서 내용 — 작성일자가 당초와 다르면 품목 날짜도 작성일자로(그 달에 없는 날이 되지 않게) */
+function modifyInvoice(base: HometaxInvoice, buyer: HometaxInvoice["buyer"], writeDate: string, items: HometaxItem[]): HometaxInvoice {
+  const sum = sumItems(items);
+  return { ...base, buyer, writeDate, items, supplyTotal: sum.supply, taxTotal: sum.tax, grossTotal: sum.total };
+}
+
+function lineOf(part: BarobillModifyPart, invoice: HometaxInvoice, kind: TaxInvoiceKind): ModifyLine {
+  const sum = sumItems(invoice.items);
+  const tax = kind === "exempt" ? 0 : sum.tax;
+  return { part, invoice, supply: sum.supply, tax, total: sum.supply + tax };
+}
+
+/** 합계(세액 포함)를 공급가액·세액으로(과세 = ÷1.1 · 면세 = 세액 없음) */
+function splitTotal(kind: TaxInvoiceKind, total: number) {
+  if (kind === "exempt") return { supply: total, tax: 0 };
+  const supply = Math.round(total / 1.1);
+  return { supply, tax: total - supply };
+}
+
+function shortDate(compact: string) {
+  return `${Number(compact.slice(4, 6))}.${Number(compact.slice(6, 8))}`;
+}
+
+async function modifyPlan(input: {
+  env: BarobillEnv;
+  original: BarobillDocView;
+  docs: BarobillDocView[];
+  code: BarobillModifyCode;
+  amount?: number | null;
+  writeDate?: string | null;
+  testEmail: string;
+  supplierEmail: string;
+  /** 같은 묶음(가산세 확인 뒤 이어서)에서 이미 낸 몫은 '이미 낸 수정'으로 보지 않음 */
+  batchId?: string | null;
+}): Promise<ModifyPlan> {
+  const { env, original, code } = input;
+  const today = seoulDateKey();
+  const minDate = dashed(original.writeDate);
+  const empty = { supply: original.supply, tax: original.tax, total: original.total };
+  const plan: ModifyPlan = { original, code, net: empty, current: null, lines: [], sendTo: null, blocked: null, warnings: [], defaults: { amount: 0, writeDate: today }, minDate, maxDate: today };
+  const stage = barobillDocStage(original);
+  if (original.modify) return { ...plan, blocked: "수정세금계산서는 다시 수정할 수 없어요 — 당초 세금계산서 줄에서 '수정 발급'을 눌러 주세요." };
+  if (original.env !== env) return { ...plan, blocked: "다른 바로빌 서버(시험/운영)에서 낸 발행이에요." };
+  if (stage.key !== "done") {
+    const why = stage.cancellable
+      ? "아직 국세청에 전송되기 전이에요 — 수정세금계산서 대신 '발행 취소'를 한 뒤 다시 발행하면 돼요."
+      : stage.key === "sending"
+        ? "국세청에 전송하는 중이에요 — 전송이 끝난 뒤(상태 새로 확인) 수정세금계산서를 낼 수 있어요."
+        : `국세청 전송이 끝난 세금계산서만 수정세금계산서를 낼 수 있어요(지금: ${stage.label}).`;
+    return { ...plan, blocked: why };
+  }
+  if (!original.ntsSendKey) return { ...plan, blocked: "국세청 승인번호가 아직 없어요 — '상태 새로 확인' 뒤 다시 해 주세요." };
+  const [record] = original.recordId ? await taxInvoiceRecordsById([original.recordId]) : [];
+  const payload = record ? taxInvoiceRecordInvoice(record) : null;
+  if (!record || !payload) return { ...plan, blocked: "당초 세금계산서 내용(기록)을 찾지 못해 수정세금계산서를 만들 수 없어요. 바로빌 사이트 › 세금계산서 › 수정발급에서 내 주세요." };
+
+  const mods = input.docs.filter((doc) => doc.modify?.originalMgtKey === original.mgtKey && (!input.batchId || doc.modify.batchId !== input.batchId));
+  if (mods.some((doc) => doc.result === "unknown")) return { ...plan, blocked: "지난번 수정세금계산서 결과를 몰라요 — '상태 새로 확인' 뒤 다시 해 주세요." };
+  const alive = mods.filter((doc) => liveDoc(doc) && doc.result === "issued");
+  const cancelled = alive.find((doc) => doc.modify && CANCELS_ORIGINAL.has(doc.modify.code));
+  if (cancelled?.modify) return { ...plan, blocked: `이미 당초분을 취소하는 수정세금계산서(${BAROBILL_MODIFY_REASONS[cancelled.modify.code].label})를 냈어요 — 더 고칠 것은 바로빌 사이트에서 해 주세요.` };
+  const net = barobillNetAmounts(original, alive);
+  const current = await taxInvoiceCurrentFor(record).catch(() => null);
+  const buyer = { ...payload.buyer, email: current?.buyer.email || payload.buyer.email };
+  const sendTo = env === "live" ? emailOrUndefined(buyer.email) ?? null : emailOrUndefined(input.testEmail) ?? emailOrUndefined(input.supplierEmail) ?? null;
+  const kind = original.kind;
+  const reason = BAROBILL_MODIFY_REASONS[code];
+  const writeDate = reason.date === "original" ? original.writeDate : (input.writeDate && /^\d{4}-\d{2}-\d{2}$/.test(input.writeDate) ? input.writeDate : today).replace(/-/g, "");
+  const currentAmounts = current ? { supply: current.supplyTotal, tax: kind === "exempt" ? 0 : current.taxTotal, total: current.supplyTotal + (kind === "exempt" ? 0 : current.taxTotal) } : null;
+  const defaultAmount = code === "3" ? Math.max(0, net.total - (currentAmounts?.total ?? 0)) : currentAmounts ? currentAmounts.total - net.total : 0;
+  const next: ModifyPlan = { ...plan, net, current, sendTo, defaults: { amount: defaultAmount, writeDate: today } };
+  const block = (why: string) => ({ ...next, blocked: why });
+
+  if (reason.date === "event" && (dashed(writeDate) < minDate || dashed(writeDate) > today)) return block(`작성일자는 당초 작성일자(${minDate})부터 오늘(${today})까지 골라 주세요.`);
+  if (!payload.buyer.address.trim()) return block("당초 세금계산서에 공급받는자 주소가 없어 바로빌이 받지 않아요. 바로빌 사이트에서 수정발급해 주세요.");
+
+  // 당초분 취소(−): 수정이 없었으면 당초 품목 그대로 부호만 바꾸고, 있었으면 지금 금액 한 줄로
+  const cancelLine = (date: string): ModifyLine => {
+    const sameDay = date === original.writeDate;
+    const items: HometaxItem[] = alive.length === 0 && payload.items.length <= 99
+      ? payload.items.map((item) => ({ ...item, day: sameDay ? item.day : date.slice(6, 8), quantity: null, unitPrice: null, supply: -Math.round(item.supply), tax: kind === "exempt" ? 0 : -Math.round(item.tax), note: "" }))
+      : [{ day: date.slice(6, 8), name: truncateHometax(`당초분 취소(${shortDate(original.writeDate)} 발행)`, 100), spec: "", quantity: null, unitPrice: null, supply: -net.supply, tax: kind === "exempt" ? 0 : -net.tax, note: "" }];
+    return lineOf("cancel", modifyInvoice(payload, buyer, date, items), kind);
+  };
+  const deltaLine = (amounts: { supply: number; tax: number }, name: string): ModifyLine =>
+    lineOf("delta", modifyInvoice(payload, buyer, writeDate, [{ day: writeDate.slice(6, 8), name: truncateHometax(name, 100), spec: "", quantity: null, unitPrice: null, supply: amounts.supply, tax: kind === "exempt" ? 0 : amounts.tax, note: "" }]), kind);
+
+  if (code === "1") {
+    if (!current) return block("지금 계산으로 올바른 세금계산서를 만들 수 없어요(그 기간 판매가 없거나 매출처 정보가 모자라요). 금액만 줄었으면 '공급가액 변동'이나 '계약의 해제'를 골라 주세요.");
+    if (!current.buyer.address.trim()) return block("지금 매출처 정보에 주소가 없어요. 매출처(셀러) 정보에 주소를 넣은 뒤 다시 해 주세요.");
+    const correct = lineOf("correct", { ...current, writeDate: original.writeDate, items: current.items.map((item) => ({ ...item })) }, kind);
+    next.lines = [cancelLine(original.writeDate), correct];
+    const sameBuyer = normalizeBusinessNumber(current.buyer.businessNumber) === normalizeBusinessNumber(payload.buyer.businessNumber) && (current.buyer.companyName || current.buyer.name) === (payload.buyer.companyName || payload.buyer.name) && current.buyer.address === payload.buyer.address && current.buyer.ceoName === payload.buyer.ceoName;
+    if (sameBuyer && correct.total === net.total) next.warnings.push("지금 계산이 당초와 같아요 — 매출처 정보(상호·주소·대표자)나 금액을 먼저 고쳤는지 확인해 주세요.");
+    else if (sameBuyer) next.warnings.push(`금액만 바뀌었어요(${net.total.toLocaleString("ko-KR")}원 → ${correct.total.toLocaleString("ko-KR")}원) — 판매가 취소·추가된 것이면 '공급가액 변동'(1장)이 더 맞아요.`);
+  } else if (code === "2") {
+    const asked = typeof input.amount === "number" && Number.isFinite(input.amount) ? Math.round(input.amount) : null;
+    const total = asked ?? defaultAmount;
+    if (total === 0) return block("늘거나 준 금액이 0원이에요 — 바뀐 금액(합계, 세액 포함)을 넣어 주세요.");
+    if (net.total + total < 0) return block(`줄일 수 있는 금액(지금 ${net.total.toLocaleString("ko-KR")}원)보다 많이 줄일 수 없어요.`);
+    const exact = currentAmounts && total === defaultAmount ? { supply: currentAmounts.supply - net.supply, tax: currentAmounts.tax - net.tax } : splitTotal(kind, total);
+    next.lines = [deltaLine(exact, `${total > 0 ? "공급가액 증가분" : "공급가액 감소분"}(${shortDate(original.writeDate)} 발행분)`)];
+  } else if (code === "3") {
+    const asked = typeof input.amount === "number" && Number.isFinite(input.amount) ? Math.abs(Math.round(input.amount)) : null;
+    const total = asked ?? defaultAmount;
+    if (total <= 0) return block("반품된 금액(합계, 세액 포함)을 넣어 주세요.");
+    if (total > net.total) return block(`반품 금액이 지금 금액(${net.total.toLocaleString("ko-KR")}원)보다 커요.`);
+    const split = currentAmounts && total === defaultAmount ? { supply: -(net.supply - currentAmounts.supply), tax: -(net.tax - currentAmounts.tax) } : (() => { const value = splitTotal(kind, total); return { supply: -value.supply, tax: -value.tax }; })();
+    next.lines = [deltaLine(split, `반품(환입)분(${shortDate(original.writeDate)} 발행분)`)];
+  } else {
+    if (net.total <= 0) return block("취소할 금액이 남아 있지 않아요.");
+    next.lines = [cancelLine(writeDate)];
+  }
+  if (env === "live" && !sendTo) next.warnings.push("거래처 메일 주소가 없어 수정세금계산서 메일은 가지 않아요(국세청에는 전송돼요).");
+  if (writeDate.slice(0, 6) !== original.writeDate.slice(0, 6)) next.warnings.push(`작성일자가 ${Number(writeDate.slice(4, 6))}월이라 그 달 부가세 신고에 들어가요.`);
+  return next;
+}
+
+function modifyView(env: BarobillEnv, side: TaxInvoiceSide, month: string, plan: ModifyPlan): BarobillModifyPreviewView {
+  const { original } = plan;
+  return {
+    env,
+    side,
+    month,
+    code: plan.code,
+    original: { mgtKey: original.mgtKey, kind: original.kind, partnerName: original.partnerName, businessNumber: original.businessNumber, writeDate: original.writeDate, receiptType: original.receiptType, supply: original.supply, tax: original.tax, total: original.total, ntsSendKey: original.ntsSendKey },
+    net: plan.net,
+    current: plan.current ? { supply: plan.current.supplyTotal, tax: original.kind === "exempt" ? 0 : plan.current.taxTotal, total: plan.current.supplyTotal + (original.kind === "exempt" ? 0 : plan.current.taxTotal) } : null,
+    lines: plan.lines.map((line) => ({
+      part: line.part,
+      writeDate: line.invoice.writeDate,
+      supply: line.supply,
+      tax: line.tax,
+      total: line.total,
+      itemCount: line.invoice.items.length,
+      itemSummary: line.invoice.items.slice(0, 2).map((item) => item.name).join(", ") + (line.invoice.items.length > 2 ? ` 외 ${line.invoice.items.length - 2}줄` : ""),
+      buyerName: line.invoice.buyer.companyName || line.invoice.buyer.name,
+      businessNumber: normalizeBusinessNumber(line.invoice.buyer.businessNumber) || null
+    })),
+    sendTo: plan.sendTo,
+    blocked: plan.blocked,
+    warnings: plan.warnings,
+    defaults: plan.defaults,
+    minDate: plan.minDate,
+    maxDate: plan.maxDate
+  };
+}
+
+function cleanModifyCode(code: unknown): BarobillModifyCode {
+  if (!isBarobillModifyCode(code)) fail("수정 사유를 골라 주세요(기재사항 착오·정정 · 공급가액 변동 · 환입 · 계약의 해제 · 이중발급).");
+  return code;
+}
+
+/** 수정세금계산서 확인 창: 당초·지금 금액 · 낼 장(취소분 · 올바른 것 · 늘거나 준 금액) · 못 내는 까닭(바로빌에 묻지 않음) */
+export async function previewBarobillModify(input: ModifyInput): Promise<BarobillModifyPreviewView> {
+  const { side, month } = input;
+  assertSideMonth(side, month);
+  const monthKey = month as string;
+  const code = cleanModifyCode(input.code);
+  const env = barobillEnv();
+  const store = await readDocs(env, side, monthKey);
+  const original = store.docs.find((doc) => doc.mgtKey === input.mgtKey);
+  if (!original) fail("수정할 바로빌 발행을 찾지 못했어요. 화면을 새로 고쳐 주세요.", 404);
+  const [settings, hometax] = await Promise.all([readBarobillSettings(), getHometaxSettings()]);
+  const plan = await modifyPlan({ env, original, docs: store.docs, code, amount: input.amount, writeDate: input.writeDate, testEmail: settings.testEmail, supplierEmail: hometax.supplier.email });
+  return modifyView(env, side, monthKey, plan);
+}
+
+/**
+ * 수정세금계산서 발행: 당초 상태를 바로빌에 새로 물어(국세청 전송 완료·승인번호) → 계획 → 한 장씩(착오·정정은 취소분 → 올바른 것, 앞 장이 안 나가면 멈춤).
+ * force = 가산세가 예상돼도 발급(-26012 뒤 관리자가 고름) · batchId = 같은 묶음에서 이미 낸 장은 건너뜀.
+ */
+export async function issueBarobillModify(input: ModifyInput & { force?: boolean; batchId?: string | null }, by: string | null): Promise<BarobillModifyIssueView> {
+  const { side, month } = input;
+  assertSideMonth(side, month);
+  const monthKey = month as string;
+  const code = cleanModifyCode(input.code);
+  const ctx = await barobillContext();
+  const { env, key, corpNum } = ctx;
+  const supplierProblems = supplierProblemsOf(ctx.hometax.supplier);
+  if (supplierProblems.length > 0) fail(`공급자(두고푸드) 정보를 먼저 채워 주세요: ${supplierProblems.join(", ")}`);
+  if (env === "live" && !(await taxInvoiceRecordsReady())) fail(TAX_INVOICE_NOT_READY, 409);
+  const batchId = input.batchId && /^[0-9a-f-]{36}$/i.test(input.batchId) ? input.batchId : randomUUID();
+  const settings: IssueSettings = { userId: ctx.userId, corpNum, supplier: ctx.hometax.supplier, contactName: ctx.settings.contactName, contactPhone: ctx.settings.contactPhone };
+  const outcomes: BarobillIssueOutcome[] = [];
+  const owner = await takeLock(env);
+  try {
+    let store = await readDocs(env, side, monthKey);
+    const found = store.docs.find((doc) => doc.mgtKey === input.mgtKey);
+    if (!found) fail("수정할 바로빌 발행을 찾지 못했어요. 화면을 새로 고쳐 주세요.", 404);
+    let state: DocState;
+    try {
+      state = await stateOf(env, key, corpNum, found.mgtKey);
+    } catch (error) {
+      fail(error instanceof BarobillHttpError ? error.message : "바로빌에 연결하지 못했어요.", 502);
+    }
+    const original = applyState(found, state, new Date().toISOString());
+    store = await saveDocs(env, side, monthKey, [original]);
+    const plan = await modifyPlan({ env, original, docs: store.docs, code, amount: input.amount, writeDate: input.writeDate, testEmail: ctx.settings.testEmail, supplierEmail: ctx.hometax.supplier.email, batchId });
+    if (plan.blocked) fail(plan.blocked, 409);
+    const already = new Set(store.docs.filter((doc) => doc.modify?.batchId === batchId && liveDoc(doc)).map((doc) => doc.modify!.part));
+    let seq = store.docs.filter((doc) => doc.modify?.originalMgtKey === original.mgtKey).length;
+    for (const line of plan.lines) {
+      if (already.has(line.part)) {
+        outcomes.push(modifyOutcome(original, line, "skipped", `${BAROBILL_MODIFY_PART_LABELS[line.part]}은 이미 냈어요.`, null));
+        continue;
+      }
+      seq += 1;
+      const result = await issueModifyOne({ env, key, corpNum, side, month: monthKey, settings, force: Boolean(input.force), by, plan, line, mgtKey: barobillModifyMgtKey(original.mgtKey, seq), batchId });
+      outcomes.push(result);
+      if (!result.ok) break;
+    }
+  } finally {
+    await releaseLock(env, owner).catch(() => undefined);
+  }
+  console.info(`[barobill] modify ${JSON.stringify({ env, side, month: monthKey, code, batch: batchId.slice(0, 8), issued: outcomes.filter((item) => item.result === "issued").length, failed: outcomes.filter((item) => item.result === "failed").length, unknown: outcomes.filter((item) => item.result === "unknown").length, late: outcomes.some((item) => item.late), force: Boolean(input.force) })}`);
+  return { env, batchId, outcomes, docs: docsView(env, side, monthKey, await readDocs(env, side, monthKey)) };
+}
+
+function modifyOutcome(original: BarobillDocView, line: ModifyLine, result: BarobillIssueOutcome["result"], message: string, mgtKey: string | null, extra: Partial<BarobillIssueOutcome> = {}): BarobillIssueOutcome {
+  return { kind: original.kind, partnerKey: taxBaseKey(original.partnerKey), partnerName: line.invoice.buyer.companyName || line.invoice.buyer.name || original.partnerName, result, ok: result === "issued", mgtKey, code: null, message, late: false, range: null, ...extra };
+}
+
+async function issueModifyOne(input: { env: BarobillEnv; key: string; corpNum: string; side: TaxInvoiceSide; month: string; settings: IssueSettings; force: boolean; by: string | null; plan: ModifyPlan; line: ModifyLine; mgtKey: string; batchId: string }): Promise<BarobillIssueOutcome> {
+  const { env, key, corpNum, side, month, plan, line, mgtKey } = input;
+  const original = plan.original;
+  const label = `수정세금계산서(${BAROBILL_MODIFY_REASONS[plan.code].label} · ${BAROBILL_MODIFY_PART_LABELS[line.part]})`;
+  const now = new Date().toISOString();
+  const base: BarobillDocView = {
+    mgtKey,
+    attempt: 1,
+    env,
+    side,
+    kind: original.kind,
+    month,
+    partnerKey: original.partnerKey,
+    partnerName: (line.invoice.buyer.companyName || line.invoice.buyer.name || original.partnerName).slice(0, 120),
+    businessNumber: normalizeBusinessNumber(line.invoice.buyer.businessNumber) || original.businessNumber,
+    recordId: null,
+    supply: line.supply,
+    tax: line.tax,
+    total: line.total,
+    writeDate: line.invoice.writeDate,
+    receiptType: original.receiptType,
+    email: plan.sendTo,
+    createdAt: now,
+    createdBy: input.by,
+    result: "unknown",
+    code: null,
+    message: "바로빌에 보내는 중이에요.",
+    state: null,
+    ntsState: null,
+    ntsSendKey: null,
+    ntsResult: null,
+    ntsSendDT: null,
+    ntsResultDT: null,
+    issueDT: null,
+    checkedAt: null,
+    cancelledAt: null,
+    cancelledBy: null,
+    modify: { code: plan.code, part: line.part, originalMgtKey: original.mgtKey, originalNtsSendKey: original.ntsSendKey ?? "", recordId: original.recordId, batchId: input.batchId }
+  };
+  await saveDocs(env, side, month, [base]);
+  let code: number;
+  try {
+    code = await callBarobillInt(env, "RegistAndIssueTaxInvoice", [
+      ["CERTKEY", key],
+      ["CorpNum", corpNum],
+      ["Invoice", invoiceFields({ kind: original.kind, invoice: line.invoice, receiptType: original.receiptType, mgtKey, sendTo: plan.sendTo, settings: input.settings, modify: { code: plan.code, originalNtsSendKey: original.ntsSendKey ?? "" } })],
+      ["SendSMS", false],
+      ["ForceIssue", input.force]
+    ]);
+  } catch (error) {
+    const why = error instanceof BarobillHttpError ? error.message : "바로빌에 연결하지 못했어요.";
+    const message = `바로빌 응답을 받지 못했어요(${why}). '상태 새로 확인'을 누르면 발행됐는지 알 수 있어요 — 확인 전에는 다시 보내지 않아요.`;
+    await saveDocs(env, side, month, [{ ...base, message }]);
+    return modifyOutcome(original, line, "unknown", message, mgtKey);
+  }
+  if (code > 0) {
+    await saveDocs(env, side, month, [{ ...base, result: "issued", message: null, state: 3014, ntsState: 1, checkedAt: now }]);
+    return modifyOutcome(original, line, "issued", `${label}를 발행했어요.`, mgtKey);
+  }
+  if (DUPLICATE_KEY_CODES.has(code)) {
+    const state = await stateOf(env, key, corpNum, mgtKey).catch(() => null);
+    if (state && state.state > 0 && state.state !== 1000 && state.state !== 5031) {
+      await saveDocs(env, side, month, [applyState(base, state, now)]);
+      return modifyOutcome(original, line, "issued", `${label}가 바로빌에 이미 발행돼 있었어요.`, mgtKey);
+    }
+  }
+  const message = await barobillErrorMessage(env, code);
+  await saveDocs(env, side, month, [{ ...base, result: "failed", code, message, checkedAt: now }]);
+  return modifyOutcome(original, line, "failed", message, mgtKey, { code, late: code === LATE_CODE });
 }

@@ -1,0 +1,189 @@
+/* 세금계산서 화면 칸 윤곽(2026-12-11 관리자 요청 "모든 영역이 디자인적으로 다 똑같이 생겨서 윤곽도 없고 가독성이 너무 안 좋아 —
+ * 윤곽을 정확하게 만들어서 위에서부터 섹션별로 눈에 확 뜨이게"). 운영 홈 '구분선 또렷하게'(2026-12-01) · 칸 색(2026-12-06 2D)과 같은 말투:
+ *  · 칸 틀 = 먹색 26% 테두리 · 흰 바탕 · 얇은 그림자 + 칸 색 위쪽 띠(4px, 안쪽 그림자라 모서리를 따라 휨)
+ *  · 칸 머리 = 칸 색 옅은 네모 + 2D 선 아이콘 · 하는 일 꼬리표(준비 → 발행 → 받기 → 안내 → 기록) · 제목 · 설명 · 오른쪽 숫자 카드, 아래 구분선
+ *  · 칸 안 묶음 = 왼쪽 칸 색 막대 + 제목 + 건수(TixListHead) · 목록 테두리 먹색 16%
+ * 칸 색은 section 의 data-sec(tax-invoice-section.tsx 를 쓰는 곳)마다 --tix-* 하나. 그라데이션·색이 밴 큰 그림자·필터는 쓰지 않습니다(휴대폰 화면 그리기).
+ * 다크 모드 값은 이 파일 맨 아래(손으로 정한 값 — 자동 다크 규칙보다 뒤라서 이깁니다). */
+
+.tix-page { --tix-tone: #159565; --tix-ink: #0f6e4a; --tix-soft: #eaf6f0; --tix-soft-2: #d8eee3; --tix-line: rgba(21, 149, 101, .42); gap: 20px; }
+.tix-page [data-sec="supplier"] { --tix-tone: #64748b; --tix-ink: #475569; --tix-soft: #f2f4f7; --tix-soft-2: #e3e8ef; --tix-line: rgba(100, 116, 139, .42); }
+.tix-page [data-sec="barobill"] { --tix-tone: #0f9b8e; --tix-ink: #096b62; --tix-soft: #ebf7f5; --tix-soft-2: #d9efed; --tix-line: rgba(15, 155, 142, .42); }
+.tix-page [data-sec="issue"] { --tix-tone: #2f6fe4; --tix-ink: #2559bd; --tix-soft: #edf3fd; --tix-soft-2: #dee8fb; --tix-line: rgba(47, 111, 228, .42); }
+.tix-page [data-sec="issue"].is-purchase { --tix-tone: #8b5cf6; --tix-ink: #6d43c9; --tix-soft: #f5f1fe; --tix-soft-2: #ece5fe; --tix-line: rgba(139, 92, 246, .42); }
+.tix-page [data-sec="goods"] { --tix-tone: #d68a0c; --tix-ink: #8f5b07; --tix-soft: #fcf5ea; --tix-soft-2: #f8ecd8; --tix-line: rgba(214, 138, 12, .42); }
+.tix-page [data-sec="howto"] { --tix-tone: #5b5bd6; --tix-ink: #4b4bc4; --tix-soft: #f1f1fc; --tix-soft-2: #e5e5f8; --tix-line: rgba(91, 91, 214, .42); }
+/* '발행 완료' 보기(2026-12-11 두 번째): 발행 완료 칸 초록 · 발행 기록 하늘색(같은 보기에서 초록 칸과 섞이지 않게) */
+.tix-page [data-sec="done"] { --tix-tone: #16a34a; --tix-ink: #0d6a30; --tix-soft: #effaf3; --tix-soft-2: #d9f2e2; --tix-line: rgba(22, 163, 74, .42); }
+.tix-page [data-sec="history"] { --tix-tone: #0284c7; --tix-ink: #025f8f; --tix-soft: #eef7fc; --tix-soft-2: #d7ebf6; --tix-line: rgba(2, 132, 199, .42); }
+/* 매출처 탭 '판매·매출처 불러오기'(공용 SalesSyncCard — 모양은 다른 화면 그대로, 이 화면에서만 칸 틀을 맞춤) */
+.tix-page > .sa-sync-card { --tix-tone: #0891b2; --tix-ink: #05677f; --tix-soft: #eaf6f8; --tix-soft-2: #d7edf3; --tix-line: rgba(8, 145, 178, .42); }
+/* 먼저 채워야 하는 칸(공급자 정보 · 바로빌 연결이 막힘)은 빨간 띠 */
+.tix-page .tix-sec.is-blocked { --tix-tone: #d03238; --tix-ink: #b42a2f; --tix-soft: #fdf0f0; --tix-soft-2: #fbe0e1; --tix-line: rgba(208, 50, 56, .42); }
+
+/* 칸 틀 */
+.tix-page > .admin-card, .tix-page > [role="tabpanel"] > .admin-card { margin-top: 0; }
+.tix-page .tix-sec, .tix-page > .sa-sync-card {
+  padding: 20px 22px 22px;
+  border: 1px solid rgba(14, 15, 12, .26) !important;
+  border-radius: 22px !important;
+  background: var(--w-canvas, #fff);
+  box-shadow: inset 0 4px 0 var(--tix-tone), 0 1px 2px rgba(14, 15, 12, .05) !important;
+}
+.tix-page .tix-sec:not(.sa-settings) { display: grid; gap: 16px; min-width: 0; }
+/* 칸·묶음 안 내용이 화면 폭을 밀어내지 않게(휴대폰에서 상태 거르기 칩 줄은 옆으로 밀어 보기) — 열 폭 = 칸 폭 */
+.tix-page, .tix-page .tix-sec:not(.sa-settings), .tix-list, .tix-months-block { grid-template-columns: minmax(0, 1fr); }
+
+/* 칸 머리 */
+.tix-sec-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 18px; padding-bottom: 16px; border-bottom: 1px solid rgba(14, 15, 12, .12); }
+.tix-sec-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 42px; height: 42px; border-radius: 13px; color: var(--tix-ink); background: var(--tix-soft-2); }
+.tix-sec-icon svg { display: block; }
+.tix-sec-title { display: grid; flex: 1 1 340px; align-content: start; gap: 4px; min-width: 0; }
+.tix-sec-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tix-sec-tag { display: inline-flex; align-items: center; min-height: 22px; padding: 0 9px; border-radius: 999px; color: var(--tix-ink); background: var(--tix-soft-2); box-shadow: inset 0 0 0 1px var(--tix-line); font-size: 11.5px; font-style: normal; font-weight: 850; letter-spacing: .02em; white-space: nowrap; }
+.tix-page .tix-sec .tix-eyebrow { margin: 0; color: var(--tix-ink); font-size: 12.5px; font-weight: 800; }
+.tix-page .tix-sec-title h2 { margin: 0; color: var(--w-ink, #0e0f0c); font-size: 19px; font-weight: 850; letter-spacing: -.025em; line-height: 1.3; }
+.tix-page .tix-sec-title p { margin: 0; color: var(--w-body, #454745); font-size: 13px; line-height: 1.6; }
+.tix-sec-aside { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: stretch; justify-content: flex-end; gap: 8px; min-width: 0; }
+.tix-page .tix-sec-aside .tix-kpis { margin: 0; justify-content: flex-end; }
+.tix-page .tix-sec .tix-kpis > div { min-width: 168px; border-color: var(--tix-line); background: var(--tix-soft); }
+.tix-page .tix-sec .tix-kpis dt { color: var(--tix-ink); }
+.tix-page .tix-sec .tix-kpis dd { font-size: 16.5px; }
+
+/* 접는 칸(공급자 정보 · 바로빌 연결): 머리 = 아이콘 네모 + 꼬리표 + 제목 · 펼치면 머리 아래 구분선 */
+.tix-page .sa-settings-toggle { gap: 12px; }
+.tix-page .sa-settings-toggle .tix-sec-icon { flex: 0 0 auto; }
+.tix-page .sa-settings-toggle strong { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--w-ink, #0e0f0c); font-size: 16.5px; font-weight: 850; letter-spacing: -.02em; }
+.tix-page .sa-settings-toggle > svg:last-child { flex: 0 0 auto; color: var(--tix-ink); }
+.tix-page .sa-settings-toggle[aria-expanded="true"] { padding-bottom: 16px; border-bottom: 1px solid rgba(14, 15, 12, .12); }
+.tix-page .sa-settings form, .tix-page .tib-body { margin-top: 16px; }
+
+/* 판매·매출처 불러오기 칸: 제목 아이콘을 칸 색 네모로 */
+.tix-page > .sa-sync-card .sa-sync-head h2 { font-size: 17.5px; font-weight: 850; }
+.tix-page > .sa-sync-card .sa-sync-head h2 svg { box-sizing: content-box; flex: 0 0 auto; padding: 10px; border-radius: 12px; color: var(--tix-ink); background: var(--tix-soft-2); }
+
+/* 칸 안 묶음 머리(TixListHead) — 왼쪽 칸 색 막대 · 오른쪽 '페이지당 N개씩 보기' */
+.tix-list { display: grid; gap: 10px; min-width: 0; }
+.tix-list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 36px; }
+.tix-list-head h3 { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--w-ink, #0e0f0c); font-size: 15.5px; font-weight: 850; letter-spacing: -.015em; }
+.tix-list-head h3::before { content: ""; flex: none; width: 4px; height: 17px; border-radius: 2px; background: var(--tix-tone); }
+.tix-list-head h3 small { color: var(--w-mute, #868685); font-size: 12.5px; font-weight: 700; letter-spacing: 0; }
+.tix-list-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.tix-page .tix-page-size { width: auto; color: var(--w-mute, #868685); font-size: 12px; font-weight: 800; }
+.tix-page .tix-page-size input { min-height: 34px; }
+.tix-page .tix-pager { margin-top: 2px; padding: 10px 14px; border-color: rgba(14, 15, 12, .12); }
+.tix-months-block { display: grid; gap: 10px; min-width: 0; }
+
+/* 발행 칸 안: 바로빌로 발행(평평한 칸 색) · 바로빌 발행 내역 · 거래처 목록 */
+.tix-page .tix-sec .tix-issue-actions { border-color: var(--tix-line); background: var(--tix-soft); }
+.tix-page .tbi-docs { gap: 12px; padding: 14px 16px; border: 1px solid rgba(14, 15, 12, .16); border-radius: 16px; background: #f8f9f7; }
+.tix-page .tbi-docs-title strong { display: inline-flex; align-items: center; gap: 8px; font-size: 15.5px; font-weight: 850; letter-spacing: -.015em; }
+.tix-page .tbi-docs-title strong::before { content: ""; flex: none; width: 4px; height: 17px; border-radius: 2px; background: var(--tix-tone); }
+.tbi-docs-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.tix-page .tbi-doc { border-color: rgba(14, 15, 12, .16); }
+.tix-page .tix-group { border-color: rgba(14, 15, 12, .16); }
+.tix-page .tix-group-partner { background: var(--tix-soft); }
+.tix-page .tix-group-partner:hover { background: var(--tix-soft-2); }
+.tix-page .tig-row { border-color: rgba(14, 15, 12, .16); }
+.tix-page .tix-auto { border: 1px solid rgba(14, 15, 12, .12); background: #f8f9f7; }
+
+/* 발행 기록: 찾기 줄 · 달마다 합계 · 목록 */
+.tix-page .tix-history .tix-filters { padding: 12px; border: 1px solid rgba(14, 15, 12, .1); border-radius: 16px; background: var(--w-soft-2, #f2f4f1); }
+.tix-page .tix-months { border-color: rgba(14, 15, 12, .16); }
+.tix-page .tix-months-row.is-head { color: var(--tix-ink); background: var(--tix-soft); }
+@media (min-width: 721px) {
+  .tix-page .tix-history .tix-table { border: 1px solid rgba(14, 15, 12, .16); border-radius: 14px; border-collapse: separate; border-spacing: 0; overflow: hidden; }
+  .tix-page .tix-history .tix-table th { color: var(--tix-ink); background: var(--tix-soft); }
+  .tix-page .tix-history .tix-table tbody tr:last-child td { border-bottom: 0; }
+}
+
+/* 발행 순서(안내): 단계 번호를 칸 색 동그라미로 */
+.tix-page .tix-howto ol { gap: 8px; margin: 0; padding-left: 0; list-style: none; counter-reset: tix-step; }
+.tix-page .tix-howto ol li { position: relative; min-height: 26px; padding: 2px 0 0 38px; counter-increment: tix-step; }
+.tix-page .tix-howto ol li::before { content: counter(tix-step); position: absolute; top: 0; left: 0; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 999px; color: var(--tix-ink); background: var(--tix-soft-2); box-shadow: inset 0 0 0 1px var(--tix-line); font-size: 12.5px; font-weight: 850; }
+
+/* '발행할 것 · 발행 완료' 스위치(2026-12-11 두 번째): 매출처/매입처 탭 아래 큰 두 칸 — 발행할 것 주황 · 발행 완료 초록, 오른쪽 큰 숫자 */
+.tix-views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tix-view { --view-tone: #c2410c; --view-ink: #9a3412; --view-soft: #fff4ec; --view-soft-2: #ffe4d1; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 74px; padding: 12px 18px 12px 14px; border: 1.5px solid rgba(14, 15, 12, .18); border-radius: 18px; color: var(--w-ink, #0e0f0c); background: var(--w-canvas, #fff); text-align: left; cursor: pointer; }
+.tix-view.is-done { --view-tone: #16a34a; --view-ink: #0d6a30; --view-soft: #effaf3; --view-soft-2: #d9f2e2; }
+.tix-view-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 44px; height: 44px; border-radius: 13px; color: var(--view-ink); background: var(--view-soft-2); }
+.tix-view-text { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
+.tix-view-text strong { font-size: 17.5px; font-weight: 850; letter-spacing: -.02em; }
+.tix-view-text small { color: var(--w-mute, #868685); font-size: 12.5px; font-weight: 700; line-height: 1.4; }
+.tix-view-count { flex: 0 0 auto; color: var(--view-ink); font-size: 22px; font-weight: 850; font-variant-numeric: tabular-nums; letter-spacing: -.02em; white-space: nowrap; }
+.tix-view:hover:not(.is-on) { border-color: rgba(14, 15, 12, .34); }
+.tix-view.is-on { border-color: var(--view-tone); background: var(--view-soft); box-shadow: inset 0 0 0 1px var(--view-tone); }
+.tix-view.is-on .tix-view-text small { color: var(--view-ink); }
+.tix-view:focus-visible { outline: 3px solid var(--view-tone); outline-offset: 2px; }
+
+/* 발행할 것 줄: 앞서 발행한 기간은 한 줄 안내 · 발행 완료 보기의 '기간 발행만 한 줄' */
+.tix-period-hint { display: flex; grid-column: 2 / -1; align-items: flex-start; gap: 6px; margin: 2px 0 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.5; }
+.tix-period-hint > svg { flex: none; margin-top: 2px; color: #2f7a1c; }
+.tix-period-hint b { color: #163300; }
+.tix-row.is-periods .tix-row-main { cursor: pointer; }
+
+/* 매출처 / 매입처 탭: 고른 탭 테두리를 또렷하게 */
+.tix-page .tix-tabs { border-color: rgba(14, 15, 12, .2); }
+.tix-page .tix-tabs button.is-on { box-shadow: inset 0 0 0 1.5px rgba(22, 51, 0, .55), 0 6px 16px rgba(14, 15, 12, .08); }
+
+@media (max-width: 720px) {
+  .tix-page { gap: 16px; }
+  .tix-views { gap: 8px; }
+  .tix-view { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; min-height: 66px; padding: 10px 12px; border-radius: 16px; }
+  .tix-view-icon { display: none; }
+  .tix-view-text strong { font-size: 15.5px; }
+  .tix-view-text small { font-size: 11.5px; }
+  .tix-view-count { align-self: start; font-size: 18px; }
+  .tix-page .tix-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .tix-page .tix-sec, .tix-page > .sa-sync-card { padding: 16px 14px; border-radius: 18px !important; }
+  .tix-page .tix-sec:not(.sa-settings) { gap: 14px; }
+  .tix-sec-head { gap: 10px 12px; padding-bottom: 14px; }
+  .tix-sec-icon { width: 38px; height: 38px; border-radius: 12px; }
+  .tix-sec-title { flex: 1 1 0; }
+  .tix-page .tix-sec-title h2 { font-size: 17px; }
+  .tix-sec-aside { flex: 1 1 100%; justify-content: stretch; }
+  .tix-page .tix-sec-aside .tix-kpis { width: 100%; }
+  .tix-page .sa-settings-toggle strong { font-size: 15.5px; }
+  .tix-list-head { min-height: 0; }
+  .tix-list-tools, .tbi-docs-tools { margin-left: 0; }
+  .tix-page .tbi-docs { padding: 12px; }
+  .tix-page .tbi-docs-tools > .outline-button { flex: 1 1 auto; justify-content: center; }
+  .tix-page .tix-history .tix-filters { padding: 10px; }
+  .tix-page .tix-pager { padding: 10px; }
+}
+
+/* 다크 모드(손으로 정한 값): 칸 색은 밝게 · 바탕은 운영 홈과 같은 평평한 남색 카드(#141b26) · 그림자 없음 */
+html[data-theme="dark"] .tix-page { --tix-tone: #5fd38d; --tix-ink: #7ee2a8; --tix-soft: #172a27; --tix-soft-2: #1d3a31; --tix-line: rgba(95, 211, 141, .34); }
+html[data-theme="dark"] .tix-page [data-sec="supplier"] { --tix-tone: #94a3b8; --tix-ink: #cbd5e1; --tix-soft: #1b222d; --tix-soft-2: #273142; --tix-line: rgba(148, 163, 184, .36); }
+html[data-theme="dark"] .tix-page [data-sec="barobill"] { --tix-tone: #2dd4bf; --tix-ink: #5eead4; --tix-soft: #17303a; --tix-soft-2: #1a4448; --tix-line: rgba(45, 212, 191, .36); }
+html[data-theme="dark"] .tix-page [data-sec="issue"] { --tix-tone: #78a9ff; --tix-ink: #9cc0ff; --tix-soft: #1f2a3f; --tix-soft-2: #2a3a56; --tix-line: rgba(120, 169, 255, .36); }
+html[data-theme="dark"] .tix-page [data-sec="issue"].is-purchase { --tix-tone: #b69cff; --tix-ink: #c9b6ff; --tix-soft: #262540; --tix-soft-2: #36325a; --tix-line: rgba(182, 156, 255, .36); }
+html[data-theme="dark"] .tix-page [data-sec="goods"] { --tix-tone: #fbbf24; --tix-ink: #fcd34d; --tix-soft: #2c2a22; --tix-soft-2: #473f26; --tix-line: rgba(251, 191, 36, .36); }
+html[data-theme="dark"] .tix-page [data-sec="howto"] { --tix-tone: #a5b4fc; --tix-ink: #c7d2fe; --tix-soft: #232a3f; --tix-soft-2: #343d55; --tix-line: rgba(165, 180, 252, .36); }
+html[data-theme="dark"] .tix-page [data-sec="done"] { --tix-tone: #4ade80; --tix-ink: #86efac; --tix-soft: #16302a; --tix-soft-2: #1b4634; --tix-line: rgba(74, 222, 128, .36); }
+html[data-theme="dark"] .tix-page [data-sec="history"] { --tix-tone: #38bdf8; --tix-ink: #7dd3fc; --tix-soft: #172b3b; --tix-soft-2: #1c3f54; --tix-line: rgba(56, 189, 248, .36); }
+html[data-theme="dark"] .tix-view { --view-tone: #fb923c; --view-ink: #fdba74; --view-soft: #2e2420; --view-soft-2: #47302a; border-color: rgba(238, 242, 247, .18); color: #eef2f7; background: #141b26; }
+html[data-theme="dark"] .tix-view.is-done { --view-tone: #4ade80; --view-ink: #86efac; --view-soft: #16302a; --view-soft-2: #1b4634; }
+html[data-theme="dark"] .tix-view.is-on { border-color: var(--view-tone); background: var(--view-soft); box-shadow: inset 0 0 0 1px var(--view-tone); }
+html[data-theme="dark"] .tix-view-icon { color: var(--view-ink); background: var(--view-soft-2); }
+html[data-theme="dark"] .tix-view-count, html[data-theme="dark"] .tix-view.is-on .tix-view-text small { color: var(--view-ink); }
+html[data-theme="dark"] .tix-period-hint b { color: #c8f5a6; }
+html[data-theme="dark"] .tix-page > .sa-sync-card { --tix-tone: #22d3ee; --tix-ink: #67e8f9; --tix-soft: #15303c; --tix-soft-2: #174352; --tix-line: rgba(34, 211, 238, .36); }
+html[data-theme="dark"] .tix-page .tix-sec.is-blocked { --tix-tone: #f87171; --tix-ink: #fca5a5; --tix-soft: #33232a; --tix-soft-2: #4a2a31; --tix-line: rgba(248, 113, 113, .38); }
+html[data-theme="dark"] .tix-page .tix-sec, html[data-theme="dark"] .tix-page > .sa-sync-card { border-color: rgba(238, 242, 247, .18) !important; background: #141b26; box-shadow: inset 0 4px 0 var(--tix-tone) !important; }
+html[data-theme="dark"] .tix-sec-head, html[data-theme="dark"] .tix-page .sa-settings-toggle[aria-expanded="true"] { border-bottom-color: rgba(238, 242, 247, .1); }
+html[data-theme="dark"] .tix-sec-icon { color: var(--tix-ink); background: var(--tix-soft-2); }
+html[data-theme="dark"] .tix-sec-tag, html[data-theme="dark"] .tix-page .tix-howto ol li::before { color: var(--tix-ink); background: var(--tix-soft-2); box-shadow: inset 0 0 0 1px var(--tix-line); }
+html[data-theme="dark"] .tix-page .tix-sec .tix-eyebrow, html[data-theme="dark"] .tix-page .tix-sec .tix-kpis dt { color: var(--tix-ink); }
+html[data-theme="dark"] .tix-page .tix-sec-title h2, html[data-theme="dark"] .tix-list-head h3, html[data-theme="dark"] .tix-page .sa-settings-toggle strong, html[data-theme="dark"] .tix-page .tbi-docs-title strong { color: #eef2f7; }
+html[data-theme="dark"] .tix-page .tix-sec .tix-kpis > div, html[data-theme="dark"] .tix-page .tix-sec .tix-issue-actions { border-color: var(--tix-line); background: var(--tix-soft); }
+html[data-theme="dark"] .tix-page .tbi-docs, html[data-theme="dark"] .tix-page .tix-auto { border-color: rgba(238, 242, 247, .14); background: #18202c; }
+html[data-theme="dark"] .tix-page .tix-group, html[data-theme="dark"] .tix-page .tig-row, html[data-theme="dark"] .tix-page .tix-months, html[data-theme="dark"] .tix-page .tbi-doc { border-color: rgba(238, 242, 247, .14); }
+html[data-theme="dark"] .tix-page .tix-group-partner, html[data-theme="dark"] .tix-page .tix-months-row.is-head { background: var(--tix-soft); }
+html[data-theme="dark"] .tix-page .tix-group-partner:hover { background: var(--tix-soft-2); }
+html[data-theme="dark"] .tix-page .tix-history .tix-filters { border-color: rgba(238, 242, 247, .1); background: #18202c; }
+html[data-theme="dark"] .tix-page .tix-tabs button.is-on { box-shadow: inset 0 0 0 1.5px rgba(159, 232, 112, .55); }
+@media (min-width: 721px) {
+  html[data-theme="dark"] .tix-page .tix-history .tix-table { border-color: rgba(238, 242, 247, .14); }
+  html[data-theme="dark"] .tix-page .tix-history .tix-table th { background: var(--tix-soft); }
+}
