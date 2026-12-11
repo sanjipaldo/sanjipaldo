@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { barobillMgtKey, barobillModifyMgtKey, barobillRecordMgtKey } from "@repo/shared/barobill";
+import { barobillMgtKey, barobillModifyMgtKey, barobillNetAmounts, barobillRecordMgtKey } from "@repo/shared/barobill";
 import { lastDayOfMonth } from "@repo/shared/baljuora-sales";
 import { nextMonthKey, seoulDateKey } from "@repo/shared/supplier-portal";
 
@@ -196,7 +196,7 @@ type Outcome = { kind: string; partnerKey: string; result: string; ok: boolean; 
 type Issue = { env: string; batchId: string; outcomes: Outcome[]; remaining: Array<{ kind: string; partnerKey: string }>; docs: Docs };
 type Range = { from: string; to: string } | null;
 type Preview = { env: string; writeDate: string | null; supplierProblems: string[]; notReady: string | null; items: Array<{ kind: string; partnerKey: string; partnerName: string; supply: number; tax: number; total: number; writeDate: string; receiptType: string; sendTo: string | null; buyerEmail: string | null; blocked: string | null; warnings: string[]; lastDoc: Doc | null; range: Range; overseas: number }>; notFound: number; missing: Array<{ kind: string; partnerKey: string; partnerName: string; reason: string }>; issuable: number; testEmail: string | null; inProgress?: boolean; limitDate?: string | null };
-type Period = { recordId: string; from: string; to: string; status: string; method: string | null; total: number };
+type Period = { recordId: string; from: string; to: string; status: string; method: string | null; total: number; currentTotal?: number };
 type MonthView = { inProgress?: boolean; limitDate?: string | null; overseasLines?: number; items: Array<{ kind: string; partnerKey: string; status: string | null; method: string | null; approvalNumber: string | null; recordId: string | null; issuedAt: string | null; total: number; range?: Range; firstOpen?: string | null; periods?: Period[]; overseas?: number }> };
 
 const issue = (admin: string, targets: unknown[], extra: Record<string, unknown> = {}) => call<Issue>(admin, "/admin/tax-invoices/barobill/issue", "POST", { side: "sales", month, targets, ...extra });
@@ -804,5 +804,52 @@ describe("수정세금계산서(국세청 전송 뒤) — 운영 서버", () => 
     expect((await modifyPreview(admin, { mgtKey: "DGNOTOURS", code: "2" })).status).toBe(404);
     expect((await modifyPreview(admin, { mgtKey: health.mgtKey, code: "5" })).status).toBe(400);
     expect((await call(null, "/admin/tax-invoices/barobill/modify/preview", "POST", { side: "sales", month, mgtKey: health.mgtKey, code: "2" })).status).toBe(401);
+  });
+
+  // 2026-12-11 관리자 신고(씽포유): 발행·국세청 전송 뒤 매출처가 100% 환불 → 계약의 해제(−당초 금액)를 낸 뒤에도
+  // '지금 3,500원(배송비) · 발행 0원 · 차이 3,500원 — 수정 발급'이 남던 것. 환불한 배송비까지 빼서 지금 판매는 0원.
+  it("100% 취소·환불한 기간: 지금 판매 0원(배송비 환불까지) · 공급가액 변동 기본 금액 = −당초 금액 · '계약의 해제' 안내 → 계약의 해제 뒤 금액 0원 = 판매 0원", async () => {
+    process.env.BAROBILL_ENV = "live";
+    const admin = await adminToken();
+    const { health } = await issuedPair(admin);
+    fakeDocs.get(health.mgtKey)!.nts = 4;
+    fakeDocs.get(health.mgtKey)!.ntsKey = NTS_KEY;
+    await call<Docs>(admin, "/admin/tax-invoices/barobill/check", "POST", { side: "sales", month });
+
+    // 건강상회 홍삼정(33,000) 주문을 배송비 3,000원까지 100% 환불 → 주문 동기화
+    const refund = { type: "cancel", status: "confirmed", quantity: 1, at: at(`${month}-07`, 5), supply: 33000, purchase: 25000, salesShip: 3000, salesCollect: null, purchaseShip: 0, purchaseCollect: null };
+    const lines = linesFor(month).map((item) => (item.id === `${month}-3` ? { ...item, netQuantity: 0, status: "accepted", salesShippingFee: 3000, orderStatus: "cancelled", cs: [refund] } : item));
+    const created = await call<{ code: string }>(admin, "/admin/jobs", "POST", { type: "sales", months: 3 });
+    const post = (body: unknown) => app.fetch(new Request(`http://localhost/api/baljuora/runner/${created.data.code}/results`, { method: "POST", headers: { "Content-Type": "application/json", origin: "https://console.baljuora.com" }, body: JSON.stringify(body) }));
+    await app.fetch(new Request(`http://localhost/api/baljuora/runner/${created.data.code}`, { headers: { origin: "https://console.baljuora.com" } }));
+    await post({ final: false, buyers: BUYERS });
+    await post({ final: false, productTax: { "bj-apple": false, "bj-pear": false, "bj-ginseng": true } });
+    await post({ final: false, salesLines: lines });
+    await post({ final: true, salesDone: { complete: true } });
+
+    // 발행 완료 기간: 지금 판매 0원(배송비 3,000원도 환불했으니 남지 않음)
+    const view = await monthView(admin);
+    const row = view.data.items.find((item) => item.partnerKey === "s-health")!;
+    expect(row.periods).toEqual([expect.objectContaining({ total: 33000, currentTotal: 0 })]);
+
+    // 공급가액 변동: 지금 판매 0원 · 차이 −33,000원(예전에는 '판매 없음 · 차이 없음'에 기본 금액 0원) + '계약의 해제' 안내
+    const delta = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "2", writeDate: today });
+    expect(delta.status, delta.message).toBe(200);
+    expect(delta.data).toMatchObject({ blocked: null, current: { supply: 0, tax: 0, total: 0 }, net: { total: 33000 }, defaults: { amount: -33000 } });
+    expect(delta.data.lines).toEqual([expect.objectContaining({ part: "delta", supply: -30000, tax: -3000, total: -33000 })]);
+    expect(delta.data.warnings.join(" ")).toContain("계약의 해제");
+    // 계약의 해제: 당초분 전액(−) 1장, 안내는 없음
+    const cancel = await modifyPreview(admin, { mgtKey: health.mgtKey, code: "4", writeDate: today });
+    expect(cancel.data.lines).toEqual([expect.objectContaining({ part: "cancel", writeDate: today.replace(/-/g, ""), supply: -30000, tax: -3000, total: -33000 })]);
+    expect(cancel.data.warnings.join(" ")).not.toContain("계약의 해제");
+
+    const issued = await modifyIssue(admin, { mgtKey: health.mgtKey, code: "4", writeDate: today });
+    expect(issued.status, issued.message).toBe(200);
+    expect(issued.data.outcomes).toEqual([expect.objectContaining({ result: "issued", ok: true })]);
+    // 당초 33,000 + 계약의 해제 −33,000 = 0원 = 지금 판매 0원 → 화면의 '판매가 바뀌었어요'가 남지 않음(화면은 이 두 값으로 셈)
+    const original = issued.data.docs.docs.find((doc) => doc.mgtKey === health.mgtKey)!;
+    const mods = issued.data.docs.docs.filter((doc) => doc.modify?.originalMgtKey === health.mgtKey);
+    expect(barobillNetAmounts(original, mods).total).toBe(0);
+    expect((await monthView(admin)).data.items.find((item) => item.partnerKey === "s-health")!.periods![0]!).toMatchObject({ currentTotal: 0 });
   });
 });

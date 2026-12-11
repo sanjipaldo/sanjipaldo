@@ -1180,11 +1180,13 @@ export async function getTaxInvoiceDetail(side: unknown, month: unknown, partner
           unitPrice: line.unitPrice,
           amount: Math.max(0, line.amount),
           shippingFee: Math.max(0, line.shippingFee),
+          // 취소·반품으로 배송비를 돌려줬으면 주문 때 배송비도(2026-12-11 씽포유 — '배송비 3,500원 모두 환불')
+          ...(line.shippingCharged !== line.shippingFee ? { shippingCharged: Math.max(0, line.shippingCharged) } : {}),
           issued: (issuedRanges.get(kind) ?? []).some((range) => line.saleDate >= range.from && line.saleDate <= range.to),
           overseas: Boolean(line.overseas)
         });
         day.amount += Math.max(0, line.amount);
-        day.shippingFee += Math.max(0, line.shippingFee);
+        day.shippingFee += line.shippingFee;
         days.set(line.saleDate, day);
       }
       const buyer = partyOfBuyer(plan.data.buyers.get(key) ?? rows[0]?.buyer ?? null);
@@ -1197,7 +1199,7 @@ export async function getTaxInvoiceDetail(side: unknown, month: unknown, partner
         supplier,
         partner: { ...buyer, key, name: buyer.companyName || key.replace(/^name:/, ""), problems: [...new Set(problems.length > 0 ? problems : effective ? hometaxBuyerProblems(effective) : [])] },
         invoices,
-        days: byDate([...days.values()]),
+        days: byDate([...days.values()].map((day) => ({ ...day, shippingFee: Math.max(0, day.shippingFee) }))),
         truncated: lines.length > DETAIL_LINE_LIMIT,
         settings: settingsView,
         commission: null,
@@ -1394,9 +1396,10 @@ export function taxInvoiceRecordInvoice(row: TaxInvoiceRecordRow) {
 
 /**
  * 수정세금계산서(2026-12-11): 발행한 기록의 그 기간(매출처)·그 달(매입처 판매 수수료)을 지금 판매·지금 거래처 정보로 다시 계산한 세금계산서.
- * 판매가 없어졌거나 공급받는자 정보가 모자라면 null. 정산서 판매 수수료는 기록 내용 그대로(다시 계산하지 않음).
+ * invoice = 다시 계산한 세금계산서(없으면 null) · empty = 그 기간 판매가 모두 취소·반품돼 지금 판매가 0원(공급받는자 정보가 모자라 못 만든 것과 가름 —
+ * 같은 날 씽포유: 100% 환불한 주문은 '지금 0원 · 차이 −당초 금액'으로). 정산서 판매 수수료는 기록 내용 그대로(다시 계산하지 않음).
  */
-export async function taxInvoiceCurrentFor(record: TaxInvoiceRecordRow): Promise<HometaxInvoice | null> {
+export async function taxInvoiceCurrentFor(record: TaxInvoiceRecordRow): Promise<{ invoice: HometaxInvoice | null; empty: boolean }> {
   const side: TaxInvoiceSide = record.side === "purchase" ? "purchase" : "sales";
   const records = await monthRecords(side, record.month);
   if (side === "sales") {
@@ -1404,10 +1407,18 @@ export async function taxInvoiceCurrentFor(record: TaxInvoiceRecordRow): Promise
     for (const row of plan.rows) {
       if (row.kind !== record.kind) continue;
       const hit = [...row.issued, ...row.prepared].find((item) => item.row.id === record.id);
-      if (hit) return rangeInvoice(plan.data, record.month, row.kind, row.baseKey, row.lines, hit.range);
+      if (!hit) continue;
+      const invoice = rangeInvoice(plan.data, record.month, row.kind, row.baseKey, row.lines, hit.range);
+      if (invoice) return { invoice, empty: false };
+      // 못 만든 까닭: 판매가 남아 있는데 공급받는자 정보가 모자라면 empty 아님
+      const picked = rangeLines(row.lines, hit.range);
+      const built = picked.length > 0 ? buildHometaxInvoices({ month: record.month, lines: picked, buyers: plan.data.buyers, settings: plan.data.settings }) : null;
+      const skipped = built?.skipped.some((skip) => skip.kind === row.kind && skip.buyerKey === row.baseKey) ?? false;
+      return { invoice: null, empty: !skipped };
     }
-    return null;
+    return { invoice: null, empty: false };
   }
   const data = await purchaseCandidates(record.month, records);
-  return data.candidates.find((candidate) => candidate.kind === record.kind && candidate.partnerKey === record.partnerKey)?.invoice ?? null;
+  const invoice = data.candidates.find((candidate) => candidate.kind === record.kind && candidate.partnerKey === record.partnerKey)?.invoice ?? null;
+  return { invoice, empty: false };
 }

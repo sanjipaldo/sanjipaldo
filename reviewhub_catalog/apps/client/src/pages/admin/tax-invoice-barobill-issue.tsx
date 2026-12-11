@@ -747,7 +747,7 @@ export function BarobillModifyModal({ side, month, doc, initialCode = "2", onClo
         <div><span>당초 세금계산서</span><b>{won(doc.total)}</b><small>{doc.kind === "exempt" ? `공급가액 ${won(doc.supply)} · 세액 없음` : `공급가액 ${won(doc.supply)} · 세액 ${won(doc.tax)}`}</small></div>
         <div><span>국세청 승인번호</span><b className="tbm-key">{doc.ntsSendKey ?? "-"}</b><small>작성일자 {writeDateText(doc.writeDate)}</small></div>
         {preview && preview.net.total !== doc.total && <div><span>지금 금액(수정 반영)</span><b>{won(preview.net.total)}</b><small>앞서 낸 수정세금계산서를 더한 금액</small></div>}
-        {preview && <div><span>지금 판매로 다시 계산</span><b>{preview.current ? won(preview.current.total) : "판매 없음"}</b><small>{preview.current && preview.current.total !== preview.net.total ? `차이 ${signedWon(preview.current.total - preview.net.total)}` : "차이 없음"}</small></div>}
+        {preview && <div><span>지금 판매로 다시 계산</span><b>{preview.current ? won(preview.current.total) : "다시 계산 못 함"}</b><small>{!preview.current ? "매출처 정보가 모자라 지금 금액을 계산하지 못했어요" : preview.current.total === 0 && preview.net.total > 0 ? `모두 취소·환불 · 차이 ${signedWon(-preview.net.total)}` : preview.current.total !== preview.net.total ? `차이 ${signedWon(preview.current.total - preview.net.total)}` : "차이 없음"}</small></div>}
       </div>
 
       <fieldset className="tbm-reasons">

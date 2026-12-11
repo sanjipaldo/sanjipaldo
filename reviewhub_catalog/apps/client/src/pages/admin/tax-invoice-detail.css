@@ -38,6 +38,7 @@
 .tid-line-side { display: grid; justify-items: end; gap: 2px; flex: 0 0 auto; text-align: right; }
 .tid-line-side b { font-size: 14px; font-variant-numeric: tabular-nums; }
 .tid-line-side small { color: var(--w-mute, #868685); font-size: 11.5px; }
+.tid-line-side small.is-refund { color: #b54708; font-weight: 600; }
 .tid-line.is-minus .tid-line-side b { color: #b42318; }
 .tid-line-kind { display: inline-flex; margin-right: 6px; padding: 0 7px; border-radius: 999px; background: #eef4ea; color: #2f6a12; font-size: 11px; font-weight: 800; }
 .tid-line-kind.is-cancel, .tid-line-kind.is-return, .tid-line-kind.is-cs, .tid-line-kind.is-legacy { background: #fde8e7; color: #b42318; }

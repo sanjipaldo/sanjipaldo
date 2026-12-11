@@ -9,6 +9,7 @@ const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), er
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
 
 import { TaxInvoiceAdmin } from "@/pages/admin/TaxInvoiceAdmin";
+import { TaxInvoiceDetailModal } from "@/pages/admin/tax-invoice-detail";
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify({ ok: status < 400, data, ...(status >= 400 ? { error: { message: (data as { message?: string })?.message ?? "서버 오류" } } : {}) }), { status, headers: { "Content-Type": "application/json" } });
@@ -494,6 +495,37 @@ const DETAIL = {
   settings: { vatIncluded: true, includeShipping: true, commissionVatIncluded: true },
   commission: null
 };
+
+// 2026-12-11 씽포유: 100% 환불한 주문 — 줄은 0개 · 0원이고 배송비는 '모두 환불'(세금계산서 없음) · 일부만 돌려준 배송비는 남은 금액과 함께
+describe("거래처 팝업 — 취소·환불한 배송비(2026-12-11 씽포유)", () => {
+  it("100% 환불한 줄은 '배송비 3,500원 모두 환불' · 일부 환불은 '배송비 1,670원 · 3,000원 중 1,330원 환불' · 날짜 합계는 남은 배송비만", async () => {
+    stubApi((url) => {
+      if (url.pathname !== "/api/baljuora/admin/tax-invoices/detail") return undefined;
+      return json({
+        ...DETAIL,
+        month: "2026-12",
+        partner: { ...PARTY, key: "s-sing", name: "씽포유", companyName: "씽포유", problems: [] },
+        invoices: [{ ...DETAIL.invoices[0]!, supply: 32427, tax: 3243, total: 35670, productGross: 34000, shippingTotal: 1670 }],
+        days: [
+          { date: "2026-12-02", amount: 34000, shippingFee: 1670, lines: [
+            { kind: "taxable", name: "홍삼정", orderNo: "120202", quantity: 1, netQuantity: 0, unitPrice: 44000, amount: 0, shippingFee: 0, shippingCharged: 3500 },
+            { kind: "taxable", name: "홍삼젤리", orderNo: "120203", quantity: 2, netQuantity: 2, unitPrice: 17000, amount: 34000, shippingFee: 1670, shippingCharged: 3000 }
+          ] }
+        ]
+      });
+    });
+    render(<TaxInvoiceDetailModal side="sales" month="2026-12" partnerKey="s-sing" busy={false} onClose={() => {}} onIssue={() => {}} onMarkIssued={() => {}} onRevert={() => {}} />);
+    const dialog = await screen.findByRole("dialog", { name: "씽포유" });
+    await within(dialog).findByText("날짜별 구매 내역");
+    const refunded = within(dialog).getByText("홍삼정", { selector: ".tid-line strong" }).closest(".tid-line") as HTMLElement;
+    expect(refunded.textContent).toContain("주문 1개 · 취소·반품 1개 → 0개");
+    expect(within(refunded).getByText("배송비 3,500원 모두 환불").className).toContain("is-refund");
+    const partial = within(dialog).getByText("홍삼젤리", { selector: ".tid-line strong" }).closest(".tid-line") as HTMLElement;
+    expect(within(partial).getByText("배송비 1,670원")).toBeTruthy();
+    expect(within(partial).getByText("3,000원 중 1,330원 환불").className).toContain("is-refund");
+    expect(within(dialog).getByText("34,000원 + 배송비 1,670원")).toBeTruthy();
+  });
+});
 
 function groupedApi(state: { tzenExempt: "none" | "prepared" | "issued" }) {
   stubApi((url, method, body) => {

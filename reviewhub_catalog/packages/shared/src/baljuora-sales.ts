@@ -712,11 +712,25 @@ export type HometaxSaleLine = {
   quantity: number;
   unitPrice: number;
   amount: number;
+  /** 세금계산서에 넣는 배송비 — 취소·반품 배송비 환불(− 회수비)을 뺀 값(netSalesShippingFee, 2026-12-11). 다른 줄의 환불을 받아 0원보다 작을 수 있음 */
   shippingFee: number;
   isTaxable: boolean;
   /** 해외 상품(🛒 해외직구·✈️ 해외 건강식품) — 과세 여부와 상관없이 계산서(면세)로 넣은 줄(2026-12-10) */
   overseas?: boolean;
 };
+
+/**
+ * 세금계산서에 넣을 한 판매 줄의 배송비(2026-12-11 관리자 신고 — 씽포유: 47,500원 주문을 100% 환불했는데 배송비 3,500원이
+ * '발행할 것'에 남아 세금계산서까지 나감). 상품 금액(공급가 × 남은 수량)은 취소·반품 수량이 빠져 0원이 되는데 배송비는 주문 때 값 그대로
+ * 더하고 있었습니다. 발주오라 매출처관리대장처럼 취소·반품 요청의 배송비 환불(반품·교환은 환불 − 회수비, migration 039 csSalesShipping)을
+ * 뺍니다. 그 칸을 모르면(예전 책갈피로 받은 줄 · 039 전 DB) 전량 취소·반품된 줄(남은 수량 0)의 배송비는 0원(공급사 정산 refund 규칙과 같음).
+ * 같은 주문의 다른 줄에서 환불될 수 있어 0원 아래로 자르지 않고, 세금계산서 한 장(매출처·과세 구분) 합계에서 자릅니다(buildHometaxInvoices).
+ */
+export function netSalesShippingFee(line: { salesShippingFee: number | null | undefined; netQuantity: number | null | undefined; csSalesShipping?: number | null }) {
+  const fee = Number(line.salesShippingFee) || 0;
+  if (line.csSalesShipping !== null && line.csSalesShipping !== undefined && Number.isFinite(Number(line.csSalesShipping))) return Math.round(fee - Number(line.csSalesShipping));
+  return (Number(line.netQuantity) || 0) > 0 ? fee : 0;
+}
 
 export type HometaxItem = { day: string; name: string; spec: string; quantity: number | null; unitPrice: number | null; supply: number; tax: number; note: string };
 export type HometaxInvoice = {
@@ -827,13 +841,15 @@ export function buildHometaxInvoices(input: { month: string; lines: HometaxSaleL
       if (line.quantity > 0) product.unitPrices.add(line.unitPrice);
       group.products.set(line.productKey, product);
     }
-    if (input.settings.includeShipping) group.shipping += Math.max(0, line.shippingFee);
+    // 취소·반품 배송비 환불을 뺀 배송비(줄마다 0원 아래일 수 있음 — 같은 주문 다른 줄의 환불) → 한 장 합계에서 0원 아래를 자름
+    if (input.settings.includeShipping) group.shipping += Number(line.shippingFee) || 0;
     groups.set(groupKey, group);
   }
   const taxable: HometaxInvoice[] = [];
   const exempt: HometaxInvoice[] = [];
   const skipped: HometaxSkip[] = [];
   for (const group of groups.values()) {
+    group.shipping = Math.max(0, group.shipping);
     const products = [...group.products.values()].filter((product) => product.amount > 0).sort((first, second) => second.amount - first.amount || first.name.localeCompare(second.name, "ko"));
     const productGross = products.reduce((sum, product) => sum + product.amount, 0);
     const grossTotal = productGross + group.shipping;

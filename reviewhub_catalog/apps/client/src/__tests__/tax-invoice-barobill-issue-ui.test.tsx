@@ -323,7 +323,8 @@ describe("발행 완료 줄: 발행 취소(국세청 전송 전) · 수정세금
   }
 
   it("국세청 전송 전 줄 '발행 취소' → 확인 → 취소 → 이 달 다시 읽음 · 바로빌로 낸 줄은 '되돌리기' 대신 · 거절되면(이미 전송) 내역을 다시 읽어 '수정 발급'", async () => {
-    let green = { ...greenDoc };
+    // 거절되면 국세청 전송 키가 생긴 한 장으로 바뀜(ntsSendKey null → 문자열)
+    let green: Omit<typeof greenDoc, "ntsSendKey"> & { ntsSendKey: string | null } = { ...greenDoc };
     let refuse = false;
     stubApi((url, method, body) => {
       if (url.pathname === `${BASE}/month`) return json(doneMonth);
@@ -476,5 +477,58 @@ describe("발행 완료 줄: 발행 취소(국세청 전송 전) · 수정세금
     // 발행 내역에도 '수정' 표시
     const panel = screen.getByRole("region", { name: "바로빌 발행 내역" });
     expect(within(panel).getByText("수정 · 공급가액 변동")).toBeTruthy();
+  });
+
+  // 2026-12-11 씽포유: 발행·국세청 전송 뒤 100% 환불 — 고칠 금액이 아니라 거래가 없어졌으니 '계약의 해제'로 안내하고 그 사유로 창을 엶
+  it("100% 취소·환불: '판매가 모두 취소·환불됐어요(지금 0원)' · '수정 발급'은 계약의 해제로 열림 · 창에 '모두 취소·환불 · 차이 −33,000원' → 낸 뒤 안내 사라짐", async () => {
+    const refundedMonth = { ...doneMonth, items: [{ ...doneMonth.items[0]!, periods: [issuedPeriod("r-health", 33000, 0, 30000, 3000)] }, doneMonth.items[1]!] };
+    const cancelMod = doc({ env: "live", mgtKey: "DM01HEALTH0001", recordId: null, supply: -30000, tax: -3000, total: -33000, writeDate: "20261211", modify: { code: "4", part: "cancel", originalMgtKey: "DGHEALTH0001", originalNtsSendKey: NTS, recordId: "r-health", batchId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" } });
+    let docs = [healthDoc, { ...greenDoc, ntsState: 4, ntsSendKey: "202612104100001299990000" }];
+    const preview = (code: string) => ({
+      ...modifyPreview(code, -33000),
+      current: { supply: 0, tax: 0, total: 0 },
+      defaults: { amount: -33000, writeDate: "2026-12-11" },
+      lines: code === "4" ? [{ part: "cancel", writeDate: "20261211", supply: -30000, tax: -3000, total: -33000, itemCount: 1, itemSummary: "홍삼정", buyerName: "건강상회", businessNumber: "3334455556" }] : modifyPreview(code, -33000).lines,
+      warnings: code === "4" ? [] : ["이 기간 판매가 모두 취소·환불돼 지금 판매는 0원이에요 — 거래가 취소된 것이면 '계약의 해제'(당초분 전액 −)가 맞아요."]
+    });
+    stubApi((url, method, body) => {
+      if (url.pathname === `${BASE}/month`) return json(refundedMonth);
+      if (url.pathname === `${BASE}/barobill/docs`) return json(docsView("live", docs));
+      if (url.pathname === `${BASE}/barobill/modify/preview` && method === "POST") return json(preview(String(body?.code)));
+      if (url.pathname === `${BASE}/barobill/modify` && method === "POST") {
+        docs = [...docs, cancelMod];
+        return json({ env: "live", batchId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", outcomes: [outcome({ kind: "taxable", partnerKey: "s-health", result: "issued", mgtKey: "DM01HEALTH0001", message: "수정세금계산서(계약의 해제 · 당초분 취소(−))를 발행했어요." })], docs: docsView("live", docs) });
+      }
+      return undefined;
+    });
+    render(<TaxInvoiceIssuePanel side="sales" month="2026-11" mode="done" />);
+    const list = await screen.findByRole("list", { name: "발행 완료한 세금계산서" });
+    const health = (await within(list).findByRole("button", { name: "건강상회 자세히 보기" })).closest(".tix-group") as HTMLElement;
+    await waitFor(() => expect(health.querySelector(".tix-period-warn")?.textContent).toContain("판매가 모두 취소·환불됐어요(지금 0원 · 발행 33,000원)"));
+    expect(health.querySelector(".tix-period-warn")?.textContent).toContain("'계약의 해제'(당초분 전액 −)");
+
+    fireEvent.click(within(health).getByRole("button", { name: "건강상회 세금계산서(과세) 수정세금계산서 발급" }));
+    const dialog = await screen.findByRole("dialog", { name: "건강상회 수정세금계산서" });
+    await waitFor(() => expect(callsTo("/barobill/modify/preview", "POST")).toHaveLength(1));
+    expect(callsTo("/barobill/modify/preview", "POST")[0]!.body).toMatchObject({ mgtKey: "DGHEALTH0001", code: "4" });
+    expect((within(dialog).getByRole("radio", { name: /계약의 해제/ }) as HTMLInputElement).checked).toBe(true);
+    expect(await within(dialog).findByText("모두 취소·환불 · 차이 −33,000원")).toBeTruthy();
+    // 공급가액 변동을 고르면 기본 금액 −33,000원(예전에는 0원) + 계약의 해제 안내
+    fireEvent.click(within(dialog).getByRole("radio", { name: /공급가액 변동/ }));
+    await waitFor(() => expect((within(dialog).getByLabelText("늘거나 준 금액") as HTMLInputElement).value).toBe("-33000"));
+    expect(await within(dialog).findByText(/거래가 취소된 것이면 '계약의 해제'/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("radio", { name: /계약의 해제/ }));
+    await waitFor(() => expect(callsTo("/barobill/modify/preview", "POST").at(-1)!.body).toMatchObject({ code: "4" }));
+
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "수정세금계산서 1장 발행" }));
+    await waitFor(() => expect(callsTo("/barobill/modify", "POST")).toHaveLength(1));
+    expect(callsTo("/barobill/modify", "POST")[0]!.body).toMatchObject({ mgtKey: "DGHEALTH0001", code: "4" });
+    expect(await within(dialog).findByText(/계약의 해제 · 당초분 취소/)).toBeTruthy();
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "닫기" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // 발행 33,000 + 계약의 해제 −33,000 = 0원 = 지금 판매 → 안내 사라짐
+    await within(health).findByRole("list", { name: "수정세금계산서" });
+    expect(health.querySelector(".tix-period-warn")).toBeNull();
   });
 });

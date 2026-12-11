@@ -42,6 +42,7 @@ import {
   MAX_SUPPLIERS_PER_POST,
   SALES_EXCLUDED_STATUSES,
   buildHometaxInvoices,
+  netSalesShippingFee,
   DEFAULT_CS_RULE,
   cleanCsRequests,
   csAmountsOf,
@@ -1437,27 +1438,34 @@ export async function saveHometaxSettings(input: unknown) {
 async function hometaxData(month: string) {
   const db = getDb();
   const { start, end } = monthRange(month);
-  const [lines, buyerRows, settings] = await Promise.all([
-    db.select({
-      saleDate: baljuoraSalesLines.saleDate,
-      orderId: baljuoraSalesLines.orderId,
-      sellerId: baljuoraSalesLines.sellerId,
-      sellerName: baljuoraSalesLines.sellerName,
-      productId: baljuoraSalesLines.productId,
-      baljuoraProductId: baljuoraSalesLines.baljuoraProductId,
-      productName: baljuoraSalesLines.productName,
-      quantity: baljuoraSalesLines.quantity,
-      netQuantity: baljuoraSalesLines.netQuantity,
-      unitPrice: baljuoraSalesLines.unitPrice,
-      amount: baljuoraSalesLines.amount,
-      salesShippingFee: baljuoraSalesLines.salesShippingFee,
-      isTaxable: baljuoraSalesLines.isTaxable,
-      taxSource: baljuoraSalesLines.taxSource,
-      categoryId: baljuoraSalesLines.categoryId
-    }).from(baljuoraSalesLines).where(and(gte(baljuoraSalesLines.saleDate, start), lte(baljuoraSalesLines.saleDate, end), revenueWhere())),
+  const fields = {
+    saleDate: baljuoraSalesLines.saleDate,
+    orderId: baljuoraSalesLines.orderId,
+    sellerId: baljuoraSalesLines.sellerId,
+    sellerName: baljuoraSalesLines.sellerName,
+    productId: baljuoraSalesLines.productId,
+    baljuoraProductId: baljuoraSalesLines.baljuoraProductId,
+    productName: baljuoraSalesLines.productName,
+    quantity: baljuoraSalesLines.quantity,
+    netQuantity: baljuoraSalesLines.netQuantity,
+    unitPrice: baljuoraSalesLines.unitPrice,
+    amount: baljuoraSalesLines.amount,
+    salesShippingFee: baljuoraSalesLines.salesShippingFee,
+    isTaxable: baljuoraSalesLines.isTaxable,
+    taxSource: baljuoraSalesLines.taxSource,
+    categoryId: baljuoraSalesLines.categoryId
+  };
+  const where = and(gte(baljuoraSalesLines.saleDate, start), lte(baljuoraSalesLines.saleDate, end), revenueWhere());
+  // 취소·반품 배송비 환불(migration 039 csSalesShipping, 2026-12-11 씽포유) — 039 전 DB(운영 DB를 쓰는 미리보기)면 그 칸 없이 읽고 예전 규칙(전량 취소·반품 줄 0원)
+  type Line = Awaited<ReturnType<typeof selectBase>>[number] & { csSalesShipping?: number | null };
+  function selectBase() { return db.select(fields).from(baljuoraSalesLines).where(where); }
+  const withCs = await salesCsColumnsReady();
+  const [rawLines, buyerRows, settings] = await Promise.all([
+    withCs ? db.select({ ...fields, csSalesShipping: baljuoraSalesLines.csSalesShipping }).from(baljuoraSalesLines).where(where) : selectBase(),
     db.select().from(baljuoraBuyers),
     getHometaxSettings()
   ]);
+  const lines: Line[] = rawLines;
   // 해외 상품(🛒 해외직구·✈️ 해외 건강식품)은 과세 여부와 상관없이 계산서(면세) — 2026-12 판매부터(services/overseas-products.ts)
   const overseas = overseasExemptApplies(month) ? await overseasIndex() : null;
   let overseasLines = 0;
@@ -1482,7 +1490,8 @@ async function hometaxData(month: string) {
       quantity: line.netQuantity,
       unitPrice: line.unitPrice,
       amount: line.amount,
-      shippingFee: line.salesShippingFee,
+      // 취소·반품 배송비 환불(− 회수비)을 뺀 배송비 — 100% 환불한 주문은 0원(2026-12-11 씽포유)
+      shippingFee: netSalesShippingFee({ salesShippingFee: line.salesShippingFee, netQuantity: line.netQuantity, csSalesShipping: line.csSalesShipping ?? null }),
       isTaxable: isOverseas ? false : Boolean(line.isTaxable),
       ...(isOverseas ? { overseas: true } : {})
     };
@@ -1490,7 +1499,8 @@ async function hometaxData(month: string) {
   const result = buildHometaxInvoices({ month, lines: saleLines, buyers, settings });
   // 세금계산서 메뉴 거래처 팝업(2026-12-05 두 번째 요청): 같은 줄을 날짜·주문과 함께(세금계산서 계산과 같은 줄·같은 매출처 열쇠)
   // 기간 발행(2026-12-10): 이 줄을 기간으로 골라 다시 계산합니다(services/tax-invoice-records.ts).
-  const detailLines = saleLines.map((line, index) => ({ ...line, saleDate: lines[index]!.saleDate, orderId: lines[index]!.orderId, orderedQuantity: lines[index]!.quantity }));
+  // shippingCharged = 주문 때 배송비(거래처 팝업에 '배송비 3,500원 모두 환불'처럼 보이게)
+  const detailLines = saleLines.map((line, index) => ({ ...line, saleDate: lines[index]!.saleDate, orderId: lines[index]!.orderId, orderedQuantity: lines[index]!.quantity, shippingCharged: Number(lines[index]!.salesShippingFee) || 0 }));
   return { ...result, settings, lineCount: lines.length, taxSources, buyers, detailLines, overseasLines, overseasCategories: overseas?.rootNames ?? [] };
 }
 

@@ -42,6 +42,18 @@ function kindTabLabel(kind: TaxInvoiceKind) {
   return kind === "taxable" ? "세금계산서(과세)" : kind === "exempt" ? "계산서(면세)" : "판매 수수료 세금계산서";
 }
 
+/**
+ * 줄 오른쪽 배송비 글자 — 취소·반품으로 배송비를 돌려준 줄은 주문 때 배송비와 함께(2026-12-11 씽포유: 100% 환불한 주문의 배송비가
+ * 세금계산서에 남던 것을 고치며, 왜 0원인지 보이게). 휴대폰에서도 줄이 넘치지 않게 짧은 두 줄.
+ */
+function shippingNoteLines(line: Pick<TaxInvoiceDetailLine, "shippingFee" | "shippingCharged">): Array<{ text: string; refund?: boolean }> {
+  const charged = line.shippingCharged;
+  if (charged === undefined || charged === line.shippingFee) return line.shippingFee > 0 ? [{ text: `배송비 ${won(line.shippingFee)}` }] : [];
+  if (line.shippingFee <= 0) return charged > 0 ? [{ text: `배송비 ${won(charged)} 모두 환불`, refund: true }] : [];
+  if (line.shippingFee < charged) return [{ text: `배송비 ${won(line.shippingFee)}` }, { text: `${won(charged)} 중 ${won(charged - line.shippingFee)} 환불`, refund: true }];
+  return [{ text: `배송비 ${won(line.shippingFee)}` }, { text: "반품 배송비 포함" }];
+}
+
 function LineRow({ line, side }: { line: TaxInvoiceDetailLine; side: TaxInvoiceSide }) {
   const returned = Math.max(0, line.quantity - line.netQuantity);
   const minus = line.amount < 0;
@@ -62,7 +74,7 @@ function LineRow({ line, side }: { line: TaxInvoiceDetailLine; side: TaxInvoiceS
       </div>
       <div className="tid-line-side">
         <b>{minus ? "−" : ""}{won(Math.abs(line.amount))}</b>
-        {line.shippingFee > 0 && <small>배송비 {won(line.shippingFee)}</small>}
+        {shippingNoteLines(line).map((note) => <small key={note.text} className={note.refund ? "is-refund" : undefined}>{note.text}</small>)}
       </div>
     </li>
   );

@@ -304,3 +304,90 @@ describe("세금계산서 메뉴", () => {
     }
   });
 });
+
+// ─── 2026-12-11 관리자 신고(씽포유): "제품을 구매하고 100% 환불했는데 왜 3,500원(배송비)을 '발행할 것'에 넣어 놓았냐 — 이런 것들 다 고쳐줘" ───
+// 상품 금액(공급가 × 남은 수량)은 0원이 되는데 배송비는 주문 때 값 그대로 더하고 있었습니다. 이제 발주오라 매출처관리대장처럼
+// 취소·반품 요청의 배송비 환불(반품·교환은 환불 − 회수비)을 빼고, 요청 금액을 모르는 예전 줄은 전량 취소·반품이면 배송비 0원.
+describe("취소·환불한 주문의 배송비(2026-12-11 씽포유)", () => {
+  const SING = { ...BUYERS[0]!, id: "s-sing", companyName: "씽포유", representativeName: "박대표", businessNumber: "4445566667", email: "sing@example.com" };
+  const cancelCs = (quantity: number, supply: number, salesShip: number) => ({ type: "cancel", status: "confirmed", quantity, at: at(`${month}-01`, 5), supply, purchase: null, salesShip, salesCollect: null, purchaseShip: 0, purchaseCollect: null });
+  const returnCs = (quantity: number, supply: number, salesShip: number, salesCollect: number) => ({ type: "return", status: "confirmed", quantity, at: at(`${month}-01`, 6), supply, purchase: null, salesShip, salesCollect, purchaseShip: 0, purchaseCollect: 0 });
+  const ginseng = { productId: "bj-ginseng", productName: "홍삼정", purchaseCost: 25000, supplierName: "바다상회" };
+  // 씽포유 주문(홍삼정 44,000 + 배송비 3,500 = 47,500원)
+  const singOrder = (partial: Record<string, unknown>) => line("c-1", { ...ginseng, supplyPrice: 44000, quantity: 1, netQuantity: 1, salesShippingFee: 3500, sellerId: "s-sing", sellerName: "씽포유", orderStatus: "delivered", cs: [], ...partial });
+  const singRefunded = singOrder({ netQuantity: 0, status: "accepted", orderStatus: "cancelled", cs: [cancelCs(1, 44000, 3500)] });
+  const OTHERS = [
+    // 건강상회: 배송 완료 33,000 + 배송비 3,000 · 다른 주문은 전량 취소인데 배송비 3,000원 중 1,330원만 환불(발주오라처럼 1,670원은 매출)
+    line("c-2", { ...ginseng, supplyPrice: 33000, quantity: 1, netQuantity: 1, salesShippingFee: 3000, sellerId: "s-health", sellerName: "건강상회", orderStatus: "delivered", cs: [] }),
+    line("c-3", { ...ginseng, supplyPrice: 33000, quantity: 1, netQuantity: 0, status: "accepted", salesShippingFee: 3000, sellerId: "s-health", sellerName: "건강상회", orderStatus: "cancelled", cs: [cancelCs(1, 33000, 1330)] }),
+    // 그린마켓: 사과 2개 · 예전 책갈피로 받은 전량 취소 줄(요청 금액 모름 → 배송비 0원) · 배 반품(배송비 환불 3,000 − 회수비 3,000 → 배송비 3,000원은 매출)
+    line("c-4", {}),
+    line("c-5", { quantity: 1, netQuantity: 0, status: "accepted", salesShippingFee: 3000 }),
+    line("c-6", { productId: "bj-pear", productName: "배 7kg", supplyPrice: 38000, purchaseCost: 30000, quantity: 1, netQuantity: 0, salesShippingFee: 3000, orderStatus: "delivered", cs: [returnCs(1, 38000, 3000, 3000)] })
+  ];
+
+  async function syncLines(admin: string, lines: unknown[]) {
+    const created = await call<{ code: string }>(admin, "/admin/jobs", "POST", { type: "sales", months: 1 });
+    expect(created.ok, created.message).toBe(true);
+    const post = (body: unknown) => app.fetch(new Request(`http://localhost/api/baljuora/runner/${created.data.code}/results`, { method: "POST", headers: { "Content-Type": "application/json", origin: "https://console.baljuora.com" }, body: JSON.stringify(body) }));
+    await app.fetch(new Request(`http://localhost/api/baljuora/runner/${created.data.code}`, { headers: { origin: "https://console.baljuora.com" } }));
+    await post({ final: false, buyers: [...BUYERS, SING] });
+    await post({ final: false, productTax: { "bj-apple": false, "bj-pear": false, "bj-ginseng": true } });
+    await post({ final: false, salesLines: lines });
+    await post({ final: true, salesDone: { complete: true } });
+  }
+
+  type Period = { recordId: string; total: number; currentTotal: number; changed: boolean };
+  type DoneView = { items: Array<{ kind: string; partnerKey: string; partnerName: string; total: number; status: string | null; recordId: string | null; periods?: Period[] }>; skipped: Array<{ partnerName: string }> };
+  type DetailLine = { name: string; quantity: number; netQuantity: number; amount: number; shippingFee: number; shippingCharged?: number };
+  type Detail = { invoices: Array<{ kind: string; total: number; shippingTotal: number }>; days: Array<{ date: string; amount: number; shippingFee: number; lines: DetailLine[] }> };
+
+  it("100% 환불한 주문은 '발행할 것'에 없고 · 일부만 돌려준 배송비·반품 회수비는 발주오라처럼 남고 · 거래처 팝업에 '모두 환불'", async () => {
+    const admin = await adminToken();
+    await call(admin, "/admin/hometax/settings", "PUT", { supplier: SUPPLIER, receiptType: "01", vatIncluded: true, includeShipping: true });
+    await syncLines(admin, [singRefunded, ...OTHERS]);
+
+    const view = await call<DoneView>(admin, `/admin/tax-invoices/month?side=sales&month=${month}`);
+    expect(view.status, view.message).toBe(200);
+    // 씽포유는 아예 없음(빠진 매출처에도 없음) · 건강상회 33,000 + 배송비 3,000 + 1,670 · 그린마켓 사과 52,000 + 반품 회수비 몫 3,000
+    expect(view.data.items.map((item) => [item.partnerName, item.kind, item.total])).toEqual([["건강상회", "taxable", 37670], ["그린마켓", "exempt", 55000]]);
+    expect(view.data.skipped).toEqual([]);
+
+    // 거래처 팝업: 씽포유 주문 줄은 0개 · 0원 · 배송비 3,500원 모두 환불 → 세금계산서 없음
+    const sing = await call<Detail>(admin, `/admin/tax-invoices/detail?side=sales&month=${month}&partner=s-sing`);
+    expect(sing.status, sing.message).toBe(200);
+    expect(sing.data.invoices).toEqual([]);
+    expect(sing.data.days.flatMap((day) => day.lines)).toEqual([expect.objectContaining({ name: "홍삼정", quantity: 1, netQuantity: 0, amount: 0, shippingFee: 0, shippingCharged: 3500 })]);
+    expect(sing.data.days[0]).toMatchObject({ amount: 0, shippingFee: 0 });
+    // 건강상회: 일부만 돌려준 줄은 1,670원(주문 때 3,000원) · 날짜 합계 배송비 4,670원 · 세금계산서 배송비 4,670원
+    const health = await call<Detail>(admin, `/admin/tax-invoices/detail?side=sales&month=${month}&partner=s-health`);
+    expect(health.data.invoices.map((invoice) => [invoice.kind, invoice.total, invoice.shippingTotal])).toEqual([["taxable", 37670, 4670]]);
+    const healthLines = health.data.days.flatMap((day) => day.lines);
+    expect(healthLines.find((item) => item.netQuantity === 0)).toMatchObject({ shippingFee: 1670, shippingCharged: 3000 });
+    expect(healthLines.find((item) => item.netQuantity === 1)).toMatchObject({ shippingFee: 3000 });
+    expect(healthLines.find((item) => item.netQuantity === 1)!.shippingCharged).toBeUndefined();
+    expect(health.data.days[0]!.shippingFee).toBe(4670);
+  });
+
+  it("발행한 뒤 100% 환불: '발행할 것'에 다시 생기지 않고 · 발행 완료 기간은 지금 판매 0원(취소 전 47,500원)으로 바뀐 것을 알림", async () => {
+    const admin = await adminToken();
+    await call(admin, "/admin/hometax/settings", "PUT", { supplier: SUPPLIER, receiptType: "01", vatIncluded: true, includeShipping: true });
+    await syncLines(admin, [singOrder({}), ...OTHERS]);
+    const before = await call<DoneView>(admin, `/admin/tax-invoices/month?side=sales&month=${month}`);
+    expect(before.data.items.find((item) => item.partnerKey === "s-sing")).toMatchObject({ total: 47500, status: null });
+    // 씽포유 발행 → 발행 완료 표시
+    const issued = await call(admin, "/admin/tax-invoices/issue", "POST", { side: "sales", month, targets: [{ kind: "taxable", partnerKey: "s-sing" }] });
+    expect(issued.status, issued.message).toBe(200);
+    const recorded = await call<DoneView>(admin, `/admin/tax-invoices/month?side=sales&month=${month}`);
+    const recordId = recorded.data.items.find((item) => item.partnerKey === "s-sing")!.recordId!;
+    expect((await call(admin, "/admin/tax-invoices/status", "POST", { ids: [recordId], status: "issued" })).status).toBe(200);
+
+    // 그 뒤 매출처가 100% 환불(배송비까지) → 주문 동기화
+    await syncLines(admin, [singRefunded, ...OTHERS]);
+    const after = await call<DoneView>(admin, `/admin/tax-invoices/month?side=sales&month=${month}`);
+    const row = after.data.items.find((item) => item.partnerKey === "s-sing")!;
+    // 발행할 것이 아니라 발행 완료 줄 그대로 · 그 기간 지금 판매는 0원(예전 계산이면 배송비 3,500원이 남음)
+    expect(row).toMatchObject({ status: "issued", total: 47500 });
+    expect(row.periods).toEqual([expect.objectContaining({ recordId, total: 47500, currentTotal: 0, changed: true })]);
+  });
+});

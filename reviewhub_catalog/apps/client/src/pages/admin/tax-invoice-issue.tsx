@@ -215,12 +215,23 @@ function changedAfterMods(currentTotal: number, issuedTotal: number, doc: Barobi
 function ChangedNote({ currentTotal, net, doc }: { currentTotal: number; net: number; doc: BarobillDocView | null }) {
   const stage = doc ? barobillDocStage(doc) : null;
   const canModify = Boolean(doc && stage?.key === "done" && doc.ntsSendKey && !doc.modify);
+  // 100% 취소·환불(2026-12-11 씽포유) — 고칠 금액이 아니라 거래 자체가 없어졌으니 '계약의 해제'로
+  const soldOut = isSoldOutChange(currentTotal, net);
   return (
     <small className="tix-period-warn">
-      발행 뒤 판매가 바뀌었어요(지금 {won(currentTotal)} · 발행 {won(net)} · 차이 {signedWon(currentTotal - net)}) —{" "}
-      {stage?.cancellable ? "국세청 전송 전이라 '발행 취소' 뒤 다시 발행하면 돼요." : canModify ? "'수정 발급'으로 수정세금계산서(공급가액 변동)를 내면 돼요." : "취소·반품이면 수정세금계산서로 고쳐요."}
+      {soldOut ? <>판매가 모두 취소·환불됐어요(지금 0원 · 발행 {won(net)})</> : <>발행 뒤 판매가 바뀌었어요(지금 {won(currentTotal)} · 발행 {won(net)} · 차이 {signedWon(currentTotal - net)})</>} —{" "}
+      {stage?.cancellable
+        ? soldOut ? "국세청 전송 전이라 '발행 취소'만 하면 돼요." : "국세청 전송 전이라 '발행 취소' 뒤 다시 발행하면 돼요."
+        : canModify
+          ? soldOut ? "'수정 발급'에서 '계약의 해제'(당초분 전액 −)로 내면 돼요." : "'수정 발급'으로 수정세금계산서(공급가액 변동)를 내면 돼요."
+          : soldOut ? "수정세금계산서(계약의 해제)로 당초분을 취소해요." : "취소·반품이면 수정세금계산서로 고쳐요."}
     </small>
   );
+}
+
+/** 발행한 금액(수정 반영)이 남아 있는데 그 기간 판매가 모두 취소·환불돼 0원이 됨 */
+function isSoldOutChange(currentTotal: number, net: number) {
+  return currentTotal === 0 && net > 0;
 }
 
 function PeriodList({ item, month, busy, docsByRecord, mods, onRevert, onCancelDoc, onModifyDoc, always = false }: {
@@ -252,7 +263,7 @@ function PeriodList({ item, month, busy, docsByRecord, mods, onRevert, onCancelD
           <span className="tix-period-range">{taxRangeText(period.from, period.to)}</span>
           <span>{won(period.total)} · {TAX_INVOICE_METHOD_LABELS[period.method]}{period.issuedAt ? ` · ${period.issuedAt.slice(5).replace("-", ".")} 발행` : ""}{period.approvalNumber ? ` · 승인 ${period.approvalNumber}` : ""}</span>
           {doc && <BarobillStageChip doc={doc} compact />}
-          {live && <BarobillDocActions doc={live} label={label} busy={Boolean(busy)} onCancel={onCancelDoc} onModify={(target) => onModifyDoc(target)} />}
+          {live && <BarobillDocActions doc={live} label={label} busy={Boolean(busy)} onCancel={onCancelDoc} onModify={(target) => onModifyDoc(target, isSoldOutChange(period.currentTotal, net) ? "4" : undefined)} />}
           {changed && <ChangedNote currentTotal={period.currentTotal} net={net} doc={live} />}
           {period.method !== "barobill" && (
             <button type="button" className="tix-period-revert" onClick={() => onRevert(item, period)} disabled={Boolean(busy)} aria-label={`${label} 발행 완료 되돌리기`} title="발행 완료 표시를 되돌려요">
@@ -377,7 +388,7 @@ function PartnerGroupRow({ group, side, month, mode, inProgress, selected, busy,
                     {inProgress ? "지금까지 발행" : item.status === "prepared" ? "다시 발행" : "발행"}
                   </button>
                 ) : rowDoc ? (
-                  <BarobillDocActions doc={rowDoc} label={rowLabel} busy={Boolean(busy)} onCancel={onCancelDoc} onModify={(target) => onModifyDoc(target)} />
+                  <BarobillDocActions doc={rowDoc} label={rowLabel} busy={Boolean(busy)} onCancel={onCancelDoc} onModify={(target) => onModifyDoc(target, wholePeriod && rowChange && isSoldOutChange(wholePeriod.currentTotal, rowChange.net) ? "4" : undefined)} />
                 ) : liveBarobill ? null : (
                   <button type="button" className="tix-row-revert" onClick={() => onRevert([item])} disabled={Boolean(busy)} aria-label={`${group.name} ${TAX_INVOICE_KIND_LABELS[item.kind]} 발행 완료 되돌리기`} title="발행 완료 표시를 되돌려요 — 발행 전으로 돌아가 다시 발행할 수 있어요">
                     {rowBusy ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : <Undo2 size={14} aria-hidden="true" />}

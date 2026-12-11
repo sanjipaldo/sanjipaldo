@@ -11,6 +11,7 @@ import {
   HOMETAX_LAYOUT,
   buildHometaxInvoices,
   hometaxRowCells,
+  netSalesShippingFee,
   splitVat,
   truncateHometax,
   type HometaxBuyer,
@@ -57,6 +58,37 @@ describe("홈택스 일괄발급 양식 만들기(공유 규칙)", () => {
     expect(taxable.items.map((item) => [item.name, item.supply, item.tax])).toEqual([["홍삼정", 30000, 3000], ["배송비", 2727, 273]]);
     expect([taxable.supplyTotal, taxable.taxTotal, taxable.grossTotal]).toEqual([32727, 3273, 36000]);
     expect(result.skipped.map((skip) => [skip.buyerName, skip.reasons])).toEqual([["번호없음상점", ["사업자등록번호 없음"]], ["모르는상점", ["발주오라 매출처 정보를 아직 가져오지 않았습니다"]]]);
+  });
+
+  // 2026-12-11 관리자 신고(씽포유): 47,500원(상품 44,000 + 배송비 3,500) 주문을 100% 환불했는데 배송비 3,500원이 '발행할 것'에 남아
+  // 세금계산서까지 나감 — 상품 금액(공급가 × 남은 수량)은 0원이 되는데 배송비는 주문 때 값 그대로 더하고 있었음.
+  it("배송비 = 주문 배송비 − 취소·반품 배송비 환불(+ 회수비) · 모르면 전량 취소·반품 줄 0원 · 한 장 합계에서 0원 아래를 자름", () => {
+    // 발주오라 취소·반품 요청 금액(migration 039 csSalesShipping)이 있으면 그대로
+    expect(netSalesShippingFee({ salesShippingFee: 3500, netQuantity: 0, csSalesShipping: 3500 })).toBe(0);
+    expect(netSalesShippingFee({ salesShippingFee: 3000, netQuantity: 0, csSalesShipping: 1330 })).toBe(1670);
+    expect(netSalesShippingFee({ salesShippingFee: 3000, netQuantity: 1, csSalesShipping: 0 })).toBe(3000);
+    // 반품: 배송비 환불 3,000 − 회수비 6,000 = −3,000 → 매출 배송비 6,000(반품 배송비를 매출처가 냄)
+    expect(netSalesShippingFee({ salesShippingFee: 3000, netQuantity: 0, csSalesShipping: -3000 })).toBe(6000);
+    // 예전 책갈피 줄(요청 금액 모름): 남은 수량이 없으면 0원, 있으면 그대로
+    expect(netSalesShippingFee({ salesShippingFee: 3500, netQuantity: 0, csSalesShipping: null })).toBe(0);
+    expect(netSalesShippingFee({ salesShippingFee: 3500, netQuantity: 2 })).toBe(3500);
+
+    const sing = buyer({ key: "s-sing", companyName: "씽포유" });
+    const health = buyer({ key: "s-health", companyName: "건강상회" });
+    const lines: HometaxSaleLine[] = [
+      // 씽포유: 남은 수량 0 · 배송비 모두 환불 → 세금계산서 없음(빠진 매출처에도 없음)
+      { buyerKey: "s-sing", productKey: "h", productName: "홍삼정", quantity: 0, unitPrice: 44000, amount: 0, shippingFee: netSalesShippingFee({ salesShippingFee: 3500, netQuantity: 0, csSalesShipping: 3500 }), isTaxable: true },
+      // 건강상회: 같은 주문 두 줄 — 배송비는 첫 줄에, 환불은 둘째 줄 요청에(줄마다 자르면 3,500원이 남음) + 다른 주문 33,000 + 배송비 3,000
+      { buyerKey: "s-health", productKey: "h", productName: "홍삼정", quantity: 0, unitPrice: 44000, amount: 0, shippingFee: netSalesShippingFee({ salesShippingFee: 3500, netQuantity: 0, csSalesShipping: 0 }), isTaxable: true },
+      { buyerKey: "s-health", productKey: "j", productName: "홍삼젤리", quantity: 0, unitPrice: 12000, amount: 0, shippingFee: netSalesShippingFee({ salesShippingFee: 0, netQuantity: 0, csSalesShipping: 3500 }), isTaxable: true },
+      { buyerKey: "s-health", productKey: "h", productName: "홍삼정", quantity: 1, unitPrice: 33000, amount: 33000, shippingFee: 3000, isTaxable: true }
+    ];
+    const result = buildHometaxInvoices({ month: "2026-12", lines, buyers: new Map([["s-sing", sing], ["s-health", health]]), settings: { vatIncluded: true, includeShipping: true } });
+    expect(result.taxable.map((invoice) => [invoice.buyer.companyName, invoice.grossTotal, invoice.shippingTotal])).toEqual([["건강상회", 36000, 3000]]);
+    expect(result.skipped).toEqual([]);
+    // 환불만 남은 한 장(0원 아래)은 만들지 않음
+    const onlyRefund = buildHometaxInvoices({ month: "2026-12", lines: [lines[2]!], buyers: new Map([["s-health", health]]), settings: { vatIncluded: true, includeShipping: true } });
+    expect([onlyRefund.taxable, onlyRefund.exempt, onlyRefund.skipped]).toEqual([[], [], []]);
   });
 
   it("양식 한 줄: 세금계산서 59칸 / 계산서 54칸, 모두 글자, 종류코드 01/05, 등록번호는 숫자만, 마지막 칸 영수(01)", () => {

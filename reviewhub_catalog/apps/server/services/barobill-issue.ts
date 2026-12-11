@@ -840,6 +840,8 @@ type ModifyPlan = {
   code: BarobillModifyCode;
   net: { supply: number; tax: number; total: number };
   current: HometaxInvoice | null;
+  /** 그 기간 판매가 모두 취소·반품돼 지금 판매가 0원(current null이어도 '판매 0원'으로 셈) */
+  empty: boolean;
   lines: ModifyLine[];
   sendTo: string | null;
   blocked: string | null;
@@ -901,7 +903,7 @@ async function modifyPlan(input: {
   const today = seoulDateKey();
   const minDate = dashed(original.writeDate);
   const empty = { supply: original.supply, tax: original.tax, total: original.total };
-  const plan: ModifyPlan = { original, code, net: empty, current: null, lines: [], sendTo: null, blocked: null, warnings: [], defaults: { amount: 0, writeDate: today }, minDate, maxDate: today };
+  const plan: ModifyPlan = { original, code, net: empty, current: null, empty: false, lines: [], sendTo: null, blocked: null, warnings: [], defaults: { amount: 0, writeDate: today }, minDate, maxDate: today };
   const stage = barobillDocStage(original);
   if (original.modify) return { ...plan, blocked: "수정세금계산서는 다시 수정할 수 없어요 — 당초 세금계산서 줄에서 '수정 발급'을 눌러 주세요." };
   if (original.env !== env) return { ...plan, blocked: "다른 바로빌 서버(시험/운영)에서 낸 발행이에요." };
@@ -924,15 +926,18 @@ async function modifyPlan(input: {
   const cancelled = alive.find((doc) => doc.modify && CANCELS_ORIGINAL.has(doc.modify.code));
   if (cancelled?.modify) return { ...plan, blocked: `이미 당초분을 취소하는 수정세금계산서(${BAROBILL_MODIFY_REASONS[cancelled.modify.code].label})를 냈어요 — 더 고칠 것은 바로빌 사이트에서 해 주세요.` };
   const net = barobillNetAmounts(original, alive);
-  const current = await taxInvoiceCurrentFor(record).catch(() => null);
+  const currentState = await taxInvoiceCurrentFor(record).catch(() => ({ invoice: null, empty: false }));
+  const current = currentState.invoice;
+  // 100% 취소·환불(2026-12-11 씽포유): 지금 판매 0원으로 셈 → 공급가액 변동 기본 금액 = −당초 금액
+  const soldOut = !current && currentState.empty;
   const buyer = { ...payload.buyer, email: current?.buyer.email || payload.buyer.email };
   const sendTo = env === "live" ? emailOrUndefined(buyer.email) ?? null : emailOrUndefined(input.testEmail) ?? emailOrUndefined(input.supplierEmail) ?? null;
   const kind = original.kind;
   const reason = BAROBILL_MODIFY_REASONS[code];
   const writeDate = reason.date === "original" ? original.writeDate : (input.writeDate && /^\d{4}-\d{2}-\d{2}$/.test(input.writeDate) ? input.writeDate : today).replace(/-/g, "");
-  const currentAmounts = current ? { supply: current.supplyTotal, tax: kind === "exempt" ? 0 : current.taxTotal, total: current.supplyTotal + (kind === "exempt" ? 0 : current.taxTotal) } : null;
+  const currentAmounts = current ? { supply: current.supplyTotal, tax: kind === "exempt" ? 0 : current.taxTotal, total: current.supplyTotal + (kind === "exempt" ? 0 : current.taxTotal) } : soldOut ? { supply: 0, tax: 0, total: 0 } : null;
   const defaultAmount = code === "3" ? Math.max(0, net.total - (currentAmounts?.total ?? 0)) : currentAmounts ? currentAmounts.total - net.total : 0;
-  const next: ModifyPlan = { ...plan, net, current, sendTo, defaults: { amount: defaultAmount, writeDate: today } };
+  const next: ModifyPlan = { ...plan, net, current, empty: soldOut, sendTo, defaults: { amount: defaultAmount, writeDate: today } };
   const block = (why: string) => ({ ...next, blocked: why });
 
   if (reason.date === "event" && (dashed(writeDate) < minDate || dashed(writeDate) > today)) return block(`작성일자는 당초 작성일자(${minDate})부터 오늘(${today})까지 골라 주세요.`);
@@ -975,6 +980,7 @@ async function modifyPlan(input: {
     if (net.total <= 0) return block("취소할 금액이 남아 있지 않아요.");
     next.lines = [cancelLine(writeDate)];
   }
+  if (soldOut && code !== "4" && code !== "6" && net.total > 0) next.warnings.push("이 기간 판매가 모두 취소·환불돼 지금 판매는 0원이에요 — 거래가 취소된 것이면 '계약의 해제'(당초분 전액 −)가 맞아요.");
   if (env === "live" && !sendTo) next.warnings.push("거래처 메일 주소가 없어 수정세금계산서 메일은 가지 않아요(국세청에는 전송돼요).");
   if (writeDate.slice(0, 6) !== original.writeDate.slice(0, 6)) next.warnings.push(`작성일자가 ${Number(writeDate.slice(4, 6))}월이라 그 달 부가세 신고에 들어가요.`);
   return next;
@@ -989,7 +995,7 @@ function modifyView(env: BarobillEnv, side: TaxInvoiceSide, month: string, plan:
     code: plan.code,
     original: { mgtKey: original.mgtKey, kind: original.kind, partnerName: original.partnerName, businessNumber: original.businessNumber, writeDate: original.writeDate, receiptType: original.receiptType, supply: original.supply, tax: original.tax, total: original.total, ntsSendKey: original.ntsSendKey },
     net: plan.net,
-    current: plan.current ? { supply: plan.current.supplyTotal, tax: original.kind === "exempt" ? 0 : plan.current.taxTotal, total: plan.current.supplyTotal + (original.kind === "exempt" ? 0 : plan.current.taxTotal) } : null,
+    current: plan.current ? { supply: plan.current.supplyTotal, tax: original.kind === "exempt" ? 0 : plan.current.taxTotal, total: plan.current.supplyTotal + (original.kind === "exempt" ? 0 : plan.current.taxTotal) } : plan.empty ? { supply: 0, tax: 0, total: 0 } : null,
     lines: plan.lines.map((line) => ({
       part: line.part,
       writeDate: line.invoice.writeDate,

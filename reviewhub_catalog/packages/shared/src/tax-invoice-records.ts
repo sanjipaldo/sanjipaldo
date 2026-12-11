@@ -239,7 +239,10 @@ export type TaxInvoiceDetailLine = {
   unitPrice: number;
   /** 매출처: 공급가 × 남은 수량 · 매입처: 판매 금액(취소·반품은 −) */
   amount: number;
+  /** 매출처: 세금계산서에 넣는 배송비(취소·반품 배송비 환불 − 회수비를 뺀 값, 2026-12-11) */
   shippingFee: number;
+  /** 매출처: 주문 때 배송비 — 취소·반품으로 shippingFee와 다를 때만(예: 3,500원 모두 환불 → shippingFee 0) */
+  shippingCharged?: number;
   /** 매출처: 이 줄의 날짜를 이미 발행한 기간이 덮음 */
   issued?: boolean;
   /** 매출처: 해외 상품(계산서로 넣은 줄) */
