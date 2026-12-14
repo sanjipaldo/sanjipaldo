@@ -7,6 +7,7 @@
 // 2026-12-11: 목록은 10개씩(페이지당 개수는 목록 위 오른쪽에서 · 이 브라우저에 기억) + 아래 1/2/3 쪽 · 칸 머리 '받기'(tax-invoice-section.tsx).
 // 같은 날 '발행할 것 / 발행 완료' 두 보기: mode "todo" = 아직 안 옴·공급사 알림(확인할 것) · mode "done" = 받음(발행 확인한 것).
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { AlertTriangle, Inbox, Loader2, MailCheck, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { type GoodsInvoiceView } from "@repo/shared/supplier-portal";
@@ -199,7 +200,7 @@ export function TaxInvoiceGoodsPanel({ month, mode = "todo", onPickMonth }: { mo
       ) : null}
 
       <div className="tig-foot">
-        <small>공급사가 공급사 센터에서 '세금계산서 발행했어요'를 누르면 <b>공급사 발행 알림</b>으로 바뀌어요. 홈택스 › 전자세금계산서 › 매입 목록에서 금액을 확인하고 <b>발행 확인</b>을 눌러 주세요(공급사 센터에도 '확인 완료'로 보여요). 바로빌 '홈택스 매입매출 조회'를 신청해 두면 위 '통장 출금 ↔ 세금계산서 대조'가 홈택스 매입 세금계산서와 맞춰 보고, 운영 서버에서는 맞은 것을 저절로 발행 확인해요.</small>
+        <small>공급사가 공급사 센터에서 '세금계산서 발행했어요'를 누르면 <b>공급사 발행 알림</b>으로 바뀌어요. 홈택스 › 전자세금계산서 › 매입 목록에서 금액을 확인하고 <b>발행 확인</b>을 눌러 주세요(공급사 센터에도 '확인 완료'로 보여요). 바로빌 '홈택스 매입매출 조회'를 신청해 두면 <Link to="/admin/purchaseReconcile">출금 대조</Link> 메뉴가 통장 출금·홈택스 매입 세금계산서와 맞춰 보고, 운영 서버에서는 맞은 것을 저절로 발행 확인해요.</small>
         <button type="button" className="outline-button" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? "tix-spin" : ""} aria-hidden="true" /> 새로 읽기</button>
       </div>
 

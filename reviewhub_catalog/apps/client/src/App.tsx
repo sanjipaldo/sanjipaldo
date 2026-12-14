@@ -100,6 +100,7 @@ const App = () => (
           <Route path="/admin/salesAnalysis" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="salesAnalysis" /></AdminGuard>} />
           <Route path="/admin/buyers" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="buyers" /></AdminGuard>} />
           <Route path="/admin/taxInvoices" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="taxInvoices" /></AdminGuard>} />
+          <Route path="/admin/purchaseReconcile" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="purchaseReconcile" /></AdminGuard>} />
           <Route path="/admin/settlements" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="settlements" /></AdminGuard>} />
           <Route path="/admin/settlementMails" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="settlementMails" /></AdminGuard>} />
           <Route path="/admin/admins" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="admins" /></AdminGuard>} />

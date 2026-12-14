@@ -27,6 +27,8 @@ export const ADMIN_SECTION_ICONS = {
   settlementMails: { name: "e-mail", tone: "violet" },
   // 세금계산서(2026-12-05): 공급사·입점 묶음(정산 밑)으로 옮겨 보라
   taxInvoices: { name: "receipt", tone: "violet" },
+  // 출금 대조(2026-12-14): 세금계산서 다음, 통장(하나은행) 출금이라 은행 그림
+  purchaseReconcile: { name: "bank", tone: "violet" },
   supplierRequests: { name: "clipboard", tone: "violet" },
   sourcing: { name: "handshake", tone: "violet" },
   notices: { name: "loudspeaker", tone: "teal" },

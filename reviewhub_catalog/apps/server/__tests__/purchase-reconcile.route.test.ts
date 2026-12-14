@@ -5,12 +5,14 @@
 //  · 지급 → 세금계산서: 금액이 같은 한 장 · 과세 + 면세 두 장 합 · 공급사가 알려 준 승인번호 · 금액 다름 · 기다리는 중 · 미발행(기한 지남)
 //  · 운영 서버(live)에서만 짝지어진 지급의 물품 대금 세금계산서 '발행 확인'을 저절로 · 시험 서버는 정산 기록을 바꾸지 않음
 //  · 응답·기록에 계좌번호 전체·연동인증키가 나오지 않음 · 045 표가 없는 DB(운영 배포 전 미리보기)는 ready false
+//  · '출금 대조' 메뉴(같은 날 두 번째 요청): 달마다(months)·공급사마다(bySupplier) 보낸 돈 ↔ 받은 세금계산서 — 대량이체는 지급 금액 비율로,
+//    같은 달 합계·금액 다름 세금계산서는 함께 쓰는 지급 금액 비율로, 한 지급을 두 번 보냈으면 보낸 금액 비율로(한 금액을 두 번 세지 않음)
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SUPPLIER_GOODS_INVOICE_KEY_PREFIX, SUPPLIER_PAID_KEY_PREFIX } from "@repo/shared/supplier-portal";
-import { counterpartyKeyOf, findSubsetSum, invoiceDeadline, nameCandidates, reconcilePurchases, type PurchaseReconcileView } from "@repo/shared/purchase-reconcile";
+import { counterpartyKeyOf, findSubsetSum, invoiceDeadline, nameCandidates, reconcileMonthRows, reconcilePieces, reconcilePurchases, reconcileSupplierRows, type PurchaseReconcileView, type ReconcilePayoutInput } from "@repo/shared/purchase-reconcile";
 
 process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "purchase-reconcile-")), "test.db")}`;
 const { default: app } = await import("../_core/create-app");
@@ -215,6 +217,84 @@ describe("공용 대조 규칙", () => {
     });
     expect(result.obligations.map((item) => [item.invoice.status, item.invoice.how])).toEqual([["received", "month"], ["received", "month"]]);
   });
+
+  it("달마다·공급사마다 합계: 같은 달 합계 한 장 · 직접 발행 확인 · 한 지급을 두 번 보냄 · 금액 다름 두 지급이 세금계산서를 함께 씀 — 한 금액을 두 번 세지 않음", () => {
+    const waiting = { status: "waiting" as const, approvalNo: null, issuedOn: null, confirmedBy: null };
+    const pay = (supplierName: string, period: string, amount: number, paidOn: string, goods: ReconcilePayoutInput["goodsInvoice"] = waiting): ReconcilePayoutInput => {
+      const end = new Date(Date.parse(`${period}T00:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
+      return { supplierName, recordKey: `w:${period}`, kind: "weekly", period, start: period, end, paidOn, amount, amounts: [amount], goodsInvoice: goods };
+    };
+    const out = (id: string, date: string, amount: number, who: string, decision: { kind: "supplier"; supplierName: string; refs: string[] } | null = null) => ({ id, date, time: "10:00", amount, parts: [who], counterpartyKey: counterpartyKeyOf([who]), decision });
+    const inv = (key: string, corpNum: string, writeDate: string, total: number) => ({ ntsSendKey: key, corpNum, corpName: "", writeDate, issueDate: writeDate, taxType: 3, supplyAmount: total, taxAmount: 0, totalAmount: total, modifyCode: "0", itemName: null });
+    const result = reconcilePurchases({
+      today: "2026-12-14",
+      withdrawals: [
+        out("a1", "2026-11-10", 100_000, "가농원"),
+        out("a2", "2026-11-17", 150_000, "가농원"),
+        out("b1", "2026-11-20", 300_000, "나상회"),
+        out("c1", "2026-11-25", 250_000, "다유통", { kind: "supplier", supplierName: "다유통", refs: ["다유통|w:2026-11-16"] }),
+        out("c2", "2026-11-26", 150_000, "다유통", { kind: "supplier", supplierName: "다유통", refs: ["다유통|w:2026-11-16"] }),
+        out("d1", "2026-11-05", 100_000, "라농장"),
+        out("d2", "2026-11-12", 200_000, "라농장"),
+        out("x1", "2026-12-01", 999_000, "모르는곳")
+      ],
+      payouts: [
+        pay("가농원", "2026-11-02", 100_000, "2026-11-10"),
+        pay("가농원", "2026-11-09", 150_000, "2026-11-17"),
+        pay("나상회", "2026-11-09", 300_000, "2026-11-20", { status: "confirmed", approvalNo: null, issuedOn: null, confirmedBy: "관리자" }),
+        pay("다유통", "2026-11-16", 400_000, "2026-11-25"),
+        pay("라농장", "2026-10-26", 100_000, "2026-11-05"),
+        pay("라농장", "2026-11-02", 200_000, "2026-11-12"),
+        pay("마농원", "2026-11-23", 80_000, "2026-11-30")
+      ],
+      suppliers: [
+        { name: "가농원", businessNumber: "1000000001", names: ["가농원"] },
+        { name: "나상회", businessNumber: "1000000002", names: ["나상회"] },
+        { name: "다유통", businessNumber: "1000000003", names: ["다유통"] },
+        { name: "라농장", businessNumber: "1000000004", names: ["라농장"] },
+        { name: "마농원", businessNumber: "", names: ["마농원"] }
+      ],
+      invoices: [inv("A", "1000000001", "2026-11-30", 250_000), inv("C", "1000000003", "2026-11-22", 400_000), inv("D1", "1000000004", "2026-11-08", 90_000), inv("D2", "1000000004", "2026-11-14", 180_000)],
+      rules: {}
+    });
+    expect(result.obligations.filter((item) => item.supplierName === "라농장").map((item) => item.invoice.status)).toEqual(["partial", "partial"]);
+    const pieces = reconcilePieces(result);
+    const byId = (id: string) => pieces.filter((piece) => piece.withdrawalId === id).map((piece) => [piece.status, Math.round(piece.sent), Math.round(piece.received), piece.manual]);
+    expect(byId("a1")).toEqual([["received", 100_000, 100_000, false]]); // 같은 달 합계 250,000원 한 장 → 지급 금액 비율
+    expect(byId("a2")).toEqual([["received", 150_000, 150_000, false]]);
+    expect(byId("b1")).toEqual([["received", 300_000, 300_000, true]]); // 직접 발행 확인
+    expect(byId("c1")).toEqual([["received", 250_000, 250_000, false]]); // 한 지급을 두 번 → 보낸 금액 비율
+    expect(byId("c2")).toEqual([["received", 150_000, 150_000, false]]);
+    expect(byId("d1")).toEqual([["partial", 100_000, 90_000, false]]); // 두 장(270,000원)을 두 지급이 함께 → 1 : 2
+    expect(byId("d2")).toEqual([["partial", 200_000, 180_000, false]]);
+    expect(byId("x1")).toEqual([[null, 999_000, 0, false]]);
+    const [december, november] = reconcileMonthRows(result, pieces, ["2026-12", "2026-11"], { hasBankData: true });
+    expect(november).toMatchObject({
+      month: "2026-11",
+      withdrawals: { count: 7, amount: 1_250_000 },
+      sent: { count: 7, amount: 1_250_000 },
+      received: 1_220_000,
+      diff: -30_000,
+      manual: 300_000,
+      statuses: { received: { count: 5, amount: 950_000 }, partial: { count: 2, amount: 300_000 }, waiting: { count: 0, amount: 0 }, missing: { count: 0, amount: 0 } },
+      unknown: { count: 0, amount: 0 },
+      payoutsWithoutBank: { count: 1, amount: 80_000 },
+      invoices: { count: 4, amount: 920_000, unmatched: { count: 2, amount: 270_000 } }
+    });
+    expect(december).toMatchObject({ month: "2026-12", withdrawals: { count: 1, amount: 999_000 }, sent: { count: 0, amount: 0 }, received: 0, diff: 0, unknown: { count: 1, amount: 999_000 } });
+    // 가져온 출금이 없으면 '통장에서 못 찾은 지급'을 세지 않음
+    expect(reconcileMonthRows(result, pieces, ["2026-11"], { hasBankData: false })[0].payoutsWithoutBank).toEqual({ count: 0, amount: 0 });
+    const rows = reconcileSupplierRows(result, pieces, "2026-11", { hasBankData: true, noBusinessNumber: (name) => name === "마농원" });
+    expect(rows.map((row) => [row.supplierName, row.status, row.sent.amount, row.received, row.diff])).toEqual([
+      ["라농장", "partial", 300_000, 270_000, -30_000],
+      ["가농원", "received", 250_000, 250_000, 0],
+      ["나상회", "received", 300_000, 300_000, 0],
+      ["다유통", "received", 400_000, 400_000, 0],
+      ["마농원", null, 0, 0, 0]
+    ]);
+    expect(rows[4]).toMatchObject({ noBusinessNumber: true, payoutsWithoutBank: { count: 1, amount: 80_000 } });
+    expect(rows[2].manual).toBe(300_000);
+  });
 });
 
 describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => {
@@ -263,6 +343,36 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
     ]);
     expect(view.data.otherInvoices).toEqual({ count: 1, amount: 55_000 });
     expect(view.data.payoutsWithoutBank).toEqual([]);
+    // '출금 대조' 메뉴: 달마다(정산 시작 달 ~ 이번 달, 최근 달 먼저) 보낸 돈 ↔ 받은 세금계산서
+    expect(view.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11"]);
+    expect(view.data.months[0]).toMatchObject({
+      withdrawals: { count: 5, amount: 4_950_000 },
+      sent: { count: 4, amount: 2_950_000 },
+      received: 2_700_000,
+      diff: -250_000,
+      manual: 0,
+      statuses: { received: { count: 3, amount: 2_050_000 }, waiting: { count: 1, amount: 200_000 }, partial: { count: 1, amount: 700_000 }, missing: { count: 0, amount: 0 } },
+      unknown: { count: 1, amount: 2_000_000 },
+      ignored: { count: 0, amount: 0 },
+      deadline: "2027-01-10",
+      payoutsWithoutBank: { count: 0, amount: 0 },
+      invoices: { count: 5, amount: 2_700_000, unmatched: { count: 1, amount: 650_000 } }
+    });
+    expect(view.data.months[1]).toMatchObject({ sent: { count: 1, amount: 800_000 }, received: 0, diff: -800_000, statuses: { missing: { count: 1, amount: 800_000 } }, deadline: "2026-12-10" });
+    // 그 달 공급사마다: 금액 다름 → 기다리는 중 → 받음(차이 0은 이름 순)
+    expect(view.data.bySupplier.map((row) => [row.supplierName, row.status, row.sent.amount, row.received, row.diff])).toEqual([
+      ["산들농장", "partial", 700_000, 650_000, -50_000],
+      ["구름유통", "waiting", 200_000, 0, -200_000],
+      ["바다상회", "received", 550_000, 550_000, 0],
+      ["봄날농원", "received", 1_200_000, 1_200_000, 0],
+      ["하늘과수원", "received", 300_000, 300_000, 0]
+    ]);
+    expect(view.data.bySupplier[0].invoices).toEqual({ count: 1, amount: 650_000, unmatched: { count: 1, amount: 650_000 } });
+    expect(view.data.bySupplier[1]).toMatchObject({ deadline: "2027-01-10", sent: { count: 1 } });
+    // 출금 줄마다 맞춘 세금계산서 금액 · 대량이체는 공급사마다 몫
+    expect(byText(view.data, "대량이체")).toMatchObject({ received: 300_000, shares: [{ supplierName: "구름유통", sent: 200_000, received: 0 }, { supplierName: "하늘과수원", sent: 300_000, received: 300_000 }] });
+    expect(byText(view.data, "산들농장")).toMatchObject({ received: 650_000, shares: [] });
+    expect(byText(view.data, "건물임대료")).toMatchObject({ received: 0, shares: [] });
     // 들녘농원 11월 월 정산(11/30 지급) — 세금계산서 기한 12월 10일이 지남 → 미발행
     expect(view.data.open).toEqual({ missing: 1, missingAmount: 800_000, months: ["2026-11"] });
     const november = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-11");
@@ -380,7 +490,7 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
     try {
       const view = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
       expect(view.ok, view.message).toBe(true);
-      expect(view.data).toMatchObject({ ready: false, stale: false, withdrawals: [] });
+      expect(view.data).toMatchObject({ ready: false, stale: false, withdrawals: [], months: [], bySupplier: [] });
       const synced = await call<{ at: string | null }>(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
       expect(synced.ok).toBe(true);
       expect(synced.data.at).toBeNull();

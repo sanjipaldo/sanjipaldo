@@ -1,6 +1,7 @@
 // 통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서 대조(2026-12-14 관리자 요청 "공급사에 돈을 보내면 공급사가 세금계산서를 발행해 줘야 하는데
 // 깜빡하는 경우가 있어 — 통장에서 출금할 때마다 그 거래의 세금계산서를 받았는지 DB센터에서 대조"). 서버(services/purchase-reconcile.ts)와
-// 화면(pages/admin/tax-invoice-reconcile.tsx)이 같이 쓰는 규칙입니다. 값을 바꾸지 않고 짝만 짓습니다.
+// 화면(관리자 메뉴 '출금 대조' pages/admin/PurchaseReconcileAdmin.tsx — 같은 날 두 번째 요청으로 세금계산서 메뉴에서 따로 뺌)이 같이 쓰는
+// 규칙입니다. 값을 바꾸지 않고 짝만 짓습니다. 달마다·공급사마다 합계는 아래 3)(reconcilePieces · reconcileMonthRows · reconcileSupplierRows).
 //
 // 1) 출금 → 어느 공급사·어느 정산 지급인지
 //    · 관리자가 정한 것(공급사 아님 / 이 공급사) → 같은 받는 분 규칙(다음부터도) → 받는 분 글자에 공급사 이름·예금주·대표자 이름이 있음
@@ -515,6 +516,247 @@ export function reconcilePurchases(input: {
   return { withdrawals, obligations, invoices: invoiceResults };
 }
 
+// ── 3) 월별 · 공급사별 대조('출금 대조' 메뉴 — 2026-12-14 두 번째 요청 "메뉴를 따로 만들어서 실시간 월별로 쭉 대조 —
+//       통장 출금 금액 = 공급사(매입처)한테 받은 세금계산서") ─────────────────────────────────────────
+// 출금 한 줄을 받아야 할 것(지급 기록 · 지급 기록 없는 출금)마다 나눈 '조각'으로 셉니다. 한 금액을 두 번 세지 않아요.
+//  · 보낸 돈: 출금 금액을 그 출금이 맞은 지급들의 금액 비율로 나눔(대량이체 한 줄 = 여러 공급사·여러 지급)
+//  · 받은 세금계산서: 세금계산서 한 장 금액을 그 장을 쓰는 지급들 금액 비율로 나누고(같은 달 합계·금액 다름은 여러 지급이 함께 씀),
+//    그 지급의 몫을 그 지급을 보낸 출금들에 보낸 금액 비율로 나눔(한 지급을 두 번에 나눠 보낸 경우)
+//  · 직접 '발행 확인'(홈택스 자료로 못 찾음)은 받을 금액을 받은 것으로 세고 따로(manual) 표시
+//  · 달 = 출금한 날의 달 · 확인 필요·공급사 지급 아님 출금은 보낸 돈에 넣지 않고 따로 셈
+
+export type ReconcileAmount = { count: number; amount: number };
+
+export type ReconcilePiece = {
+  withdrawalId: string;
+  date: string;
+  /** 출금한 달 */
+  month: string;
+  kind: "supplier" | "unknown" | "ignored";
+  /** 공급사(확인 필요·공급사 지급 아님은 null) */
+  supplierName: string | null;
+  obligationId: string | null;
+  status: ReconcileInvoiceStatus | null;
+  /** 직접 '발행 확인'으로 받은 것으로 셈(세금계산서 자료 없음) */
+  manual: boolean;
+  /** 이 조각의 출금 금액(원, 나눠서 소수가 될 수 있음 — 합칠 때 반올림) */
+  sent: number;
+  /** 이 조각에 맞춘 세금계산서 금액 */
+  received: number;
+  deadline: string | null;
+};
+
+/** total을 weights 비율로(모두 0이면 똑같이) */
+function shareOut(total: number, weights: number[]): number[] {
+  if (weights.length === 0) return [];
+  const sum = weights.reduce((acc, weight) => acc + Math.max(0, weight), 0);
+  if (sum <= 0) return weights.map(() => total / weights.length);
+  return weights.map((weight) => (total * Math.max(0, weight)) / sum);
+}
+
+export function reconcilePieces(result: ReconcileResult): ReconcilePiece[] {
+  const obligationById = new Map(result.obligations.map((obligation) => [obligation.id, obligation]));
+  // 지급(받아야 할 것)마다 받은 세금계산서 금액 — 한 장은 그 장을 쓰는 지급들에 금액 비율로
+  const obligationReceived = new Map<string, number>();
+  for (const invoice of result.invoices) {
+    const users = [...new Set(invoice.obligationIds)]
+      .map((id) => obligationById.get(id))
+      .filter((obligation): obligation is ObligationResult => Boolean(obligation)
+        && (obligation!.invoice.status === "received" || obligation!.invoice.status === "partial")
+        && obligation!.invoice.keys.includes(invoice.ntsSendKey));
+    const shares = shareOut(invoice.totalAmount, users.map((obligation) => obligation.amount));
+    users.forEach((obligation, index) => obligationReceived.set(obligation.id, (obligationReceived.get(obligation.id) ?? 0) + shares[index]));
+  }
+  for (const obligation of result.obligations) {
+    if (obligation.invoice.status === "received" && obligation.invoice.how === "manual") obligationReceived.set(obligation.id, obligation.amount);
+  }
+
+  const pieces: ReconcilePiece[] = [];
+  type Raw = { withdrawal: WithdrawalResult; obligation: ObligationResult; sent: number };
+  const byObligation = new Map<string, Raw[]>();
+  for (const withdrawal of result.withdrawals) {
+    const month = withdrawal.date.slice(0, 7);
+    if (withdrawal.status === "ignored" || withdrawal.status === "unknown") {
+      pieces.push({ withdrawalId: withdrawal.id, date: withdrawal.date, month, kind: withdrawal.status, supplierName: null, obligationId: null, status: null, manual: false, sent: withdrawal.amount, received: 0, deadline: null });
+      continue;
+    }
+    const owed = [...new Set(withdrawal.obligationIds)].map((id) => obligationById.get(id)).filter((obligation): obligation is ObligationResult => Boolean(obligation));
+    if (owed.length === 0) {
+      // 지급을 찾지 못한 공급사 출금(규칙상 생기지 않음) — 보낸 돈으로만
+      pieces.push({ withdrawalId: withdrawal.id, date: withdrawal.date, month, kind: "supplier", supplierName: withdrawal.supplierName, obligationId: null, status: "waiting", manual: false, sent: withdrawal.amount, received: 0, deadline: null });
+      continue;
+    }
+    const sents = shareOut(withdrawal.amount, owed.map((obligation) => obligation.amount));
+    owed.forEach((obligation, index) => {
+      const list = byObligation.get(obligation.id) ?? [];
+      list.push({ withdrawal, obligation, sent: sents[index] });
+      byObligation.set(obligation.id, list);
+    });
+  }
+  for (const [id, group] of byObligation) {
+    const obligation = group[0].obligation;
+    const received = shareOut(obligationReceived.get(id) ?? 0, group.map((raw) => raw.sent));
+    group.forEach((raw, index) => pieces.push({
+      withdrawalId: raw.withdrawal.id,
+      date: raw.withdrawal.date,
+      month: raw.withdrawal.date.slice(0, 7),
+      kind: "supplier",
+      supplierName: obligation.supplierName,
+      obligationId: id,
+      status: obligation.invoice.status,
+      manual: obligation.invoice.how === "manual",
+      sent: raw.sent,
+      received: received[index],
+      deadline: obligation.deadline
+    }));
+  }
+  return pieces.sort((a, b) => a.date.localeCompare(b.date) || a.withdrawalId.localeCompare(b.withdrawalId) || (a.obligationId ?? "").localeCompare(b.obligationId ?? ""));
+}
+
+/** 나쁜 것부터: 미발행 → 금액 다름 → 기다리는 중 → 받음 */
+export const RECONCILE_STATUS_ORDER: ReconcileInvoiceStatus[] = ["missing", "partial", "waiting", "received"];
+
+export type ReconcileTally = {
+  /** 공급사에 보낸 돈(출금 수 · 금액) */
+  sent: ReconcileAmount;
+  /** 보낸 돈에 맞춘 세금계산서 금액(직접 발행 확인은 받을 금액으로) */
+  received: number;
+  /** received − sent(−면 덜 받음) */
+  diff: number;
+  /** received 중 직접 '발행 확인'으로 센 금액 */
+  manual: number;
+  /** 세금계산서 상태마다 보낸 돈(수 = 그 상태가 있는 출금 수) */
+  statuses: Record<ReconcileInvoiceStatus, ReconcileAmount>;
+  /** 아직 안 온 것(기다리는 중·미발행) 중 가장 이른 기한 */
+  deadline: string | null;
+};
+
+function emptyStatuses(): Record<ReconcileInvoiceStatus, ReconcileAmount> {
+  return { missing: { count: 0, amount: 0 }, partial: { count: 0, amount: 0 }, waiting: { count: 0, amount: 0 }, received: { count: 0, amount: 0 } };
+}
+
+function amountOfPieces(pieces: ReconcilePiece[]): ReconcileAmount {
+  return { count: new Set(pieces.map((piece) => piece.withdrawalId)).size, amount: Math.round(pieces.reduce((sum, piece) => sum + piece.sent, 0)) };
+}
+
+/** 공급사 지급 조각들 → 보낸 돈 · 받은 세금계산서 · 차이 · 상태별 */
+export function tallyReconcile(pieces: ReconcilePiece[]): ReconcileTally {
+  const supplierPieces = pieces.filter((piece) => piece.kind === "supplier");
+  const sent = amountOfPieces(supplierPieces);
+  const received = Math.round(supplierPieces.reduce((sum, piece) => sum + piece.received, 0));
+  const statuses = emptyStatuses();
+  for (const status of RECONCILE_STATUS_ORDER) statuses[status] = amountOfPieces(supplierPieces.filter((piece) => piece.status === status));
+  const open = supplierPieces.filter((piece) => (piece.status === "waiting" || piece.status === "missing") && piece.deadline).map((piece) => piece.deadline!).sort();
+  return {
+    sent,
+    received,
+    diff: received - sent.amount,
+    manual: Math.round(supplierPieces.filter((piece) => piece.manual).reduce((sum, piece) => sum + piece.received, 0)),
+    statuses,
+    deadline: open[0] ?? null
+  };
+}
+
+/** 받은 세금계산서가 지급과 맞았는지(맞은 지급이 하나라도 있으면) */
+function invoiceLinked(invoice: InvoiceResult, obligationById: Map<string, ObligationResult>) {
+  return invoice.obligationIds.some((id) => obligationById.get(id)?.invoice.status === "received");
+}
+
+export type ReconcileInvoiceTally = ReconcileAmount & {
+  /** 짝을 못 찾은 것(맞는 출금·지급이 없음) */
+  unmatched: ReconcileAmount;
+};
+
+export type ReconcileMonthRow = ReconcileTally & {
+  month: string;
+  /** 그 달 통장 출금 전체(공급사 지급 · 확인 필요 · 공급사 지급 아님) */
+  withdrawals: ReconcileAmount;
+  unknown: ReconcileAmount;
+  ignored: ReconcileAmount;
+  /** 지급 완료로 적었는데 통장 출금에서 못 찾은 지급(입금일이 그 달 — 가져온 출금이 있을 때만) */
+  payoutsWithoutBank: ReconcileAmount;
+  /** 그 달 작성일자 공급사 세금계산서(참고 — 보낸 돈과 맞춘 것은 received) */
+  invoices: ReconcileInvoiceTally;
+};
+
+export type ReconcileSupplierRow = ReconcileTally & {
+  supplierName: string;
+  /** 가장 나쁜 세금계산서 상태(그 달 보낸 돈이 없으면 null) */
+  status: ReconcileInvoiceStatus | null;
+  noBusinessNumber: boolean;
+  payoutsWithoutBank: ReconcileAmount;
+  invoices: ReconcileInvoiceTally;
+};
+
+function invoiceTally(invoices: InvoiceResult[], obligationById: Map<string, ObligationResult>): ReconcileInvoiceTally {
+  const unmatched = invoices.filter((invoice) => !invoiceLinked(invoice, obligationById));
+  const total = (list: InvoiceResult[]) => list.reduce((sum, invoice) => sum + invoice.totalAmount, 0);
+  return { count: invoices.length, amount: total(invoices), unmatched: { count: unmatched.length, amount: total(unmatched) } };
+}
+
+function payoutsWithoutBankOf(result: ReconcileResult, hasBankData: boolean) {
+  if (!hasBankData) return [];
+  return result.obligations.filter((obligation) => obligation.source === "payout" && obligation.withdrawalIds.length === 0);
+}
+
+const obligationMonth = (obligation: Pick<ObligationResult, "paidOn" | "end">) => (obligation.paidOn ?? obligation.end).slice(0, 7);
+
+function amountOfObligations(list: ObligationResult[]): ReconcileAmount {
+  return { count: list.length, amount: list.reduce((sum, obligation) => sum + obligation.amount, 0) };
+}
+
+/** 달마다(months 순서 그대로) 보낸 돈 ↔ 받은 세금계산서 */
+export function reconcileMonthRows(result: ReconcileResult, pieces: ReconcilePiece[], months: string[], options: { hasBankData: boolean }): ReconcileMonthRow[] {
+  const obligationById = new Map(result.obligations.map((obligation) => [obligation.id, obligation]));
+  const withoutBank = payoutsWithoutBankOf(result, options.hasBankData);
+  return months.map((month) => {
+    const here = pieces.filter((piece) => piece.month === month);
+    return {
+      month,
+      ...tallyReconcile(here),
+      withdrawals: amountOfPieces(here),
+      unknown: amountOfPieces(here.filter((piece) => piece.kind === "unknown")),
+      ignored: amountOfPieces(here.filter((piece) => piece.kind === "ignored")),
+      payoutsWithoutBank: amountOfObligations(withoutBank.filter((obligation) => obligationMonth(obligation) === month)),
+      invoices: invoiceTally(result.invoices.filter((invoice) => invoice.supplierName && invoice.writeDate.slice(0, 7) === month), obligationById)
+    };
+  });
+}
+
+/** 그 달 공급사마다 — 미발행 → 금액 다름 → 기다리는 중 → 받음 → 보낸 돈 없음, 같으면 차이가 큰 것 · 이름 순 */
+export function reconcileSupplierRows(result: ReconcileResult, pieces: ReconcilePiece[], month: string, options: { hasBankData: boolean; noBusinessNumber: (supplierName: string) => boolean }): ReconcileSupplierRow[] {
+  const obligationById = new Map(result.obligations.map((obligation) => [obligation.id, obligation]));
+  const piecesBy = new Map<string, ReconcilePiece[]>();
+  for (const piece of pieces) {
+    if (piece.month !== month || piece.kind !== "supplier" || !piece.supplierName) continue;
+    piecesBy.set(piece.supplierName, [...(piecesBy.get(piece.supplierName) ?? []), piece]);
+  }
+  const withoutBankBy = new Map<string, ObligationResult[]>();
+  for (const obligation of payoutsWithoutBankOf(result, options.hasBankData)) {
+    if (obligationMonth(obligation) !== month) continue;
+    withoutBankBy.set(obligation.supplierName, [...(withoutBankBy.get(obligation.supplierName) ?? []), obligation]);
+  }
+  const invoicesBy = new Map<string, InvoiceResult[]>();
+  for (const invoice of result.invoices) {
+    if (!invoice.supplierName || invoice.writeDate.slice(0, 7) !== month) continue;
+    invoicesBy.set(invoice.supplierName, [...(invoicesBy.get(invoice.supplierName) ?? []), invoice]);
+  }
+  const names = [...new Set([...piecesBy.keys(), ...withoutBankBy.keys(), ...invoicesBy.keys()])];
+  const rank = (status: ReconcileInvoiceStatus | null) => (status ? RECONCILE_STATUS_ORDER.indexOf(status) : RECONCILE_STATUS_ORDER.length);
+  return names.map((supplierName) => {
+    const tally = tallyReconcile(piecesBy.get(supplierName) ?? []);
+    const status = RECONCILE_STATUS_ORDER.find((item) => tally.statuses[item].count > 0) ?? null;
+    return {
+      supplierName,
+      ...tally,
+      status,
+      noBusinessNumber: options.noBusinessNumber(supplierName),
+      payoutsWithoutBank: amountOfObligations(withoutBankBy.get(supplierName) ?? []),
+      invoices: invoiceTally(invoicesBy.get(supplierName) ?? [], obligationById)
+    };
+  }).sort((a, b) => rank(a.status) - rank(b.status) || Math.abs(b.diff) - Math.abs(a.diff) || a.supplierName.localeCompare(b.supplierName, "ko"));
+}
+
 // ── 화면 응답(GET /api/baljuora/admin/tax-invoices/reconcile?month) ─────────────────────────────
 
 export type ReconcileSyncPart = { ok: boolean; error: string | null; rows: number; from: string | null; to: string | null; partial: boolean };
@@ -566,6 +808,10 @@ export type ReconcileWithdrawalRow = {
   invoice: ReconcileInvoiceSummary | null;
   /** 이 공급사는 사업자등록번호가 없어 세금계산서를 찾을 수 없음 */
   noBusinessNumber: boolean;
+  /** 이 출금에 맞춘 세금계산서 금액(월별·공급사별 대조와 같은 셈 — 공급사 지급이 아니면 0) */
+  received: number;
+  /** 공급사마다 몫(대량이체로 여러 공급사에 한 번에 보낸 출금만 2개 이상) */
+  shares: Array<{ supplierName: string; sent: number; received: number }>;
 };
 
 export type ReconcilePayoutRow = ReconcilePayoutBrief & { invoice: ReconcileInvoiceSummary; noBusinessNumber: boolean };
@@ -617,4 +863,8 @@ export type PurchaseReconcileView = {
   /** 모든 달: 기한이 지났는데 세금계산서가 없는 것 */
   open: { missing: number; missingAmount: number; months: string[] };
   suppliers: string[];
+  /** 달마다(정산 시작 달 ~ 이번 달, 최근 달 먼저): 공급사에 보낸 돈 ↔ 받은 세금계산서('출금 대조' 메뉴) */
+  months: ReconcileMonthRow[];
+  /** 고른 달 공급사마다(미발행 → 금액 다름 → 기다리는 중 → 받음 순) */
+  bySupplier: ReconcileSupplierRow[];
 };
