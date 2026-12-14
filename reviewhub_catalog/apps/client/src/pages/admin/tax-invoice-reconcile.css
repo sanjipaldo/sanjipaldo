@@ -1,0 +1,128 @@
+/* 세금계산서 > 매입처 '통장 출금 ↔ 세금계산서 대조'(2026-12-14, tax-invoice-reconcile.tsx). 칸 틀·머리는 tax-invoice-sections.css(data-sec="reconcile").
+ * 출금 줄 = 날짜 · 받는 분·공급사 · 출금액 · 세금계산서 상태 · 정하기 버튼(휴대폰은 카드 — 날짜/금액 → 받는 분 → 상태 → 버튼).
+ * 확인할 것은 왼쪽 색 막대: 미발행 빨강 · 확인 필요 보라 · 금액 다름 주황 · 기다리는 중 노랑. 다크 모드는 자동 다크 규칙(postcss-doogo-dark). */
+
+/* 가져오기 줄 */
+.trc-sync { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; padding: 12px 14px; border: 1px solid rgba(14, 15, 12, .12); border-radius: 16px; background: #f8f9f7; }
+.trc-sync.is-blocked { border-color: #f3cfa5; background: #fffaf3; }
+.trc-sync-text { display: grid; flex: 1 1 420px; gap: 6px; min-width: 0; }
+.trc-sync-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; margin: 0; color: var(--w-body, #454745); font-size: 13px; line-height: 1.55; }
+.trc-sync-line > svg { flex: none; margin-top: 2px; color: var(--tix-ink, #0f6e4a); }
+.trc-sync-line > span { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.trc-sync-line b { color: var(--w-ink, #0e0f0c); }
+.trc-sync-line.is-warn { color: #9a3412; }
+.trc-sync-line.is-warn > svg { color: #c2410c; }
+.trc-sync-line.is-good > svg { color: #16a34a; }
+.trc-sync-line .outline-button { min-height: 32px; padding: 0 10px; font-size: 12.5px; }
+.trc-env { display: inline-flex; margin-left: 6px; padding: 1px 8px; border-radius: 999px; color: #6d43c9; background: #f1ebfe; font-size: 11.5px; font-style: normal; font-weight: 800; white-space: nowrap; }
+.trc-sync-button { flex: 0 0 auto; }
+
+/* 거르기 칩 */
+.trc-filters { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.trc-filter { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 1px solid rgba(14, 15, 12, .16); border-radius: 999px; color: var(--w-body, #454745); background: #fff; font-size: 13px; font-weight: 750; cursor: pointer; }
+.trc-filter b { font-variant-numeric: tabular-nums; }
+.trc-filter.is-missing b { color: #b42a2f; }
+.trc-filter.is-unknown b { color: #6d43c9; }
+.trc-filter.is-partial b { color: #c2410c; }
+.trc-filter.is-waiting b { color: #8f5b07; }
+.trc-filter.is-on { border-color: var(--tix-tone, #159565); color: var(--tix-ink, #0f6e4a); background: var(--tix-soft, #eaf6f0); box-shadow: inset 0 0 0 1px var(--tix-tone, #159565); }
+
+/* 출금 줄 */
+.trc-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.trc-row, .trc-irow { display: grid; grid-template-columns: 74px minmax(0, 1.7fr) minmax(0, .8fr) minmax(0, 1.45fr) auto; align-items: start; gap: 10px 14px; padding: 12px 14px; border: 1px solid rgba(14, 15, 12, .16); border-radius: 14px; background: #fff; }
+.trc-row.is-payout, .trc-irow { grid-template-columns: 74px minmax(0, 1.7fr) minmax(0, .8fr) minmax(0, 1.45fr); }
+.trc-row.needs-missing { border-color: #f1b9bb; box-shadow: inset 4px 0 0 #d03238; }
+.trc-row.needs-unknown { border-color: #d6c8fb; box-shadow: inset 4px 0 0 #8b5cf6; }
+.trc-row.needs-partial { border-color: #f6caa8; box-shadow: inset 4px 0 0 #ea580c; }
+.trc-row.needs-waiting { box-shadow: inset 4px 0 0 #e8b04a; }
+.trc-row.is-ignored { background: #fafaf9; }
+.trc-when { display: grid; gap: 1px; min-width: 0; }
+.trc-when b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.trc-when small { color: var(--w-mute, #868685); font-size: 12px; }
+.trc-when .trc-account { overflow-wrap: anywhere; }
+.trc-who { display: grid; align-content: start; gap: 4px; min-width: 0; }
+.trc-text { font-size: 14px; overflow-wrap: anywhere; }
+.trc-match { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--w-body, #454745); font-size: 12.5px; }
+.trc-match em { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: 999px; color: #0d6a30; background: #e6f6ec; font-size: 12px; font-style: normal; font-weight: 800; white-space: nowrap; }
+.trc-match.is-no_record em { color: #8f5b07; background: #fcf1dc; }
+.trc-match.is-unknown em { color: #6d43c9; background: #f1ebfe; }
+.trc-match.is-ignored em { color: #475569; background: #eef1f5; }
+.trc-match small { color: var(--w-mute, #868685); font-size: 12px; }
+.trc-match > svg { flex: none; color: var(--w-mute, #868685); }
+.trc-match b { color: var(--w-ink, #0e0f0c); overflow-wrap: anywhere; }
+.trc-payouts { color: var(--w-mute, #868685); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.trc-note { color: var(--w-body, #454745); font-size: 12px; line-height: 1.5; }
+.trc-note.is-warn { color: #b42a2f; font-weight: 700; }
+.trc-key { color: var(--w-mute, #868685); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; overflow-wrap: anywhere; }
+.trc-amount { display: grid; gap: 1px; min-width: 0; }
+.trc-amount span { color: var(--w-mute, #868685); font-size: 11.5px; font-weight: 700; }
+.trc-amount b { font-size: 15px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.trc-amount small { color: var(--w-mute, #868685); font-size: 11.5px; }
+
+/* 세금계산서 상태 */
+.trc-inv { display: grid; justify-items: start; gap: 4px; min-width: 0; }
+.trc-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 850; white-space: nowrap; }
+.trc-chip > svg { flex: none; }
+.trc-chip.is-received { color: #0d6a30; background: #e3f5e9; }
+.trc-chip.is-waiting { color: #8f5b07; background: #fcf1dc; }
+.trc-chip.is-partial { color: #9a3412; background: #ffeddf; }
+.trc-chip.is-missing { color: #fff; background: #d03238; }
+.trc-chip.is-none { color: #64748b; background: #eef1f5; font-weight: 750; }
+.trc-inv > small { color: var(--w-body, #454745); font-size: 12px; line-height: 1.5; }
+.trc-inv.is-missing > small { color: #b42a2f; font-weight: 750; }
+.trc-inv-list { display: grid; gap: 2px; width: 100%; margin: 0; padding: 0; list-style: none; }
+.trc-inv-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; color: var(--w-mute, #868685); font-size: 11.5px; }
+.trc-inv-list li b { color: var(--w-body, #454745); font-variant-numeric: tabular-nums; }
+.trc-inv-list li code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; overflow-wrap: anywhere; }
+
+/* 정하기 */
+.trc-actions { display: grid; justify-items: end; gap: 6px; min-width: 0; }
+.trc-actions .trc-decide { min-height: 34px; padding: 0 12px; font-size: 12.5px; white-space: nowrap; }
+.trc-tag { color: var(--w-mute, #868685); font-size: 11.5px; font-weight: 750; white-space: nowrap; }
+
+.trc-hint { margin: 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.55; }
+.trc-foot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* 출금 정하기 창 */
+.trc-choices { display: grid; gap: 8px; }
+.trc-choice { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1.5px solid rgba(14, 15, 12, .16); border-radius: 14px; background: #fff; cursor: pointer; }
+.trc-choice input { flex: none; margin-top: 3px; }
+.trc-choice span { display: grid; gap: 2px; min-width: 0; }
+.trc-choice b { font-size: 14.5px; }
+.trc-choice small { color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.5; }
+.trc-choice.is-on { border-color: var(--w-primary-deep, #163300); background: #f4f9ef; }
+.trc-select { display: grid; gap: 4px; padding: 0 2px 4px 34px; }
+.trc-select span { color: var(--w-mute, #868685); font-size: 12px; font-weight: 750; }
+.trc-select select { width: 100%; min-height: 42px; }
+.trc-remember { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; color: var(--w-body, #454745); font-size: 13px; font-weight: 650; line-height: 1.5; }
+.trc-remember input { flex: none; width: 18px; height: 18px; min-height: 18px; margin: 1px 0 0; }
+
+/* 다른 달 미발행 알림: 아이콘은 글 옆에 · 달 버튼은 글 아래 */
+.trc-open { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+.trc-open > svg { margin-top: 3px; }
+.trc-open .tig-other-months { grid-column: 2; }
+.trc-reset { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 14px; padding: 12px 14px; border: 1px dashed rgba(14, 15, 12, .2); border-radius: 14px; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.5; }
+.trc-reset span { flex: 1 1 240px; min-width: 0; }
+
+@media (max-width: 960px) {
+  .trc-row, .trc-irow, .trc-row.is-payout { grid-template-columns: 64px minmax(0, 1.5fr) minmax(0, 1.2fr); }
+  .trc-row .trc-amount, .trc-irow .trc-amount { grid-column: 3; grid-row: 1; justify-items: end; text-align: right; }
+  .trc-row .trc-inv, .trc-irow .trc-inv { grid-column: 2 / -1; }
+  .trc-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+}
+
+@media (max-width: 720px) {
+  .trc-sync { padding: 10px 12px; }
+  .trc-sync-button { flex: 1 1 100%; justify-content: center; }
+  .trc-sync-line .outline-button { flex: 1 1 100%; justify-content: center; margin-left: 23px; }
+  .trc-row, .trc-irow, .trc-row.is-payout { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; padding: 11px 12px; }
+  .trc-when { grid-column: 1; grid-row: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+  .trc-row .trc-amount, .trc-irow .trc-amount { grid-column: 2; grid-row: 1; }
+  .trc-who { grid-column: 1 / -1; }
+  .trc-row .trc-inv, .trc-irow .trc-inv { grid-column: 1 / -1; }
+  .trc-actions { justify-content: stretch; }
+  .trc-actions .trc-decide { flex: 1 1 auto; justify-content: center; min-height: 40px; }
+  .trc-foot-actions { width: 100%; }
+  .trc-foot-actions .outline-button { flex: 1 1 auto; justify-content: center; }
+  .trc-select { padding-left: 0; }
+}

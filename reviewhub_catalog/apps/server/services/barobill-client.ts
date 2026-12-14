@@ -8,7 +8,8 @@ import type { BarobillEnv } from "@repo/shared/barobill";
 
 export const BAROBILL_NAMESPACE = "http://ws.baroservice.com/";
 export const BAROBILL_HOSTS: Record<BarobillEnv, string> = { test: "https://testws.baroservice.com", live: "https://ws.baroservice.com" };
-export type BarobillService = "TI";
+/** TI = 전자세금계산서(홈택스 매입매출 조회 포함) · BANKACCOUNT = 계좌조회(2026-12-14 통장 출금 대조) */
+export type BarobillService = "TI" | "BANKACCOUNT";
 
 /** 요청 칸: 이름과 값(순서대로). 값이 undefined면 칸을 넣지 않음(minOccurs 0). 묶음 칸은 [이름, 칸 목록]. */
 export type SoapValue = string | number | boolean | undefined | null | SoapFields;
@@ -133,14 +134,14 @@ export async function callBarobill(env: BarobillEnv, service: BarobillService, m
 }
 
 /** 정수 결과(실패는 음수) */
-export async function callBarobillInt(env: BarobillEnv, method: string, fields: SoapFields) {
-  const value = Number.parseInt(xmlDecode((await callBarobill(env, "TI", method, fields)).trim()), 10);
+export async function callBarobillInt(env: BarobillEnv, method: string, fields: SoapFields, service: BarobillService = "TI") {
+  const value = Number.parseInt(xmlDecode((await callBarobill(env, service, method, fields)).trim()), 10);
   return Number.isFinite(value) ? value : -10000;
 }
 
 /** 글자 결과(실패는 "-NNNNN" 모양 글자) */
-export async function callBarobillString(env: BarobillEnv, method: string, fields: SoapFields) {
-  return xmlDecode((await callBarobill(env, "TI", method, fields)).trim());
+export async function callBarobillString(env: BarobillEnv, method: string, fields: SoapFields, service: BarobillService = "TI") {
+  return xmlDecode((await callBarobill(env, service, method, fields)).trim());
 }
 
 /** "-26001"처럼 음수 5자리 숫자 글자면 그 코드 */

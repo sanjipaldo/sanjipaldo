@@ -79,6 +79,7 @@ import { BAROBILL_PAGES } from "@repo/shared/barobill";
 import { getBarobillPageUrl, getBarobillStatus, saveBarobillSettings } from "../services/barobill";
 import { barobillDocUrl, cancelBarobillDoc, checkBarobillDocs, issueBarobillModify, issueWithBarobill, listBarobillDocs, previewBarobillIssue, previewBarobillModify } from "../services/barobill-issue";
 import { listGoodsInvoiceReceipts } from "../services/goods-invoice-receipts";
+import { decideWithdrawal, getPurchaseReconcile, getReconcileBarobillUrl, syncPurchaseReconcile } from "../services/purchase-reconcile";
 import { getSellerSettlementCheck } from "../services/seller-settlement";
 
 export const baljuoraRouter = new Hono();
@@ -970,6 +971,53 @@ baljuoraRouter.post("/admin/tax-invoices/barobill/doc-url", adminRoute, async (c
 baljuoraRouter.get("/admin/tax-invoices/goods", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await listGoodsInvoiceReceipts(c.req.query("month"))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서 대조(2026-12-14 — services/purchase-reconcile.ts, 매입처 탭 '출금 대조' 칸).
+// 그 달 대조(읽기만) · 바로빌에서 지금 가져오기(통장 출금 · 홈택스 매입 세금계산서 — 운영 서버면 짝지어진 지급의 '발행 확인'을 저절로) ·
+// 출금마다 '공급사 지급 아님' · '이 공급사' · 원래대로(+ 같은 받는 분은 다음부터도) · 바로빌 화면(계좌 등록 · 홈택스 매입 조회 신청, 60초 안에 열기).
+baljuoraRouter.get("/admin/tax-invoices/reconcile", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await getPurchaseReconcile(c.req.query("month"))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/reconcile/sync", adminRoute, async (c) => {
+  const parsed = z.object({ trigger: z.enum(["admin", "view"]).optional() }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "가져오기 요청을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await syncPurchaseReconcile({ trigger: parsed.data.trigger ?? "admin" })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/reconcile/decide", adminRoute, async (c) => {
+  const parsed = z.object({
+    id: z.string().trim().min(3).max(120),
+    decision: z.enum(["ignore", "supplier", "clear"]),
+    supplierName: z.string().trim().max(120).nullable().optional(),
+    remember: z.boolean().optional()
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "출금과 정할 내용을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await decideWithdrawal(parsed.data, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/reconcile/barobill-url", adminRoute, async (c) => {
+  const parsed = z.object({ page: z.enum(["bank", "hometax"]) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "열 바로빌 화면을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await getReconcileBarobillUrl(parsed.data.page)));
   } catch (error) {
     return errorResponse(c, error);
   }

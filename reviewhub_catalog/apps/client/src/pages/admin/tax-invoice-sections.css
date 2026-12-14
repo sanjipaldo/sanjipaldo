@@ -11,6 +11,8 @@
 .tix-page [data-sec="barobill"] { --tix-tone: #0f9b8e; --tix-ink: #096b62; --tix-soft: #ebf7f5; --tix-soft-2: #d9efed; --tix-line: rgba(15, 155, 142, .42); }
 .tix-page [data-sec="issue"] { --tix-tone: #2f6fe4; --tix-ink: #2559bd; --tix-soft: #edf3fd; --tix-soft-2: #dee8fb; --tix-line: rgba(47, 111, 228, .42); }
 .tix-page [data-sec="issue"].is-purchase { --tix-tone: #8b5cf6; --tix-ink: #6d43c9; --tix-soft: #f5f1fe; --tix-soft-2: #ece5fe; --tix-line: rgba(139, 92, 246, .42); }
+/* 매입처 탭 '통장 출금 ↔ 세금계산서 대조'(2026-12-14) — 물품 대금 칸(호박색) 바로 위라 분홍 */
+.tix-page [data-sec="reconcile"] { --tix-tone: #d0367f; --tix-ink: #9d1f5e; --tix-soft: #fdf2f7; --tix-soft-2: #fbe3ee; --tix-line: rgba(208, 54, 127, .42); }
 .tix-page [data-sec="goods"] { --tix-tone: #d68a0c; --tix-ink: #8f5b07; --tix-soft: #fcf5ea; --tix-soft-2: #f8ecd8; --tix-line: rgba(214, 138, 12, .42); }
 .tix-page [data-sec="howto"] { --tix-tone: #5b5bd6; --tix-ink: #4b4bc4; --tix-soft: #f1f1fc; --tix-soft-2: #e5e5f8; --tix-line: rgba(91, 91, 214, .42); }
 /* '발행 완료' 보기(2026-12-11 두 번째): 발행 완료 칸 초록 · 발행 기록 하늘색(같은 보기에서 초록 칸과 섞이지 않게) */
@@ -87,6 +89,7 @@
 .tix-page .tix-group-partner { background: var(--tix-soft); }
 .tix-page .tix-group-partner:hover { background: var(--tix-soft-2); }
 .tix-page .tig-row { border-color: rgba(14, 15, 12, .16); }
+.tix-page .trc-panel .tix-kpis .tig-kpi-warn dd { color: #b42a2f; }
 .tix-page .tix-auto { border: 1px solid rgba(14, 15, 12, .12); background: #f8f9f7; }
 
 /* 발행 기록: 찾기 줄 · 달마다 합계 · 목록 */
@@ -160,6 +163,7 @@ html[data-theme="dark"] .tix-page [data-sec="supplier"] { --tix-tone: #94a3b8; -
 html[data-theme="dark"] .tix-page [data-sec="barobill"] { --tix-tone: #2dd4bf; --tix-ink: #5eead4; --tix-soft: #17303a; --tix-soft-2: #1a4448; --tix-line: rgba(45, 212, 191, .36); }
 html[data-theme="dark"] .tix-page [data-sec="issue"] { --tix-tone: #78a9ff; --tix-ink: #9cc0ff; --tix-soft: #1f2a3f; --tix-soft-2: #2a3a56; --tix-line: rgba(120, 169, 255, .36); }
 html[data-theme="dark"] .tix-page [data-sec="issue"].is-purchase { --tix-tone: #b69cff; --tix-ink: #c9b6ff; --tix-soft: #262540; --tix-soft-2: #36325a; --tix-line: rgba(182, 156, 255, .36); }
+html[data-theme="dark"] .tix-page [data-sec="reconcile"] { --tix-tone: #f472b6; --tix-ink: #f9a8d4; --tix-soft: #2c1d28; --tix-soft-2: #47263b; --tix-line: rgba(244, 114, 182, .36); }
 html[data-theme="dark"] .tix-page [data-sec="goods"] { --tix-tone: #fbbf24; --tix-ink: #fcd34d; --tix-soft: #2c2a22; --tix-soft-2: #473f26; --tix-line: rgba(251, 191, 36, .36); }
 html[data-theme="dark"] .tix-page [data-sec="howto"] { --tix-tone: #a5b4fc; --tix-ink: #c7d2fe; --tix-soft: #232a3f; --tix-soft-2: #343d55; --tix-line: rgba(165, 180, 252, .36); }
 html[data-theme="dark"] .tix-page [data-sec="done"] { --tix-tone: #4ade80; --tix-ink: #86efac; --tix-soft: #16302a; --tix-soft-2: #1b4634; --tix-line: rgba(74, 222, 128, .36); }

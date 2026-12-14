@@ -1,0 +1,779 @@
+// 통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서 대조(2026-12-14 관리자 요청 "공급사에 돈을 보내면 공급사가 세금계산서를 발행해 줘야 하는데
+// 깜빡하는 경우가 있어 — 통장에서 출금할 때마다 그 거래의 세금계산서를 받았는지 DB센터에서 대조 · 바로빌로 자동").
+//  · 가져오기(바로빌 — 화면 '지금 가져오기' · 화면을 열 때 30분 넘게 지났으면 · 매일 아침 8시 정산 메일 cron 뒤):
+//    통장 출금 = 계좌조회 GetBankAccountEx2(등록 계좌) → GetPeriodBankAccountTransLog(출금만, 100건씩) → bank_transactions
+//    받은 세금계산서 = 홈택스 매입매출 조회 GetPeriodTaxInvoicePurchaseListEx(과세+영세 · 면세, 작성일자, 100건씩) → purchase_tax_invoices
+//    (계좌 등록·홈택스 부서사용자 아이디 등록은 바로빌 화면에서 — 은행·홈택스 비밀번호는 DB센터에 두지 않음, 둘 다 바로빌 월정액 서비스)
+//  · 대조: packages/shared/src/purchase-reconcile.ts(출금 → 공급사·지급 기록 → 세금계산서). 값은 바꾸지 않고 짝만 짓습니다.
+//  · 운영 서버(BAROBILL_ENV=live)에서만: 홈택스 자료로 짝지어진 지급은 물품 대금 세금계산서 '발행 확인'을 저절로(공급사 센터 '세금계산서
+//    발행할 것'에서도 빠짐). 시험 서버 자료로는 정산 기록을 바꾸지 않습니다.
+//  · 관리자가 정하는 것: 출금마다 '공급사 지급 아님' · '이 공급사' · 원래대로(bank_transactions.decision*) + 같은 받는 분은 다음부터도
+//    (baljuora_sync_store "purchase_reconcile_rules"). 마지막 가져오기 결과는 "purchase_reconcile_sync".
+//  · 기록(console)에는 계좌번호·금액·받는 분 이름을 남기지 않습니다(건수만).
+import { createHash } from "node:crypto";
+import { and, eq, gte, ne, sql } from "drizzle-orm";
+import { isTaxInvoiceMonth } from "@repo/shared/tax-invoice-records";
+import { seoulDateKey } from "@repo/shared/supplier-portal";
+import {
+  addDays,
+  combineInvoiceStatus,
+  counterpartyKeyOf,
+  digitsOnly,
+  formatApprovalNo,
+  reconcilePurchases,
+  type CounterpartyRule,
+  type ObligationResult,
+  type PurchaseReconcileView,
+  type ReconcileDecision,
+  type ReconcileInvoiceInput,
+  type ReconcileInvoiceSummary,
+  type ReconcilePayoutBrief,
+  type ReconcilePayoutInput,
+  type ReconcileResult,
+  type ReconcileSupplierInput,
+  type ReconcileSyncPart,
+  type ReconcileSyncState,
+  type ReconcileWithdrawalInput
+} from "@repo/shared/purchase-reconcile";
+import { DatabaseError, getDb } from "../_core/db";
+import { bankTransactions, purchaseTaxInvoices, supplierSettlements, suppliers, type BankTransactionRow, type PurchaseTaxInvoiceRow } from "../db/schema";
+import { readSyncStore, writeSyncStore } from "./baljuora-sync";
+import { barobillContext, barobillEnv, barobillErrorMessage, readBarobillSettings } from "./barobill";
+import { BarobillHttpError, barobillCodeOf, callBarobill, callBarobillString, xmlBlocks, xmlText } from "./barobill-client";
+import { readSupplierBankAccounts } from "./supplier-invoice";
+import { payoutPeriodOfKey, readGoodsInvoices, readPaidInfos, settlementStartDate, writeGoodsInvoice, type GoodsInvoiceInfo } from "./supplier-settlement";
+
+export const RECONCILE_SYNC_KEY = "purchase_reconcile_sync";
+export const RECONCILE_RULES_KEY = "purchase_reconcile_rules";
+/** 화면을 열 때 이만큼 지났으면 다시 가져옴 */
+const STALE_MS = 30 * 60_000;
+/** 한 번 가져올 때 쓰는 시간(넘으면 다음 가져오기에서 이어서 — 저장은 하던 데까지) */
+const SYNC_BUDGET_MS = 22_000;
+/** 서버 함수는 60초에 끊김(api/index.mjs maxDuration) — 가져오기는 이 시각 전에 끝냄. 부르는 쪽이 안 주면 지금부터 50초 */
+const DEFAULT_DEADLINE_MS = 50_000;
+/** 시작할 때 이만큼 안 남았으면 가져오지 않음(바로빌 아이디 확인 한 번이 25초까지 걸릴 수 있어서) */
+const MIN_START_MS = 30_000;
+/** 바로빌 요청 하나의 시간 제한(남은 시간에 맞춰 줄임) */
+const CALL_TIMEOUT_MS = 25_000;
+/** 출금은 최근 120일, 세금계산서는 최근 150일(작성일자 기준, 정산 시작 한 달 전부터) — 바로빌은 한 번에 200일까지 */
+const BANK_DAYS = 120;
+const INVOICE_DAYS = 150;
+export const AUTO_CONFIRMED_BY = "홈택스 자동 대조";
+
+function fail(message: string, status = 400): never {
+  throw new DatabaseError("DATABASE_QUERY_FAILED", message, status);
+}
+
+function errorTexts(error: unknown) {
+  const cause = (error as { cause?: { message?: string } })?.cause;
+  return [error instanceof Error ? error.message : String(error), cause?.message ?? ""];
+}
+
+function isMissingTable(error: unknown) {
+  return errorTexts(error).some((text) => /no such table/i.test(text) && (text.includes("bank_transactions") || text.includes("purchase_tax_invoices")));
+}
+
+function isMissingSettlements(error: unknown) {
+  return errorTexts(error).some((text) => /no such table/i.test(text) && text.includes("supplier_settlements"));
+}
+
+let readyCache: boolean | null = null;
+let running: Promise<ReconcileSyncState> | null = null;
+
+/** migration 045 표가 이 DB에 있으면 true(같은 서버 안에서는 기억) */
+export async function purchaseReconcileReady(): Promise<boolean> {
+  if (readyCache !== null) return readyCache;
+  try {
+    await getDb().select({ id: bankTransactions.id }).from(bankTransactions).limit(1);
+    await getDb().select({ key: purchaseTaxInvoices.ntsSendKey }).from(purchaseTaxInvoices).limit(1);
+    readyCache = true;
+  } catch (error) {
+    if (!isMissingTable(error)) throw error;
+    readyCache = false;
+    console.warn("[purchase-reconcile] migration 045 표가 아직 없어 출금·세금계산서를 저장하지 않아요(운영 배포 뒤 자동으로 쓸 수 있음)");
+  }
+  return readyCache;
+}
+
+/** 테스트용 */
+export function resetPurchaseReconcileForTest() {
+  readyCache = null;
+  running = null;
+}
+
+const EMPTY_SYNC: ReconcileSyncState = { at: null, env: null, trigger: null, bank: null, invoices: null, autoConfirmed: 0 };
+
+export async function readReconcileSync(): Promise<ReconcileSyncState> {
+  const stored = await readSyncStore<Partial<ReconcileSyncState> | null>(RECONCILE_SYNC_KEY, null);
+  return stored && typeof stored === "object" ? { ...EMPTY_SYNC, ...stored } : EMPTY_SYNC;
+}
+
+async function readRules(): Promise<Record<string, CounterpartyRule>> {
+  const stored = await readSyncStore<unknown>(RECONCILE_RULES_KEY, {});
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return {};
+  const rules: Record<string, CounterpartyRule> = {};
+  for (const [key, value] of Object.entries(stored as Record<string, unknown>)) {
+    const item = value as Partial<CounterpartyRule> & { supplierName?: unknown };
+    if (item?.kind === "ignore") rules[key] = { kind: "ignore", by: typeof item.by === "string" ? item.by : null, at: typeof item.at === "string" ? item.at : null };
+    else if (item?.kind === "supplier" && typeof item.supplierName === "string" && item.supplierName) rules[key] = { kind: "supplier", supplierName: item.supplierName, by: typeof item.by === "string" ? item.by : null, at: typeof item.at === "string" ? item.at : null };
+  }
+  return rules;
+}
+
+// ── 바로빌 응답 읽기 ─────────────────────────────────────────────────────────────
+
+const text = (block: string, tag: string) => (xmlText(block, tag) ?? "").trim();
+
+/** "1,234" · "-5000" → 원(정수) */
+function amountOf(value: string) {
+  const number = Number(String(value ?? "").replace(/[^0-9.-]/g, ""));
+  return Number.isFinite(number) ? Math.round(number) : 0;
+}
+
+/** "20261214093015" · "20261214" → "2026-12-14" */
+function dateOf(value: string): string | null {
+  const digits = digitsOnly(value);
+  return digits.length >= 8 ? `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}` : null;
+}
+
+type BankAccountInfo = { num: string; bankName: string; alias: string };
+
+/** 계좌를 가르는 열쇠(계좌번호 SHA-256 앞 16자리) — 저장·화면에는 계좌번호 전체 대신 이것과 끝 4자리만 */
+export function bankAccountKey(num: string) {
+  return createHash("sha256").update(digitsOnly(num)).digest("hex").slice(0, 16);
+}
+
+export function parseBankAccounts(xml: string): { code: number | null; accounts: BankAccountInfo[] } {
+  const accounts: BankAccountInfo[] = [];
+  for (const block of xmlBlocks(xml, "BankAccountEx")) {
+    const raw = text(block, "BankAccountNum");
+    const code = barobillCodeOf(raw);
+    if (code !== null) {
+      if (accounts.length === 0) return { code, accounts: [] };
+      continue;
+    }
+    const num = digitsOnly(raw);
+    if (!num || accounts.some((account) => account.num === num)) continue;
+    accounts.push({ num, bankName: (text(block, "BankName") || text(block, "BankCode")).slice(0, 30), alias: text(block, "Alias").slice(0, 50) });
+  }
+  return { code: null, accounts };
+}
+
+type PagedRows<T> = { code: number | null; maxPage: number; rows: T[] };
+
+function pageHead(xml: string): { code: number | null; maxPage: number } {
+  const current = Number(text(xml, "CurrentPage") || NaN);
+  if (!Number.isFinite(current)) return { code: -10000, maxPage: 0 };
+  if (current < 0) return { code: current, maxPage: 0 };
+  return { code: null, maxPage: Math.max(0, Number(text(xml, "MaxPageNum")) || 0) };
+}
+
+export function parseBankLogs(xml: string, env: string, account: BankAccountInfo, now: string): PagedRows<typeof bankTransactions.$inferInsert> {
+  const head = pageHead(xml);
+  if (head.code !== null) return { ...head, rows: [] };
+  const rows: Array<typeof bankTransactions.$inferInsert> = [];
+  for (const block of xmlBlocks(xml, "BankAccountTransLog")) {
+    const ref = text(block, "TransRefKey");
+    const stamp = digitsOnly(text(block, "TransDT"));
+    const date = dateOf(stamp);
+    if (!ref || !date) continue;
+    const time = stamp.length >= 12 ? `${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14) || "00"}` : "00:00:00";
+    const withdraw = amountOf(text(block, "Withdraw"));
+    const deposit = amountOf(text(block, "Deposit"));
+    const directionText = text(block, "TransDirection");
+    const direction = directionText.includes("출금") || (withdraw > 0 && deposit === 0) ? "out" : directionText.includes("입금") || deposit > 0 ? "in" : "other";
+    const balance = text(block, "Balance");
+    const accountKey = bankAccountKey(account.num);
+    rows.push({
+      id: `${accountKey}|${ref.slice(0, 40)}`,
+      env,
+      accountKey,
+      accountTail: account.num.slice(-4),
+      bankName: account.bankName || null,
+      transRefKey: ref.slice(0, 40),
+      direction,
+      amount: direction === "in" ? deposit : withdraw,
+      balance: balance ? amountOf(balance) : null,
+      transAt: `${date}T${time}`,
+      transDate: date,
+      transType: text(block, "TransType").slice(0, 60) || null,
+      office: text(block, "TransOffice").slice(0, 60) || null,
+      remark1: text(block, "TransRemark1").slice(0, 120) || null,
+      remark2: text(block, "TransRemark2").slice(0, 120) || null,
+      memo: text(block, "Memo").slice(0, 120) || null,
+      importedAt: now,
+      updatedAt: now
+    });
+  }
+  return { ...head, rows };
+}
+
+export function parsePurchaseInvoices(xml: string, env: string, now: string): PagedRows<typeof purchaseTaxInvoices.$inferInsert> {
+  const head = pageHead(xml);
+  if (head.code !== null) return { ...head, rows: [] };
+  const rows: Array<typeof purchaseTaxInvoices.$inferInsert> = [];
+  for (const block of xmlBlocks(xml, "SimpleTaxInvoiceEx2")) {
+    const key = text(block, "NTSSendKey");
+    const writeDate = dateOf(text(block, "WriteDate"));
+    const corpNum = digitsOnly(text(block, "InvoicerCorpNum") || text(block, "CorpNum"));
+    if (!key || !writeDate || !corpNum) continue;
+    const late = text(block, "LateIssueYN");
+    rows.push({
+      ntsSendKey: key.slice(0, 40),
+      env,
+      taxType: Number(text(block, "TaxType")) || 1,
+      modifyCode: text(block, "ModifyCode") || "0",
+      purposeType: Number(text(block, "PurposeType")) || null,
+      writeDate,
+      issueDate: dateOf(text(block, "IssueDT")),
+      sendDate: dateOf(text(block, "NTSSendDT")),
+      invoicerCorpNum: corpNum,
+      invoicerName: (text(block, "InvoicerCorpName") || text(block, "CorpName")).slice(0, 120) || null,
+      invoicerCeo: (text(block, "InvoicerCEOName") || text(block, "CEOName")).slice(0, 60) || null,
+      supplyAmount: amountOf(text(block, "AmountTotal")),
+      taxAmount: amountOf(text(block, "TaxTotal")),
+      totalAmount: amountOf(text(block, "TotalAmount")),
+      itemName: text(block, "ItemName").slice(0, 120) || null,
+      lateIssue: late ? Number(late) || 0 : null,
+      importedAt: now,
+      updatedAt: now
+    });
+  }
+  return { ...head, rows };
+}
+
+async function upsertBank(rows: Array<typeof bankTransactions.$inferInsert>) {
+  for (let index = 0; index < rows.length; index += 25) {
+    await getDb().insert(bankTransactions).values(rows.slice(index, index + 25)).onConflictDoUpdate({
+      target: bankTransactions.id,
+      // 관리자가 정한 것(decision*)과 처음 가져온 때(importedAt)는 그대로
+      set: {
+        bankName: sql`excluded.bankName`,
+        direction: sql`excluded.direction`,
+        amount: sql`excluded.amount`,
+        balance: sql`excluded.balance`,
+        transAt: sql`excluded.transAt`,
+        transDate: sql`excluded.transDate`,
+        transType: sql`excluded.transType`,
+        office: sql`excluded.office`,
+        remark1: sql`excluded.remark1`,
+        remark2: sql`excluded.remark2`,
+        memo: sql`excluded.memo`,
+        updatedAt: sql`excluded.updatedAt`
+      }
+    });
+  }
+}
+
+async function upsertInvoices(rows: Array<typeof purchaseTaxInvoices.$inferInsert>) {
+  for (let index = 0; index < rows.length; index += 25) {
+    await getDb().insert(purchaseTaxInvoices).values(rows.slice(index, index + 25)).onConflictDoUpdate({
+      target: purchaseTaxInvoices.ntsSendKey,
+      set: {
+        env: sql`excluded.env`,
+        taxType: sql`excluded.taxType`,
+        modifyCode: sql`excluded.modifyCode`,
+        purposeType: sql`excluded.purposeType`,
+        writeDate: sql`excluded.writeDate`,
+        issueDate: sql`excluded.issueDate`,
+        sendDate: sql`excluded.sendDate`,
+        invoicerCorpNum: sql`excluded.invoicerCorpNum`,
+        invoicerName: sql`excluded.invoicerName`,
+        invoicerCeo: sql`excluded.invoicerCeo`,
+        supplyAmount: sql`excluded.supplyAmount`,
+        taxAmount: sql`excluded.taxAmount`,
+        totalAmount: sql`excluded.totalAmount`,
+        itemName: sql`excluded.itemName`,
+        lateIssue: sql`excluded.lateIssue`,
+        updatedAt: sql`excluded.updatedAt`
+      }
+    });
+  }
+}
+
+const ymd = (date: string) => date.replace(/-/g, "");
+
+function httpMessage(error: unknown) {
+  if (error instanceof BarobillHttpError) return error.message;
+  if (error instanceof DatabaseError) return error.message;
+  return "바로빌에 연결하지 못했어요. 잠시 뒤 다시 해 주세요.";
+}
+
+// ── 가져오기 ───────────────────────────────────────────────────────────────────
+
+/**
+ * 바로빌에서 통장 출금·받은 세금계산서를 가져와 저장하고, 운영 서버면 짝지어진 지급의 '발행 확인'을 저절로 합니다.
+ * 같은 서버에서 이미 가져오는 중이면 그 결과를 기다립니다. 바로빌 준비가 안 됐으면 까닭만 적고 끝냅니다.
+ */
+export async function syncPurchaseReconcile(options: { trigger: "cron" | "admin" | "view"; deadline?: number }): Promise<ReconcileSyncState> {
+  if (running) return running;
+  const deadline = options.deadline ?? Date.now() + DEFAULT_DEADLINE_MS;
+  running = (async () => {
+    try {
+      return await runSync(options.trigger, deadline);
+    } finally {
+      running = null;
+    }
+  })();
+  return running;
+}
+
+async function runSync(trigger: string, deadline: number): Promise<ReconcileSyncState> {
+  if (!(await purchaseReconcileReady())) return { ...EMPTY_SYNC, trigger };
+  const started = Date.now();
+  const left = () => deadline - Date.now();
+  if (left() < MIN_START_MS) {
+    // 아침 cron에서 정산 메일이 오래 걸린 날 등 — 마지막 결과는 그대로 두고 다음 가져오기(화면을 열 때)에서
+    console.info(`[purchase-reconcile] sync skipped ${JSON.stringify({ trigger, reason: "time", secondsLeft: Math.max(0, Math.round(left() / 1000)) })}`);
+    return { ...EMPTY_SYNC, trigger };
+  }
+  const overBudget = () => Date.now() - started > SYNC_BUDGET_MS || left() < 12_000;
+  const timeout = () => Math.max(2_000, Math.min(CALL_TIMEOUT_MS, left() - 5_000));
+  const now = new Date().toISOString();
+  const today = seoulDateKey();
+  const floor = settlementStartDate();
+  const bankFrom = [floor, addDays(today, -BANK_DAYS)].sort()[1];
+  const invoiceFrom = [addDays(floor, -31), addDays(today, -INVOICE_DAYS)].sort()[1];
+  const state: ReconcileSyncState = { at: now, env: barobillEnv(), trigger, bank: null, invoices: null, autoConfirmed: 0 };
+  let context: Awaited<ReturnType<typeof barobillContext>>;
+  try {
+    context = await barobillContext();
+  } catch (error) {
+    const message = httpMessage(error);
+    state.bank = { ok: false, error: message, rows: 0, from: null, to: null, partial: false, accounts: [] };
+    state.invoices = { ok: false, error: message, rows: 0, from: null, to: null, partial: false };
+    await writeSyncStore(RECONCILE_SYNC_KEY, state);
+    console.info(`[purchase-reconcile] sync skipped ${JSON.stringify({ trigger, reason: "barobill" })}`);
+    return state;
+  }
+  const { env, key, corpNum, userId } = context;
+  state.env = env;
+
+  // 통장 출금
+  const bank: NonNullable<ReconcileSyncState["bank"]> = { ok: false, error: null, rows: 0, from: bankFrom, to: today, partial: false, accounts: [] };
+  try {
+    const listed = parseBankAccounts(await callBarobill(env, "BANKACCOUNT", "GetBankAccountEx2", [["CERTKEY", key], ["CorpNum", corpNum], ["AvailOnly", 1]], timeout()));
+    if (listed.code !== null) {
+      bank.error = await barobillErrorMessage(env, listed.code);
+    } else if (listed.accounts.length === 0) {
+      bank.error = "바로빌에 등록된 계좌가 없어요. 아래 '바로빌에서 계좌 등록'으로 공급사에 보낼 때 쓰는 하나은행 계좌를 등록해 주세요(바로빌 계좌조회 월정액 · 은행 빠른조회 등록 필요).";
+    } else {
+      bank.accounts = listed.accounts.map((account) => ({ bankName: account.bankName, tail: account.num.slice(-4), alias: account.alias }));
+      for (const account of listed.accounts) {
+        for (let page = 1; page <= 50; page += 1) {
+          if (overBudget()) {
+            bank.partial = true;
+            break;
+          }
+          const parsed = parseBankLogs(await callBarobill(env, "BANKACCOUNT", "GetPeriodBankAccountTransLog", [
+            ["CERTKEY", key], ["CorpNum", corpNum], ["ID", userId], ["BankAccountNum", account.num],
+            ["StartDate", ymd(bankFrom)], ["EndDate", ymd(today)], ["TransDirection", 3], ["CountPerPage", 100], ["CurrentPage", page], ["OrderDirection", 1]
+          ], timeout()), env, account, now);
+          if (parsed.code !== null) {
+            bank.error = `${account.bankName || "계좌"} ${account.num.slice(-4)}: ${await barobillErrorMessage(env, parsed.code)}`;
+            break;
+          }
+          await upsertBank(parsed.rows);
+          bank.rows += parsed.rows.length;
+          if (page >= parsed.maxPage) break;
+        }
+        if (bank.partial) break;
+      }
+      bank.ok = !bank.error;
+    }
+  } catch (error) {
+    bank.error = httpMessage(error);
+  }
+  state.bank = bank;
+
+  // 받은 세금계산서·계산서(홈택스)
+  const invoices: ReconcileSyncPart = { ok: false, error: null, rows: 0, from: invoiceFrom, to: today, partial: false };
+  try {
+    for (const taxType of [1, 3]) {
+      for (let page = 1; page <= 50; page += 1) {
+        if (overBudget()) {
+          invoices.partial = true;
+          break;
+        }
+        const parsed = parsePurchaseInvoices(await callBarobill(env, "TI", "GetPeriodTaxInvoicePurchaseListEx", [
+          ["CERTKEY", key], ["CorpNum", corpNum], ["UserID", userId], ["TaxType", taxType], ["DateType", 1],
+          ["StartDate", ymd(invoiceFrom)], ["EndDate", ymd(today)], ["CountPerPage", 100], ["CurrentPage", page]
+        ], timeout()), env, now);
+        if (parsed.code !== null) {
+          invoices.error = await barobillErrorMessage(env, parsed.code);
+          break;
+        }
+        await upsertInvoices(parsed.rows);
+        invoices.rows += parsed.rows.length;
+        if (page >= parsed.maxPage) break;
+      }
+      if (invoices.error || invoices.partial) break;
+    }
+    invoices.ok = !invoices.error;
+  } catch (error) {
+    invoices.error = httpMessage(error);
+  }
+  state.invoices = invoices;
+
+  try {
+    state.autoConfirmed = await confirmMatched(env);
+  } catch (error) {
+    console.warn("[purchase-reconcile] auto confirm failed", error instanceof Error ? error.message : error);
+  }
+  await writeSyncStore(RECONCILE_SYNC_KEY, state);
+  console.info(`[purchase-reconcile] sync ${JSON.stringify({ trigger, env, seconds: Math.round((Date.now() - started) / 1000), accounts: bank.accounts.length, withdrawals: bank.rows, bankOk: bank.ok, invoices: invoices.rows, invoicesOk: invoices.ok, partial: bank.partial || invoices.partial, autoConfirmed: state.autoConfirmed })}`);
+  return state;
+}
+
+// ── 대조할 자료 읽기 ───────────────────────────────────────────────────────────
+
+function decisionOf(row: BankTransactionRow): ReconcileDecision | null {
+  if (row.decision === "ignore") return { kind: "ignore" };
+  if (row.decision === "supplier" && row.decisionSupplier) {
+    let refs: string[] = [];
+    try {
+      const parsed = JSON.parse(row.decisionRefs ?? "[]") as unknown;
+      if (Array.isArray(parsed)) refs = parsed.filter((item): item is string => typeof item === "string").slice(0, 20);
+    } catch {
+      refs = [];
+    }
+    return { kind: "supplier", supplierName: row.decisionSupplier, refs };
+  }
+  return null;
+}
+
+function partsOf(row: BankTransactionRow) {
+  return [row.remark1, row.remark2, row.transType, row.memo].filter((part): part is string => Boolean(part && part.trim()));
+}
+
+function kindOfKey(recordKey: string): { kind: ReconcilePayoutInput["kind"]; period: string } | null {
+  if (/^w:\d{4}-\d{2}-\d{2}$/.test(recordKey)) return { kind: "weekly", period: recordKey.slice(2) };
+  if (/^d:\d{4}-\d{2}-\d{2}$/.test(recordKey)) return { kind: "daily", period: recordKey.slice(2) };
+  if (/^\d{4}-\d{2}$/.test(recordKey)) return { kind: "monthly", period: recordKey };
+  return null;
+}
+
+type Loaded = {
+  today: string;
+  bankRows: BankTransactionRow[];
+  invoiceRows: PurchaseTaxInvoiceRow[];
+  payouts: ReconcilePayoutInput[];
+  goodsInfos: Map<string, GoodsInvoiceInfo>;
+  suppliers: ReconcileSupplierInput[];
+  rules: Record<string, CounterpartyRule>;
+  result: ReconcileResult;
+};
+
+async function loadAndReconcile(env: string): Promise<Loaded> {
+  const today = seoulDateKey();
+  const floor = settlementStartDate();
+  const db = getDb();
+  const [bankRows, invoiceRows, supplierRows, banks, rules] = await Promise.all([
+    db.select().from(bankTransactions).where(and(eq(bankTransactions.env, env), eq(bankTransactions.direction, "out"), gte(bankTransactions.transDate, floor))),
+    db.select().from(purchaseTaxInvoices).where(and(eq(purchaseTaxInvoices.env, env), gte(purchaseTaxInvoices.writeDate, addDays(floor, -31)))),
+    db.select({ id: suppliers.id, name: suppliers.name, businessNumber: suppliers.businessNumber, representative: suppliers.representative }).from(suppliers),
+    readSupplierBankAccounts(),
+    readRules()
+  ]);
+  let settlementRows: Array<typeof supplierSettlements.$inferSelect> = [];
+  try {
+    settlementRows = await db.select().from(supplierSettlements).where(ne(supplierSettlements.status, "pending"));
+  } catch (error) {
+    if (!isMissingSettlements(error)) throw error;
+  }
+  const records = settlementRows.flatMap((row) => {
+    const key = kindOfKey(row.month);
+    const period = key ? payoutPeriodOfKey(row.month) : null;
+    return key && period && period.end >= floor ? [{ row, key, period }] : [];
+  });
+  const recordKeys = [...new Set(records.map((item) => item.row.month))];
+  const [paidInfos, goodsInfos] = await Promise.all([readPaidInfos(recordKeys), readGoodsInvoices(recordKeys)]);
+  const payouts: ReconcilePayoutInput[] = records.map(({ row, key, period }) => {
+    const id = `${row.supplierName}|${row.month}`;
+    const paid = paidInfos.get(id) ?? null;
+    const goods = goodsInfos.get(id) ?? null;
+    const paidOn = paid?.paidOn || (row.paidAt ?? row.doneAt ?? "").slice(0, 10) || null;
+    return {
+      supplierName: row.supplierName,
+      recordKey: row.month,
+      kind: key.kind,
+      period: key.period,
+      start: period.start,
+      end: period.end,
+      paidOn: paidOn && /^\d{4}-\d{2}-\d{2}$/.test(paidOn) ? paidOn : null,
+      amount: paid ? paid.amount : row.payoutAmount,
+      amounts: [paid?.amount ?? 0, row.payoutAmount, row.saleAmount].filter((amount) => amount > 0),
+      goodsInvoice: { status: goods?.status ?? "waiting", approvalNo: goods?.approvalNo ?? null, issuedOn: goods?.issuedOn ?? null, confirmedBy: goods?.confirmedBy ?? null }
+    };
+  });
+  const supplierInputs: ReconcileSupplierInput[] = supplierRows.map((row) => ({
+    name: row.name,
+    businessNumber: digitsOnly(row.businessNumber),
+    names: [row.name, banks.get(row.id)?.accountHolder ?? "", row.representative ?? ""].filter((name) => name.trim().length >= 2)
+  }));
+  const withdrawals: ReconcileWithdrawalInput[] = bankRows.map((row) => ({
+    id: row.id,
+    date: row.transDate,
+    time: row.transAt.slice(11, 16),
+    amount: row.amount,
+    parts: partsOf(row),
+    counterpartyKey: counterpartyKeyOf([row.remark1, row.remark2]),
+    decision: decisionOf(row)
+  }));
+  const invoices: ReconcileInvoiceInput[] = invoiceRows.map((row) => ({
+    ntsSendKey: row.ntsSendKey,
+    corpNum: row.invoicerCorpNum,
+    corpName: row.invoicerName ?? "",
+    writeDate: row.writeDate,
+    issueDate: row.issueDate,
+    taxType: row.taxType,
+    supplyAmount: row.supplyAmount,
+    taxAmount: row.taxAmount,
+    totalAmount: row.totalAmount,
+    modifyCode: row.modifyCode ?? "0",
+    itemName: row.itemName
+  }));
+  const result = reconcilePurchases({ today, withdrawals, payouts, suppliers: supplierInputs, invoices, rules });
+  return { today, bankRows, invoiceRows, payouts, goodsInfos, suppliers: supplierInputs, rules, result };
+}
+
+/** 운영 서버에서만: 홈택스 세금계산서와 짝지어진(승인번호·금액·두 장 합·월 합계) 지급의 물품 대금 세금계산서를 '발행 확인' */
+async function confirmMatched(env: string, loaded?: Loaded): Promise<number> {
+  if (env !== "live") return 0;
+  const data = loaded ?? (await loadAndReconcile(env));
+  const invoiceByKey = new Map(data.invoiceRows.map((row) => [row.ntsSendKey, row]));
+  const now = new Date().toISOString();
+  let count = 0;
+  for (const obligation of data.result.obligations) {
+    const payout = obligation.payout;
+    if (obligation.source !== "payout" || !payout || payout.goodsInvoice.status === "confirmed") continue;
+    if (obligation.invoice.status !== "received" || !obligation.invoice.how || obligation.invoice.how === "manual") continue;
+    const first = invoiceByKey.get(obligation.invoice.keys[0] ?? "");
+    const existing = data.goodsInfos.get(obligation.id) ?? null;
+    await writeGoodsInvoice(payout.recordKey, payout.supplierName, {
+      status: "confirmed",
+      approvalNo: first ? formatApprovalNo(first.ntsSendKey).slice(0, 40) : existing?.approvalNo ?? null,
+      issuedOn: first?.writeDate ?? existing?.issuedOn ?? null,
+      reportedAt: existing?.reportedAt ?? null,
+      reportedBy: existing?.reportedBy ?? null,
+      confirmedAt: now,
+      confirmedBy: AUTO_CONFIRMED_BY
+    });
+    count += 1;
+  }
+  if (count > 0) console.info(`[purchase-reconcile] auto confirmed ${count}`);
+  return count;
+}
+
+// ── 화면 ───────────────────────────────────────────────────────────────────────
+
+function invoiceSummary(items: ObligationResult[], invoiceByKey: Map<string, PurchaseTaxInvoiceRow>): ReconcileInvoiceSummary | null {
+  const combined = combineInvoiceStatus(items);
+  if (!combined) return null;
+  return {
+    status: combined.status,
+    how: combined.how,
+    expected: combined.expected,
+    received: combined.received,
+    deadline: combined.deadline,
+    invoices: combined.keys.flatMap((key) => {
+      const row = invoiceByKey.get(key);
+      return row ? [{ key: formatApprovalNo(row.ntsSendKey), writeDate: row.writeDate, total: row.totalAmount, taxType: row.taxType, corpName: row.invoicerName ?? "" }] : [];
+    })
+  };
+}
+
+function payoutBrief(obligation: ObligationResult): ReconcilePayoutBrief | null {
+  const payout = obligation.payout;
+  if (!payout) return null;
+  return { id: obligation.id, supplierName: payout.supplierName, kind: payout.kind, period: payout.period, start: payout.start, end: payout.end, amount: payout.amount, paidOn: payout.paidOn };
+}
+
+async function barobillReadiness(): Promise<{ ready: boolean; problem: string | null }> {
+  if (!String(process.env.BAROBILL_CERT_KEY ?? "").trim()) return { ready: false, problem: "서버에 바로빌 연동인증키가 없어요(Vercel 환경 변수 BAROBILL_CERT_KEY)." };
+  const settings = await readBarobillSettings();
+  if (!settings.userId) return { ready: false, problem: "위 '바로빌 연결' 칸에서 두고홀딩스 바로빌 아이디를 먼저 넣어 주세요." };
+  return { ready: true, problem: null };
+}
+
+/** 그 달 대조(읽기만 — 값을 바꾸지 않음). 출금 = 그 달 출금 · 세금계산서 상태 = 그 달에 보낸 것 */
+export async function getPurchaseReconcile(monthInput: unknown): Promise<PurchaseReconcileView> {
+  if (!isTaxInvoiceMonth(monthInput)) fail("달을 YYYY-MM 형식으로 골라 주세요.");
+  const month = monthInput;
+  const env = barobillEnv();
+  const [ready, sync, barobill] = await Promise.all([purchaseReconcileReady(), readReconcileSync(), barobillReadiness()]);
+  const stale = !sync.at || sync.env !== env || Date.now() - Date.parse(sync.at) > STALE_MS;
+  const empty: PurchaseReconcileView = {
+    month,
+    env,
+    ready,
+    sync,
+    stale: ready && barobill.ready && stale,
+    barobill,
+    hasBankData: false,
+    totals: { withdrawals: 0, withdrawalAmount: 0, linked: 0, noRecord: 0, unknown: 0, ignored: 0, received: 0, partial: 0, waiting: 0, missing: 0, missingAmount: 0 },
+    withdrawals: [],
+    payoutsWithoutBank: [],
+    supplierInvoices: [],
+    otherInvoices: { count: 0, amount: 0 },
+    open: { missing: 0, missingAmount: 0, months: [] },
+    suppliers: []
+  };
+  if (!ready) return empty;
+  const data = await loadAndReconcile(env);
+  const { result } = data;
+  const obligationById = new Map(result.obligations.map((obligation) => [obligation.id, obligation]));
+  const invoiceByKey = new Map(data.invoiceRows.map((row) => [row.ntsSendKey, row]));
+  const bankById = new Map(data.bankRows.map((row) => [row.id, row]));
+  const businessOf = new Map(data.suppliers.map((supplier) => [supplier.name, supplier.businessNumber]));
+  const noBusiness = (name: string | null) => Boolean(name) && (businessOf.get(name!) ?? "").length !== 10;
+  const inMonth = (date: string | null) => Boolean(date && date.slice(0, 7) === month);
+
+  const withdrawals = result.withdrawals
+    .filter((item) => inMonth(item.date))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time))
+    .map((item) => {
+      const row = bankById.get(item.id)!;
+      const owed = item.obligationIds.map((id) => obligationById.get(id)).filter((obligation): obligation is ObligationResult => Boolean(obligation));
+      const names = [...new Set(owed.map((obligation) => obligation.supplierName))];
+      return {
+        id: item.id,
+        date: item.date,
+        time: item.time,
+        amount: item.amount,
+        account: `${row.bankName ?? "계좌"} ${row.accountTail}`,
+        text: item.parts.join(" · "),
+        status: item.status,
+        how: item.how,
+        supplierName: item.supplierName,
+        candidates: item.candidates,
+        decided: row.decision !== null,
+        rulable: Boolean(item.counterpartyKey),
+        payouts: owed.map(payoutBrief).filter((brief): brief is ReconcilePayoutBrief => Boolean(brief)),
+        invoice: invoiceSummary(owed, invoiceByKey),
+        noBusinessNumber: names.some((name) => noBusiness(name))
+      };
+    });
+
+  // 그 달에 보낸 것(지급 기록 입금일 · 지급 기록 없는 출금일)의 세금계산서 상태
+  const monthObligations = result.obligations.filter((obligation) => inMonth(obligation.paidOn ?? obligation.end));
+  const hasBankData = data.bankRows.length > 0;
+  const payoutsWithoutBank = hasBankData
+    ? monthObligations.filter((obligation) => obligation.source === "payout" && obligation.withdrawalIds.length === 0).map((obligation) => ({
+      ...payoutBrief(obligation)!,
+      invoice: invoiceSummary([obligation], invoiceByKey)!,
+      noBusinessNumber: noBusiness(obligation.supplierName)
+    }))
+    : [];
+  const supplierInvoices = result.invoices
+    .filter((invoice) => invoice.supplierName && inMonth(invoice.writeDate))
+    .sort((a, b) => b.writeDate.localeCompare(a.writeDate) || a.supplierName!.localeCompare(b.supplierName!, "ko") || a.ntsSendKey.localeCompare(b.ntsSendKey))
+    .map((invoice) => {
+      const row = invoiceByKey.get(invoice.ntsSendKey);
+      return {
+        key: formatApprovalNo(invoice.ntsSendKey),
+        writeDate: invoice.writeDate,
+        issueDate: invoice.issueDate,
+        supplierName: invoice.supplierName!,
+        corpName: invoice.corpName,
+        total: invoice.totalAmount,
+        supply: invoice.supplyAmount,
+        tax: invoice.taxAmount,
+        taxType: invoice.taxType,
+        modified: invoice.modifyCode !== "0" && invoice.modifyCode !== "",
+        itemName: invoice.itemName,
+        late: row?.lateIssue === 1,
+        linked: invoice.obligationIds.some((id) => obligationById.get(id)?.invoice.status === "received")
+      };
+    });
+  const others = result.invoices.filter((invoice) => !invoice.supplierName && inMonth(invoice.writeDate));
+  const missingAll = result.obligations.filter((obligation) => obligation.invoice.status === "missing");
+  const count = (status: string) => monthObligations.filter((obligation) => obligation.invoice.status === status).length;
+  return {
+    ...empty,
+    hasBankData,
+    totals: {
+      withdrawals: withdrawals.length,
+      withdrawalAmount: withdrawals.reduce((sum, item) => sum + item.amount, 0),
+      linked: withdrawals.filter((item) => item.status === "linked").length,
+      noRecord: withdrawals.filter((item) => item.status === "no_record").length,
+      unknown: withdrawals.filter((item) => item.status === "unknown").length,
+      ignored: withdrawals.filter((item) => item.status === "ignored").length,
+      received: count("received"),
+      partial: count("partial"),
+      waiting: count("waiting"),
+      missing: count("missing"),
+      missingAmount: monthObligations.filter((obligation) => obligation.invoice.status === "missing").reduce((sum, obligation) => sum + obligation.amount, 0)
+    },
+    withdrawals,
+    payoutsWithoutBank,
+    supplierInvoices,
+    otherInvoices: { count: others.length, amount: others.reduce((sum, invoice) => sum + invoice.totalAmount, 0) },
+    open: {
+      missing: missingAll.length,
+      missingAmount: missingAll.reduce((sum, obligation) => sum + obligation.amount, 0),
+      months: [...new Set(missingAll.map((obligation) => (obligation.paidOn ?? obligation.end).slice(0, 7)))].sort()
+    },
+    suppliers: data.suppliers.map((supplier) => supplier.name).sort((a, b) => a.localeCompare(b, "ko"))
+  };
+}
+
+// ── 관리자가 정하기 ─────────────────────────────────────────────────────────────
+
+export type ReconcileDecisionInput = { id: string; decision: "ignore" | "supplier" | "clear"; supplierName?: string | null; remember?: boolean };
+
+/** 출금 하나를 '공급사 지급 아님' · '이 공급사' · 원래대로. remember면 같은 받는 분의 다음 출금에도(규칙) */
+export async function decideWithdrawal(input: ReconcileDecisionInput, by: string | null) {
+  if (!(await purchaseReconcileReady())) fail("운영 배포 뒤에 쓸 수 있어요(출금 대조 표가 아직 없음).", 409);
+  const db = getDb();
+  const row = (await db.select().from(bankTransactions).where(eq(bankTransactions.id, input.id)).limit(1))[0];
+  if (!row) fail("출금을 찾지 못했어요. 새로 읽어 주세요.", 404);
+  let supplierName: string | null = null;
+  if (input.decision === "supplier") {
+    const name = String(input.supplierName ?? "").trim();
+    const found = name ? (await db.select({ name: suppliers.name }).from(suppliers).where(eq(suppliers.name, name)).limit(1))[0] : undefined;
+    if (!found) fail("공급사를 골라 주세요(공급사 관리에 있는 이름).");
+    supplierName = found.name;
+  }
+  const now = new Date().toISOString();
+  const who = by ? by.slice(0, 120) : null;
+  await db.update(bankTransactions).set(input.decision === "clear"
+    ? { decision: null, decisionSupplier: null, decisionRefs: null, decisionBy: who, decisionAt: now }
+    : { decision: input.decision, decisionSupplier: supplierName, decisionRefs: "[]", decisionBy: who, decisionAt: now }).where(eq(bankTransactions.id, row.id));
+  const key = counterpartyKeyOf([row.remark1, row.remark2]);
+  let remembered = false;
+  if (input.remember && key) {
+    const rules = await readRules();
+    if (input.decision === "clear") delete rules[key];
+    else rules[key] = input.decision === "ignore" ? { kind: "ignore", by: who, at: now } : { kind: "supplier", supplierName: supplierName!, by: who, at: now };
+    await writeSyncStore(RECONCILE_RULES_KEY, rules);
+    remembered = true;
+  }
+  console.info(`[purchase-reconcile] decide ${JSON.stringify({ decision: input.decision, remembered })}`);
+  let autoConfirmed = 0;
+  try {
+    autoConfirmed = await confirmMatched(barobillEnv());
+  } catch (error) {
+    console.warn("[purchase-reconcile] auto confirm failed", error instanceof Error ? error.message : error);
+  }
+  return { id: row.id, decision: input.decision, supplierName, remembered, autoConfirmed };
+}
+
+// ── 바로빌 화면(계좌 등록 · 홈택스 매입 조회 신청) ─────────────────────────────
+
+export async function getReconcileBarobillUrl(page: "bank" | "hometax"): Promise<{ page: "bank" | "hometax"; url: string; env: string }> {
+  const { env, key, corpNum, userId } = await barobillContext();
+  let result: string;
+  try {
+    result = page === "bank"
+      ? await callBarobillString(env, "GetBankAccountManagementURL", [["CERTKEY", key], ["CorpNum", corpNum], ["ID", userId], ["PWD", ""]], "BANKACCOUNT")
+      : await callBarobillString(env, "GetTaxInvoiceScrapRequestURL", [["CERTKEY", key], ["CorpNum", corpNum], ["UserID", userId], ["PWD", ""]]);
+  } catch (error) {
+    fail(httpMessage(error), 502);
+  }
+  const code = barobillCodeOf(result);
+  if (code !== null) fail(await barobillErrorMessage(env, code));
+  if (!/^https?:\/\//i.test(result)) fail("바로빌이 주소를 돌려주지 않았어요. 잠시 뒤 다시 해 주세요.", 502);
+  console.info(`[purchase-reconcile] barobill page ${JSON.stringify({ env, page })}`);
+  return { page, url: result, env };
+}

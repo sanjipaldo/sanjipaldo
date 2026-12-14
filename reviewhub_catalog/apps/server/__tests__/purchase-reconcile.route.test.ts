@@ -1,0 +1,395 @@
+// 통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서 대조(2026-12-14 — services/purchase-reconcile.ts · 공용 규칙 packages/shared/src/purchase-reconcile.ts).
+// 진짜 바로빌·은행·홈택스에는 접속하지 않습니다: 가짜 바로빌(계좌조회 GetBankAccountEx2·GetPeriodBankAccountTransLog,
+// 홈택스 매입 GetPeriodTaxInvoicePurchaseListEx)이 하나은행 출금·매입 세금계산서를 돌려줍니다. 오늘은 2026-12-14로 고정합니다.
+//  · 출금 → 공급사: 받는 분 이름(공급사 이름·예금주) · 대량이체(같은 날 지급 기록 두 개의 합) · 지급 기록 없음 · 확인 필요 → 공급사 아님(같은 받는 분 규칙)
+//  · 지급 → 세금계산서: 금액이 같은 한 장 · 과세 + 면세 두 장 합 · 공급사가 알려 준 승인번호 · 금액 다름 · 기다리는 중 · 미발행(기한 지남)
+//  · 운영 서버(live)에서만 짝지어진 지급의 물품 대금 세금계산서 '발행 확인'을 저절로 · 시험 서버는 정산 기록을 바꾸지 않음
+//  · 응답·기록에 계좌번호 전체·연동인증키가 나오지 않음 · 045 표가 없는 DB(운영 배포 전 미리보기)는 ready false
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { SUPPLIER_GOODS_INVOICE_KEY_PREFIX, SUPPLIER_PAID_KEY_PREFIX } from "@repo/shared/supplier-portal";
+import { counterpartyKeyOf, findSubsetSum, invoiceDeadline, nameCandidates, reconcilePurchases, type PurchaseReconcileView } from "@repo/shared/purchase-reconcile";
+
+process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "purchase-reconcile-")), "test.db")}`;
+const { default: app } = await import("../_core/create-app");
+const { executeSql } = await import("../_core/db");
+const { applyMigrations, fetchWithAuth, resetDatabase, signUpAndGetToken } = await import("../_test/helpers");
+const client = await import("../services/barobill-client");
+const barobill = await import("../services/barobill");
+const reconcile = await import("../services/purchase-reconcile");
+
+// 시험용 가짜 키(UUID 모양 — 진짜 키 아님). 응답에 이 글자가 나오면 안 됨
+const FAKE_KEY = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+const ACCOUNT = "12345678901234";
+const SUPPLIER = { businessNumber: "111-22-33333", branchNumber: "", companyName: "(주)두고홀딩스", ceoName: "두대표", address: "서울시 마포구 1", businessType: "도소매", businessItem: "농축수산물", email: "tax@doogo.test" };
+const TODAY = new Date("2026-12-14T03:00:00.000Z");
+
+type Call = { method: string; body: string };
+let calls: Call[] = [];
+let bankPages: string[][] = [];
+let invoices: { taxable: string[]; exempt: string[] } = { taxable: [], exempt: [] };
+let accountsXml = "";
+
+function envelope(method: string, inner: string) {
+  return `<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><${method}Response xmlns="http://ws.baroservice.com/"><${method}Result>${inner}</${method}Result></${method}Response></soap:Body></soap:Envelope>`;
+}
+
+const tag = (body: string, name: string) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(body)?.[1] ?? "";
+
+/** 하나은행 출금 한 줄(받는 분 이름은 비고1) */
+function log(ref: string, at: string, withdraw: number, remark1: string, remark2 = "") {
+  return `<BankAccountTransLog><CorpNum>1112233333</CorpNum><BankAccountNum>${ACCOUNT}</BankAccountNum><TransRefKey>${ref}</TransRefKey><TransDirection>출금</TransDirection><Withdraw>${withdraw}</Withdraw><Deposit>0</Deposit><Balance>9000000</Balance><TransDT>${at}</TransDT><TransType>인터넷</TransType><TransOffice>하나은행</TransOffice><TransRemark1>${remark1}</TransRemark1><TransRemark2>${remark2}</TransRemark2><CurrencyCode>KRW</CurrencyCode><CmsCode></CmsCode><Memo></Memo></BankAccountTransLog>`;
+}
+
+/** 매입 세금계산서(taxType 1 과세 · 3 면세) */
+function invoice(key: string, writeDate: string, corpNum: string, name: string, supply: number, tax: number, taxType: 1 | 3) {
+  return `<SimpleTaxInvoiceEx2><NTSSendKey>${key}</NTSSendKey><NTSSendDT>${writeDate}150000</NTSSendDT><IssueDT>${writeDate}100000</IssueDT><WriteDate>${writeDate}</WriteDate><ModifyCode>0</ModifyCode><TaxType>${taxType}</TaxType><PurposeType>1</PurposeType><InvoicerCorpNum>${corpNum}</InvoicerCorpNum><InvoicerCorpName>${name}</InvoicerCorpName><InvoicerCEOName>대표</InvoicerCEOName><InvoiceeCorpNum>1112233333</InvoiceeCorpNum><InvoiceeCorpName>(주)두고홀딩스</InvoiceeCorpName><AmountTotal>${supply}</AmountTotal><TaxTotal>${tax}</TaxTotal><TotalAmount>${supply + tax}</TotalAmount><ItemName>농산물</ItemName><CorpNum>${corpNum}</CorpNum><CorpName>${name}</CorpName><LateIssueYN>0</LateIssueYN></SimpleTaxInvoiceEx2>`;
+}
+
+function answer(method: string, body: string): string {
+  if (method === "GetCorpMemberContacts") return "<Contact><ID>doogo_holdings</ID><ContactName>정산 담당</ContactName></Contact>";
+  if (method === "GetBankAccountEx2") return accountsXml;
+  if (method === "GetPeriodBankAccountTransLog") {
+    const page = Number(tag(body, "CurrentPage")) || 1;
+    const items = bankPages[page - 1] ?? [];
+    return `<CurrentPage>${page}</CurrentPage><CountPerPage>100</CountPerPage><MaxIndex>${bankPages.flat().length}</MaxIndex><MaxPageNum>${bankPages.length}</MaxPageNum><BankAccountLogList>${items.join("")}</BankAccountLogList>`;
+  }
+  if (method === "GetPeriodTaxInvoicePurchaseListEx") {
+    const items = tag(body, "TaxType") === "3" ? invoices.exempt : invoices.taxable;
+    return `<CurrentPage>1</CurrentPage><MaxIndex>${items.length}</MaxIndex><CountPerPage>100</CountPerPage><MaxPageNum>1</MaxPageNum><SimpleTaxInvoiceEx2List>${items.join("")}</SimpleTaxInvoiceEx2List>`;
+  }
+  if (method === "GetBankAccountManagementURL") return "https://test.barobill.co.kr/bankaccount/manage?token=abc";
+  if (method === "GetTaxInvoiceScrapRequestURL") return "https://test.barobill.co.kr/hometax/c_req_ti.asp?token=abc";
+  if (method === "GetErrString") return "바로빌 오류";
+  return "";
+}
+
+beforeAll(async () => {
+  await applyMigrations();
+});
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(TODAY);
+  await resetDatabase();
+  reconcile.resetPurchaseReconcileForTest();
+  barobill.resetBarobillForTest();
+  for (const table of ["baljuora_sync_store", "suppliers", "supplier_settlements", "bank_transactions", "purchase_tax_invoices"]) await executeSql(`DELETE FROM ${table}`);
+  calls = [];
+  accountsXml = `<BankAccountEx><CollectCycle>HOUR1</CollectCycle><BankCode>HANA</BankCode><BankName>하나은행</BankName><BankAccountType>C</BankAccountType><BankAccountNum>${ACCOUNT}</BankAccountNum><Alias>공급사 지급</Alias><Usage>지급</Usage></BankAccountEx>`;
+  bankPages = [];
+  invoices = { taxable: [], exempt: [] };
+  process.env.BAROBILL_CERT_KEY = FAKE_KEY;
+  delete process.env.BAROBILL_ENV;
+  client.setBarobillTransportForTest(async (_url, init) => {
+    const method = (init.headers.SOAPAction ?? "").replace(/^"http:\/\/ws\.baroservice\.com\//, "").replace(/"$/, "");
+    calls.push({ method, body: init.body });
+    return { status: 200, text: async () => envelope(method, answer(method, init.body)) };
+  });
+});
+
+afterEach(() => {
+  client.setBarobillTransportForTest(null);
+  vi.useRealTimers();
+  delete process.env.BAROBILL_CERT_KEY;
+  delete process.env.BAROBILL_ENV;
+  delete process.env.CRON_SECRET;
+});
+
+async function adminToken() {
+  const user = await signUpAndGetToken(app);
+  await executeSql("UPDATE user SET role = ?, emailVerified = 1 WHERE id = ?", ["admin", user.userId!]);
+  return user.token;
+}
+
+async function call<T>(admin: string | null, path: string, method = "GET", body?: unknown) {
+  const init = body === undefined ? { method } : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const res = admin ? await fetchWithAuth(app, admin, `/api/baljuora${path}`, init) : await app.fetch(new Request(`http://localhost/api/baljuora${path}`, init));
+  const text = await res.text();
+  const parsed = JSON.parse(text) as { ok: boolean; data: T; error?: { message?: string } };
+  return { status: res.status, ok: parsed.ok, data: parsed.data, message: parsed.error?.message, text };
+}
+
+async function supplier(name: string, businessNumber: string, extra: { representative?: string; holder?: string } = {}) {
+  const id = `sup-${name}`;
+  await executeSql("INSERT INTO suppliers (id, name, businessNumber, representative, isActive, createdAt, updatedAt) VALUES (?, ?, ?, ?, 1, '2026-11-01', '2026-11-01')", [id, name, businessNumber, extra.representative ?? null]);
+  return { id, holder: extra.holder };
+}
+
+async function payout(supplierName: string, recordKey: string, amount: number, paidOn: string) {
+  await executeSql("INSERT INTO supplier_settlements (id, supplierName, month, status, saleAmount, commissionRate, commission, payoutAmount, paidAt, createdAt, updatedAt) VALUES (?, ?, ?, 'paid', ?, 10, 0, ?, ?, ?, ?)", [`${supplierName}-${recordKey}`, supplierName, recordKey, amount, amount, `${paidOn}T01:00:00.000Z`, paidOn, paidOn]);
+  await executeSql("INSERT INTO baljuora_sync_store (key, value, updatedAt) VALUES (?, ?, ?)", [`${SUPPLIER_PAID_KEY_PREFIX}${recordKey}|${supplierName}`, JSON.stringify({ amount, paidOn, payoutAmount: amount, periodStart: "2026-11-30", by: "admin", at: `${paidOn}T01:00:00.000Z` }), paidOn]);
+}
+
+async function seed(admin: string) {
+  const hometax = await call(admin, "/admin/hometax/settings", "PUT", { supplier: SUPPLIER });
+  expect(hometax.ok, hometax.message).toBe(true);
+  const saved = await call(admin, "/admin/tax-invoices/barobill/settings", "PUT", { userId: "doogo_holdings" });
+  expect(saved.ok, saved.message).toBe(true);
+  await supplier("봄날농원", "2208100001");
+  const bada = await supplier("바다상회", "3338100002", { representative: "이바다", holder: "김철수" });
+  await supplier("하늘과수원", "5558100004");
+  await supplier("구름유통", "6668100005");
+  await supplier("산들농장", "4448100003");
+  await supplier("들녘농원", "7778100006");
+  await executeSql("INSERT INTO baljuora_sync_store (key, value, updatedAt) VALUES (?, ?, ?)", ["supplier_bank_accounts", JSON.stringify({ [bada.id]: { bankName: "농협은행", accountNumber: "3020000000001", accountHolder: "김철수", updatedAt: "2026-11-01", updatedBy: null } }), "2026-11-01"]);
+  // 12월 1주(11/30~12/6) 정산: 봄날농원 · 바다상회 12/8 지급, 하늘과수원 · 구름유통 12/9 대량이체 · 들녘농원 11월 월 정산 11/30 지급
+  await payout("봄날농원", "w:2026-11-30", 1_200_000, "2026-12-08");
+  await payout("바다상회", "w:2026-11-30", 550_000, "2026-12-08");
+  await payout("하늘과수원", "w:2026-11-30", 300_000, "2026-12-09");
+  await payout("구름유통", "w:2026-11-30", 200_000, "2026-12-09");
+  await payout("들녘농원", "2026-11", 800_000, "2026-11-30");
+  // 하늘과수원은 공급사 센터에서 '세금계산서 발행했어요'(승인번호)를 눌러 둠
+  await executeSql("INSERT INTO baljuora_sync_store (key, value, updatedAt) VALUES (?, ?, ?)", [`${SUPPLIER_GOODS_INVOICE_KEY_PREFIX}w:2026-11-30|하늘과수원`, JSON.stringify({ status: "reported", approvalNo: "20261207-41000000-00000099", issuedOn: "2026-12-07", reportedAt: "2026-12-07T05:00:00.000Z", reportedBy: "하늘과수원", confirmedAt: null, confirmedBy: null }), "2026-12-07"]);
+  bankPages = [
+    [
+      log("R-0001", "20261130101500", 800_000, "들녘농원"),
+      log("R-0101", "20261208101500", 1_200_000, "봄날농원"),
+      log("R-0102", "20261208103000", 550_000, "김철수"),
+      log("R-0103", "20261209090000", 500_000, "대량이체", "2건")
+    ],
+    [
+      log("R-0104", "20261210090000", 2_000_000, "건물임대료", "12월분"),
+      log("R-0105", "20261210113000", 700_000, "산들농장")
+    ]
+  ];
+  invoices = {
+    taxable: [
+      invoice("202612064100000000000011", "20261206", "3338100002", "바다상회", 300_000, 30_000, 1),
+      invoice("202612104100000000000066", "20261210", "4448100003", "산들농장", 590_909, 59_091, 1),
+      invoice("202612054100000000000077", "20261205", "9998100009", "한빛통신", 50_000, 5_000, 1)
+    ],
+    exempt: [
+      invoice("202612064100000000000001", "20261206", "2208100001", "봄날농원", 1_200_000, 0, 3),
+      invoice("202612064100000000000012", "20261206", "3338100002", "바다상회", 220_000, 0, 3),
+      invoice("202612074100000000000099", "20261207", "5558100004", "하늘과수원", 300_000, 0, 3)
+    ]
+  };
+}
+
+type Row = PurchaseReconcileView["withdrawals"][number];
+const byText = (view: PurchaseReconcileView, text: string) => view.withdrawals.find((row) => row.text.startsWith(text)) as Row;
+
+async function goodsInvoice(supplierName: string, recordKey: string) {
+  const rows = await executeSql("SELECT value FROM baljuora_sync_store WHERE key = ?", [`${SUPPLIER_GOODS_INVOICE_KEY_PREFIX}${recordKey}|${supplierName}`]);
+  const value = (rows as unknown as { rows: Array<{ value: string }> }).rows?.[0]?.value;
+  return value ? JSON.parse(value) as { status: string; approvalNo: string | null; issuedOn: string | null; confirmedBy: string | null; reportedBy: string | null } : null;
+}
+
+describe("공용 대조 규칙", () => {
+  it("받는 분 이름: 공급사 이름·예금주가 보이면 그 공급사, 잘린 이름도 · 두 글자 이름은 비고와 같을 때만", () => {
+    const suppliers = [
+      { name: "농업회사법인 봄날농원(주)", businessNumber: "", names: ["농업회사법인 봄날농원(주)"] },
+      { name: "바다상회", businessNumber: "", names: ["바다상회", "김철수"] },
+      { name: "다온", businessNumber: "", names: ["다온"] }
+    ];
+    expect(nameCandidates(["타행이체", "김철수"], suppliers)).toEqual(["바다상회"]);
+    expect(nameCandidates(["농업회사법인봄날농"], suppliers)).toEqual(["농업회사법인 봄날농원(주)"]);
+    expect(nameCandidates(["다온"], suppliers)).toEqual(["다온"]);
+    expect(nameCandidates(["다온마트상사"], suppliers)).toEqual([]);
+    expect(nameCandidates(["건물임대료"], suppliers)).toEqual([]);
+  });
+
+  it("같은 받는 분 규칙 열쇠는 숫자를 빼서 달이 바뀌어도 같음 · 대량이체 합 · 기한(다음 달 10일, 입금일 + 7일이 늦으면 그날)", () => {
+    expect(counterpartyKeyOf(["건물임대료", "12월분"])).toBe(counterpartyKeyOf(["건물 임대료", "1월분"]));
+    expect(findSubsetSum([300_000, 200_000, 150_000], (value) => value, 500_000)?.sort()).toEqual([200_000, 300_000]);
+    expect(findSubsetSum([300_000], (value) => value, 300_000)).toBeNull();
+    expect(invoiceDeadline("2026-12-06", "2026-12-08")).toBe("2027-01-10");
+    expect(invoiceDeadline("2026-11-30", "2027-01-08")).toBe("2027-01-15");
+  });
+
+  it("같은 달 합계: 주 정산 두 번을 한 달 치 한 장으로 받으면 둘 다 받음", () => {
+    const goods = { status: "waiting" as const, approvalNo: null, issuedOn: null, confirmedBy: null };
+    const result = reconcilePurchases({
+      today: "2026-12-14",
+      withdrawals: [],
+      payouts: [
+        { supplierName: "봄날농원", recordKey: "w:2026-11-02", kind: "weekly", period: "2026-11-02", start: "2026-11-02", end: "2026-11-08", paidOn: "2026-11-10", amount: 100_000, amounts: [100_000], goodsInvoice: goods },
+        { supplierName: "봄날농원", recordKey: "w:2026-11-09", kind: "weekly", period: "2026-11-09", start: "2026-11-09", end: "2026-11-15", paidOn: "2026-11-17", amount: 150_000, amounts: [150_000], goodsInvoice: goods }
+      ],
+      suppliers: [{ name: "봄날농원", businessNumber: "2208100001", names: ["봄날농원"] }],
+      invoices: [{ ntsSendKey: "K1", corpNum: "2208100001", corpName: "봄날농원", writeDate: "2026-11-30", issueDate: "2026-12-05", taxType: 3, supplyAmount: 250_000, taxAmount: 0, totalAmount: 250_000, modifyCode: "0", itemName: null }],
+      rules: {}
+    });
+    expect(result.obligations.map((item) => [item.invoice.status, item.invoice.how])).toEqual([["received", "month"], ["received", "month"]]);
+  });
+});
+
+describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => {
+  it("가져오기 → 받는 분 이름·예금주·대량이체로 지급과 짝 · 세금계산서 한 장·두 장 합·승인번호 · 금액 다름 · 미발행 · 계좌번호 전체는 응답에 없음", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    const before = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
+    expect(before.ok, before.message).toBe(true);
+    expect(before.data).toMatchObject({ ready: true, stale: true, barobill: { ready: true }, withdrawals: [] });
+
+    const synced = await call<{ bank: { rows: number; ok: boolean; accounts: Array<{ bankName: string; tail: string }> }; invoices: { rows: number; ok: boolean }; autoConfirmed: number }>(admin, "/admin/tax-invoices/reconcile/sync", "POST", { trigger: "view" });
+    expect(synced.ok, synced.message).toBe(true);
+    expect(synced.data.bank).toMatchObject({ ok: true, rows: 6, accounts: [{ bankName: "하나은행", tail: "1234" }] });
+    expect(synced.data.invoices).toMatchObject({ ok: true, rows: 6 });
+    expect(synced.data.autoConfirmed).toBe(0); // 시험 서버: 정산 기록을 바꾸지 않음
+    // 출금만(TransDirection 3) · 100건씩 · 두 쪽 · 홈택스는 과세+영세(1)·면세(3)
+    const logCalls = calls.filter((item) => item.method === "GetPeriodBankAccountTransLog");
+    expect(logCalls.map((item) => [tag(item.body, "TransDirection"), tag(item.body, "CountPerPage"), tag(item.body, "CurrentPage"), tag(item.body, "ID")])).toEqual([["3", "100", "1", "doogo_holdings"], ["3", "100", "2", "doogo_holdings"]]);
+    expect(calls.filter((item) => item.method === "GetPeriodTaxInvoicePurchaseListEx").map((item) => tag(item.body, "TaxType"))).toEqual(["1", "3"]);
+
+    const view = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
+    expect(view.ok, view.message).toBe(true);
+    expect(view.text).not.toContain(ACCOUNT);
+    expect(view.text).not.toContain(FAKE_KEY);
+    expect(view.data.stale).toBe(false);
+    expect(view.data.withdrawals).toHaveLength(5);
+    expect(view.data.withdrawals.every((row) => !row.id.includes(ACCOUNT) && row.id.startsWith(reconcile.bankAccountKey(ACCOUNT)))).toBe(true);
+    const spring = byText(view.data, "봄날농원");
+    expect(spring).toMatchObject({ status: "linked", how: "name", supplierName: "봄날농원", account: "하나은행 1234", invoice: { status: "received", how: "exact", expected: 1_200_000, received: 1_200_000 } });
+    expect(spring.invoice?.invoices[0].key).toBe("20261206-41000000-00000001");
+    expect(byText(view.data, "김철수")).toMatchObject({ status: "linked", how: "name", supplierName: "바다상회", invoice: { status: "received", how: "pair", received: 550_000 } });
+    // 대량이체: 하늘과수원(승인번호로 받음) + 구름유통(아직 — 기한 1월 10일 전이라 기다리는 중)
+    const bulk = byText(view.data, "대량이체");
+    expect(bulk).toMatchObject({ status: "linked", how: "bulk", supplierName: null, invoice: { status: "waiting", expected: 500_000, deadline: "2027-01-10" } });
+    expect(bulk.payouts.map((item) => item.supplierName).sort()).toEqual(["구름유통", "하늘과수원"]);
+    expect(byText(view.data, "건물임대료")).toMatchObject({ status: "unknown", supplierName: null, invoice: null, rulable: true });
+    // 산들농장: 공급사 정산에 지급 기록이 없음 → 통장 출금 700,000원 자체를 받을 세금계산서로 · 그 달에 650,000원짜리만 받음
+    expect(byText(view.data, "산들농장")).toMatchObject({ status: "no_record", supplierName: "산들농장", invoice: { status: "partial", expected: 700_000, received: 650_000 } });
+    expect(view.data.totals).toMatchObject({ withdrawals: 5, linked: 3, noRecord: 1, unknown: 1, ignored: 0 });
+    expect(view.data.supplierInvoices.map((item) => [item.supplierName, item.total, item.linked])).toEqual([
+      ["산들농장", 650_000, false],
+      ["하늘과수원", 300_000, true],
+      ["바다상회", 330_000, true],
+      ["바다상회", 220_000, true],
+      ["봄날농원", 1_200_000, true]
+    ]);
+    expect(view.data.otherInvoices).toEqual({ count: 1, amount: 55_000 });
+    expect(view.data.payoutsWithoutBank).toEqual([]);
+    // 들녘농원 11월 월 정산(11/30 지급) — 세금계산서 기한 12월 10일이 지남 → 미발행
+    expect(view.data.open).toEqual({ missing: 1, missingAmount: 800_000, months: ["2026-11"] });
+    const november = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-11");
+    expect(byText(november.data, "들녘농원")).toMatchObject({ status: "linked", invoice: { status: "missing", deadline: "2026-12-10" } });
+    expect(november.data.totals).toMatchObject({ missing: 1, missingAmount: 800_000 });
+    // 시험 서버라 물품 대금 세금계산서 상태는 그대로
+    expect(await goodsInvoice("봄날농원", "w:2026-11-30")).toBeNull();
+    expect(await goodsInvoice("하늘과수원", "w:2026-11-30")).toMatchObject({ status: "reported" });
+  });
+
+  it("운영 서버: 홈택스 세금계산서와 짝지어진 지급은 '발행 확인'을 저절로(승인번호·발행일 · 공급사 알림 기록은 그대로) · 다시 가져와도 한 번만", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    process.env.BAROBILL_ENV = "live";
+    const synced = await call<{ autoConfirmed: number; env: string }>(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    expect(synced.ok, synced.message).toBe(true);
+    expect(synced.data).toMatchObject({ env: "live", autoConfirmed: 3 });
+    expect(await goodsInvoice("봄날농원", "w:2026-11-30")).toMatchObject({ status: "confirmed", approvalNo: "20261206-41000000-00000001", issuedOn: "2026-12-06", confirmedBy: "홈택스 자동 대조" });
+    expect(await goodsInvoice("바다상회", "w:2026-11-30")).toMatchObject({ status: "confirmed", approvalNo: "20261206-41000000-00000011" });
+    expect(await goodsInvoice("하늘과수원", "w:2026-11-30")).toMatchObject({ status: "confirmed", approvalNo: "20261207-41000000-00000099", reportedBy: "하늘과수원", confirmedBy: "홈택스 자동 대조" });
+    expect(await goodsInvoice("구름유통", "w:2026-11-30")).toBeNull();
+    expect(await goodsInvoice("들녘농원", "2026-11")).toBeNull();
+    // 기존 '물품 대금 세금계산서 받기' 칸에도 받음으로
+    const goods = await call<{ rows: Array<{ supplierName: string; info: { status: string } }> }>(admin, "/admin/tax-invoices/goods?month=2026-12");
+    expect(goods.data.rows.filter((row) => row.info.status === "confirmed").map((row) => row.supplierName).sort()).toEqual(["바다상회", "봄날농원", "하늘과수원"]);
+    const again = await call<{ autoConfirmed: number }>(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    expect(again.data.autoConfirmed).toBe(0);
+  });
+
+  it("확인 필요 → '공급사 지급 아님'(같은 받는 분은 다음부터도) → 다음 달 임대료도 저절로 빠짐 · 원래대로 · 공급사 지정", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    await call(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    let view = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
+    const rent = byText(view.data, "건물임대료");
+    const ignored = await call<{ remembered: boolean }>(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: rent.id, decision: "ignore", remember: true });
+    expect(ignored.ok, ignored.message).toBe(true);
+    expect(ignored.data.remembered).toBe(true);
+    bankPages = [[...bankPages[0], ...bankPages[1], log("R-0106", "20261211090000", 2_000_000, "건물 임대료", "1월분"), log("R-0107", "20261211100000", 400_000, "홍길동")]];
+    await call(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    view = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
+    expect(view.data.withdrawals.filter((row) => row.text.replace(/\s/g, "").startsWith("건물임대료")).map((row) => [row.status, row.how, row.decided])).toEqual([["ignored", "rule", false], ["ignored", "decision", true]]);
+    expect(view.data.totals).toMatchObject({ ignored: 2, unknown: 1 });
+    // 홍길동(누구인지 모름) → 구름유통에 보낸 것으로 지정 — 구름유통 지급 기록은 대량이체와 이미 짝지어져 있어 '지급 기록 없음'(통장 출금으로 세금계산서를 기다림)
+    const someone = byText(view.data, "홍길동");
+    expect(someone.status).toBe("unknown");
+    const named = await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: someone.id, decision: "supplier", supplierName: "구름유통" });
+    expect(named.ok, named.message).toBe(true);
+    const unknownSupplier = await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: someone.id, decision: "supplier", supplierName: "없는공급사" });
+    expect(unknownSupplier.status).toBe(400);
+    // 원래대로 + 규칙도 지우면 두 임대료 다시 확인 필요
+    await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: rent.id, decision: "clear", remember: true });
+    view = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
+    expect(byText(view.data, "홍길동")).toMatchObject({ status: "no_record", how: "decision", supplierName: "구름유통", decided: true, invoice: { status: "waiting", expected: 400_000 } });
+    expect(view.data.withdrawals.filter((row) => row.text.replace(/\s/g, "").startsWith("건물임대료")).map((row) => row.status)).toEqual(["unknown", "unknown"]);
+    expect((await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: "nope|1", decision: "ignore" })).status).toBe(404);
+  });
+
+  it("바로빌 화면 주소(계좌 등록 · 홈택스 매입 조회 신청) · 계좌가 없으면 까닭 · 바로빌 아이디가 없으면 가져오지 않음", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    const bank = await call<{ url: string }>(admin, "/admin/tax-invoices/reconcile/barobill-url", "POST", { page: "bank" });
+    expect(bank.ok, bank.message).toBe(true);
+    expect(bank.data.url).toContain("bankaccount");
+    expect(tag(calls.find((item) => item.method === "GetBankAccountManagementURL")!.body, "ID")).toBe("doogo_holdings");
+    const hometax = await call<{ url: string }>(admin, "/admin/tax-invoices/reconcile/barobill-url", "POST", { page: "hometax" });
+    expect(hometax.data.url).toContain("hometax");
+    expect((await call(admin, "/admin/tax-invoices/reconcile/barobill-url", "POST", { page: "other" })).status).toBe(400);
+
+    accountsXml = "";
+    const empty = await call<{ bank: { ok: boolean; error: string } }>(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    expect(empty.data.bank.ok).toBe(false);
+    expect(empty.data.bank.error).toContain("등록된 계좌가 없어요");
+
+    await call(admin, "/admin/tax-invoices/barobill/settings", "PUT", { userId: "" });
+    const view = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
+    expect(view.data.barobill).toMatchObject({ ready: false });
+    expect(view.data.stale).toBe(false);
+    expect((await call(null, "/admin/tax-invoices/reconcile?month=2026-12")).status).toBe(401);
+  });
+
+  it("매일 아침 8시 cron: 정산 메일 다음에 출금·세금계산서를 가져옴(정산 메일이 꺼져 있어도)", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    process.env.CRON_SECRET = "cron-secret-for-test";
+    const off = await fetchWithAuth(app, admin, "/api/settlement-mail/admin/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: false }) });
+    expect(off.status).toBe(200);
+    const res = await app.fetch(new Request("http://localhost/api/settlement-mail/cron", { headers: { Authorization: "Bearer cron-secret-for-test" } }));
+    const body = await res.json() as { ok: boolean; data: { off: boolean; reconcile: { withdrawals: number; invoices: number; bankOk: boolean } } };
+    expect(body.ok).toBe(true);
+    expect(body.data.off).toBe(true);
+    expect(body.data.reconcile).toMatchObject({ withdrawals: 6, invoices: 6, bankOk: true });
+  });
+
+  it("서버 함수 60초 제한: 남은 시간이 모자라면 가져오지 않고 마지막 결과를 그대로 둠(아침 cron에서 정산 메일이 오래 걸린 날)", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    const first = await reconcile.syncPurchaseReconcile({ trigger: "admin" });
+    expect(first.bank).toMatchObject({ ok: true, rows: 6 });
+    calls = [];
+    const skipped = await reconcile.syncPurchaseReconcile({ trigger: "cron", deadline: Date.now() + 10_000 });
+    expect(skipped).toMatchObject({ at: null, trigger: "cron", bank: null, invoices: null });
+    expect(calls).toEqual([]);
+    const view = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
+    expect(view.data.sync).toMatchObject({ at: TODAY.toISOString(), trigger: "admin", bank: { rows: 6 } });
+    expect(view.data.withdrawals).toHaveLength(5);
+  });
+
+  it("045 표가 없는 DB(운영 배포 전 미리보기): ready false · 가져오기는 아무것도 하지 않음 · 정하기는 409", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    await executeSql("DROP TABLE bank_transactions");
+    await executeSql("DROP TABLE purchase_tax_invoices");
+    reconcile.resetPurchaseReconcileForTest();
+    try {
+      const view = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
+      expect(view.ok, view.message).toBe(true);
+      expect(view.data).toMatchObject({ ready: false, stale: false, withdrawals: [] });
+      const synced = await call<{ at: string | null }>(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+      expect(synced.ok).toBe(true);
+      expect(synced.data.at).toBeNull();
+      expect(calls.some((item) => item.method === "GetPeriodBankAccountTransLog")).toBe(false);
+      expect((await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: "x|1", decision: "ignore" })).status).toBe(409);
+    } finally {
+      const migration = readFileSync(join(import.meta.dirname, "../migrations/045_purchase_reconcile.sql"), "utf8");
+      for (const statement of migration.replace(/--.*$/gm, "").split(";").map((part) => part.trim()).filter(Boolean)) await executeSql(statement);
+      reconcile.resetPurchaseReconcileForTest();
+    }
+  });
+});

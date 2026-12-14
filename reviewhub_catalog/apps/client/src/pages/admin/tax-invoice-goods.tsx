@@ -199,7 +199,7 @@ export function TaxInvoiceGoodsPanel({ month, mode = "todo", onPickMonth }: { mo
       ) : null}
 
       <div className="tig-foot">
-        <small>공급사가 공급사 센터에서 '세금계산서 발행했어요'를 누르면 <b>공급사 발행 알림</b>으로 바뀌어요. 홈택스 › 전자세금계산서 › 매입 목록에서 금액을 확인하고 <b>발행 확인</b>을 눌러 주세요(공급사 센터에도 '확인 완료'로 보여요). 홈택스 매입 세금계산서를 바로빌로 저절로 맞춰 보는 기능은 바로빌 '홈택스 매입매출 조회'를 따로 신청해야 해 아직 붙이지 않았어요.</small>
+        <small>공급사가 공급사 센터에서 '세금계산서 발행했어요'를 누르면 <b>공급사 발행 알림</b>으로 바뀌어요. 홈택스 › 전자세금계산서 › 매입 목록에서 금액을 확인하고 <b>발행 확인</b>을 눌러 주세요(공급사 센터에도 '확인 완료'로 보여요). 바로빌 '홈택스 매입매출 조회'를 신청해 두면 위 '통장 출금 ↔ 세금계산서 대조'가 홈택스 매입 세금계산서와 맞춰 보고, 운영 서버에서는 맞은 것을 저절로 발행 확인해요.</small>
         <button type="button" className="outline-button" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? "tix-spin" : ""} aria-hidden="true" /> 새로 읽기</button>
       </div>
 

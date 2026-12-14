@@ -12,6 +12,8 @@
 //    큰 스위치 '발행할 것 N건 · 발행 완료 N장'(주소 ?view=done). 발행할 것 = 준비 칸 · 발행 전/대기 줄 · 발행 버튼 · 물품 대금 확인할 것 · 발행 순서,
 //    발행 완료 = 발행 완료 줄(되돌리기) · 기간 발행 기록 · 바로빌 발행 내역(국세청 전송) · 받은 물품 대금 · 발행 기록(여러 달)
 //  · 같은 날 세금계산서 점검("10월부터 발주오라와 금액이 같은지 다시 확인"): 매출처 탭에 '발주오라 매출처 정산과 비교'(tax-invoice-baljuora-check.tsx)
+//  · 2026-12-14 "공급사에 돈을 보낸 뒤 세금계산서를 깜빡하는 경우 — 통장 출금마다 받았는지 대조(바로빌로 자동)": 매입처 탭 물품 대금 칸 위에
+//    '통장 출금 ↔ 세금계산서 대조'(tax-invoice-reconcile.tsx — 하나은행 출금 · 공급사 지급 기록 · 홈택스 매입 세금계산서)
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AlertTriangle, Building2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileCheck2, ListChecks } from "lucide-react";
@@ -23,6 +25,7 @@ import { apiFetch } from "@/lib/api";
 import { SalesSyncCard, jsonInit, monthLabel, readData, won, type SalesSyncState } from "./sales-admin-shared";
 import { TaxInvoiceIssuePanel, type TaxIssueMode, type TaxViewCounts } from "./tax-invoice-issue";
 import { TaxInvoiceGoodsPanel } from "./tax-invoice-goods";
+import { TaxInvoiceReconcilePanel } from "./tax-invoice-reconcile";
 import { TaxInvoiceHistory } from "./tax-invoice-history";
 import { BarobillConnectionCard } from "./tax-invoice-barobill";
 import { TixSectionHead } from "./tax-invoice-section";
@@ -146,6 +149,9 @@ export function TaxInvoiceAdmin() {
   const [historyRevision, setHistoryRevision] = useState(0);
   // issueRevision: 발행 기록에서 상태를 바꾸는 등 발행 칸 밖에서 기록이 바뀌면 발행 칸(발행할 것·발행 완료)이 조용히 다시 읽음
   const [issueRevision, setIssueRevision] = useState(0);
+  // goodsRevision: 출금 대조가 홈택스 자료로 물품 대금 세금계산서를 저절로 '발행 확인'하면 물품 대금 칸을 다시 읽음
+  const [goodsRevision, setGoodsRevision] = useState(0);
+  const goodsChanged = useCallback(() => setGoodsRevision((value) => value + 1), []);
   const issueChanged = useCallback(() => {
     setHistoryRevision((value) => value + 1);
     setIssueRevision((value) => value + 1);
@@ -196,7 +202,7 @@ export function TaxInvoiceAdmin() {
   return (
     <div className="sa-page tix-page">
       <div className="admin-page-heading">
-        <div><span>TAX INVOICE</span><h1>세금계산서</h1><p>매출처(셀러) 세금계산서·계산서와 매입처(공급사) 판매 수수료 세금계산서를 <b>바로빌로 바로</b> 발행하고, 공급사가 보내야 하는 물품 대금 세금계산서를 받았는지까지 한곳에서 봐요.</p></div>
+        <div><span>TAX INVOICE</span><h1>세금계산서</h1><p>매출처(셀러) 세금계산서·계산서와 매입처(공급사) 판매 수수료 세금계산서를 <b>바로빌로 바로</b> 발행하고, 공급사가 보내야 하는 물품 대금 세금계산서를 받았는지 통장 출금과 맞춰 한곳에서 봐요.</p></div>
         <div className="tix-month-box">
           <div className="sa-month" role="group" aria-label="발행할 달">
             <button type="button" onClick={() => setMonth(nextMonthKey(month, -1))} aria-label="이전 달"><ChevronLeft size={17} /></button>
@@ -251,7 +257,8 @@ export function TaxInvoiceAdmin() {
       <div role="tabpanel" aria-label={`${TAX_INVOICE_SIDE_LABELS[tab]} 세금계산서 — ${view === "todo" ? "발행할 것" : "발행 완료"}`} key={`${tab}-${view}-${panelRevision}`}>
         <TaxInvoiceIssuePanel side={tab} month={month} mode={view} onCounts={takeCounts} onChanged={issueChanged} refreshKey={issueRevision} />
       </div>
-      {tab === "purchase" && <TaxInvoiceGoodsPanel key={`goods-${view}-${panelRevision}`} month={month} mode={view} onPickMonth={setMonth} />}
+      {tab === "purchase" && <TaxInvoiceReconcilePanel key={`reconcile-${view}-${panelRevision}`} month={month} mode={view} onPickMonth={setMonth} onGoodsChanged={goodsChanged} />}
+      {tab === "purchase" && <TaxInvoiceGoodsPanel key={`goods-${view}-${panelRevision}-${goodsRevision}`} month={month} mode={view} onPickMonth={setMonth} />}
 
       {view === "todo" && (
         <section className="admin-card sa-howto tix-sec tix-howto" data-sec="howto">
@@ -264,7 +271,8 @@ export function TaxInvoiceAdmin() {
             {tab === "sales" && <li><b>바로 받아야 하는 매출처</b>: 이번 달 줄의 <b>지금까지 발행</b>을 누르면 1일(또는 지난번 다음 날)부터 오늘까지 한 장으로 나가요. 다음에 누르면 그다음 날부터 이어서 나가요.</li>}
             <li><b>바로빌로 발행</b>: 확인 창에서 받는 곳·기간·금액·메일을 보고 발행하면 바로빌이 바로 발행해 거래처 메일로 보내요(국세청에는 '바로빌 연결' 칸의 국세청 전송설정대로 — 발급 즉시 또는 다음 영업일 오후 2시). 낸 것은 위 <b>발행 완료</b>로 옮겨 가요 — 거기 '바로빌 발행 내역'에서 전송 상태·승인번호를 보고, 국세청 전송 전이면 발행 취소할 수 있어요(그 뒤에는 수정세금계산서). 시험 서버일 때는 국세청으로 가지 않아요.</li>
             <li>지난달 것은 <b>다음 달 10일까지</b> 발행해요 — 이번 달을 보고 있을 때 지난달 발행 전이 남았으면 위에 알림이 떠요.</li>
-            {tab === "purchase" && <li><b>공급사 물품 대금 세금계산서</b>: 판매 대금을 보낸(지급 완료) 정산마다 공급사가 두고푸드에 세금계산서를 보냈는지 위 칸에서 보고, 홈택스 매입 목록에서 확인하면 <b>발행 확인</b>을 눌러요(받은 것은 '발행 완료'로).</li>}
+            {tab === "purchase" && <li><b>통장 출금 ↔ 세금계산서 대조</b>: 바로빌이 하나은행 출금과 홈택스 매입 세금계산서를 매일 아침(또는 '지금 가져오기') 가져와 출금마다 어느 공급사 지급인지, 세금계산서가 왔는지 맞춰 봐요. <b>확인 필요</b> 출금은 '어디에 보낸 돈인지 정하기'로 공급사를 고르거나 공급사 지급이 아니라고 정하고, <b>미발행</b>은 공급사에 발행을 요청해요.</li>}
+            {tab === "purchase" && <li><b>공급사 물품 대금 세금계산서</b>: 판매 대금을 보낸(지급 완료) 정산마다 공급사가 두고푸드에 세금계산서를 보냈는지 위 칸에서 봐요. 운영 서버에서는 홈택스 세금계산서와 맞은 것을 저절로 <b>발행 확인</b>하고, 맞춰지지 않은 것은 홈택스 매입 목록에서 확인해 직접 눌러요(받은 것은 '발행 완료'로).</li>}
             <li>바로빌이 안 될 때만: 발행 칸 아래 <b>홈택스 엑셀</b>을 받아 홈택스 › 전자(세금)계산서 › 발급 › <b>일괄발급</b>에 올린 뒤 <b>발행 완료로 표시</b>를 누릅니다.</li>
           </ol>
         </section>

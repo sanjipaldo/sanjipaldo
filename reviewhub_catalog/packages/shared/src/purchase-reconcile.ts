@@ -1,0 +1,620 @@
+// 통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서 대조(2026-12-14 관리자 요청 "공급사에 돈을 보내면 공급사가 세금계산서를 발행해 줘야 하는데
+// 깜빡하는 경우가 있어 — 통장에서 출금할 때마다 그 거래의 세금계산서를 받았는지 DB센터에서 대조"). 서버(services/purchase-reconcile.ts)와
+// 화면(pages/admin/tax-invoice-reconcile.tsx)이 같이 쓰는 규칙입니다. 값을 바꾸지 않고 짝만 짓습니다.
+//
+// 1) 출금 → 어느 공급사·어느 정산 지급인지
+//    · 관리자가 정한 것(공급사 아님 / 이 공급사) → 같은 받는 분 규칙(다음부터도) → 받는 분 글자에 공급사 이름·예금주·대표자 이름이 있음
+//    · 그 공급사의 지급 기록 중 금액이 같고(±10원) 날짜가 가까운 것(입금일 ±7일, 입금일을 모르면 판매 기간 끝 ~ 60일 뒤)
+//    · 이름으로 못 찾으면 금액·날짜가 같은 지급 기록이 하나뿐일 때(입금일 ±3일) · 대량이체(한 줄 출금 = 같은 날 지급 기록 여러 개의 합)
+//    · 공급사는 알지만 지급 기록이 없으면 '지급 기록 없음'(통장 출금 자체를 받을 세금계산서로 봄) · 모르면 '확인 필요'
+// 2) 받아야 할 것(지급 기록 · 지급 기록 없는 공급사 출금) → 공급사 사업자번호로 받은 세금계산서·계산서
+//    · 공급사가 알려 준 승인번호와 같음 → 금액이 같은 한 장 → 같은 날 두 장(과세 세금계산서 + 면세 계산서) 합 → 같은 달 합계가 같음
+//    · 남은 것: 그 달에 받은 것이 있으면 '금액 다름', 없으면 기한(공급한 달 다음 달 10일 — 입금일 + 7일이 더 늦으면 그날) 전 '기다리는 중', 지나면 '미발행'
+import { supplierNameKey } from "./baljuora-sales";
+
+/** 공급가액·세액 반올림 차이까지 같은 금액으로 봄(원) */
+export const RECONCILE_AMOUNT_TOLERANCE = 10;
+/** 출금 ↔ 지급 기록: 입금일과 출금일 차이(일) */
+export const RECONCILE_PAID_DAYS = 7;
+/** 이름 없이 금액·날짜로만 짝지을 때 입금일 차이(일) */
+export const RECONCILE_AMOUNT_ONLY_DAYS = 3;
+
+export type ReconcileDecision = { kind: "ignore" } | { kind: "supplier"; supplierName: string; refs: string[] };
+export type CounterpartyRule = { kind: "ignore"; by?: string | null; at?: string | null } | { kind: "supplier"; supplierName: string; by?: string | null; at?: string | null };
+
+export type ReconcileWithdrawalInput = {
+  id: string;
+  date: string;
+  time: string;
+  amount: number;
+  /** 은행이 준 글자들(비고1·비고2·거래 구분·메모) — 받는 분 이름이 여기 들어옴 */
+  parts: string[];
+  /** 같은 받는 분 규칙 열쇠(counterpartyKeyOf) */
+  counterpartyKey: string;
+  decision: ReconcileDecision | null;
+};
+
+export type GoodsInvoiceMark = { status: "waiting" | "reported" | "confirmed"; approvalNo: string | null; issuedOn: string | null; confirmedBy: string | null };
+
+export type ReconcilePayoutInput = {
+  supplierName: string;
+  recordKey: string;
+  kind: "weekly" | "monthly" | "daily";
+  period: string;
+  start: string;
+  end: string;
+  paidOn: string | null;
+  /** 실제로 보낸 금액(입금 기록) — 적지 않았으면 지급 합계 */
+  amount: number;
+  /** 세금계산서 금액으로 볼 수 있는 값(보낸 금액·지급 합계·판매 금액) */
+  amounts: number[];
+  goodsInvoice: GoodsInvoiceMark;
+};
+
+export type ReconcileSupplierInput = {
+  name: string;
+  /** 사업자등록번호 숫자(모르면 "") */
+  businessNumber: string;
+  /** 통장 받는 분 글자와 견줄 이름(공급사 이름·정산 계좌 예금주·대표자) */
+  names: string[];
+};
+
+export type ReconcileInvoiceInput = {
+  ntsSendKey: string;
+  corpNum: string;
+  corpName: string;
+  writeDate: string;
+  issueDate: string | null;
+  taxType: number;
+  supplyAmount: number;
+  taxAmount: number;
+  totalAmount: number;
+  modifyCode: string;
+  itemName: string | null;
+};
+
+export type WithdrawalStatus = "linked" | "no_record" | "unknown" | "ignored";
+export type WithdrawalHow = "decision" | "rule" | "name" | "amount" | "bulk";
+export type ReconcileInvoiceStatus = "received" | "partial" | "waiting" | "missing";
+export type InvoiceMatchHow = "approval" | "exact" | "pair" | "month" | "manual";
+
+export const WITHDRAWAL_STATUS_LABELS: Record<WithdrawalStatus, string> = {
+  linked: "지급 기록과 맞음",
+  no_record: "지급 기록 없음",
+  unknown: "확인 필요",
+  ignored: "공급사 지급 아님"
+};
+
+export const WITHDRAWAL_HOW_LABELS: Record<WithdrawalHow, string> = {
+  decision: "직접 정함",
+  rule: "같은 받는 분 규칙",
+  name: "받는 분 이름",
+  amount: "금액·날짜",
+  bulk: "대량이체 합계"
+};
+
+export const RECONCILE_INVOICE_STATUS_LABELS: Record<ReconcileInvoiceStatus, string> = {
+  received: "세금계산서 받음",
+  partial: "금액 다름",
+  waiting: "기다리는 중",
+  missing: "미발행"
+};
+
+export const INVOICE_MATCH_HOW_LABELS: Record<InvoiceMatchHow, string> = {
+  approval: "공급사가 알려 준 승인번호",
+  exact: "금액이 같은 한 장",
+  pair: "과세 + 면세 두 장 합",
+  month: "그 달 합계",
+  manual: "직접 발행 확인"
+};
+
+export type ObligationInvoice = {
+  status: ReconcileInvoiceStatus;
+  how: InvoiceMatchHow | null;
+  /** 짝지은 세금계산서 승인번호(같은 달 합계·금액 다름이면 그 달 세금계산서 모두) */
+  keys: string[];
+  /** 짝지은 세금계산서 합계(금액 다름이면 그 달 받은 합계) */
+  received: number;
+  /** 같은 달 다른 지급과 세금계산서를 함께 봄(월 합계·금액 다름) */
+  shared: boolean;
+};
+
+export type ObligationResult = {
+  /** 지급 기록: `${공급사}|${기록 열쇠}` · 지급 기록 없는 출금: `tx:${출금 id}` */
+  id: string;
+  source: "payout" | "bank";
+  supplierName: string;
+  payout: ReconcilePayoutInput | null;
+  withdrawalIds: string[];
+  amount: number;
+  amounts: number[];
+  start: string;
+  end: string;
+  paidOn: string | null;
+  deadline: string;
+  invoice: ObligationInvoice;
+};
+
+export type WithdrawalResult = ReconcileWithdrawalInput & {
+  status: WithdrawalStatus;
+  how: WithdrawalHow | null;
+  supplierName: string | null;
+  /** 받는 분 이름이 비슷한 공급사(확인 필요일 때 고를 수 있게) */
+  candidates: string[];
+  obligationIds: string[];
+};
+
+export type InvoiceResult = ReconcileInvoiceInput & { supplierName: string | null; obligationIds: string[] };
+
+export type ReconcileResult = { withdrawals: WithdrawalResult[]; obligations: ObligationResult[]; invoices: InvoiceResult[] };
+
+// ── 날짜·금액 ────────────────────────────────────────────────────────────────────
+
+export function addDays(date: string, days: number) {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+export function daysBetweenDates(from: string, to: string) {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+function nextMonthOf(month: string) {
+  const [year, mm] = month.split("-").map(Number);
+  return mm === 12 ? `${year + 1}-01` : `${year}-${String(mm + 1).padStart(2, "0")}`;
+}
+
+/** 세금계산서를 받아야 하는 날: 공급한 달(판매 기간 끝)의 다음 달 10일 — 입금일 + 7일이 더 늦으면 그날 */
+export function invoiceDeadline(end: string, paidOn: string | null) {
+  const tenth = `${nextMonthOf(end.slice(0, 7))}-10`;
+  const grace = addDays(paidOn ?? end, RECONCILE_PAID_DAYS);
+  return tenth >= grace ? tenth : grace;
+}
+
+export function sameAmount(a: number, b: number) {
+  return Math.abs(Math.round(a) - Math.round(b)) <= RECONCILE_AMOUNT_TOLERANCE;
+}
+
+function anySameAmount(value: number, amounts: number[]) {
+  return amounts.some((amount) => amount > 0 && sameAmount(value, amount));
+}
+
+export function digitsOnly(value: string | null | undefined) {
+  return String(value ?? "").replace(/\D/g, "");
+}
+
+/** 국세청 승인번호 보기 좋게(24자리면 8-8-8) */
+export function formatApprovalNo(value: string) {
+  const digits = digitsOnly(value);
+  return digits.length === 24 ? `${digits.slice(0, 8)}-${digits.slice(8, 16)}-${digits.slice(16)}` : value;
+}
+
+/** 같은 받는 분 규칙 열쇠: 비고 글자를 다듬고(띄어쓰기·기호·(주) 등 무시) 숫자는 뺌(날짜·번호가 섞여도 같은 받는 분) */
+export function counterpartyKeyOf(parts: Array<string | null | undefined>) {
+  return parts.map((part) => supplierNameKey(part).replace(/\d+/g, "")).filter((key) => key.length >= 2).join("|").slice(0, 120);
+}
+
+// ── 1) 출금 → 공급사·지급 기록 ────────────────────────────────────────────────────
+
+function payoutId(payout: Pick<ReconcilePayoutInput, "supplierName" | "recordKey">) {
+  return `${payout.supplierName}|${payout.recordKey}`;
+}
+
+/** 받는 분 글자에 이름이 보이는 공급사(가장 길게 맞은 것들) */
+export function nameCandidates(parts: string[], suppliers: ReconcileSupplierInput[]): string[] {
+  const whole = supplierNameKey(parts.join(" "));
+  const partKeys = parts.map((part) => supplierNameKey(part)).filter(Boolean);
+  if (!whole) return [];
+  let best = 0;
+  const scored: Array<{ name: string; score: number }> = [];
+  for (const supplier of suppliers) {
+    let score = 0;
+    for (const name of supplier.names) {
+      const key = supplierNameKey(name);
+      if (key.length >= 3 && whole.includes(key)) score = Math.max(score, key.length * 2);
+      else if (key.length === 2 && partKeys.includes(key)) score = Math.max(score, 4);
+      // 은행이 받는 분 이름을 잘라 보여 준 경우(예: '농업회사법인봄날농' ⊂ '농업회사법인봄날농원')
+      for (const partKey of partKeys) if (partKey.length >= 3 && key.includes(partKey)) score = Math.max(score, partKey.length);
+    }
+    if (score > 0) {
+      scored.push({ name: supplier.name, score });
+      best = Math.max(best, score);
+    }
+  }
+  return scored.filter((item) => item.score === best).map((item) => item.name);
+}
+
+function paidDateFits(withdrawalDate: string, payout: ReconcilePayoutInput, days: number) {
+  if (payout.paidOn) return Math.abs(daysBetweenDates(payout.paidOn, withdrawalDate)) <= days;
+  return withdrawalDate >= payout.start && withdrawalDate <= addDays(payout.end, 60);
+}
+
+function dateGap(withdrawalDate: string, payout: ReconcilePayoutInput) {
+  return Math.abs(daysBetweenDates(payout.paidOn ?? payout.end, withdrawalDate));
+}
+
+/** 합이 target(±10원)이 되는 2개 이상 묶음(작은 묶음부터, 최대 maxItems개) — 없으면 null */
+export function findSubsetSum<T>(items: T[], amountOf: (item: T) => number, target: number, maxItems = 8): T[] | null {
+  const pool = items.filter((item) => amountOf(item) > 0).slice(0, 18);
+  if (pool.length < 2) return null;
+  const sorted = [...pool].sort((a, b) => amountOf(b) - amountOf(a));
+  let found: T[] | null = null;
+  let steps = 0;
+  const search = (start: number, chosen: T[], sum: number) => {
+    if (found || steps++ > 50_000) return;
+    if (chosen.length >= 2 && sameAmount(sum, target)) {
+      found = [...chosen];
+      return;
+    }
+    if (chosen.length >= maxItems || sum > target + RECONCILE_AMOUNT_TOLERANCE) return;
+    for (let index = start; index < sorted.length; index += 1) {
+      chosen.push(sorted[index]);
+      search(index + 1, chosen, sum + amountOf(sorted[index]));
+      chosen.pop();
+      if (found) return;
+    }
+  };
+  search(0, [], 0);
+  return found;
+}
+
+// ── 2) 받아야 할 것 → 세금계산서 ─────────────────────────────────────────────────
+
+function windowFits(obligation: Pick<ObligationResult, "start" | "end" | "paidOn">, writeDate: string) {
+  return writeDate >= addDays(obligation.start, -10) && writeDate <= addDays(obligation.paidOn ?? obligation.end, 45);
+}
+
+const HOW_RANK: Record<ReconcileInvoiceStatus, number> = { missing: 0, waiting: 1, partial: 2, received: 3 };
+
+/** 여러 지급(대량이체 한 줄)의 세금계산서 상태를 하나로: 가장 나쁜 상태 · 금액 합 */
+export function combineInvoiceStatus(items: Array<Pick<ObligationResult, "amount" | "invoice" | "deadline">>) {
+  if (items.length === 0) return null;
+  const worst = [...items].sort((a, b) => HOW_RANK[a.invoice.status] - HOW_RANK[b.invoice.status])[0];
+  const keys = [...new Set(items.flatMap((item) => item.invoice.keys))];
+  return {
+    status: worst.invoice.status,
+    how: worst.invoice.how,
+    expected: items.reduce((sum, item) => sum + item.amount, 0),
+    received: items.some((item) => item.invoice.shared) ? Math.max(...items.map((item) => item.invoice.received)) : items.reduce((sum, item) => sum + item.invoice.received, 0),
+    keys,
+    deadline: items.map((item) => item.deadline).sort()[items.length - 1]
+  };
+}
+
+export function reconcilePurchases(input: {
+  today: string;
+  withdrawals: ReconcileWithdrawalInput[];
+  payouts: ReconcilePayoutInput[];
+  suppliers: ReconcileSupplierInput[];
+  invoices: ReconcileInvoiceInput[];
+  rules: Record<string, CounterpartyRule>;
+}): ReconcileResult {
+  const suppliersByName = new Map(input.suppliers.map((supplier) => [supplier.name, supplier]));
+  const payoutsBySupplier = new Map<string, ReconcilePayoutInput[]>();
+  for (const payout of input.payouts) {
+    const list = payoutsBySupplier.get(payout.supplierName) ?? [];
+    list.push(payout);
+    payoutsBySupplier.set(payout.supplierName, list);
+  }
+  const payoutById = new Map(input.payouts.map((payout) => [payoutId(payout), payout]));
+  const linkedTo = new Map<string, string[]>(); // 지급 기록 id → 출금 id
+  const results = new Map<string, WithdrawalResult>();
+  const ordered = [...input.withdrawals].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
+
+  const free = (payout: ReconcilePayoutInput) => !linkedTo.has(payoutId(payout));
+  const settle = (withdrawal: ReconcileWithdrawalInput, status: WithdrawalStatus, how: WithdrawalHow | null, supplierName: string | null, payouts: ReconcilePayoutInput[], candidates: string[] = []) => {
+    for (const payout of payouts) linkedTo.set(payoutId(payout), [...(linkedTo.get(payoutId(payout)) ?? []), withdrawal.id]);
+    results.set(withdrawal.id, { ...withdrawal, status, how, supplierName, candidates, obligationIds: payouts.map(payoutId) });
+  };
+  const pickPayout = (withdrawal: ReconcileWithdrawalInput, names: string[], days: number) => {
+    const options = names.flatMap((name) => payoutsBySupplier.get(name) ?? [])
+      .filter((payout) => free(payout) && anySameAmount(withdrawal.amount, [payout.amount]) && paidDateFits(withdrawal.date, payout, days))
+      .sort((a, b) => dateGap(withdrawal.date, a) - dateGap(withdrawal.date, b));
+    return options[0] ?? null;
+  };
+  const pickBulk = (withdrawal: ReconcileWithdrawalInput, pool: ReconcilePayoutInput[]) => findSubsetSum(pool, (payout) => payout.amount, withdrawal.amount);
+
+  // 1단계: 관리자가 정한 것 · 같은 받는 분 규칙 · 받는 분 이름
+  type Pending = { withdrawal: ReconcileWithdrawalInput; names: string[]; fixed: boolean; how: WithdrawalHow };
+  const pending: Pending[] = [];
+  for (const withdrawal of ordered) {
+    const decision = withdrawal.decision;
+    if (decision?.kind === "ignore") {
+      settle(withdrawal, "ignored", "decision", null, []);
+      continue;
+    }
+    if (decision?.kind === "supplier") {
+      const refs = decision.refs.map((ref) => payoutById.get(ref)).filter((payout): payout is ReconcilePayoutInput => Boolean(payout));
+      if (refs.length > 0) settle(withdrawal, "linked", "decision", decision.supplierName, refs);
+      else pending.push({ withdrawal, names: [decision.supplierName], fixed: true, how: "decision" });
+      continue;
+    }
+    const rule = withdrawal.counterpartyKey ? input.rules[withdrawal.counterpartyKey] : undefined;
+    if (rule?.kind === "ignore") {
+      settle(withdrawal, "ignored", "rule", null, []);
+      continue;
+    }
+    if (rule?.kind === "supplier") {
+      pending.push({ withdrawal, names: [rule.supplierName], fixed: true, how: "rule" });
+      continue;
+    }
+    pending.push({ withdrawal, names: nameCandidates(withdrawal.parts, input.suppliers), fixed: false, how: "name" });
+  }
+
+  // 2단계: 공급사를 아는(또는 이름이 보이는) 출금 → 그 공급사 지급 기록
+  const nameless: ReconcileWithdrawalInput[] = [];
+  for (const item of pending) {
+    if (item.names.length === 0) {
+      nameless.push(item.withdrawal);
+      continue;
+    }
+    const one = pickPayout(item.withdrawal, item.names, RECONCILE_PAID_DAYS);
+    if (one) {
+      settle(item.withdrawal, "linked", item.how, one.supplierName, [one]);
+      continue;
+    }
+    const pool = item.names.flatMap((name) => payoutsBySupplier.get(name) ?? []).filter((payout) => free(payout) && paidDateFits(item.withdrawal.date, payout, RECONCILE_PAID_DAYS));
+    const bulk = pickBulk(item.withdrawal, pool);
+    if (bulk) {
+      const names = [...new Set(bulk.map((payout) => payout.supplierName))];
+      settle(item.withdrawal, "linked", item.how === "name" ? "bulk" : item.how, names.length === 1 ? names[0] : null, bulk);
+      continue;
+    }
+    if (item.fixed || item.names.length === 1) settle(item.withdrawal, "no_record", item.how, item.names[0], []);
+    else settle(item.withdrawal, "unknown", null, null, [], item.names);
+  }
+
+  // 3단계: 이름이 안 보이는 출금 — 금액·날짜가 같은 지급 기록이 하나뿐이면 그것
+  const leftover: ReconcileWithdrawalInput[] = [];
+  for (const withdrawal of nameless) {
+    const options = input.payouts.filter((payout) => free(payout) && payout.paidOn !== null && sameAmount(withdrawal.amount, payout.amount)
+      && Math.abs(daysBetweenDates(payout.paidOn, withdrawal.date)) <= RECONCILE_AMOUNT_ONLY_DAYS);
+    if (options.length === 1) settle(withdrawal, "linked", "amount", options[0].supplierName, [options[0]]);
+    else leftover.push(withdrawal);
+  }
+  // 4단계: 대량이체 — 같은 날(±2일) 지급 기록 여러 개의 합
+  for (const withdrawal of leftover) {
+    const pool = input.payouts.filter((payout) => free(payout) && payout.paidOn !== null && Math.abs(daysBetweenDates(payout.paidOn, withdrawal.date)) <= 2);
+    const bulk = pickBulk(withdrawal, pool);
+    if (bulk) {
+      const names = [...new Set(bulk.map((payout) => payout.supplierName))];
+      settle(withdrawal, "linked", "bulk", names.length === 1 ? names[0] : null, bulk);
+    } else {
+      settle(withdrawal, "unknown", null, null, []);
+    }
+  }
+
+  // ── 받아야 할 것: 지급 기록 + 지급 기록 없는 공급사 출금 ──
+  const obligations: ObligationResult[] = input.payouts.map((payout) => ({
+    id: payoutId(payout),
+    source: "payout",
+    supplierName: payout.supplierName,
+    payout,
+    withdrawalIds: linkedTo.get(payoutId(payout)) ?? [],
+    amount: payout.amount,
+    amounts: [...new Set([payout.amount, ...payout.amounts].filter((amount) => amount > 0))],
+    start: payout.start,
+    end: payout.end,
+    paidOn: payout.paidOn,
+    deadline: invoiceDeadline(payout.end, payout.paidOn),
+    invoice: { status: "waiting", how: null, keys: [], received: 0, shared: false }
+  }));
+  for (const withdrawal of results.values()) {
+    if (withdrawal.status !== "no_record" || !withdrawal.supplierName) continue;
+    const id = `tx:${withdrawal.id}`;
+    withdrawal.obligationIds = [id];
+    obligations.push({
+      id,
+      source: "bank",
+      supplierName: withdrawal.supplierName,
+      payout: null,
+      withdrawalIds: [withdrawal.id],
+      amount: withdrawal.amount,
+      amounts: [withdrawal.amount],
+      start: withdrawal.date,
+      end: withdrawal.date,
+      paidOn: withdrawal.date,
+      deadline: invoiceDeadline(withdrawal.date, withdrawal.date),
+      invoice: { status: "waiting", how: null, keys: [], received: 0, shared: false }
+    });
+  }
+
+  // ── 세금계산서 짝짓기(공급사 사업자번호로) ──
+  const supplierOfCorp = new Map<string, string>();
+  for (const supplier of input.suppliers) {
+    const number = digitsOnly(supplier.businessNumber);
+    if (number.length === 10 && !supplierOfCorp.has(number)) supplierOfCorp.set(number, supplier.name);
+  }
+  const invoiceResults: InvoiceResult[] = input.invoices.map((invoice) => ({ ...invoice, supplierName: supplierOfCorp.get(digitsOnly(invoice.corpNum)) ?? null, obligationIds: [] }));
+  const invoicesBySupplier = new Map<string, InvoiceResult[]>();
+  for (const invoice of invoiceResults) {
+    if (!invoice.supplierName) continue;
+    const list = invoicesBySupplier.get(invoice.supplierName) ?? [];
+    list.push(invoice);
+    invoicesBySupplier.set(invoice.supplierName, list);
+  }
+  const obligationsBySupplier = new Map<string, ObligationResult[]>();
+  for (const obligation of obligations) {
+    const list = obligationsBySupplier.get(obligation.supplierName) ?? [];
+    list.push(obligation);
+    obligationsBySupplier.set(obligation.supplierName, list);
+  }
+
+  for (const [supplierName, owed] of obligationsBySupplier) {
+    const invoices = (invoicesBySupplier.get(supplierName) ?? []).sort((a, b) => a.writeDate.localeCompare(b.writeDate) || a.ntsSendKey.localeCompare(b.ntsSendKey));
+    const used = new Set<string>();
+    const sortedOwed = [...owed].sort((a, b) => a.end.localeCompare(b.end) || (a.paidOn ?? "").localeCompare(b.paidOn ?? "") || a.id.localeCompare(b.id));
+    const assign = (obligation: ObligationResult, picked: InvoiceResult[], how: InvoiceMatchHow, shared = false) => {
+      for (const invoice of picked) {
+        used.add(invoice.ntsSendKey);
+        invoice.obligationIds.push(obligation.id);
+      }
+      obligation.invoice = { status: "received", how, keys: picked.map((invoice) => invoice.ntsSendKey), received: picked.reduce((sum, invoice) => sum + invoice.totalAmount, 0), shared };
+    };
+    const open = () => sortedOwed.filter((obligation) => obligation.invoice.how === null);
+    const unused = () => invoices.filter((invoice) => !used.has(invoice.ntsSendKey));
+
+    // ① 공급사가 알려 준 승인번호
+    for (const obligation of open()) {
+      const approval = digitsOnly(obligation.payout?.goodsInvoice.approvalNo);
+      if (approval.length < 10) continue;
+      const found = unused().find((invoice) => digitsOnly(invoice.ntsSendKey) === approval);
+      if (found) assign(obligation, [found], "approval");
+    }
+    // ② 금액이 같은 한 장(작성일자가 판매 기간 끝에 가장 가까운 것)
+    for (const obligation of open()) {
+      const options = unused().filter((invoice) => windowFits(obligation, invoice.writeDate) && anySameAmount(invoice.totalAmount, obligation.amounts))
+        .sort((a, b) => Math.abs(daysBetweenDates(obligation.end, a.writeDate)) - Math.abs(daysBetweenDates(obligation.end, b.writeDate)));
+      if (options[0]) assign(obligation, [options[0]], "exact");
+    }
+    // ③ 두 장 합(과세 세금계산서 + 면세 계산서처럼)
+    for (const obligation of open()) {
+      const pool = unused().filter((invoice) => windowFits(obligation, invoice.writeDate));
+      let pair: InvoiceResult[] | null = null;
+      for (let i = 0; i < pool.length && !pair; i += 1) {
+        for (let j = i + 1; j < pool.length && !pair; j += 1) {
+          if (anySameAmount(pool[i].totalAmount + pool[j].totalAmount, obligation.amounts)) pair = [pool[i], pool[j]];
+        }
+      }
+      if (pair) assign(obligation, pair, "pair");
+    }
+    // ④ 같은 달 합계(여러 번 보낸 것을 한 달 치로 모아 발행)
+    const monthsOwed = new Map<string, ObligationResult[]>();
+    for (const obligation of open()) monthsOwed.set(obligation.end.slice(0, 7), [...(monthsOwed.get(obligation.end.slice(0, 7)) ?? []), obligation]);
+    for (const [month, group] of monthsOwed) {
+      const monthInvoices = unused().filter((invoice) => invoice.writeDate.slice(0, 7) === month);
+      if (monthInvoices.length === 0) continue;
+      const owedTotal = group.reduce((sum, obligation) => sum + obligation.amount, 0);
+      const gotTotal = monthInvoices.reduce((sum, invoice) => sum + invoice.totalAmount, 0);
+      if (!sameAmount(owedTotal, gotTotal)) continue;
+      for (const invoice of monthInvoices) used.add(invoice.ntsSendKey);
+      for (const obligation of group) {
+        for (const invoice of monthInvoices) invoice.obligationIds.push(obligation.id);
+        obligation.invoice = { status: "received", how: "month", keys: monthInvoices.map((invoice) => invoice.ntsSendKey), received: gotTotal, shared: group.length > 1 };
+      }
+    }
+    // ⑤ 직접 '발행 확인'한 것(홈택스에서 못 찾았어도 받은 것으로)
+    for (const obligation of open()) {
+      if (obligation.payout?.goodsInvoice.status === "confirmed") obligation.invoice = { status: "received", how: "manual", keys: [], received: 0, shared: false };
+    }
+    // ⑥ 그 달에 받은 것이 있는데 금액이 다름 · ⑦ 없음 → 기한 전 기다리는 중 / 지나면 미발행
+    for (const obligation of open()) {
+      const month = obligation.end.slice(0, 7);
+      const monthInvoices = unused().filter((invoice) => invoice.writeDate.slice(0, 7) === month || windowFits(obligation, invoice.writeDate));
+      if (monthInvoices.length > 0) {
+        for (const invoice of monthInvoices) if (!invoice.obligationIds.includes(obligation.id)) invoice.obligationIds.push(obligation.id);
+        obligation.invoice = { status: "partial", how: null, keys: monthInvoices.map((invoice) => invoice.ntsSendKey), received: monthInvoices.reduce((sum, invoice) => sum + invoice.totalAmount, 0), shared: true };
+      } else {
+        obligation.invoice = { status: input.today > obligation.deadline ? "missing" : "waiting", how: null, keys: [], received: 0, shared: false };
+      }
+    }
+  }
+
+  const withdrawals = input.withdrawals.map((withdrawal) => results.get(withdrawal.id)!).filter(Boolean);
+  return { withdrawals, obligations, invoices: invoiceResults };
+}
+
+// ── 화면 응답(GET /api/baljuora/admin/tax-invoices/reconcile?month) ─────────────────────────────
+
+export type ReconcileSyncPart = { ok: boolean; error: string | null; rows: number; from: string | null; to: string | null; partial: boolean };
+
+export type ReconcileSyncState = {
+  at: string | null;
+  env: "test" | "live" | null;
+  trigger: string | null;
+  /** 바로빌 계좌조회(출금) — 계좌는 은행 이름·끝 4자리만 */
+  bank: (ReconcileSyncPart & { accounts: Array<{ bankName: string; tail: string; alias: string }> }) | null;
+  /** 바로빌 홈택스 매입 세금계산서·계산서 */
+  invoices: ReconcileSyncPart | null;
+  /** 이번에 홈택스 자료로 '발행 확인'을 저절로 한 정산 수(운영 서버만) */
+  autoConfirmed: number;
+};
+
+export type ReconcileInvoiceBrief = { key: string; writeDate: string; total: number; taxType: number; corpName: string };
+
+export type ReconcileInvoiceSummary = {
+  status: ReconcileInvoiceStatus;
+  how: InvoiceMatchHow | null;
+  /** 받아야 할 금액 · 짝지은(또는 그 달 받은) 세금계산서 합계 */
+  expected: number;
+  received: number;
+  deadline: string;
+  invoices: ReconcileInvoiceBrief[];
+};
+
+export type ReconcilePayoutBrief = { id: string; supplierName: string; kind: "weekly" | "monthly" | "daily"; period: string; start: string; end: string; amount: number; paidOn: string | null };
+
+export type ReconcileWithdrawalRow = {
+  id: string;
+  date: string;
+  time: string;
+  amount: number;
+  /** 은행 이름 · 계좌 끝 4자리 */
+  account: string;
+  /** 은행이 준 받는 분·적요 글자 */
+  text: string;
+  status: WithdrawalStatus;
+  how: WithdrawalHow | null;
+  supplierName: string | null;
+  candidates: string[];
+  /** 관리자가 직접 정함(공급사 아님·공급사 지정) — '원래대로'로 되돌릴 수 있음 */
+  decided: boolean;
+  /** 같은 받는 분 규칙을 걸 수 있는지(받는 분 글자가 있음) */
+  rulable: boolean;
+  payouts: ReconcilePayoutBrief[];
+  invoice: ReconcileInvoiceSummary | null;
+  /** 이 공급사는 사업자등록번호가 없어 세금계산서를 찾을 수 없음 */
+  noBusinessNumber: boolean;
+};
+
+export type ReconcilePayoutRow = ReconcilePayoutBrief & { invoice: ReconcileInvoiceSummary; noBusinessNumber: boolean };
+
+export type ReconcileSupplierInvoiceRow = {
+  key: string;
+  writeDate: string;
+  issueDate: string | null;
+  supplierName: string;
+  corpName: string;
+  total: number;
+  supply: number;
+  tax: number;
+  taxType: number;
+  modified: boolean;
+  itemName: string | null;
+  late: boolean;
+  linked: boolean;
+};
+
+export type PurchaseReconcileView = {
+  month: string;
+  env: "test" | "live";
+  /** migration 045 표가 있음(없으면 운영 배포 전) */
+  ready: boolean;
+  sync: ReconcileSyncState;
+  /** 30분 넘게 가져오지 않음 → 화면이 가져오기를 한 번 부름 */
+  stale: boolean;
+  barobill: { ready: boolean; problem: string | null };
+  /** 이 환경에 가져온 출금이 있음(없으면 '통장에서 못 찾은 지급'을 보여 주지 않음) */
+  hasBankData: boolean;
+  totals: {
+    withdrawals: number;
+    withdrawalAmount: number;
+    linked: number;
+    noRecord: number;
+    unknown: number;
+    ignored: number;
+    received: number;
+    partial: number;
+    waiting: number;
+    missing: number;
+    missingAmount: number;
+  };
+  withdrawals: ReconcileWithdrawalRow[];
+  payoutsWithoutBank: ReconcilePayoutRow[];
+  supplierInvoices: ReconcileSupplierInvoiceRow[];
+  otherInvoices: { count: number; amount: number };
+  /** 모든 달: 기한이 지났는데 세금계산서가 없는 것 */
+  open: { missing: number; missingAmount: number; months: string[] };
+  suppliers: string[];
+};

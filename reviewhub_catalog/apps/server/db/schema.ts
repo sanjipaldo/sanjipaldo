@@ -974,3 +974,68 @@ export const baljuoraSupplierLedger = sqliteTable(
 );
 
 export type BaljuoraSupplierLedgerRow = typeof baljuoraSupplierLedger.$inferSelect;
+
+// 통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서 대조(migration 045, 2026-12-14 — services/purchase-reconcile.ts).
+// bank_transactions: 바로빌 계좌조회로 가져온 통장 출금(지금은 출금만). decision* = 관리자가 정한 것(동기화가 덮어쓰지 않음).
+export const bankTransactions = sqliteTable(
+  "bank_transactions",
+  {
+    id: text("id").primaryKey(),
+    env: text("env").notNull(),
+    accountKey: text("accountKey").notNull(),
+    accountTail: text("accountTail").notNull(),
+    bankName: text("bankName"),
+    transRefKey: text("transRefKey").notNull(),
+    direction: text("direction").notNull(),
+    amount: integer("amount").notNull().default(0),
+    balance: integer("balance"),
+    transAt: text("transAt").notNull(),
+    transDate: text("transDate").notNull(),
+    transType: text("transType"),
+    office: text("office"),
+    remark1: text("remark1"),
+    remark2: text("remark2"),
+    memo: text("memo"),
+    decision: text("decision"),
+    decisionSupplier: text("decisionSupplier"),
+    decisionRefs: text("decisionRefs"),
+    decisionBy: text("decisionBy"),
+    decisionAt: text("decisionAt"),
+    importedAt: text("importedAt").notNull(),
+    updatedAt: text("updatedAt").notNull()
+  },
+  (table) => [index("idx_bank_transactions_date").on(table.env, table.transDate)]
+);
+
+export type BankTransactionRow = typeof bankTransactions.$inferSelect;
+
+// purchase_tax_invoices: 바로빌 홈택스 매입매출 조회로 가져온 매입 세금계산서·계산서(국세청 승인번호 1장 = 1행).
+export const purchaseTaxInvoices = sqliteTable(
+  "purchase_tax_invoices",
+  {
+    ntsSendKey: text("ntsSendKey").primaryKey(),
+    env: text("env").notNull(),
+    taxType: integer("taxType").notNull().default(1),
+    modifyCode: text("modifyCode"),
+    purposeType: integer("purposeType"),
+    writeDate: text("writeDate").notNull(),
+    issueDate: text("issueDate"),
+    sendDate: text("sendDate"),
+    invoicerCorpNum: text("invoicerCorpNum").notNull(),
+    invoicerName: text("invoicerName"),
+    invoicerCeo: text("invoicerCeo"),
+    supplyAmount: integer("supplyAmount").notNull().default(0),
+    taxAmount: integer("taxAmount").notNull().default(0),
+    totalAmount: integer("totalAmount").notNull().default(0),
+    itemName: text("itemName"),
+    lateIssue: integer("lateIssue"),
+    importedAt: text("importedAt").notNull(),
+    updatedAt: text("updatedAt").notNull()
+  },
+  (table) => [
+    index("idx_purchase_tax_invoices_write").on(table.env, table.writeDate),
+    index("idx_purchase_tax_invoices_corp").on(table.env, table.invoicerCorpNum)
+  ]
+);
+
+export type PurchaseTaxInvoiceRow = typeof purchaseTaxInvoices.$inferSelect;

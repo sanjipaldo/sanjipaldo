@@ -7,9 +7,12 @@ import { isDateKey } from "@repo/shared/supplier-portal";
 import { downloadProblemPage, settlementDownloadFile, settlementDownloadPage } from "../services/settlement-download";
 import { getSettlementMailHistoryItem, listSettlementMailHistory } from "../services/settlement-mail-history";
 import { getSettlementMailStatus, previewSettlementMail, runSettlementMail, saveFeeAccount, saveSettlementMailSettings } from "../services/settlement-mail";
+import { syncPurchaseReconcile } from "../services/purchase-reconcile";
 
 // 정산일 아침 8시 공급사 자동 메일 API (/api/settlement-mail) — services/settlement-mail.ts
 // - GET  /cron            : Vercel Cron 전용(Authorization: Bearer CRON_SECRET). 매일 한국 오전 8시(vercel.json "0 23 * * *").
+//                           정산 메일 다음에 통장 출금·받은 세금계산서 가져오기(2026-12-14 services/purchase-reconcile.ts — Vercel 예약 작업을 늘리지 않으려고
+//                           같은 시각에 함께, 하나가 실패해도 다른 하나는 함 · 바로빌 홈택스 수집은 새벽 4~6시라 8시면 전날 것까지 들어와 있음)
 // - GET  /admin           : 관리자 — 켜짐/꺼짐 · 보내는 주소 · 오늘 보낼 공급사와 상태 · 최근 실행
 // - GET  /admin/preview   : 관리자 — 메일 미리보기(?supplier=이름, 없으면 예시 · &mail=fee면 판매 수수료 청구서)
 // - PUT  /admin/settings  : 관리자 — 자동 메일 켜기·끄기 {enabled?, feeEnabled?}(feeEnabled = 판매 수수료 청구 메일)
@@ -42,16 +45,29 @@ const adminName = (c: Context) => {
 };
 
 settlementMailRouter.get("/cron", async (c) => {
+  // 서버 함수는 60초에 끊김 — 출금 대조 가져오기는 이 요청이 시작한 뒤 55초 안에 끝내고, 정산 메일이 오래 걸려 시간이 모자라면 건너뜀(화면을 열 때 가져옴)
+  const requestStarted = Date.now();
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret) return c.json(apiFailure("CRON_NOT_CONFIGURED", "CRON_SECRET이 설정되지 않았습니다."), 503);
   if (!sameSecret(c.req.header("Authorization") ?? "", `Bearer ${secret}`)) {
     return c.json(apiFailure("UNAUTHORIZED", "Unauthorized"), 401);
   }
+  const reconcile = async () => {
+    try {
+      const state = await syncPurchaseReconcile({ trigger: "cron", deadline: requestStarted + 55_000 });
+      return { withdrawals: state.bank?.rows ?? null, invoices: state.invoices?.rows ?? null, autoConfirmed: state.autoConfirmed, bankOk: state.bank?.ok ?? false, invoicesOk: state.invoices?.ok ?? false };
+    } catch (error) {
+      console.error("[purchase-reconcile] cron failed", error instanceof Error ? error.message : error);
+      return { failed: true };
+    }
+  };
   try {
     const result = await runSettlementMail({ trigger: "cron" });
-    return c.json(apiSuccess({ date: result.date, targets: result.targets, sent: result.sent, failed: result.failed, noEmail: result.noEmail, leftover: result.leftover, fee: result.fee ?? null, off: Boolean(result.off), busy: result.busy }));
+    const reconciled = await reconcile();
+    return c.json(apiSuccess({ date: result.date, targets: result.targets, sent: result.sent, failed: result.failed, noEmail: result.noEmail, leftover: result.leftover, fee: result.fee ?? null, off: Boolean(result.off), busy: result.busy, reconcile: reconciled }));
   } catch (error) {
     console.error("[settlement-mail] cron failed", error instanceof Error ? error.message : error);
+    await reconcile();
     return failure(c, error);
   }
 });
