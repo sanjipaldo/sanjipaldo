@@ -1,13 +1,7 @@
 /* 공급사 센터(/supplier) — 마스터 관리자 화면(.admin-shell, catalog.css·wise-theme.css)의 틀과 색을 그대로 쓰고,
    공급사 화면에만 필요한 부분(달력·요청 비교·입력칸)만 여기서 더합니다. 관리자 "변경 요청" 화면도 이 파일을 불러 씁니다. */
 
-/* ---------- 로그인 · 막힘 안내 ---------- */
-.sup-login-notice { display: flex; gap: 10px; margin: 0 0 6px; padding: 12px 14px; border-radius: var(--w-radius-md); color: var(--w-warning-content); background: var(--w-warning-pale); font-size: 13px; line-height: 1.55; }
-.sup-login-notice svg { flex: 0 0 auto; margin-top: 2px; }
-.sup-login-notice > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.sup-login-notice > div > div { display: flex; flex-wrap: wrap; gap: 6px; }
-.sup-login-notice a, .sup-login-notice button { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid currentColor; border-radius: 999px; color: inherit; background: #fff; font-size: 13px; font-weight: 700; text-decoration: none; cursor: pointer; }
-.login-card > p.sup-login-help { margin: 18px 0 0; color: var(--w-mute); font-size: 13px; line-height: 1.6; }
+/* ---------- 막힘 안내(로그인 화면은 2026-12-14부터 통합 로그인 — pages/login/center-login.css) ---------- */
 .sup-blocked { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; padding: 24px 16px; background: var(--w-soft-2); }
 .sup-blocked .login-card > p { margin-bottom: 0; line-height: 1.6; }
 .sup-blocked-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }

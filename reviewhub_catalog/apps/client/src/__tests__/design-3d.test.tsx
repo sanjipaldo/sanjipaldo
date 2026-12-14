@@ -40,9 +40,9 @@ afterEach(() => {
 });
 
 describe("메뉴만 3D 그림(왼쪽 메뉴·메뉴 서랍·역할 칸·아래 탭), 나머지는 2D", () => {
-  it("관리자 메뉴 24개(2026-12-07 매출 분석 더함)·공급사 메뉴 6개(2026-12-08 판매 현황 더함) 모두 그림·색이 있고, 그림 파일이 저장소에 있어요(3D 그림 주소는 메뉴 코드에서만)", () => {
+  it("관리자 메뉴 25개(2026-12-07 매출 분석 · 2026-12-14 팝업 관리 더함)·공급사 메뉴 6개(2026-12-08 판매 현황 더함) 모두 그림·색이 있고, 그림 파일이 저장소에 있어요(3D 그림 주소는 메뉴 코드에서만)", () => {
     const adminSections = read("pages/admin/CatalogAdmin.tsx").match(/type AdminSection = ([^;]+);/)?.[1].match(/"([a-zA-Z]+)"/g)?.map((value) => value.replace(/"/g, "")) ?? [];
-    expect(adminSections.length).toBe(24);
+    expect(adminSections.length).toBe(25);
     expect(Object.keys(ADMIN_SECTION_ICONS).sort()).toEqual([...adminSections].sort());
     expect(Object.keys(SUPPLIER_SECTION_ICONS)).toEqual(["home", "products", "requests", "salesStatus", "sales", "account"]);
     const names = new Set<Icon3DName>([...Object.values(ADMIN_SECTION_ICONS), ...Object.values(SUPPLIER_SECTION_ICONS)].map((icon) => icon.name));

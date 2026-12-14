@@ -108,6 +108,7 @@ import {
 import { checkSupplierProfileChanges, countUncheckedProfileChanges, listSupplierProfileChanges } from "../services/supplier-profile";
 import { previewSupplierPurge, purgeSupplier } from "../services/supplier-purge";
 import { readDeletedSuppliers } from "../services/supplier-deleted";
+import { createSitePopup, deleteSitePopup, listSitePopupsAdmin, livePopups, reorderSitePopups, setSitePopupActive, updateSitePopup } from "../services/site-popups";
 
 const ProductOptionSchema = z.object({
   id: z.string().trim().min(1).optional(),
@@ -484,6 +485,19 @@ catalogRouter.get("/price-history", publicRoute, async (c) => c.json(apiSuccess(
 catalogRouter.get("/initial", publicRoute, async (c) => c.json(apiSuccess(await getPublicCatalogInitial())));
 catalogRouter.get("/guide", publicRoute, async (c) => c.json(apiSuccess(await getPublicGuideSettings())));
 catalogRouter.get("/notices", publicRoute, async (c) => c.json(apiSuccess(await getPublicNotices())));
+// 팝업(2026-12-14): 공개 단가표(위탁셀러)에 지금 띄울 팝업 — 누구나. 공급사 센터 팝업은 공급사 로그인 뒤 /api/supplier/popups.
+// 들어올 때마다 부르므로 Vercel 앞단에서 30초 재사용(관리자가 고치면 늦어도 1~2분 안에 보임). 읽지 못하면 팝업 없이(재사용 안 함).
+catalogRouter.get("/popups", publicRoute, async (c) => {
+  try {
+    const popups = await livePopups("public");
+    c.header("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
+    return c.json(apiSuccess({ popups }));
+  } catch (error) {
+    console.warn("[site-popups] public read failed", error instanceof Error ? error.message : String(error));
+    c.header("Cache-Control", "no-store");
+    return c.json(apiSuccess({ popups: [] }));
+  }
+});
 catalogRouter.get("/operations", publicRoute, async (c) => c.json(apiSuccess(await getCatalogOperationsOverview(c.req.header("x-forwarded-for") || c.req.header("x-real-ip")))));
 
 // 가격변동 공지 엑셀(누구나 받기): days=2026-10-22,2026-10-21 (한국 날짜, 오늘 포함 최근 4일만)
@@ -1176,6 +1190,79 @@ catalogRouter.post("/admin/products/import-apply", adminRoute, async (c) => {
   } catch (error) {
     if (error instanceof DatabaseError) return errorResponse(c, error);
     throw error;
+  }
+});
+
+// 팝업 관리(2026-12-14, 관리자 > 공지·운영 > 팝업 관리): 목록 · 만들기 · 고치기 · 켜기/끄기 · 순서 · 지우기 · 이미지 올리기.
+// 공개 단가표 상품 자료와 상관없어 바뀜 표시를 올리지 않습니다(catalog-version.ts NON_CATALOG_ADMIN_PATH).
+function popupEditor(c: Context) {
+  const user = c.var.currentUser;
+  return user?.name || user?.username || user?.email || null;
+}
+catalogRouter.get("/admin/popups", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await listSitePopupsAdmin()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.post("/admin/popups", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null);
+  try {
+    return c.json(apiSuccess({ popup: await createSitePopup(body, popupEditor(c)) }), 201);
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.put("/admin/popups/order", adminRoute, async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { ids?: unknown } | null;
+  const ids = Array.isArray(body?.ids) ? body.ids.filter((id): id is string => typeof id === "string").slice(0, 100) : null;
+  if (!ids) return c.json(apiFailure("INVALID_INPUT", "팝업 순서를 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await reorderSitePopups(ids)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.post("/admin/popups/image-upload", adminRoute, async (c) => {
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File)) return c.json(apiFailure("INVALID_FILE", "팝업 이미지를 선택해 주세요."), 400);
+  if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)) {
+    return c.json(apiFailure("INVALID_FILE_TYPE", "팝업 이미지는 JPG·PNG·WEBP·GIF만 올릴 수 있어요."), 400);
+  }
+  if (file.size >= 5 * 1024 * 1024) return c.json(apiFailure("FILE_TOO_LARGE", "팝업 이미지는 5MB 미만만 올릴 수 있어요."), 400);
+  try {
+    const user = c.var.currentUser;
+    const stored = await storagePut(`catalog/popups/${Date.now()}-${file.name}`, new Uint8Array(await file.arrayBuffer()), file.type, { userId: user.id });
+    return c.json(apiSuccess({ file: stored }), 201);
+  } catch (error) {
+    if (error instanceof StorageError) return c.json(apiFailure(error.code, error.message), error.status as 400 | 404 | 502 | 503);
+    throw error;
+  }
+});
+catalogRouter.put("/admin/popups/:id/active", adminRoute, async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { isActive?: unknown } | null;
+  if (typeof body?.isActive !== "boolean") return c.json(apiFailure("INVALID_INPUT", "켜기·끄기 값을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess({ popup: await setSitePopupActive(c.req.param("id"), body.isActive, popupEditor(c)) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.put("/admin/popups/:id", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null);
+  try {
+    return c.json(apiSuccess({ popup: await updateSitePopup(c.req.param("id"), body, popupEditor(c)) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.delete("/admin/popups/:id", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await deleteSitePopup(c.req.param("id"))));
+  } catch (error) {
+    return errorResponse(c, error);
   }
 });
 

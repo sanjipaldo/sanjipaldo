@@ -30,6 +30,8 @@ export const ADMIN_SECTION_ICONS = {
   supplierRequests: { name: "clipboard", tone: "violet" },
   sourcing: { name: "handshake", tone: "violet" },
   notices: { name: "loudspeaker", tone: "teal" },
+  // 팝업 관리(2026-12-14): 화면 위에 뜨는 팝업이라 휴대폰 그림
+  popups: { name: "mobile-phone", tone: "teal" },
   usageGuide: { name: "open-book", tone: "teal" },
   encyclopedia: { name: "magnifying-glass", tone: "teal" },
   backup: { name: "floppy-disk", tone: "teal" },

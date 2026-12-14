@@ -1,0 +1,182 @@
+/* ── 팝업(2026-12-14, SitePopupDialog.tsx) — 두고클래스(두잉고) 첫 런칭 팝업처럼: 짙은 바탕 + 오른쪽 아래 빛 번짐 + 큰 제목 + 흰 알약 버튼
+   + 오른쪽 아래 살짝 기운 그림 칸, 아래 '오늘 하루 안 보기'. 색(초록·검정·흰색)은 팝업마다 정한 값이라 다크 모드에서도 같게:
+   색 규칙은 선택자에 data-theme-popup을 넣어 다크 자동 규칙(postcss-doogo-dark — 선택자에 data-theme가 있으면 건너뜀)이 바꾸지 않습니다. */
+
+.sp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  animation: sp-fade .18s ease-out;
+}
+.sp-backdrop[data-theme-popup] { background: rgba(8, 14, 6, .52); backdrop-filter: blur(2px); }
+.sp-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(440px, 100%); animation: sp-rise .22s ease-out; }
+@keyframes sp-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sp-rise { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .sp-backdrop, .sp-wrap { animation: none; }
+}
+
+/* 카드 */
+.sp-card {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 26px;
+  font-family: var(--w-font, inherit);
+  text-align: left;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+.sp-content { position: relative; z-index: 1; padding: 30px 30px 0; }
+.sp-card:not(.has-actions) .sp-content { padding-bottom: 30px; }
+.sp-card.has-banner .sp-content { padding-top: 22px; }
+.sp-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.sp-close:focus-visible, .sp-button:focus-visible, .sp-today:focus-visible { outline: 3px solid #9fe870; outline-offset: 3px; }
+.sp-badge { display: inline-flex; align-items: center; min-height: 30px; max-width: calc(100% - 48px); padding: 0 13px; border-radius: 999px; font-size: 13px; font-weight: 800; letter-spacing: -.01em; }
+.sp-title { margin: 16px 48px 0 0; font-size: 31px; font-weight: 900; line-height: 1.24; letter-spacing: -.04em; white-space: pre-line; }
+.sp-badge + .sp-title { margin-right: 0; }
+.sp-card.has-banner .sp-title { margin-right: 0; }
+.sp-body { margin: 14px 0 0; font-size: 15.5px; line-height: 1.62; white-space: pre-line; }
+.sp-actions { position: relative; z-index: 1; display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; min-height: 76px; padding: 26px 30px 30px; }
+.sp-card.has-tile .sp-actions { min-height: 150px; padding-right: 24px; }
+.sp-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 50px;
+  padding: 0 22px;
+  border-radius: 999px;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  line-height: 1.25;
+  text-decoration: none;
+  /* 버튼 글자가 길어도(20자까지) 오른쪽 그림 칸을 밀어내지 않게: 줄어들고 두 줄로 */
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: left;
+  transition: transform .12s ease;
+}
+.sp-button svg { flex: 0 0 auto; }
+.sp-button:hover { transform: translateY(-1px); }
+.sp-tile {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  width: 132px;
+  height: 132px;
+  margin-bottom: -6px;
+  overflow: hidden;
+  border-radius: 28px;
+  transform: rotate(-6deg);
+}
+.sp-tile img { width: 100%; height: 100%; object-fit: contain; }
+.sp-banner { position: relative; z-index: 1; aspect-ratio: 16 / 9; overflow: hidden; }
+.sp-banner img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* 큰 그림(배너) 위 닫기 단추: 밝은 사진 위에서도 보이게 어두운 동그라미(색과 상관없이 — 아래 색 규칙보다 강하게) */
+.sp-card.has-banner[data-theme-popup] .sp-close { color: #fff; background: rgba(15, 17, 14, .58); box-shadow: 0 2px 10px rgba(0, 0, 0, .28); }
+.sp-card.has-banner[data-theme-popup] .sp-close:hover { background: rgba(15, 17, 14, .74); }
+
+/* 아래: 오늘 하루 안 보기 · 몇 번째 */
+.sp-foot { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.sp-today { min-height: 42px; padding: 0 20px; border: 0; border-radius: 999px; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; }
+.sp-count { font-size: 13px; font-weight: 800; }
+
+/* ── 색: 두고푸드 초록(기본) ── */
+.sp-card[data-theme-popup="green"] {
+  color: #fff;
+  background:
+    radial-gradient(circle at 96% 104%, rgba(159, 232, 112, .62) 0, rgba(159, 232, 112, 0) 46%),
+    radial-gradient(circle at 0% 0%, rgba(255, 255, 255, .08) 0, rgba(255, 255, 255, 0) 38%),
+    linear-gradient(145deg, #0c2107 0%, #163300 48%, #23541a 100%);
+  box-shadow: 0 30px 80px rgba(6, 20, 2, .45);
+}
+.sp-card[data-theme-popup="green"] .sp-badge { color: #e9ffd9; background: rgba(255, 255, 255, .13); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
+.sp-card[data-theme-popup="green"] .sp-body { color: rgba(255, 255, 255, .86); }
+.sp-card[data-theme-popup="green"] .sp-close { color: #fff; background: rgba(255, 255, 255, .15); }
+.sp-card[data-theme-popup="green"] .sp-close:hover { background: rgba(255, 255, 255, .26); }
+.sp-card[data-theme-popup="green"] .sp-button { color: #163300; background: #fff; box-shadow: 0 10px 24px rgba(0, 0, 0, .22); }
+.sp-card[data-theme-popup="green"] .sp-tile { background: #fff; box-shadow: 0 18px 40px rgba(0, 0, 0, .3); }
+
+/* ── 검정 ── */
+.sp-card[data-theme-popup="dark"] {
+  color: #fff;
+  background:
+    radial-gradient(circle at 96% 104%, rgba(159, 232, 112, .34) 0, rgba(159, 232, 112, 0) 44%),
+    linear-gradient(145deg, #0f110e 0%, #1c2019 60%, #262b22 100%);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .5);
+}
+.sp-card[data-theme-popup="dark"] .sp-badge { color: #b9f28f; background: rgba(159, 232, 112, .12); box-shadow: inset 0 0 0 1px rgba(159, 232, 112, .24); }
+.sp-card[data-theme-popup="dark"] .sp-body { color: rgba(255, 255, 255, .8); }
+.sp-card[data-theme-popup="dark"] .sp-close { color: #fff; background: rgba(255, 255, 255, .12); }
+.sp-card[data-theme-popup="dark"] .sp-close:hover { background: rgba(255, 255, 255, .22); }
+.sp-card[data-theme-popup="dark"] .sp-button { color: #163300; background: #9fe870; box-shadow: 0 10px 24px rgba(0, 0, 0, .3); }
+.sp-card[data-theme-popup="dark"] .sp-tile { background: #fff; box-shadow: 0 18px 40px rgba(0, 0, 0, .4); }
+
+/* ── 흰색 ── */
+.sp-card[data-theme-popup="light"] {
+  color: #0e0f0c;
+  background:
+    radial-gradient(circle at 96% 104%, rgba(159, 232, 112, .45) 0, rgba(159, 232, 112, 0) 44%),
+    #fff;
+  box-shadow: 0 30px 80px rgba(6, 20, 2, .26), inset 0 0 0 1px rgba(22, 51, 0, .06);
+}
+.sp-card[data-theme-popup="light"] .sp-badge { color: #163300; background: #e7f7dc; }
+.sp-card[data-theme-popup="light"] .sp-body { color: #454745; }
+.sp-card[data-theme-popup="light"] .sp-close { color: #163300; background: rgba(22, 51, 0, .07); }
+.sp-card[data-theme-popup="light"] .sp-close:hover { background: rgba(22, 51, 0, .13); }
+.sp-card[data-theme-popup="light"] .sp-button { color: #163300; background: #9fe870; box-shadow: 0 10px 22px rgba(75, 154, 47, .25); }
+.sp-card[data-theme-popup="light"] .sp-tile { background: #fff; box-shadow: 0 18px 40px rgba(22, 51, 0, .18), inset 0 0 0 1px rgba(22, 51, 0, .06); }
+
+/* 아래 줄(뒤 화면 위라 흰 글씨 알약) */
+.sp-backdrop[data-theme-popup] .sp-today { color: #163300; background: rgba(255, 255, 255, .94); box-shadow: 0 8px 22px rgba(0, 0, 0, .2); }
+.sp-backdrop[data-theme-popup] .sp-today:hover { background: #fff; }
+.sp-backdrop[data-theme-popup] .sp-count { color: rgba(255, 255, 255, .92); text-shadow: 0 1px 6px rgba(0, 0, 0, .4); }
+
+/* 휴대폰 */
+@media (max-width: 480px) {
+  .sp-card { border-radius: 22px; }
+  .sp-content { padding: 24px 22px 0; }
+  .sp-card:not(.has-actions) .sp-content { padding-bottom: 24px; }
+  .sp-close { top: 12px; right: 12px; width: 36px; height: 36px; }
+  .sp-title { margin-top: 14px; font-size: 26px; }
+  .sp-body { margin-top: 12px; font-size: 14.5px; }
+  .sp-actions { gap: 10px; min-height: 68px; padding: 22px 22px 24px; }
+  .sp-card.has-tile .sp-actions { min-height: 124px; padding-right: 18px; }
+  .sp-button { min-height: 46px; padding: 0 18px; font-size: 15px; }
+  .sp-tile { width: 104px; height: 104px; border-radius: 22px; }
+}
+@media (max-width: 359px) {
+  .sp-title { font-size: 23px; }
+  .sp-tile { width: 88px; height: 88px; border-radius: 19px; }
+  .sp-button { padding: 0 14px; font-size: 14px; }
+}
+
+/* 관리자 편집 창 미리보기(좁은 칸, SitePopupCard compact) — 휴대폰(480px 이하)과 같은 크기라 그림 칸이 잘리지 않아요 */
+.sp-card.is-compact { border-radius: 22px; }
+.sp-card.is-compact .sp-content { padding: 24px 22px 0; }
+.sp-card.is-compact:not(.has-actions) .sp-content { padding-bottom: 24px; }
+.sp-card.is-compact .sp-title { margin-top: 14px; font-size: 26px; }
+.sp-card.is-compact .sp-body { margin-top: 12px; font-size: 14.5px; }
+.sp-card.is-compact .sp-actions { gap: 10px; min-height: 68px; padding: 22px 22px 24px; }
+.sp-card.is-compact.has-tile .sp-actions { min-height: 124px; padding-right: 18px; }
+.sp-card.is-compact .sp-button { min-height: 46px; padding: 0 18px; font-size: 15px; }
+.sp-card.is-compact .sp-tile { width: 104px; height: 104px; border-radius: 22px; }

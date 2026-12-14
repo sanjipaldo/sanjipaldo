@@ -61,6 +61,7 @@ import { CatalogProductGrid, buildCatalogCards, catalogOptionCount } from "./pro
 import { MARGIN_OPEN_EVENT, type MarginPrefill, openMarginCalculator } from "@/lib/margin-open";
 import { FloatingActions, KAKAO_CHANNEL_URL } from "./FloatingActions";
 import { SupplierReturnBar } from "../supplier/supplier-return";
+import { SitePopupHost } from "@/components/site-popup/SitePopupHost";
 
 // 마진계산기 팝업은 처음 열 때 따로 불러옵니다(단가표 첫 화면 용량을 늘리지 않음).
 const loadMarginCalculator = () => import("./MarginCalculator");
@@ -528,6 +529,8 @@ export function PageFrame({ children }: { children: ReactNode }) {
       <SupplierReturnBar />
       <BrandHeader />
       {children}
+      {/* 팝업(2026-12-14): 관리자 > 팝업 관리에서 '공개 단가표(위탁셀러)'를 고른 게시 중인 팝업 — 첫 화면 뒤에 묻고, 있을 때만 팝업 파일을 받음 */}
+      <SitePopupHost audience="public" />
       <footer className="public-footer">
         <div className="footer-top footer-compact-row">
           <div className="footer-brand-block">

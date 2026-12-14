@@ -1,5 +1,5 @@
 import { FormEvent, Fragment, lazy, Suspense, type Dispatch, type PointerEvent as ReactPointerEvent, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown,
   ArrowUp,
@@ -22,7 +22,6 @@ import {
   Plus,
   Save,
   Search,
-  ShieldCheck,
   ShoppingCart,
   Store,
   Trash2,
@@ -53,16 +52,17 @@ import type { SupplierAccountView } from "./SupplierPortalAdmin";
 import { SettlementBadge, SupplierSettlementFields, parseSettlementDraft, saveSupplierSettlement, settlementDraft, type SettlementDraft, type SupplierSettlementView } from "./SupplierSettlementFields";
 import type { ProductExtrasStatus } from "./ProductExtrasSection";
 import { COURIER_SUGGESTIONS, DOMESTIC_REGIONS, ORIGIN_KINDS, emptyProductExtras, hasProductExtras, type ProductExtras } from "@repo/shared/product-extras";
-import { isSupplierAccount } from "@/components/auth/AdminGuard";
 import { AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 import { Icon2D, Icon3D, MenuIcon3D } from "@/components/icon3d/Icon3D";
 import { ADMIN_ROLE_ICON, ADMIN_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
 import { AdminSettingsPage } from "./AdminSettingsPage";
+import { CenterLoginPage } from "../login/CenterLoginPage";
+import { rememberLoginTab } from "@/lib/center-login";
 import { SupplierProfileAlert, SupplierProfileChangeLog } from "./supplier-profile-alerts";
 import { RATE_TYPE_LABELS, RATE_TYPE_OPTIONS, SHIPPING_UNIT_LABELS, effectiveRate, rangeUnit, rateTierLines } from "@/lib/shipping-rates";
 import { authClient, clearAuthToken } from "@/lib/auth";
-import { openAdminAfterLogin, takeAdminLoginNotice } from "@/lib/admin-login-handoff";
+import { takeAdminLoginNotice } from "@/lib/admin-login-handoff";
 import { startFreezeWatch } from "@/lib/freeze-watch";
 import { SUPPLY_STATUS_LABELS, supplyStatus, type SupplyStatus } from "@/lib/supply-status";
 import { GroupTag, ProductGroupField, SINGLE_GROUP_VALUE, suggestGroupFor, useGroupMemberships } from "./product-group-tools";
@@ -81,7 +81,7 @@ import "@/components/navigation/topbar-tools.css";
 import { NEW_PRODUCT_DEFAULT_DAYS, NEW_PRODUCT_MAX_DAYS, NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, seoulDayKey, shortDayLabel } from "@/lib/new-products";
 import type { AdminCatalogData, Category, GuideContent, Notice, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
 
-type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "taxInvoices" | "settlements" | "settlementMails" | "admins" | "settings";
+type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "popups" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "taxInvoices" | "settlements" | "settlementMails" | "admins" | "settings";
 
 // 공급사 센터 관련 관리자 화면(변경 요청 검토 · 공급사 계정 창)은 처음 열 때만 불러옵니다.
 const SupplierRequestsAdmin = lazy(() => import("./SupplierPortalAdmin").then((module) => ({ default: module.SupplierRequestsAdmin })));
@@ -107,6 +107,8 @@ const AdminHomeBoard = lazy(loadAdminHomeBoard);
 // 운영 홈 주소로 열면 운영 홈 화면 코드도 로그인 확인과 함께 바로 받기 시작합니다(2026-12-06 속도 개선 — 예전에는 로그인 확인 → 운영 홈 숫자를 다 받은 뒤에야 받기 시작).
 if (typeof window !== "undefined" && /^\/admin\/home\/?$/.test(window.location.pathname)) void loadAdminHomeBoard().catch(() => undefined);
 const AdminAccountsAdmin = lazy(() => import("./AdminAccountsAdmin").then((module) => ({ default: module.AdminAccountsAdmin })));
+// 팝업 관리(2026-12-14): 공개 단가표(위탁셀러)·공급사 센터에 들어올 때 띄우는 팝업 — 들어갈 때 따로 불러옴
+const SitePopupsAdmin = lazy(() => import("./SitePopupsAdmin").then((module) => ({ default: module.SitePopupsAdmin })));
 // 운영 홈에서 쓰지 않는 무거운 칸(상품 카테고리·백과사전 검색·자동 진열·상품 정보 칸·입점 공급사 등록·가격 엑셀 창, 합쳐 약 300KB)은
 // 처음 열 때 불러옵니다 — 관리자 화면을 열 때마다 읽는 앱 파일을 줄이려고(2026-12-06 관리자 속도 개선).
 const CategoriesAdmin = lazy(() => import("./CategoriesAdmin").then((module) => ({ default: module.CategoriesAdmin })));
@@ -563,100 +565,10 @@ function DoogoLogo({ light = false }: { light?: boolean }) {
   return <img data-image-slot={light ? "brand.doogo-food.logo-white" : "brand.doogo-food.logo-color"} className={`doogo-logo ${light ? "light" : ""}`} src={light ? "/assets/brand/doogo-food-logo-white.png" : logo} alt="두고푸드" width="156" height="52" />;
 }
 
+// 관리자 로그인(/admin · /auth): 2026-12-14부터 공급사 로그인과 한 화면(위 탭: 공급사 · 마스터 — pages/login/CenterLoginPage.tsx).
+// 마스터 탭(또는 마스터 계정)으로 로그인하면 예전처럼 운영 홈 주소를 새로 엽니다(lib/admin-login-handoff.ts).
 export function AdminLoginPage() {
-  const navigate = useNavigate();
-  const location = useLocation();
-  // 로그인 전에 열려던 관리자 화면(예: 입점 신청 알림 메일의 "관리자에서 보기")으로 돌아갑니다. 관리자 주소만 허용.
-  const from = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from;
-  const returnTo = from?.pathname && /^\/admin\/[A-Za-z]/.test(from.pathname) ? `${from.pathname}${from.search ?? ""}` : "/admin/home";
-  const { data: session, isPending, refetch: refetchSession } = authClient.useSession();
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [redirecting, setRedirecting] = useState(false);
-
-  if (isPending) return <div className="admin-loading"><div className="spinner" /><span>보안 세션 확인 중…</span></div>;
-  if (session?.user && !redirecting) return <Navigate to={returnTo} replace />;
-  if (redirecting) return <div className="admin-loading"><div className="spinner" /><span>대시보드로 이동 중…</span></div>;
-
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setSubmitting(true);
-    try {
-      const result = await authClient.signIn.username({ username, password });
-      if (result.error) throw new Error(result.error.message || "아이디 또는 비밀번호를 확인해 주세요.");
-
-      // Mark the handoff before refetching. The session atom updates during
-      // this await, so the reverse guard must not start a second navigation
-      // while this submit handler is completing the protected-route handoff.
-      setRedirecting(true);
-
-      // On slower mobile browsers the bearer token can be persisted before
-      // Better Auth's session store publishes its new value. Refresh the
-      // session before routing so AdminGuard does not briefly see a guest and
-      // bounce the successful login back to /admin.
-      await refetchSession();
-      const refreshed = await authClient.getSession();
-      if (!refreshed.data?.user) {
-        throw new Error("로그인 세션을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-      }
-
-      // 공급사 계정이 이 화면에서 로그인하면 공급사 센터로 보냅니다(관리자 권한은 역할로만 판단, 그대로).
-      const role = await apiFetch("/me/profile", { silent: true })
-        .then(async (response) => (response.ok ? ((await response.json()) as { data?: { profile?: { role?: string } } }).data?.profile?.role : undefined))
-        .catch(() => undefined);
-      if (role && role !== "admin") {
-        if (await isSupplierAccount()) {
-          toast.success("공급사 계정이라 공급사 센터로 이동합니다.");
-          navigate("/supplier/home", { replace: true });
-          return;
-        }
-        await authClient.signOut().catch(() => undefined);
-        clearAuthToken();
-        await refetchSession();
-        throw new Error("관리자 권한이 없는 계정입니다.");
-      }
-
-      // 운영 홈 주소를 새로 엽니다(2026-12-06 "로그인했다고 나온 뒤 1분 동안 아무 버튼도 안 눌림" — lib/admin-login-handoff.ts).
-      // 알림은 새로 연 화면에서 보여 주고, 저장이 막힌 브라우저만 예전처럼 화면 안에서 넘어갑니다.
-      const loginMessage = "마스터 관리자로 로그인했습니다.";
-      if (openAdminAfterLogin(returnTo, loginMessage) === "reload") return;
-      toast.success(loginMessage);
-      navigate(returnTo, { replace: true });
-    } catch (error) {
-      setRedirecting(false);
-      toast.error(error instanceof Error ? error.message : "로그인에 실패했습니다.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    // 관리자 로그인만 왼쪽에 실사 농가 사진을 둡니다(2026-11-24, wise-theme.css "관리자(마스터) 로그인"). 사진 위라 흰 로고를 씁니다.
-    <main className="admin-login-page master-login-page">
-      <section className="login-brand-panel">
-        <Link to="/" className="public-brand"><DoogoLogo light /></Link>
-        <div><span className="login-kicker">MASTER CONSOLE</span><h1>상품과 가격 변동을<br /><mark className="hero-highlight">한 곳에서</mark> 관리하세요.</h1><p>상품 등록부터 카테고리, 공지, 소싱 요청과 가격 이력까지 연결된 운영 공간입니다.</p></div>
-        <div className="login-brand-footer">
-          <small>© 2026 DOOGO FOOD</small>
-          <div className="login-landing-actions">
-            <button type="button" onClick={() => { if (window.history.length > 1) navigate(-1); else navigate("/"); }}>← 뒤로가기</button>
-            <Link to="/" aria-label="공개 상품 DB로 돌아가기"><span className="login-link-long">공개 상품 DB로 돌아가기</span><span className="login-link-short">공개 DB</span></Link>
-          </div>
-        </div>
-      </section>
-      <section className="login-form-panel">
-        <form onSubmit={submit} className="login-card">
-          <span className="login-icon"><ShieldCheck size={24} /></span>
-          <h2>마스터 관리자</h2>
-          <p>관리자 계정으로 로그인해 주세요.</p>
-          <label htmlFor="admin-username">아이디<input id="admin-username" name="username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" required /></label>
-          <label htmlFor="admin-password">비밀번호<input id="admin-password" name="password" value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" required /></label>
-          <button type="submit" disabled={submitting}>{submitting ? "확인 중…" : "로그인"}</button>
-        </form>
-      </section>
-    </main>
-  );
+  return <CenterLoginPage entry="admin" />;
 }
 
 // 마스터 관리자 메뉴(2026-11-22 정리): 발주오라 API를 전제로 만든 "상품 변경전·상품 변경완료·발주오라 연동(API 키)"과
@@ -688,6 +600,8 @@ const adminNav: Array<{ section: AdminSection; label: string; group?: AdminNavGr
   { section: "supplierRequests", label: "변경 요청", group: "supplier" },
   { section: "sourcing", label: "입점·소싱 요청", group: "supplier" },
   { section: "notices", label: "공지·필독", group: "operations" },
+  // 팝업 관리(2026-12-14 관리자 요청 "두고클래스처럼 — 위탁셀러 공개 단가표·공급사 센터에 들어오면 팝업, 링크는 새 창")
+  { section: "popups", label: "팝업 관리", group: "operations" },
   { section: "usageGuide", label: "사용방법 관리", group: "operations" },
   { section: "encyclopedia", label: "백과사전 검색량", group: "operations" },
   { section: "backup", label: "DB 백업", group: "operations" },
@@ -813,6 +727,8 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
   // 이 화면을 연 뒤 3분 동안 화면이 멈추면(손가락으로 눌러도 반응이 늦음) 그 시간만 서버 기록에 남깁니다(lib/freeze-watch.ts, 2026-12-06).
   useEffect(() => {
     startFreezeWatch();
+    // 통합 로그인 화면(2026-12-14)이 이 기기에서는 '마스터' 탭을 먼저 고르게(로그인이 풀려 /admin으로 돌아와도)
+    rememberLoginTab("master");
     const notice = takeAdminLoginNotice();
     if (notice) toast.success(notice);
   }, []);
@@ -839,7 +755,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     // 2,347-product catalog here made the bundle list wait for data it never
     // renders.
     // 운영 홈(home)도 자기 칸 자료를 스스로 부릅니다 — 예전에는 여기서 운영 홈 숫자(overview)를 다 받을 때까지 화면 전체가 '데이터 불러오는 중'이었음(2026-12-06).
-    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "taxInvoices", "settlements", "settlementMails", "admins", "settings"]);
+    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "taxInvoices", "settlements", "settlementMails", "admins", "settings", "popups"]);
     if (childOwnsData.has(section)) {
       if (!silent) setLoading(false);
       return;
@@ -1012,6 +928,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
               {section === "suppliers" && <SuppliersAdmin onProfileChecked={() => void refreshSupplierPending()} />}
               {section === "supplierRequests" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>변경 요청을 불러오는 중…</span></div>}><SupplierRequestsAdmin onChanged={() => void refreshSupplierPending()} /></Suspense>}
               {section === "notices" && <NoticesAdmin data={data} refresh={refresh} />}
+              {section === "popups" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>팝업 관리를 불러오는 중…</span></div>}><SitePopupsAdmin /></Suspense>}
               {section === "usageGuide" && <UsageGuideAdmin data={data} refresh={refresh} />}
               {section === "encyclopedia" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>백과사전 검색을 불러오는 중…</span></div>}><EncyclopediaSearchAdmin /></Suspense>}
               {section === "history" && <HistoryAdmin data={data} />}

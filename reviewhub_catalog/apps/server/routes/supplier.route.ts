@@ -30,6 +30,7 @@ import {
 import { listSupplierOrders, parseSalesOrderQuery, supplierRecentOrders } from "../services/sales-orders";
 import { StorageError, storagePut } from "../services/s3_storage";
 import { saveSupplierPayoutProfile, supplierPayoutProfile } from "../services/supplier-profile";
+import { livePopups } from "../services/site-popups";
 
 declare module "hono" {
   interface ContextVariableMap {
@@ -63,6 +64,18 @@ const supplierAuth: MiddlewareHandler = async (c, next) => {
   c.header("Cache-Control", "no-store");
   await next();
 };
+
+// 팝업(2026-12-14): 공급사 센터에 들어올 때 띄울 팝업(관리자 > 팝업 관리에서 '공급사 센터'를 고른 것, 게시 중인 것만).
+// 공급사에게만 보이는 내용이라 공개 응답(/api/catalog/popups)과 나눠 공급사 로그인 뒤에만 줍니다.
+supplierRouter.get("/popups", supplierAuth, async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(apiSuccess({ popups: await livePopups("supplier") }));
+  } catch (error) {
+    console.warn("[site-popups] supplier read failed", error instanceof Error ? error.message : String(error));
+    return c.json(apiSuccess({ popups: [] }));
+  }
+});
 
 supplierRouter.get("/me", supplierAuth, async (c) => {
   const context = c.var.supplierContext;

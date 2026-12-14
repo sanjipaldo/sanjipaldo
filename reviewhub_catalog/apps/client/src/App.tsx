@@ -5,6 +5,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-route
 import NotFound from "./pages/not-found/Index";
 import { AdminGuard } from "./components/auth/AdminGuard";
 import { AdminLoginPage, CatalogAdmin } from "./pages/admin/CatalogAdmin";
+import { CenterLoginPage } from "./pages/login/CenterLoginPage";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { appAreaOf, applyAppHead, registerAppServiceWorker } from "./lib/app-install";
 import { CatalogHome, GuidePage, NewProductsPage, NoticesPage, PageFrame, SoldOutIssuesPage, SourcingPage } from "./pages/catalog/PublicCatalog";
@@ -27,8 +28,8 @@ const MarginCalculatorPage = lazy(() => import("./pages/catalog/MarginCalculator
 const SupplierGuidePage = lazy(() => import("./pages/catalog/UsageGuide").then((module) => ({ default: module.SupplierGuidePage })));
 const SellerGuidePage = lazy(() => import("./pages/catalog/UsageGuide").then((module) => ({ default: module.SellerGuidePage })));
 const GuideDemoRender = lazy(() => import("./pages/catalog/GuideDemo").then((module) => ({ default: module.GuideDemoRender })));
-// 공급사 센터(/supplier)는 공급사만 쓰므로 들어갈 때 따로 불러옵니다.
-const SupplierLoginPage = lazy(() => import("./pages/supplier/SupplierCenter").then((module) => ({ default: module.SupplierLoginPage })));
+// 공급사 센터(/supplier/:section)는 공급사만 쓰므로 들어갈 때 따로 불러옵니다. 로그인 화면(/supplier)은 2026-12-14부터 마스터와 같은
+// 통합 로그인(pages/login/CenterLoginPage.tsx — 위 탭: 공급사 · 마스터)이라 공급사 센터 파일을 받지 않고 바로 그립니다.
 const SupplierCenterRoute = lazy(() => import("./pages/supplier/SupplierCenter").then((module) => ({ default: module.SupplierCenterRoute })));
 
 function LazyPage({ children }: { children: ReactNode }) {
@@ -103,6 +104,7 @@ const App = () => (
           <Route path="/admin/settlementMails" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="settlementMails" /></AdminGuard>} />
           <Route path="/admin/admins" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="admins" /></AdminGuard>} />
           <Route path="/admin/notices" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="notices" /></AdminGuard>} />
+          <Route path="/admin/popups" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="popups" /></AdminGuard>} />
           <Route path="/admin/usageGuide" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="usageGuide" /></AdminGuard>} />
           <Route path="/admin/encyclopedia" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="encyclopedia" /></AdminGuard>} />
           <Route path="/admin/history" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="history" /></AdminGuard>} />
@@ -111,7 +113,7 @@ const App = () => (
           <Route path="/admin/backup" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="backup" /></AdminGuard>} />
           {/* 마이페이지 · 설정(2026-11-26): 앱으로 설치(홈 화면에 추가) */}
           <Route path="/admin/settings" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="settings" /></AdminGuard>} />
-          <Route path="/supplier" element={<LazySupplierPage><SupplierLoginPage /></LazySupplierPage>} />
+          <Route path="/supplier" element={<CenterLoginPage entry="supplier" />} />
           <Route path="/supplier/:section" element={<LazySupplierPage><SupplierCenterRoute /></LazySupplierPage>} />
           {/* 개발 서버 전용: 사용법 안내 영상을 mp4로 뽑을 때 쓰는 화면(scripts/render-guide-videos.mjs) */}
           {import.meta.env.DEV && <Route path="/dev/guide-demo/:id" element={<LazyPage><GuideDemoRender /></LazyPage>} />}
