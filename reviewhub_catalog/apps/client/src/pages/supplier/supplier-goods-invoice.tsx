@@ -39,7 +39,8 @@ export function GoodsInvoiceBox({ invoice, start, cycle, compact = false, onChan
   if (!current) return null;
 
   const cleaned = approvalNo.replace(/\s+/g, "");
-  const approvalOk = cleaned === "" || (/^[\d-]+$/.test(cleaned) && cleaned.replace(/-/g, "").length >= 8 && cleaned.length <= 40);
+  // 홈택스 승인번호 끝 8자리에는 영문 소문자가 섞일 수 있어요(2026-12-15 — 서버 cleanApprovalNo와 같은 규칙)
+  const approvalOk = cleaned === "" || (/^[0-9A-Za-z-]+$/.test(cleaned) && cleaned.replace(/\D/g, "").length >= 8 && cleaned.length <= 40);
   const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(issuedOn);
   const submit = async () => {
     if (!approvalOk || !dateOk || busy) return;
@@ -71,13 +72,13 @@ export function GoodsInvoiceBox({ invoice, start, cycle, compact = false, onChan
         <form className="sup-gi-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
           <label>
             <span>승인번호 <small>선택 · 홈택스 24자리</small></span>
-            <input value={approvalNo} onChange={(event) => setApprovalNo(event.target.value)} inputMode="numeric" autoComplete="off" maxLength={40} placeholder="모르면 비워 두세요" aria-label="승인번호" aria-invalid={!approvalOk} />
+            <input value={approvalNo} onChange={(event) => setApprovalNo(event.target.value)} inputMode="text" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" maxLength={40} placeholder="모르면 비워 두세요" aria-label="승인번호" aria-invalid={!approvalOk} />
           </label>
           <label>
             <span>발행일</span>
             <input type="date" value={issuedOn} onChange={(event) => setIssuedOn(event.target.value)} aria-label="발행일" />
           </label>
-          {!approvalOk && <p className="sup-gi-error" role="alert">승인번호는 숫자와 붙임표(-)로 8자리 이상 적어 주세요. 모르면 비워 두세요.</p>}
+          {!approvalOk && <p className="sup-gi-error" role="alert">승인번호는 숫자·영문과 붙임표(-)로 적어 주세요(홈택스 24자리). 모르면 비워 두세요.</p>}
           <div className="sup-gi-actions">
             <button type="button" className="sup-gi-cancel" onClick={() => setOpen(false)} disabled={busy}>취소</button>
             <button type="submit" className="sup-gi-send" disabled={busy || !approvalOk || !dateOk}>{busy ? "알리는 중…" : "두고푸드에 알리기"}</button>

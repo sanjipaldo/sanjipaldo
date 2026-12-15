@@ -15,10 +15,14 @@
 //  · 2026-12-15 두 번째 요청: 대조 시작 2026-08-01(RECONCILE_START_DATE — 출금·세금계산서를 그때부터 가져오고 달 목록도 8월부터, 정산 기록은
 //    그대로 정산 시작 2026-11-01부터) · 매출처(위탁셀러) 환불 · 고친 출금 모아 보기(list=decided) · 정한 것 바로 되돌리기(POST …/reconcile/undo —
 //    정할 때 바뀌기 전 값을 "purchase_reconcile_undo"에 하루 동안 둠, 그 뒤 다시 바뀌었으면 되돌리지 않음)
+//  · 2026-12-15 네 번째 요청("1월부터 쭉 보이게 — 그래야 정산이 정확"): 대조 시작 2026-01-01 · 바로빌 200일 한도 앞쪽은 190일씩 한 번만 채움
+//    (fillOlder · "purchase_reconcile_backfill") · 바로빌에 없는 예전 통장 출금·세금계산서는 '예전 내역 올리기'(services/reconcile-import.ts —
+//    올린 줄은 id·입출금내역 키가 "file:"로 시작) · 읽을 때 같은 출금(올린 줄 ↔ 바로빌 줄)·같은 승인번호('-' 있고 없고)는 한 번만
 //  · 기록(console)에는 계좌번호·금액·받는 분 이름을 남기지 않습니다(건수·날짜만).
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, gte, ne, sql } from "drizzle-orm";
 import { formatTaxBusinessNumber, isTaxInvoiceMonth, monthsBetween } from "@repo/shared/tax-invoice-records";
+import { withoutDuplicateImports, withoutDuplicateInvoices } from "@repo/shared/reconcile-import";
 import { seoulDateKey } from "@repo/shared/supplier-portal";
 import {
   addDays,
@@ -69,6 +73,8 @@ import { payoutPeriodOfKey, readGoodsInvoices, readPaidInfos, settlementStartDat
 
 export const RECONCILE_SYNC_KEY = "purchase_reconcile_sync";
 export const RECONCILE_RULES_KEY = "purchase_reconcile_rules";
+/** 예전 기간 채우기(2026-12-15 네 번째 요청 — 대조 시작 1월): 바로빌 환경마다 다 가져온 가장 이른 날(통장 출금 · 세금계산서) */
+export const RECONCILE_BACKFILL_KEY = "purchase_reconcile_backfill";
 /** 정한 것 되돌리기(바뀌기 전 값) — 최근 UNDO_KEEP번 · 하루 동안 */
 export const RECONCILE_UNDO_KEY = "purchase_reconcile_undo";
 const UNDO_KEEP = 60;
@@ -83,8 +89,9 @@ const DEFAULT_DEADLINE_MS = 50_000;
 const MIN_START_MS = 30_000;
 /** 바로빌 요청 하나의 시간 제한(남은 시간에 맞춰 줄임) */
 const CALL_TIMEOUT_MS = 25_000;
-/** 출금은 출금 대조 시작일(RECONCILE_START_DATE, 2026-08-01)부터, 세금계산서는 그 한 달 전부터(작성일자) 가져오되 바로빌은 한 번에 200일까지라
- *  최근 190일까지만 다시 가져옴(그 전 것은 이미 DB에 있음). 2026-12-15 전에는 정산 시작(11-01)부터 · 출금 120일 · 세금계산서 150일이었음 */
+/** 출금은 출금 대조 시작일(RECONCILE_START_DATE, 2026-01-01)부터, 세금계산서는 그 한 달 전부터(작성일자) 가져오되 바로빌은 한 번에 200일까지라
+ *  가져올 때마다 최근 190일을 다시 가져오고, 그 앞쪽은 190일씩 한 번만 채움(RECONCILE_BACKFILL_KEY — 다 채운 가장 이른 날).
+ *  2026-12-15 전에는 정산 시작(11-01)부터 · 출금 120일 · 세금계산서 150일, 같은 날 두 번째 요청부터 8월 1일, 네 번째 요청부터 1월 1일 */
 const FETCH_MAX_DAYS = 190;
 export const AUTO_CONFIRMED_BY = "홈택스 자동 대조";
 
@@ -148,6 +155,20 @@ async function readRules(): Promise<Record<string, CounterpartyRule>> {
     else if (item?.kind === "supplier" && typeof item.supplierName === "string" && item.supplierName) rules[key] = { kind: "supplier", supplierName: item.supplierName, by, at };
   }
   return rules;
+}
+
+type BackfillState = { bank: string | null; bankAccounts: string; invoices: string | null };
+
+async function readBackfill(env: string): Promise<BackfillState> {
+  const stored = await readSyncStore<Record<string, Partial<BackfillState>> | null>(RECONCILE_BACKFILL_KEY, null);
+  const item = stored && typeof stored === "object" ? stored[env] : null;
+  const date = (value: unknown) => (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null);
+  return { bank: date(item?.bank), bankAccounts: typeof item?.bankAccounts === "string" ? item.bankAccounts : "", invoices: date(item?.invoices) };
+}
+
+async function writeBackfill(env: string, state: BackfillState) {
+  const stored = await readSyncStore<Record<string, BackfillState> | null>(RECONCILE_BACKFILL_KEY, null);
+  await writeSyncStore(RECONCILE_BACKFILL_KEY, { ...(stored && typeof stored === "object" ? stored : {}), [env]: state });
 }
 
 /** 규칙 두 개가 같은지(되돌리기 전에 그 뒤 바뀌지 않았는지 볼 때) */
@@ -372,7 +393,7 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
   const recent = addDays(today, -FETCH_MAX_DAYS);
   const bankFrom = [RECONCILE_START_DATE, recent].sort()[1];
   const invoiceFrom = [addDays(RECONCILE_START_DATE, -31), recent].sort()[1];
-  // 이번에 바로빌이 준 가장 이른 출금일·세금계산서 작성일(서버 기록 — 바로빌이 8월부터 내역을 주는지 보려고, 날짜만)
+  // 이번에 바로빌이 준 가장 이른 출금일·세금계산서 작성일(서버 기록 — 바로빌이 어디부터 내역을 주는지 보려고, 날짜만)
   let bankFirst: string | null = null;
   let invoiceFirst: string | null = null;
   const earlier = (current: string | null, dates: string[]) => dates.reduce<string | null>((first, date) => (first === null || date < first ? date : first), current);
@@ -395,8 +416,63 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
   let bankIssue: number | "no_account" | "http" | null = null;
   let invoiceIssue: number | "http" | null = null;
 
-  // 통장 출금
+  // 한 기간(바로빌 한 번 조회 한도 200일 안) 가져오기 — 최근 기간과 예전 기간 채우기가 같이 씀
+  type RangeResult = { rows: number; first: string | null; partial: boolean; error: string | null; code: number | null };
+  const fetchBankRange = async (accounts: BankAccountInfo[], from: string, to: string): Promise<RangeResult> => {
+    const out: RangeResult = { rows: 0, first: null, partial: false, error: null, code: null };
+    for (const account of accounts) {
+      for (let page = 1; page <= 50; page += 1) {
+        if (overBudget()) {
+          out.partial = true;
+          return out;
+        }
+        // 최근 것부터(OrderDirection 2 = DESC) — 기간이 길어 시간이 모자라 중간에 멈춰도 최근 출금은 먼저 저장
+        const parsed = parseBankLogs(await callBarobill(env, "BANKACCOUNT", "GetPeriodBankAccountTransLog", [
+          ["CERTKEY", key], ["CorpNum", corpNum], ["ID", userId], ["BankAccountNum", account.num],
+          ["StartDate", ymd(from)], ["EndDate", ymd(to)], ["TransDirection", 3], ["CountPerPage", 100], ["CurrentPage", page], ["OrderDirection", 2]
+        ], timeout()), env, account, now);
+        if (parsed.code !== null) {
+          out.code = parsed.code;
+          out.error = `${account.bankName || "계좌"} ${account.num.slice(-4)}: ${await barobillErrorMessage(env, parsed.code)}`;
+          return out;
+        }
+        await upsertBank(parsed.rows);
+        out.rows += parsed.rows.length;
+        out.first = earlier(out.first, parsed.rows.filter((row) => row.direction === "out").map((row) => row.transDate));
+        if (page >= parsed.maxPage) break;
+      }
+    }
+    return out;
+  };
+  const fetchInvoiceRange = async (from: string, to: string): Promise<RangeResult> => {
+    const out: RangeResult = { rows: 0, first: null, partial: false, error: null, code: null };
+    for (const taxType of [1, 3]) {
+      for (let page = 1; page <= 50; page += 1) {
+        if (overBudget()) {
+          out.partial = true;
+          return out;
+        }
+        const parsed = parsePurchaseInvoices(await callBarobill(env, "TI", "GetPeriodTaxInvoicePurchaseListEx", [
+          ["CERTKEY", key], ["CorpNum", corpNum], ["UserID", userId], ["TaxType", taxType], ["DateType", 1],
+          ["StartDate", ymd(from)], ["EndDate", ymd(to)], ["CountPerPage", 100], ["CurrentPage", page]
+        ], timeout()), env, now);
+        if (parsed.code !== null) {
+          out.code = parsed.code;
+          out.error = await barobillErrorMessage(env, parsed.code);
+          return out;
+        }
+        await upsertInvoices(parsed.rows);
+        out.rows += parsed.rows.length;
+        out.first = earlier(out.first, parsed.rows.map((row) => row.writeDate));
+        if (page >= parsed.maxPage) break;
+      }
+    }
+    return out;
+  };
+
+  // 통장 출금(최근 190일)
   const bank: NonNullable<ReconcileSyncState["bank"]> = { ok: false, error: null, rows: 0, from: bankFrom, to: today, partial: false, accounts: [] };
+  let bankAccounts: BankAccountInfo[] = [];
   try {
     const listed = parseBankAccounts(await callBarobill(env, "BANKACCOUNT", "GetBankAccountEx2", [["CERTKEY", key], ["CorpNum", corpNum], ["AvailOnly", 1]], timeout()));
     if (listed.code !== null) {
@@ -406,29 +482,15 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
       bankIssue = "no_account";
       bank.error = "바로빌에 등록된 계좌가 없어요. 아래 '바로빌에서 계좌 등록'으로 공급사에 보낼 때 쓰는 하나은행 계좌를 등록해 주세요(바로빌 계좌조회 월정액 · 은행 빠른조회 등록 필요).";
     } else {
+      bankAccounts = listed.accounts;
       bank.accounts = listed.accounts.map((account) => ({ bankName: account.bankName, tail: account.num.slice(-4), alias: account.alias }));
-      for (const account of listed.accounts) {
-        for (let page = 1; page <= 50; page += 1) {
-          if (overBudget()) {
-            bank.partial = true;
-            break;
-          }
-          // 최근 것부터(OrderDirection 2 = DESC) — 기간이 길어 시간이 모자라 중간에 멈춰도 최근 출금은 먼저 저장
-          const parsed = parseBankLogs(await callBarobill(env, "BANKACCOUNT", "GetPeriodBankAccountTransLog", [
-            ["CERTKEY", key], ["CorpNum", corpNum], ["ID", userId], ["BankAccountNum", account.num],
-            ["StartDate", ymd(bankFrom)], ["EndDate", ymd(today)], ["TransDirection", 3], ["CountPerPage", 100], ["CurrentPage", page], ["OrderDirection", 2]
-          ], timeout()), env, account, now);
-          if (parsed.code !== null) {
-            bankIssue = parsed.code;
-            bank.error = `${account.bankName || "계좌"} ${account.num.slice(-4)}: ${await barobillErrorMessage(env, parsed.code)}`;
-            break;
-          }
-          await upsertBank(parsed.rows);
-          bank.rows += parsed.rows.length;
-          bankFirst = earlier(bankFirst, parsed.rows.filter((row) => row.direction === "out").map((row) => row.transDate));
-          if (page >= parsed.maxPage) break;
-        }
-        if (bank.partial) break;
+      const got = await fetchBankRange(listed.accounts, bankFrom, today);
+      bank.rows = got.rows;
+      bank.partial = got.partial;
+      bankFirst = got.first;
+      if (got.error) {
+        bankIssue = got.code;
+        bank.error = got.error;
       }
       bank.ok = !bank.error;
     }
@@ -438,30 +500,16 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
   }
   state.bank = bank;
 
-  // 받은 세금계산서·계산서(홈택스)
+  // 받은 세금계산서·계산서(홈택스, 최근 190일)
   const invoices: ReconcileSyncPart = { ok: false, error: null, rows: 0, from: invoiceFrom, to: today, partial: false };
   try {
-    for (const taxType of [1, 3]) {
-      for (let page = 1; page <= 50; page += 1) {
-        if (overBudget()) {
-          invoices.partial = true;
-          break;
-        }
-        const parsed = parsePurchaseInvoices(await callBarobill(env, "TI", "GetPeriodTaxInvoicePurchaseListEx", [
-          ["CERTKEY", key], ["CorpNum", corpNum], ["UserID", userId], ["TaxType", taxType], ["DateType", 1],
-          ["StartDate", ymd(invoiceFrom)], ["EndDate", ymd(today)], ["CountPerPage", 100], ["CurrentPage", page]
-        ], timeout()), env, now);
-        if (parsed.code !== null) {
-          invoiceIssue = parsed.code;
-          invoices.error = await barobillErrorMessage(env, parsed.code);
-          break;
-        }
-        await upsertInvoices(parsed.rows);
-        invoices.rows += parsed.rows.length;
-        invoiceFirst = earlier(invoiceFirst, parsed.rows.map((row) => row.writeDate));
-        if (page >= parsed.maxPage) break;
-      }
-      if (invoices.error || invoices.partial) break;
+    const got = await fetchInvoiceRange(invoiceFrom, today);
+    invoices.rows = got.rows;
+    invoices.partial = got.partial;
+    invoiceFirst = got.first;
+    if (got.error) {
+      invoiceIssue = got.code;
+      invoices.error = got.error;
     }
     invoices.ok = !invoices.error;
   } catch (error) {
@@ -470,13 +518,45 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
   }
   state.invoices = invoices;
 
+  // 예전 기간 한 번 채우기(2026-12-15 네 번째 요청 — 대조 시작을 1월로 당겨 바로빌 한 번 조회 한도(200일)를 넘는 앞쪽 기간):
+  // 최근 190일 앞쪽을 190일씩 거슬러 가져오고, 다 가져온 가장 이른 날을 기억해 다음부터는 다시 가져오지 않음(시간이 모자라면 다음 가져오기에서 이어서)
+  const backfill = await readBackfill(env);
+  const accountsSign = bankAccounts.map((account) => bankAccountKey(account.num)).sort().join(",");
+  const fillOlder = async (kind: "bank" | "invoices", coveredFrom: string | null, targetFrom: string, windowFrom: string, fetch: (from: string, to: string) => Promise<RangeResult>) => {
+    let edge = coveredFrom && coveredFrom < windowFrom ? coveredFrom : windowFrom;
+    while (edge > targetFrom && !overBudget()) {
+      const to = addDays(edge, -1);
+      const from = [targetFrom, addDays(to, -(FETCH_MAX_DAYS - 1))].sort()[1];
+      let got: RangeResult;
+      try {
+        got = await fetch(from, to);
+      } catch {
+        console.info(`[purchase-reconcile] backfill ${JSON.stringify({ kind, env, from, to, issue: "http" })}`);
+        break;
+      }
+      console.info(`[purchase-reconcile] backfill ${JSON.stringify({ kind, env, from, to, rows: got.rows, first: got.first, partial: got.partial, issue: got.code })}`);
+      if (got.error || got.partial) break;
+      edge = from;
+    }
+    return edge;
+  };
+  if (bank.ok && !bank.partial && bankAccounts.length > 0) {
+    const covered = backfill.bankAccounts === accountsSign ? backfill.bank : null;
+    backfill.bank = await fillOlder("bank", covered, RECONCILE_START_DATE, bankFrom, (from, to) => fetchBankRange(bankAccounts, from, to));
+    backfill.bankAccounts = accountsSign;
+  }
+  if (invoices.ok && !invoices.partial) {
+    backfill.invoices = await fillOlder("invoices", backfill.invoices, addDays(RECONCILE_START_DATE, -31), invoiceFrom, fetchInvoiceRange);
+  }
+  await writeBackfill(env, backfill);
+
   try {
     state.autoConfirmed = await confirmMatched(env);
   } catch (error) {
     console.warn("[purchase-reconcile] auto confirm failed", error instanceof Error ? error.message : error);
   }
   await writeSyncStore(RECONCILE_SYNC_KEY, state);
-  console.info(`[purchase-reconcile] sync ${JSON.stringify({ trigger, env, seconds: Math.round((Date.now() - started) / 1000), accounts: bank.accounts.length, withdrawals: bank.rows, bankOk: bank.ok, invoices: invoices.rows, invoicesOk: invoices.ok, partial: bank.partial || invoices.partial, autoConfirmed: state.autoConfirmed, bankIssue, invoiceIssue, bankFrom, bankFirst, invoiceFrom, invoiceFirst })}`);
+  console.info(`[purchase-reconcile] sync ${JSON.stringify({ trigger, env, seconds: Math.round((Date.now() - started) / 1000), accounts: bank.accounts.length, withdrawals: bank.rows, bankOk: bank.ok, invoices: invoices.rows, invoicesOk: invoices.ok, partial: bank.partial || invoices.partial, autoConfirmed: state.autoConfirmed, bankIssue, invoiceIssue, bankFrom, bankFirst, invoiceFrom, invoiceFirst, backfill: { bank: backfill.bank, invoices: backfill.invoices } })}`);
   return state;
 }
 
@@ -522,16 +602,19 @@ type Loaded = {
 
 async function loadAndReconcile(env: string): Promise<Loaded> {
   const today = seoulDateKey();
-  // 출금·세금계산서는 출금 대조 시작(2026-08-01)부터 · 공급사 정산 기록(지급)은 정산 시작(2026-11-01)부터 — 그 전 기록은 정산 시작 정리 때 지움
+  // 출금·세금계산서는 출금 대조 시작(2026-01-01)부터 · 공급사 정산 기록(지급)은 정산 시작(2026-11-01)부터 — 그 전 기록은 정산 시작 정리 때 지움
   const floor = settlementStartDate();
   const db = getDb();
-  const [bankRows, invoiceRows, supplierRows, banks, rules] = await Promise.all([
+  const [allBankRows, allInvoiceRows, supplierRows, banks, rules] = await Promise.all([
     db.select().from(bankTransactions).where(and(eq(bankTransactions.env, env), eq(bankTransactions.direction, "out"), gte(bankTransactions.transDate, RECONCILE_START_DATE))),
     db.select().from(purchaseTaxInvoices).where(and(eq(purchaseTaxInvoices.env, env), gte(purchaseTaxInvoices.writeDate, addDays(RECONCILE_START_DATE, -31)))),
     db.select({ id: suppliers.id, name: suppliers.name, businessNumber: suppliers.businessNumber, representative: suppliers.representative }).from(suppliers),
     readSupplierBankAccounts(),
     readRules()
   ]);
+  // 올린 예전 통장 내역(reconcile-import.ts)이 바로빌로도 들어온 출금이면 한 번만 · 같은 승인번호('-' 있고 없고)도 한 장만
+  const bankRows = withoutDuplicateImports(allBankRows);
+  const invoiceRows = withoutDuplicateInvoices(allInvoiceRows);
   let settlementRows: Array<typeof supplierSettlements.$inferSelect> = [];
   try {
     settlementRows = await db.select().from(supplierSettlements).where(ne(supplierSettlements.status, "pending"));
@@ -666,7 +749,7 @@ function inList(item: WithdrawalResult, list: ReconcileListKind) {
   return isFixed(item);
 }
 
-/** 그 기간 대조(읽기만 — 값을 바꾸지 않음). month = "YYYY-MM" 또는 "all"(출금 대조 시작 달 2026-08 ~ 이번 달).
+/** 그 기간 대조(읽기만 — 값을 바꾸지 않음). month = "YYYY-MM" 또는 "all"(출금 대조 시작 달 2026-01 ~ 이번 달).
  *  출금 = 그 기간 출금 · 세금계산서 상태 = 그 기간에 보낸 것. 목록은 supplier(그 공급사 것만) · list(unknown·ignored·refund·decided 출금만) —
  *  2026-12-15 한 표 화면: 표는 list=unknown으로 가볍게 읽고, 공급사를 펼칠 때 supplier=로 그 공급사 출금·세금계산서를 읽음.
  *  고친 출금(list=decided)은 최근 고친 것부터(직접 정한 때 · 규칙을 만든 때) */
@@ -720,7 +803,7 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
   const hasBankData = data.bankRows.length > 0;
   // 통장 출금이 있는 첫날 — 이 날 전 지급(지급 완료 기록)은 통장과 맞춰 볼 수 없어 지급 기록 금액을 보낸 돈으로 셈(2026-12-15)
   const bankFrom = bankCoverageStart(result.withdrawals);
-  // 기간: 한 달 또는 출금 대조 시작 달(2026-08) ~ 이번 달
+  // 기간: 한 달 또는 출금 대조 시작 달(2026-01) ~ 이번 달
   const firstMonth = RECONCILE_START_DATE.slice(0, 7);
   const lastMonth = data.today.slice(0, 7);
   const allMonths = monthsBetween(firstMonth, lastMonth >= firstMonth ? lastMonth : firstMonth);

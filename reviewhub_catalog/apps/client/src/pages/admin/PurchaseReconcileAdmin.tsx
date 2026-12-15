@@ -2,20 +2,20 @@
 // 대조 — 통장 출금 금액 = 공급사(매입처)한테 받은 세금계산서")로 만든 메뉴를, 2026-12-15 관리자 요청("클로브처럼 원페이지로 — 레이아웃을
 // 복잡하게 하지 말고, 우리가 출금했으면 공급사한테 세금계산서를 받았냐 안 받았냐 · 출금됐는데 아직 못 받은 것을 체크하는 메뉴")으로
 // 공급사 한 표로 다시 그렸습니다(예전 칸 다섯 개 — 달마다 · 공급사마다 · 통장 출금 · 받은 세금계산서 · 안내 — 를 한 페이지로).
-//  · 위: 숫자 카드 3개(세금계산서 못 받은 돈 · 기한 지남(미발행) · 누구에게 보낸 돈인지 모름) — 누르면 그 거르기
+//  · 위: 숫자 카드 3개(세금계산서 미수취(2026-12-15 다섯 번째 요청 전 이름 '세금계산서 못 받은 돈') · 기한 지남(미발행) · 누구에게 보낸 돈인지 모름) — 누르면 그 거르기
 //  · 가운데 한 판: 검색(공급사 이름·사업자등록번호) · 기간(모든 달 / 달마다) · 상태(확인할 것 기본) → 누구에게 보낸 돈인지 모르는 출금 칸 →
-//    공급사 표(보낸 돈 · 받은 세금계산서 · 못 받은 돈 · 세금계산서 상태) — 줄을 누르면 그 공급사 출금·받은 세금계산서가 펼쳐짐 → 쪽 · 합계
+//    공급사 표(보낸 돈 · 받은 세금계산서 · 세금계산서 미수취 · 세금계산서 상태) — 줄을 누르면 그 공급사 출금·받은 세금계산서가 펼쳐짐 → 쪽 · 합계
 //  · 아래: 대조 규칙 · 처음 준비(접어 둠)
 //  · 서버 GET /baljuora/admin/tax-invoices/reconcile?month=all|YYYY-MM&list=unknown(표) · &supplier=(펼치기) · &list=ignored(공급사 지급 아님)
 //    · POST …/sync · …/decide · …/barobill-url (services/purchase-reconcile.ts · 규칙 packages/shared/src/purchase-reconcile.ts)
 //  · 주소 ?month=YYYY-MM(없으면 모든 달) · ?supplier=공급사(펼친 줄)
 //  · 실시간: 화면을 열 때 · 열어 둔 채 5분마다 · 다시 이 탭을 볼 때 새로 읽고, 바로빌에서 30분 넘게 가져오지 않았으면 한 번 저절로 가져옴(매일 아침 8시에도)
-//  · 2026-12-15 두 번째 요청: 기간은 2026년 8월부터(사업 시작) · 상태 고르기를 탭 6개로(표 판 맨 위) · 마지막 가져온 때 진하게 ·
+//  · 2026-12-15 두 번째 요청: 기간은 2026년 8월부터(사업 시작 — 네 번째 요청부터 1월부터) · 상태 고르기를 탭 6개로(표 판 맨 위) · 마지막 가져온 때 진하게 ·
 //    출금 정하기에 '매출처(위탁셀러) 환불' · 출금 칸 탭 모름 / 공급사 지급 아님 / 매출처 환불 / 고친 출금(list=decided — '원래대로') ·
 //    정하면 알림에 '되돌리기'(POST …/undo, 바로 전 값으로)
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, ChevronDown, CircleHelp, ExternalLink, FileSearch, Landmark, Loader2, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, ChevronDown, CircleHelp, ExternalLink, FileSearch, Landmark, Loader2, RefreshCw, Search, Upload } from "lucide-react";
 import { toast } from "sonner";
 import {
   RECONCILE_ALL_MONTHS,
@@ -49,6 +49,7 @@ import {
   type DecideValue
 } from "./purchase-reconcile-parts";
 import { ReconcileMonthStrip } from "./purchase-reconcile-months";
+import { ReconcileImportModal } from "./purchase-reconcile-import";
 import { jsonInit, monthLabel, readData, won } from "./sales-admin-shared";
 import "./sales-admin.css";
 import "./purchase-reconcile.css";
@@ -70,7 +71,7 @@ const STATUS_FILTERS: Array<{ key: StatusFilter; label: string }> = [
 
 const isMonth = (value: string | null): value is string => Boolean(value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value));
 
-/** 못 받은 돈 = 보낸 돈 − 받은 세금계산서(0 아래면 0 · '받음'은 0) — 공용 규칙(달마다 대조 줄과 같은 셈) */
+/** 세금계산서 미수취 = 보낸 돈 − 받은 세금계산서(0 아래면 0 · '받음'은 0) — 공용 규칙(달마다 대조 줄과 같은 셈). 2026-12-15 다섯 번째 요청으로 화면 이름 '못 받은 돈' → '세금계산서 미수취' */
 const owedOf = (row: ReconcileSupplierRow) => reconcileOwedOf(row);
 const isTodo = (row: ReconcileSupplierRow) => row.status === "missing" || row.status === "partial" || row.status === "waiting";
 const inFilter = (row: ReconcileSupplierRow, filter: StatusFilter) => (filter === "all" ? true : filter === "todo" ? isTodo(row) : row.status === filter);
@@ -138,6 +139,8 @@ export function PurchaseReconcileAdmin() {
   /** 고른 출금 칸 탭의 목록(key = 기간|탭) — 공급사 지급 아님 · 매출처 환불 · 고친 출금 */
   const [looseList, setLooseList] = useState<DetailState & { key: string } | null>(null);
   const [deciding, setDeciding] = useState<ReconcileWithdrawalRow | null>(null);
+  // 2026-12-15 네 번째 요청: 예전 통장 출금·매입 세금계산서 엑셀 올리기 창
+  const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState("");
   const { opening, open: openBarobill } = useBarobillOpener();
   const requestRef = useRef(0);
@@ -409,6 +412,9 @@ export function PurchaseReconcileAdmin() {
         <button type="button" className="outline-button" onClick={() => void runSync("admin")} disabled={syncing || !view?.barobill.ready}>
           <RefreshCw size={15} className={syncing ? "prc-spin" : ""} aria-hidden="true" /> 지금 가져오기
         </button>
+        <button type="button" className="prc-sync-more" onClick={() => setImporting(true)} disabled={!view?.ready}>
+          <Upload size={13} aria-hidden="true" /> 예전 내역 올리기
+        </button>
         <small>
           {syncing ? "바로빌에서 가져오는 중…" : view?.sync.at ? `마지막 ${stampText(view.sync.at)}${view.sync.trigger === "cron" ? " · 아침 자동" : ""}` : "아직 가져오지 않았어요"}
           {view?.sync.env === "test" ? <em>바로빌 시험 서버 자료</em> : null}
@@ -449,7 +455,7 @@ export function PurchaseReconcileAdmin() {
     <div className="sa-page prc-page">
       {heading}
       {error && <p className="prc-notice"><AlertTriangle size={15} aria-hidden="true" /><span>{error}</span></p>}
-      {view && <SyncNotices view={view} syncing={syncing} onOpen={(page) => void openBarobill(page)} opening={opening} />}
+      {view && <SyncNotices view={view} syncing={syncing} onOpen={(page) => void openBarobill(page)} opening={opening} onImport={() => setImporting(true)} />}
 
       {/* 2026-12-15 세 번째 요청 — 달마다 대조(달 칸을 누르면 아래가 그 달로) */}
       <ReconcileMonthStrip
@@ -464,7 +470,7 @@ export function PurchaseReconcileAdmin() {
       {/* 숫자 카드 */}
       <div className="prc-cards">
         <button type="button" className={`prc-card is-owed${owedTotal === 0 ? " is-zero" : ""}${shownFilter === "todo" ? " is-on" : ""}`} aria-pressed={shownFilter === "todo"} onClick={() => setFilter("todo")}>
-          <span>세금계산서 못 받은 돈 · 공급사 {owedRows.length.toLocaleString("ko-KR")}곳</span>
+          <span>세금계산서 미수취 · 공급사 {owedRows.length.toLocaleString("ko-KR")}곳</span>
           <strong>{summary ? won(owedTotal) : "–"}</strong>
           <small>출금했는데 아직 세금계산서가 오지 않은 금액(기한 전 포함)</small>
         </button>
@@ -575,7 +581,7 @@ export function PurchaseReconcileAdmin() {
 
         <div className="prc-table" id="prc-board-table" role="tabpanel" aria-labelledby={`prc-tab-${shownFilter}`} ref={paging.listRef}>
           <div className="prc-thead" aria-hidden="true">
-            <span>공급사</span><span>보낸 돈</span><span>받은 세금계산서</span><span>못 받은 돈</span><span>세금계산서</span>
+            <span>공급사</span><span>보낸 돈</span><span>받은 세금계산서</span><span>세금계산서 미수취</span><span>세금계산서</span>
           </div>
           {!summary ? (
             error ? null : <p className="prc-loading"><Loader2 size={16} className="prc-spin" aria-hidden="true" /> 통장 출금·세금계산서 대조를 읽는 중…</p>
@@ -604,9 +610,9 @@ export function PurchaseReconcileAdmin() {
                         <span className="prc-c-num prc-c-sent"><i className="prc-label">보낸 돈</i><b>{won(row.sent.amount)}</b><small>{sentNote(row)}</small></span>
                         <span className="prc-c-num prc-c-got"><i className="prc-label">받은 세금계산서</i><b>{won(row.received)}</b><small>{row.manual > 0 ? "직접 확인 포함" : row.invoices.count > 0 ? `${row.invoices.count.toLocaleString("ko-KR")}장` : "없음"}</small></span>
                         <span className={`prc-c-num prc-c-owed${!row.status ? " is-none" : owed > 0 ? " is-owed" : row.diff > 0 ? " is-plus" : " is-zero"}`}>
-                          <i className="prc-label">못 받은 돈</i>
+                          <i className="prc-label">세금계산서 미수취</i>
                           <b>{!row.status ? "–" : won(owed)}</b>
-                          <small>{!row.status ? "" : owed > 0 ? (row.statuses.missing.amount > 0 ? "기한 지난 돈 있음" : "기한 전") : row.diff > 0 ? `${won(row.diff)} 더 받음` : "다 받음"}</small>
+                          <small>{!row.status ? "" : owed > 0 ? (row.statuses.missing.amount > 0 ? "기한 지난 것 있음" : "기한 전") : row.diff > 0 ? `${won(row.diff)} 더 받음` : "다 받음"}</small>
                         </span>
                       </span>
                       <span className={`prc-c-state is-${row.status ?? "none"}`}>
@@ -633,7 +639,7 @@ export function PurchaseReconcileAdmin() {
         {summary && shown.length > 0 && (
           <div className="prc-foot">
             <ListPager paging={paging} label="공급사 쪽" unit="곳" className="prc-pager" />
-            <span className="prc-foot-sum"><span>보낸 돈 {won(shownTotals.sent)}</span><span>받은 세금계산서 {won(shownTotals.received)}</span><b>못 받은 돈 {won(shownTotals.owed)}</b></span>
+            <span className="prc-foot-sum"><span>보낸 돈 {won(shownTotals.sent)}</span><span>받은 세금계산서 {won(shownTotals.received)}</span><b>세금계산서 미수취 {won(shownTotals.owed)}</b></span>
           </div>
         )}
       </section>
@@ -643,8 +649,8 @@ export function PurchaseReconcileAdmin() {
         <ol>
           <li><b>가져오기</b>: 바로빌이 하나은행 출금과 홈택스 매입 세금계산서·계산서를 매일 아침 8시에 가져와요. 이 화면을 열 때 30분이 지났으면 저절로 다시 가져오고, 오른쪽 위 '지금 가져오기'로 바로 가져올 수 있어요.</li>
           <li><b>출금 → 공급사</b>: 받는 분 글자에 공급사 이름·정산 계좌 예금주·대표자 이름이 있으면 그 공급사예요. 모르면 '누구에게 보낸 돈인지 모름'에서 공급사를 고르거나 공급사 지급이 아니라고 정해요(같은 받는 분은 다음부터 저절로).</li>
-          <li><b>지급 → 세금계산서</b>: 공급사 정산의 지급(입금 기록)과 금액(±10원)·날짜(±7일)로 짝을 짓고, 공급사 사업자등록번호로 받은 세금계산서 중 승인번호 · 금액이 같은 한 장 · 과세 + 면세 두 장 합 · 같은 달 합계 순서로 맞춰요. 여러 공급사에 한 번에 보낸 대량이체는 지급 금액만큼 나눠요.</li>
-          <li><b>기한</b>: 공급한 달 다음 달 10일까지 받아야 해요(입금일 + 7일이 더 늦으면 그날). 지나도 안 오면 <b>미발행</b>이에요. 못 받은 돈 = 보낸 돈 − 받은 세금계산서.</li>
+          <li><b>지급 → 세금계산서</b>: 공급사 정산의 지급(입금 기록)과 금액(±10원)·날짜(±7일)로 짝을 짓고, 공급사 사업자등록번호로 받은 세금계산서 중 승인번호 · 금액이 같은 한 장 · 과세 + 면세 두 장 합 · 같은 달 합계 · 여러 번 보낸 돈을 한 장으로(또는 한 번 보낸 돈을 여러 장으로, 150일 안) 순서로 맞춰요. 여러 공급사에 한 번에 보낸 대량이체는 지급 금액만큼 나눠요.</li>
+          <li><b>기한</b>: 공급한 달 다음 달 10일까지 받아야 해요(입금일 + 7일이 더 늦으면 그날). 지나도 안 오면 <b>미발행</b>이에요. <b>세금계산서 미수취</b> = 보낸 돈 − 받은 세금계산서(아직 세금계산서를 받지 못한 금액 — 돈을 못 받았다는 뜻이 아니에요).</li>
           <li>운영 서버에서는 홈택스 세금계산서와 맞은 지급의 <b>물품 대금 세금계산서</b>를 저절로 '발행 확인'해요(<Link to="/admin/taxInvoices?tab=purchase">세금계산서 › 매입처</Link> · 공급사 센터).</li>
         </ol>
         <p>처음 한 번 준비: 바로빌 <b>계좌조회</b>에 공급사에 보낼 때 쓰는 하나은행 계좌를 등록하고(하나은행 <b>빠른조회</b> 등록 필요), 바로빌 <b>홈택스 매입매출 조회</b>를 신청해요(홈택스 '전자세금계산서 전용' 부서사용자 아이디). 둘 다 바로빌 월정액 서비스예요. 바로빌 아이디는 <Link to="/admin/taxInvoices">세금계산서 메뉴</Link>의 '바로빌 연결' 칸에서 넣어요.</p>
@@ -655,6 +661,8 @@ export function PurchaseReconcileAdmin() {
           </div>
         )}
       </details>
+
+      {importing && <ReconcileImportModal onClose={() => setImporting(false)} onImported={() => void load(true)} />}
 
       {deciding && view && (
         <DecideModal

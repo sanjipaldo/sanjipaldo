@@ -59,7 +59,8 @@ export function GoodsInvoiceConfirmModal({ target, busy, onClose, onSubmit }: {
     setIssuedOn(target.info.issuedOn ?? seoulDateKey());
   }, [target]);
   const cleaned = approvalNo.replace(/\s+/g, "");
-  const approvalOk = cleaned === "" || (/^[\d-]+$/.test(cleaned) && cleaned.replace(/-/g, "").length >= 8 && cleaned.length <= 40);
+  // 홈택스 승인번호 끝 8자리에는 영문 소문자가 섞일 수 있어요(2026-12-15 — 서버 cleanApprovalNo와 같은 규칙)
+  const approvalOk = cleaned === "" || (/^[0-9A-Za-z-]+$/.test(cleaned) && cleaned.replace(/\D/g, "").length >= 8 && cleaned.length <= 40);
   const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(issuedOn);
   const canSubmit = approvalOk && dateOk && !busy;
   const submit = () => { if (canSubmit) onSubmit({ approvalNo: cleaned || null, issuedOn }); };
@@ -87,10 +88,10 @@ export function GoodsInvoiceConfirmModal({ target, busy, onClose, onSubmit }: {
           {reported && target.info.reportedAt && <div><dt>공급사 알림</dt><dd>{new Date(target.info.reportedAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</dd></div>}
         </dl>
         <label className="ssa-pay-field">
-          <span>승인번호 <small>선택 · 홈택스 24자리(예: 20261130-41000012-34567890)</small></span>
-          <input value={approvalNo} onChange={(event) => setApprovalNo(event.target.value)} inputMode="numeric" autoComplete="off" maxLength={40} placeholder="비워 둬도 돼요" aria-label="승인번호" aria-invalid={!approvalOk} />
+          <span>승인번호 <small>선택 · 홈택스 24자리(예: 20261130-41000012-3456abcd)</small></span>
+          <input value={approvalNo} onChange={(event) => setApprovalNo(event.target.value)} inputMode="text" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" maxLength={40} placeholder="비워 둬도 돼요" aria-label="승인번호" aria-invalid={!approvalOk} />
         </label>
-        {!approvalOk && <p className="ssa-pay-diff is-empty" role="alert">승인번호는 숫자와 붙임표(-)로 8자리 이상 적어 주세요.</p>}
+        {!approvalOk && <p className="ssa-pay-diff is-empty" role="alert">승인번호는 숫자·영문과 붙임표(-)로 적어 주세요(홈택스 24자리).</p>}
         <label className="ssa-pay-field">
           <span>발행일</span>
           <input type="date" value={issuedOn} onChange={(event) => setIssuedOn(event.target.value)} aria-label="발행일" />

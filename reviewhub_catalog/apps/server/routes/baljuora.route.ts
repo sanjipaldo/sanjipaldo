@@ -81,6 +81,8 @@ import { barobillDocUrl, cancelBarobillDoc, checkBarobillDocs, issueBarobillModi
 import { listGoodsInvoiceReceipts } from "../services/goods-invoice-receipts";
 import { decideWithdrawal, getPurchaseReconcile, getReconcileBarobillUrl, syncPurchaseReconcile, undoReconcileDecision } from "../services/purchase-reconcile";
 import { RECONCILE_DECISION_KINDS } from "@repo/shared/purchase-reconcile";
+import { RECONCILE_IMPORT_MAX_BYTES } from "@repo/shared/reconcile-import";
+import { importReconcileFile, listReconcileImports, removeReconcileImport } from "../services/reconcile-import";
 import { getSellerSettlementCheck } from "../services/seller-settlement";
 import { BANK_LOG_MEMO_MAX } from "@repo/shared/bank-account-log";
 import { getBankAccountBarobillUrl, getBankAccountLog, saveBankLogMemo } from "../services/bank-account-log";
@@ -1032,6 +1034,43 @@ baljuoraRouter.post("/admin/tax-invoices/reconcile/barobill-url", adminRoute, as
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "열 바로빌 화면을 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await getReconcileBarobillUrl(parsed.data.page)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청 — services/reconcile-import.ts): 바로빌에 없는 예전 통장 출금·매입 세금계산서를 엑셀(.xlsx)·CSV로.
+// apply 없음 = 미리보기(넣지 않음) · apply=1 = 새 줄만 넣기 · 올린 기록 목록 · 기록마다 지우기(관리자만, 공개 단가표 바뀜 표시 안 올림).
+baljuoraRouter.post("/admin/tax-invoices/reconcile/import", adminRoute, async (c) => {
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!form || !file || typeof file === "string") return c.json(apiFailure("INVALID_FILE", "올릴 엑셀(.xlsx) 또는 CSV 파일을 골라 주세요."), 400);
+  if (file.size > RECONCILE_IMPORT_MAX_BYTES) return c.json(apiFailure("FILE_TOO_LARGE", "파일은 5MB까지 올릴 수 있어요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await importReconcileFile({
+      bytes: new Uint8Array(await file.arrayBuffer()),
+      fileName: file.name || "",
+      apply: form.get("apply") === "1",
+      by: user?.username || user?.email || null
+    })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.get("/admin/tax-invoices/reconcile/imports", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await listReconcileImports()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/reconcile/imports/:id/remove", adminRoute, async (c) => {
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await removeReconcileImport(c.req.param("id"), user?.username || user?.email || null)));
   } catch (error) {
     return errorResponse(c, error);
   }

@@ -464,7 +464,8 @@ export function cleanApprovalNo(value: unknown): { value: string | null; error?:
   if (value === null || value === undefined) return { value: null };
   const text = String(value).trim().replace(/\s+/g, "");
   if (!text) return { value: null };
-  if (!/^[0-9-]{8,40}$/.test(text) || text.replace(/-/g, "").length < 8) return { value: null, error: "승인번호는 숫자(와 -)로 적어 주세요." };
+  // 홈택스 승인번호 끝 8자리에는 영문 소문자가 섞일 수 있어요(예: 20251222-41000061-h5qghsch — 2026-12-15 확인)
+  if (!/^[0-9A-Za-z-]{8,40}$/.test(text) || text.replace(/\D/g, "").length < 8) return { value: null, error: "승인번호는 숫자·영문(과 -)으로 적어 주세요." };
   return { value: text };
 }
 

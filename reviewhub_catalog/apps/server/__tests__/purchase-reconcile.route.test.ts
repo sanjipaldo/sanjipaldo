@@ -42,6 +42,13 @@ function envelope(method: string, inner: string) {
 }
 
 const tag = (body: string, name: string) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(body)?.[1] ?? "";
+/** 요청 기간(StartDate ~ EndDate, YYYYMMDD) 안인지 */
+const inPeriod = (body: string, stamp: string) => {
+  const day = stamp.slice(0, 8);
+  const start = tag(body, "StartDate");
+  const end = tag(body, "EndDate");
+  return (!start || day >= start) && (!end || day <= end);
+};
 
 /** 하나은행 출금 한 줄(받는 분 이름은 비고1) */
 function log(ref: string, at: string, withdraw: number, remark1: string, remark2 = "") {
@@ -57,12 +64,14 @@ function answer(method: string, body: string): string {
   if (method === "GetCorpMemberContacts") return "<Contact><ID>doogo_holdings</ID><ContactName>정산 담당</ContactName></Contact>";
   if (method === "GetBankAccountEx2") return accountsXml;
   if (method === "GetPeriodBankAccountTransLog") {
+    // 바로빌처럼 조회 기간(StartDate ~ EndDate) 안의 출금만 — 2026-12-15 네 번째 요청부터 예전 기간 채우기가 앞쪽 기간을 따로 물음
+    const pages = bankPages.map((items) => items.filter((item) => inPeriod(body, tag(item, "TransDT")))).filter((items, index) => index === 0 || items.length > 0);
     const page = Number(tag(body, "CurrentPage")) || 1;
-    const items = bankPages[page - 1] ?? [];
-    return `<CurrentPage>${page}</CurrentPage><CountPerPage>100</CountPerPage><MaxIndex>${bankPages.flat().length}</MaxIndex><MaxPageNum>${bankPages.length}</MaxPageNum><BankAccountLogList>${items.join("")}</BankAccountLogList>`;
+    const items = pages[page - 1] ?? [];
+    return `<CurrentPage>${page}</CurrentPage><CountPerPage>100</CountPerPage><MaxIndex>${pages.flat().length}</MaxIndex><MaxPageNum>${Math.max(1, pages.length)}</MaxPageNum><BankAccountLogList>${items.join("")}</BankAccountLogList>`;
   }
   if (method === "GetPeriodTaxInvoicePurchaseListEx") {
-    const items = tag(body, "TaxType") === "3" ? invoices.exempt : invoices.taxable;
+    const items = (tag(body, "TaxType") === "3" ? invoices.exempt : invoices.taxable).filter((item) => inPeriod(body, tag(item, "WriteDate")));
     return `<CurrentPage>1</CurrentPage><MaxIndex>${items.length}</MaxIndex><CountPerPage>100</CountPerPage><MaxPageNum>1</MaxPageNum><SimpleTaxInvoiceEx2List>${items.join("")}</SimpleTaxInvoiceEx2List>`;
   }
   if (method === "GetBankAccountManagementURL") return "https://test.barobill.co.kr/bankaccount/manage?token=abc";
@@ -443,10 +452,12 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
     expect(synced.data.bank).toMatchObject({ ok: true, rows: 6, accounts: [{ bankName: "하나은행", tail: "1234" }] });
     expect(synced.data.invoices).toMatchObject({ ok: true, rows: 6 });
     expect(synced.data.autoConfirmed).toBe(0); // 시험 서버: 정산 기록을 바꾸지 않음
-    // 출금만(TransDirection 3) · 100건씩 · 두 쪽 · 홈택스는 과세+영세(1)·면세(3)
+    // 출금만(TransDirection 3) · 100건씩 · 두 쪽 · 홈택스는 과세+영세(1)·면세(3) — 최근 190일(6월 7일부터) 뒤에 예전 기간 채우기(2026-12-15 네 번째 요청)
     const logCalls = calls.filter((item) => item.method === "GetPeriodBankAccountTransLog");
-    expect(logCalls.map((item) => [tag(item.body, "TransDirection"), tag(item.body, "CountPerPage"), tag(item.body, "CurrentPage"), tag(item.body, "ID")])).toEqual([["3", "100", "1", "doogo_holdings"], ["3", "100", "2", "doogo_holdings"]]);
-    expect(calls.filter((item) => item.method === "GetPeriodTaxInvoicePurchaseListEx").map((item) => tag(item.body, "TaxType"))).toEqual(["1", "3"]);
+    expect(logCalls.map((item) => [tag(item.body, "TransDirection"), tag(item.body, "CountPerPage"), tag(item.body, "CurrentPage"), tag(item.body, "ID"), tag(item.body, "StartDate")])).toEqual([
+      ["3", "100", "1", "doogo_holdings", "20260607"], ["3", "100", "2", "doogo_holdings", "20260607"], ["3", "100", "1", "doogo_holdings", "20260101"]
+    ]);
+    expect(calls.filter((item) => item.method === "GetPeriodTaxInvoicePurchaseListEx").map((item) => [tag(item.body, "TaxType"), tag(item.body, "StartDate")])).toEqual([["1", "20260607"], ["3", "20260607"], ["1", "20251201"], ["3", "20251201"]]);
 
     const view = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
     expect(view.ok, view.message).toBe(true);
@@ -477,7 +488,7 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
     expect(view.data.otherInvoices).toEqual({ count: 1, amount: 55_000 });
     expect(view.data.payoutsWithoutBank).toEqual([]);
     // '출금 대조' 메뉴: 달마다(출금 대조 시작 달 2026-08 ~ 이번 달, 최근 달 먼저) 보낸 돈 ↔ 받은 세금계산서
-    expect(view.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08"]);
+    expect(view.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03", "2026-02", "2026-01"]);
     expect(view.data.months[0]).toMatchObject({
       withdrawals: { count: 5, amount: 4_950_000 },
       sent: { count: 4, amount: 2_950_000 },
@@ -531,7 +542,7 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
     expect(summary.data.withdrawals.map((row) => [row.text, row.status])).toEqual([["건물임대료 · 12월분 · 인터넷", "unknown"]]);
     // 합계는 목록과 상관없이 그 기간 전부(11월 1건 + 12월 5건)
     expect(summary.data.totals).toMatchObject({ withdrawals: 6, linked: 4, noRecord: 1, unknown: 1, ignored: 0, missing: 1, missingAmount: 800_000 });
-    expect(summary.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08"]);
+    expect(summary.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03", "2026-02", "2026-01"]);
     // 2026-12-15 세 번째(달마다 대조 줄): 그 달을 공급사마다 센 것 — 그 달을 고르면 보이는 숫자 카드·상태 탭과 같음
     expect(summary.data.months[0].supplierCounts).toEqual({ count: 5, statuses: { missing: 0, partial: 1, waiting: 1, received: 3 }, owed: { count: 2, amount: 250_000 }, late: { count: 0, amount: 0 } });
     expect(summary.data.months[1].supplierCounts).toEqual({ count: 1, statuses: { missing: 1, partial: 0, waiting: 0, received: 0 }, owed: { count: 1, amount: 800_000 }, late: { count: 1, amount: 800_000 } });
@@ -745,34 +756,45 @@ describe("출금 대조 2차(2026-12-15 두 번째 요청): 8월부터 대조 ·
   const view = (admin: string, query: string) => call<PurchaseReconcileView>(admin, `/admin/tax-invoices/reconcile?${query}`);
   const head = (row: { text: string }) => row.text.split(" · ")[0];
 
-  it("8월부터 대조: 바로빌 출금은 8월 1일부터(최근 것부터) · 세금계산서는 7월 1일부터 · 정산 기록이 없는 9월 공급사 출금은 '지급 기록 없음'으로 세금계산서와 맞춤 · 7월 출금은 대조에 넣지 않음 · 달 목록 8월부터", async () => {
+  it("1월부터 대조(같은 날 네 번째 요청 — 예전 8월): 바로빌은 최근 190일(6월 7일부터, 최근 것부터) + 그 앞 1월 1일 ~ 6월 6일을 한 번 채움 · 세금계산서는 12월 1일부터 · 정산 기록이 없는 9월 공급사 출금은 '지급 기록 없음'으로 세금계산서와 맞춤 · 작년 12월 출금은 대조에 넣지 않음 · 달 목록 1월부터 · 다음 가져오기는 채운 기간을 다시 묻지 않음", async () => {
     const admin = await adminToken();
     await seed(admin);
     bankPages = [[
-      log("R-0701", "20260730100000", 330_000, "봄날농원"),
+      log("R-1231", "20251231100000", 330_000, "봄날농원"),
+      log("R-0301", "20260310100000", 210_000, "봄날농원"),
       log("R-0901", "20260915100000", 440_000, "봄날농원"),
       log("R-1001", "20261020100000", 120_000, "카드대금"),
       ...bankPages[0],
       ...bankPages[1]
     ]];
     invoices.exempt.push(invoice("202609304100000000000201", "20260930", "2208100001", "봄날농원", 440_000, 0, 3));
+    // 1월 출금(3월 10일)의 세금계산서는 바로빌 한 번 조회 한도(200일) 앞쪽이라 예전 기간 채우기로 받음
+    invoices.exempt.push(invoice("202603104100000000000301", "20260310", "2208100001", "봄날농원", 210_000, 0, 3));
     const synced = await call<ReconcileSyncState>(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
     expect(synced.ok, synced.message).toBe(true);
-    const bankCall = calls.find((item) => item.method === "GetPeriodBankAccountTransLog")!;
-    expect([tag(bankCall.body, "StartDate"), tag(bankCall.body, "EndDate"), tag(bankCall.body, "OrderDirection")]).toEqual(["20260801", "20261214", "2"]);
-    expect(calls.filter((item) => item.method === "GetPeriodTaxInvoicePurchaseListEx").map((item) => tag(item.body, "StartDate"))).toEqual(["20260701", "20260701"]);
-    expect(synced.data.bank).toMatchObject({ from: "2026-08-01", to: "2026-12-14", rows: 9 });
-    expect(synced.data.invoices).toMatchObject({ from: "2026-07-01" });
+    const bankCalls = calls.filter((item) => item.method === "GetPeriodBankAccountTransLog").map((item) => [tag(item.body, "StartDate"), tag(item.body, "EndDate"), tag(item.body, "OrderDirection")]);
+    expect(bankCalls[0]).toEqual(["20260607", "20261214", "2"]);
+    expect(bankCalls[bankCalls.length - 1]).toEqual(["20260101", "20260606", "2"]);
+    expect(calls.filter((item) => item.method === "GetPeriodTaxInvoicePurchaseListEx").map((item) => [tag(item.body, "StartDate"), tag(item.body, "EndDate")])).toEqual([["20260607", "20261214"], ["20260607", "20261214"], ["20251201", "20260606"], ["20251201", "20260606"]]);
+    // 최근 190일 안 출금 8건(9·10월 2건 + 11·12월 6건) — 3월 출금은 예전 기간 채우기로 · 작년 12월 31일은 어느 조회에도 안 걸림
+    expect(synced.data.bank).toMatchObject({ from: "2026-06-07", to: "2026-12-14", rows: 8 });
+    expect(synced.data.invoices).toMatchObject({ from: "2026-06-07" });
+    // 다음 가져오기는 최근 190일만(채운 앞쪽 기간은 다시 묻지 않음)
+    calls = [];
+    await call<ReconcileSyncState>(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    expect(calls.filter((item) => item.method === "GetPeriodBankAccountTransLog").every((item) => tag(item.body, "StartDate") === "20260607")).toBe(true);
+    expect(calls.filter((item) => item.method === "GetPeriodTaxInvoicePurchaseListEx").map((item) => tag(item.body, "StartDate"))).toEqual(["20260607", "20260607"]);
 
     const all = await view(admin, "month=all");
-    expect(all.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08"]);
+    expect(all.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03", "2026-02", "2026-01"]);
     const month = (key: string) => all.data.months.find((row) => row.month === key)!;
     expect(month("2026-09")).toMatchObject({ withdrawals: { count: 1, amount: 440_000 }, sent: { count: 1, amount: 440_000 }, received: 440_000, diff: 0, statuses: { received: { count: 1, amount: 440_000 } } });
     expect(month("2026-10")).toMatchObject({ withdrawals: { count: 1, amount: 120_000 }, unknown: { count: 1, amount: 120_000 }, sent: { count: 0, amount: 0 } });
     expect(month("2026-08")).toMatchObject({ withdrawals: { count: 0, amount: 0 } });
-    // 7월 출금은 저장돼도 대조에 넣지 않음 · 통장 출금이 있는 첫날 = 9월 15일
-    expect(all.data.withdrawals.some((row) => row.date < "2026-08-01")).toBe(false);
-    expect(all.data.bankFrom).toBe("2026-09-15");
+    expect(month("2026-03")).toMatchObject({ withdrawals: { count: 1, amount: 210_000 }, sent: { count: 1, amount: 210_000 }, received: 210_000, statuses: { received: { count: 1, amount: 210_000 } } });
+    // 작년 12월 출금은 대조에 넣지 않음(바로빌도 1월 1일부터만 물음) · 통장 출금이 있는 첫날 = 3월 10일
+    expect(all.data.withdrawals.some((row) => row.date < "2026-01-01")).toBe(false);
+    expect(all.data.bankFrom).toBe("2026-03-10");
     const spring = await view(admin, `month=2026-09&supplier=${encodeURIComponent("봄날농원")}`);
     expect(spring.data.withdrawals.map((row) => [row.date, row.status, row.how, row.invoice?.status, row.invoice?.how])).toEqual([["2026-09-15", "no_record", "name", "received", "exact"]]);
     expect(spring.data.supplierInvoices.map((row) => [row.writeDate, row.linked])).toEqual([["2026-09-30", true]]);

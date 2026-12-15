@@ -1,12 +1,13 @@
 // 관리자 메뉴 '출금 대조' — 2026-12-15 관리자 요청("클로브처럼 원페이지로 — 출금했으면 공급사한테 세금계산서를 받았냐 안 받았냐 ·
 // 출금됐는데 아직 못 받은 것") 한 표 화면 시험. 서버 응답을 흉내 내 화면만 봅니다(오늘 2026-12-14):
-//  · 숫자 카드 3개(세금계산서 못 받은 돈 · 기한 지남(미발행) · 누구에게 보낸 돈인지 모름) → 누르면 그 거르기
+//  · 숫자 카드 3개(세금계산서 미수취 · 기한 지남(미발행) · 누구에게 보낸 돈인지 모름) → 누르면 그 거르기
 //  · 공급사 표: 확인할 것(미발행·금액 다름·기다리는 중) 기본 · 상태·검색(이름·사업자등록번호) · 기간(모든 달 / 달) · 합계
 //  · 줄을 누르면 그 공급사 출금·세금계산서(supplier=)가 펼쳐짐 · 대량이체는 그 공급사 몫 · 주소 ?supplier= · ?month=
 //  · 누구에게 보낸 돈인지 모르는 출금 칸 → 공급사 정하기 · 공급사 지급 아님(list=ignored) → 원래대로 · 규칙 풀기
 //  · 30분 넘게 안 가져왔으면 한 번 저절로 가져오기 · 지금 가져오기 · 바로빌 계좌 등록 창 · 바로빌 준비 안 됨 · 045 표가 없는 DB
 //  · 2026-12-15 바로빌 계좌조회를 늦게 등록: 통장 내역 전 지급은 지급 기록으로 셈(보낸 돈 칸 · 펼친 칸 · 알림) · 계좌는 등록됐는데 출금이 아직 없음 · 받은 세금계산서가 아직 없음
 //  · 2026-12-15 두 번째 요청: 기간 8월부터 · 상태 탭 6개(예전 select) · 매출처(위탁셀러) 환불 · 고친 출금(list=decided)과 원래대로 · 정한 뒤 알림의 되돌리기(undo)
+//  · 2026-12-15 네 번째 요청: 기간 1월부터(달 12개) · 통장 내역이 늦게 시작하면 알림에 '예전 내역 올리기' · 다섯 번째: '못 받은 돈' → '세금계산서 미수취'
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,17 +22,19 @@ function json(data: unknown, status = 200) {
   return new Response(JSON.stringify({ ok: status < 400, data, ...(status >= 400 ? { error: { message: (data as { message?: string })?.message ?? "서버 오류" } } : {}) }), { status, headers: { "Content-Type": "application/json" } });
 }
 
-type Call = { url: URL; method: string; body: Record<string, unknown> | undefined };
+type Call = { url: URL; method: string; body: Record<string, unknown> | undefined; form?: FormData };
 const calls: Call[] = [];
-function stubApi(handler: (url: URL, method: string, body: Record<string, unknown> | undefined) => Response | undefined) {
+function stubApi(handler: (url: URL, method: string, body: Record<string, unknown> | undefined, form?: FormData) => Response | undefined) {
   calls.length = 0;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const url = new URL(raw, "http://localhost");
     const method = (init?.method ?? "GET").toUpperCase();
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    calls.push({ url, method, body });
-    return handler(url, method, body) ?? json({ message: "없는 주소" }, 404);
+    // 파일 올리기(예전 내역 올리기)는 multipart
+    const form = init?.body instanceof FormData ? init.body : undefined;
+    calls.push({ url, method, body, form });
+    return handler(url, method, body, form) ?? json({ message: "없는 주소" }, 404);
   }));
 }
 const API = "/api/baljuora/admin/tax-invoices/reconcile";
@@ -65,7 +68,7 @@ const INVOICE_SPRING = { key: "20261206-41000000-00000001", writeDate: "2026-12-
 
 const amount = (count: number, value: number) => ({ count, amount: value });
 const statuses = (missing: [number, number], partial: [number, number], waiting: [number, number], got: [number, number]) => ({ missing: amount(...missing), partial: amount(...partial), waiting: amount(...waiting), received: amount(...got) });
-/** 그 달 공급사마다 센 것(2026-12-15 세 번째 — 달마다 대조 줄): [미발행, 금액 다름, 기다리는 중, 받음] 공급사 수 · 못 받은 돈 · 기한 지남 */
+/** 그 달 공급사마다 센 것(2026-12-15 세 번째 — 달마다 대조 줄): [미발행, 금액 다름, 기다리는 중, 받음] 공급사 수 · 세금계산서 미수취 · 기한 지남 */
 const supplierCounts = (byStatus: [number, number, number, number], owed: [number, number], late: [number, number]) => ({
   count: byStatus.reduce((sum, value) => sum + value, 0),
   statuses: { missing: byStatus[0], partial: byStatus[1], waiting: byStatus[2], received: byStatus[3] },
@@ -109,8 +112,8 @@ const MONTHS = [
     payoutsWithoutBank: amount(0, 0),
     invoices: { count: 0, amount: 0, unmatched: amount(0, 0) }
   },
-  // 출금 대조 시작(2026-08) ~ 10월: 이 흉내에서는 출금 없음
-  ...["2026-10", "2026-09", "2026-08"].map((month) => ({
+  // 출금 대조 시작(2026-01 — 2026-12-15 네 번째 요청 전에는 2026-08) ~ 10월: 이 흉내에서는 출금 없음
+  ...["2026-10", "2026-09", "2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03", "2026-02", "2026-01"].map((month) => ({
     month,
     withdrawals: amount(0, 0),
     sent: amount(0, 0),
@@ -151,7 +154,7 @@ const BY_SUPPLIER = [
   supplierRow("산들농장", "444-81-00003", "partial", 700_000, 650_000, { invoices: { count: 1, amount: 650_000, unmatched: amount(1, 650_000) } }),
   supplierRow("구름유통", "666-81-00005", "waiting", 200_000, 0, { deadline: "2027-01-10" }),
   supplierRow("봄날농원", "220-81-00001", "received", 1_200_000, 1_200_000, { invoices: { count: 1, amount: 1_200_000, unmatched: amount(0, 0) } }),
-  // ±10원 안에서 맞춘 '받음'(5원 덜 옴) — 못 받은 돈 카드·합계에 넣지 않음
+  // ±10원 안에서 맞춘 '받음'(5원 덜 옴) — 세금계산서 미수취 카드·합계에 넣지 않음
   supplierRow("하늘과수원", "555-81-00004", "received", 300_000, 299_995),
   supplierRow("명일엠에스", null, null, 0, 0, { payoutsWithoutBank: amount(1, 300_000) })
 ];
@@ -170,7 +173,7 @@ function viewOf(partial: Record<string, unknown> = {}) {
     stale: false,
     barobill: { ready: true, problem: null },
     hasBankData: true,
-    bankFrom: "2026-08-04" as string | null,
+    bankFrom: "2026-01-05" as string | null,
     hasInvoiceData: true,
     totals: { withdrawals: 8, withdrawalAmount: 7_940_000, linked: 3, noRecord: 1, unknown: 2, ignored: 2, refunds: 0, decided: 2, received: 1, partial: 1, waiting: 1, missing: 1, missingAmount: 800_000 },
     withdrawals: [W.kim, W.rent],
@@ -268,16 +271,16 @@ describe("출금 대조 — 한 표", () => {
     expect(ROWS.map((row) => reconcileRowKind(row as never))).toEqual(["received", "unknown", "partial", "waiting", "missing", "ignored", "unknown", "ignored"]);
   });
 
-  it("모든 달 한 표: 숫자 카드 3개 · 확인할 것(미발행 → 금액 다름 → 기다리는 중) 기본 · 사업자등록번호 · 못 받은 돈 · 세금계산서 상태 · 합계", async () => {
+  it("모든 달 한 표: 숫자 카드 3개 · 확인할 것(미발행 → 금액 다름 → 기다리는 중) 기본 · 사업자등록번호 · 세금계산서 미수취 · 세금계산서 상태 · 합계", async () => {
     stubApi(routes());
     renderPage();
     await waitFor(() => expect(names()).toEqual(["들녘농원", "산들농장", "구름유통"]));
     // 처음 읽기: 모든 달 · 확인 필요 출금만
     expect(callsTo("")[0].url.searchParams.get("month")).toBe("all");
     expect(callsTo("")[0].url.searchParams.get("list")).toBe("unknown");
-    // 숫자 카드: 못 받은 돈 = 800,000 + 50,000 + 200,000 · 기한 지남 = 들녘농원 · 모름 = 12월 2건
-    expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("공급사 3곳1,050,000원");
-    expect(card(/세금계산서 못 받은 돈/).getAttribute("aria-pressed")).toBe("true");
+    // 숫자 카드: 세금계산서 미수취 = 800,000 + 50,000 + 200,000 · 기한 지남 = 들녘농원 · 모름 = 12월 2건
+    expect(textOf(card(/세금계산서 미수취/))).toContain("공급사 3곳1,050,000원");
+    expect(card(/세금계산서 미수취/).getAttribute("aria-pressed")).toBe("true");
     expect(textOf(card(/기한 지남/))).toContain("공급사 1곳800,000원");
     expect(textOf(card(/누구에게 보낸 돈인지 모름/))).toContain("출금 2건2,410,000원");
     // 줄
@@ -286,14 +289,14 @@ describe("출금 대조 — 한 표", () => {
     expect(textOf(field.querySelector(".prc-c-name"))).toBe("들녘농원777-81-00006");
     expect(textOf(field.querySelector(".prc-c-sent"))).toBe("보낸 돈800,000원출금 1건");
     expect(textOf(field.querySelector(".prc-c-got"))).toBe("받은 세금계산서0원없음");
-    expect(textOf(field.querySelector(".prc-c-owed"))).toBe("못 받은 돈800,000원기한 지난 돈 있음");
+    expect(textOf(field.querySelector(".prc-c-owed"))).toBe("세금계산서 미수취800,000원기한 지난 것 있음");
     expect(textOf(field.querySelector(".prc-c-state"))).toBe("미발행12월 10일 기한 지남");
     expect(textOf(lineOf("산들농장").querySelector(".prc-c-state"))).toBe("금액 다름50,000원 덜 받음");
     expect(textOf(lineOf("산들농장").querySelector(".prc-tags"))).toBe("짝 없는 세금계산서 1장");
     expect(textOf(lineOf("구름유통").querySelector(".prc-c-state"))).toBe("기다리는 중1월 10일까지 받으면 돼요");
-    expect(textOf(lineOf("구름유통").querySelector(".prc-c-owed"))).toBe("못 받은 돈200,000원기한 전");
+    expect(textOf(lineOf("구름유통").querySelector(".prc-c-owed"))).toBe("세금계산서 미수취200,000원기한 전");
     // 합계(보이는 줄)
-    expect(Array.from(document.querySelectorAll(".prc-foot-sum > *")).map(textOf)).toEqual(["보낸 돈 1,700,000원", "받은 세금계산서 650,000원", "못 받은 돈 1,050,000원"]);
+    expect(Array.from(document.querySelectorAll(".prc-foot-sum > *")).map(textOf)).toEqual(["보낸 돈 1,700,000원", "받은 세금계산서 650,000원", "세금계산서 미수취 1,050,000원"]);
     // 상태 탭 6개(표 판 맨 위 — 예전 select는 없음): 전체 → 받은 곳·보낸 돈 없는 곳도
     expect(tabs().map(textOf)).toEqual(["확인할 것 3", "미발행(기한 지남) 1", "금액 다름 1", "기다리는 중 1", "모두 받음 2", "전체 6"]);
     expect(screen.queryByRole("combobox", { name: "상태" })).toBeNull();
@@ -304,13 +307,13 @@ describe("출금 대조 — 한 표", () => {
     expect(selectedTab()).toBe("전체 6");
     expect(names()).toEqual(["들녘농원", "산들농장", "구름유통", "봄날농원", "하늘과수원", "명일엠에스"]);
     expect(textOf(lineOf("봄날농원").querySelector(".prc-c-state"))).toBe("받음보낸 돈만큼 받음");
-    expect(textOf(lineOf("봄날농원").querySelector(".prc-c-owed"))).toBe("못 받은 돈0원다 받음");
-    expect(textOf(lineOf("하늘과수원").querySelector(".prc-c-owed"))).toBe("못 받은 돈0원다 받음");
+    expect(textOf(lineOf("봄날농원").querySelector(".prc-c-owed"))).toBe("세금계산서 미수취0원다 받음");
+    expect(textOf(lineOf("하늘과수원").querySelector(".prc-c-owed"))).toBe("세금계산서 미수취0원다 받음");
     const none = lineOf("명일엠에스");
     expect(textOf(none.querySelector(".prc-c-name"))).toContain("사업자등록번호 없음");
     expect(textOf(none.querySelector(".prc-c-name"))).toContain("통장에서 못 찾은 지급 1건");
     expect(textOf(none.querySelector(".prc-c-state"))).toBe("보낸 돈 없음통장에서 못 찾은 지급만 있어요");
-    expect(textOf(none.querySelector(".prc-c-owed"))).toBe("못 받은 돈–");
+    expect(textOf(none.querySelector(".prc-c-owed"))).toBe("세금계산서 미수취–");
     // 카드를 누르면 그 거르기
     fireEvent.click(card(/기한 지남/));
     expect(names()).toEqual(["들녘농원"]);
@@ -380,13 +383,13 @@ describe("출금 대조 — 한 표", () => {
     expect(textOf((await within(detail).findByText("봄날농원 · 인터넷")).closest("li")!.querySelector(".prc-d-inv"))).toContain("받음금액이 같은 한 장");
     expect(textOf(within(detail).getByText("계산서(면세) · 사과").closest("li"))).toContain("출금과 맞음");
 
-    // 기간: 모든 달(2026년 8월부터 — 출금 대조 시작) · 12월 · 11월(미발행 1) · 10월 · 9월 · 8월
-    expect(Array.from(select("기간").options).map((option) => option.textContent)).toEqual(["모든 달(2026년 8월부터)", "2026년 12월 · 진행 중", "2026년 11월 · 미발행 1", "2026년 10월", "2026년 9월", "2026년 8월"]);
+    // 기간: 모든 달(2026년 1월부터 — 출금 대조 시작, 2026-12-15 네 번째 요청 전에는 8월) · 12월 · 11월(미발행 1) · 10월 ~ 1월
+    expect(Array.from(select("기간").options).map((option) => option.textContent)).toEqual(["모든 달(2026년 1월부터)", "2026년 12월 · 진행 중", "2026년 11월 · 미발행 1", ...[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((month) => `2026년 ${month}월`)]);
     fireEvent.change(select("기간"), { target: { value: "2026-11" } });
     await waitFor(() => expect(search()).toBe("?month=2026-11"));
     await waitFor(() => expect(reads((params) => params.get("month") === "2026-11" && params.get("list") === "unknown")).toHaveLength(1));
     await waitFor(() => expect(names()).toEqual(["들녘농원"]));
-    expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("공급사 1곳800,000원");
+    expect(textOf(card(/세금계산서 미수취/))).toContain("공급사 1곳800,000원");
     // 11월은 모르는 출금·대조에서 뺀 출금·고친 출금이 없어 그 칸이 없음
     expect(screen.queryByText(/누구에게 보낸 돈인지 모르는 출금/)).toBeNull();
     expect(document.querySelector(".prc-loose")).toBeNull();
@@ -533,7 +536,7 @@ describe("출금 대조 — 한 표", () => {
     renderPage();
     expect(await screen.findByText(/아직 가져온 통장 출금도 없어요 — 바로빌 계좌조회에 하나은행 계좌를 등록하면/)).toBeTruthy();
     expect(screen.getByText(/공급사에 보낼 때 쓰는 하나은행 계좌를 등록해 주세요/)).toBeTruthy();
-    expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("0원");
+    expect(textOf(card(/세금계산서 미수취/))).toContain("0원");
   });
   // 2026-12-15: 바로빌 계좌조회를 오늘 등록 — 통장 출금은 12월 15일부터라 그 전 지급은 공급사 정산 입금 기록으로 셈
   it("통장 내역 전 지급(바로빌 계좌조회를 12월 15일에 등록): 보낸 돈 칸 '지급 기록 N건' · 펼친 칸 '지급 기록 · 통장 내역 전' · 파란 알림", async () => {
@@ -564,13 +567,13 @@ describe("출금 대조 — 한 표", () => {
     expect(textOf(lineOf("들녘농원").querySelector(".prc-c-sent"))).toBe("보낸 돈800,000원지급 기록 1건");
     fireEvent.click(tab("전체"));
     expect(textOf(lineOf("봄날농원").querySelector(".prc-c-sent"))).toBe("보낸 돈1,800,000원출금 1건 · 지급 기록 1건");
-    // 파란 알림(문제 아님 — 버튼 없음)
+    // 파란 알림(문제 아님 — 바로빌 버튼 없음) · 그 전 통장 출금은 '예전 내역 올리기'(2026-12-15 네 번째 요청)
     const note = document.querySelector('[data-notice="bank-from"]') as HTMLElement;
     expect(note.className).toContain("is-info");
-    expect(textOf(note)).toBe("통장 출금은 12월 15일부터 있어요 — 바로빌에서 받은 가장 이른 출금이에요(대조는 8월 1일부터). 그때까지 공급사에 보낸 돈 3건은 공급사 정산의 입금 기록으로 셌어요. 그 뒤 지급부터 통장 출금과 맞춰요.");
-    expect(within(note).queryByRole("button")).toBeNull();
-    // 못 받은 돈 카드에 지급 기록으로 센 돈도 들어감
-    expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("공급사 2곳1,700,000원");
+    expect(textOf(note)).toBe("통장 출금은 12월 15일부터 있어요 — 바로빌에서 받은 가장 이른 출금이에요(대조는 1월 1일부터). 그때까지 공급사에 보낸 돈 3건은 공급사 정산의 입금 기록으로 셌어요. 그 뒤 지급부터 통장 출금과 맞춰요. 그 전 통장 출금은 '예전 내역 올리기'로 은행 거래내역 엑셀을 올리면 들어가요. 예전 내역 올리기");
+    expect(within(note).getAllByRole("button").map(textOf)).toEqual(["예전 내역 올리기"]);
+    // 세금계산서 미수취 카드에 지급 기록으로 센 돈도 들어감
+    expect(textOf(card(/세금계산서 미수취/))).toContain("공급사 2곳1,700,000원");
 
     // 펼친 칸: 지급 기록만
     fireEvent.click(lineOf("들녘농원"));
@@ -741,20 +744,20 @@ describe("출금 대조 2차(2026-12-15 두 번째 요청): 매출처(위탁셀�
     expect(within(dialog).getByRole("button", { name: /원래대로/ })).toBeTruthy();
   });
 
-  it("바로빌이 준 가장 이른 출금이 8월 1일보다 늦으면 파란 알림(대조는 8월 1일부터) · 8월 초부터 있으면 알림 없음", async () => {
+  it("바로빌이 준 가장 이른 출금이 1월 1일보다 늦으면 파란 알림(대조는 1월 1일부터) + 예전 내역 올리기 · 1월 초부터 있으면 알림 없음", async () => {
     stubApi(routes({ summary: viewOf({ bankFrom: "2026-11-30" }) }));
     renderPage();
     await waitFor(() => expect(names()).toHaveLength(3));
     const note = document.querySelector('[data-notice="bank-from"]') as HTMLElement;
     expect(note.className).toContain("is-info");
-    expect(textOf(note)).toBe("통장 출금은 11월 30일부터 있어요 — 바로빌에서 받은 가장 이른 출금이에요(대조는 8월 1일부터).");
+    expect(textOf(note)).toBe("통장 출금은 11월 30일부터 있어요 — 바로빌에서 받은 가장 이른 출금이에요(대조는 1월 1일부터). 그 전 통장 출금은 '예전 내역 올리기'로 은행 거래내역 엑셀을 올리면 들어가요. 예전 내역 올리기");
     cleanup();
 
     stubApi(routes());
     renderPage();
     await waitFor(() => expect(names()).toHaveLength(3));
     expect(document.querySelector('[data-notice="bank-from"]')).toBeNull();
-    expect(Array.from(select("기간").options)[0].textContent).toBe("모든 달(2026년 8월부터)");
+    expect(Array.from(select("기간").options)[0].textContent).toBe("모든 달(2026년 1월부터)");
   });
 });
 
@@ -767,61 +770,62 @@ describe("출금 대조 — 달마다 대조 줄(2026-12-15 세 번째 요청)",
   const cell = (month: string, name: string) => textOf(column(month).querySelector(`.prc-m-${name}`));
   const allButton = () => within(strip()).getByRole("button", { name: /^모든 달/ });
 
-  it("숫자 카드 위에 8월 → 이번 달(왼쪽부터) · 달마다 보낸 돈 · 받은 세금계산서(받은 몫 막대) · 못 받은 돈 · 모르는 출금 · 세금계산서 상태", async () => {
+  it("숫자 카드 위에 1월 → 이번 달(왼쪽부터) · 달마다 보낸 돈 · 받은 세금계산서(받은 몫 막대) · 세금계산서 미수취 · 모르는 출금 · 세금계산서 상태", async () => {
     stubApi(routes());
     renderPage();
     await waitFor(() => expect(names()).toEqual(["들녘농원", "산들농장", "구름유통"]));
     expect(strip().compareDocumentPosition(document.querySelector(".prc-cards")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("heading", { name: "달마다 대조" })).toBeTruthy();
-    expect(Array.from(strip().querySelectorAll(".prc-m-col")).map((item) => item.getAttribute("data-month"))).toEqual(["2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]);
-    // 12월(진행 중): 산들농장 50,000원 덜 받음 + 구름유통 기다리는 중 → 못 받은 돈 250,000원 · 가장 나쁜 상태 금액 다름
+    expect(Array.from(strip().querySelectorAll(".prc-m-col")).map((item) => item.getAttribute("data-month"))).toEqual(["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"].map((month) => `2026-${month}`));
+    // 12월(진행 중): 산들농장 50,000원 덜 받음 + 구름유통 기다리는 중 → 세금계산서 미수취 250,000원 · 가장 나쁜 상태 금액 다름
     expect(cell("2026-12", "head")).toBe("12월2026년 · 진행 중");
     expect(cell("2026-12", "sent")).toBe("보낸 돈2,400,000원출금 3건");
     expect(cell("2026-12", "got")).toBe("받은 세금계산서2,150,000원");
-    // 받은 몫 = (보낸 돈 − 못 받은 돈) ÷ 보낸 돈 — 더 받은 공급사가 덜 받은 공급사를 채우지 않게 공급사마다 센 못 받은 돈으로
+    // 받은 몫 = (보낸 돈 − 세금계산서 미수취) ÷ 보낸 돈 — 더 받은 공급사가 덜 받은 공급사를 채우지 않게 공급사마다 센 세금계산서 미수취로
     expect((column("2026-12").querySelector(".prc-m-bar > span") as HTMLElement).style.width).toBe(`${((2_400_000 - 250_000) / 2_400_000) * 100}%`);
     expect(column("2026-12").querySelector(".prc-m-bar")!.className).toBe("prc-m-bar is-short");
-    expect(cell("2026-12", "owed")).toBe("못 받은 돈250,000원1월 10일까지");
+    expect(cell("2026-12", "owed")).toBe("세금계산서 미수취250,000원1월 10일까지");
     expect(cell("2026-12", "unknown")).toBe("모르는 출금2건2,410,000원");
     expect(cell("2026-12", "state")).toBe("세금계산서금액 다름확인할 것 2곳");
     expect(column("2026-12").className).toContain("is-partial");
     // 11월: 들녘농원 미발행 → 빨강
     expect(cell("2026-11", "head")).toBe("11월2026년");
-    expect(cell("2026-11", "owed")).toBe("못 받은 돈800,000원기한 지남 800,000원");
+    expect(cell("2026-11", "owed")).toBe("세금계산서 미수취800,000원기한 지남 800,000원");
     expect(column("2026-11").querySelector(".prc-m-bar")!.className).toBe("prc-m-bar is-late");
     expect(cell("2026-11", "unknown")).toBe("모르는 출금–");
     expect(cell("2026-11", "state")).toBe("세금계산서미발행확인할 것 1곳");
     expect(column("2026-11").className).toContain("is-missing");
-    // 8월: 보낸 돈 없음
-    expect(cell("2026-08", "sent")).toBe("보낸 돈0원");
-    expect(cell("2026-08", "owed")).toBe("못 받은 돈–");
-    expect(cell("2026-08", "state")).toBe("세금계산서보낸 돈 없음");
-    expect(column("2026-08").className).toContain("is-none");
-    // 처음은 모든 달 · 달마다 못 받은 돈 합(250,000 + 800,000)이 모든 달 숫자 카드와 같아 안내 없음
+    // 1월(대조 시작 달): 보낸 돈 없음
+    expect(cell("2026-01", "sent")).toBe("보낸 돈0원");
+    expect(cell("2026-01", "owed")).toBe("세금계산서 미수취–");
+    expect(cell("2026-01", "state")).toBe("세금계산서보낸 돈 없음");
+    expect(column("2026-01").className).toContain("is-none");
+    // 처음은 모든 달 · 달마다 세금계산서 미수취 합(250,000 + 800,000)이 모든 달 숫자 카드와 같아 안내 없음
     expect(allButton().getAttribute("aria-pressed")).toBe("true");
     expect(strip().querySelectorAll('.prc-m-col[aria-pressed="true"]')).toHaveLength(0);
-    expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("1,050,000원");
+    expect(textOf(card(/세금계산서 미수취/))).toContain("1,050,000원");
     expect(document.querySelector(".prc-months-note")).toBeNull();
   });
 
-  it("모두 받은 달은 '다 받음'·'N곳 모두 받음' · 금액만 다른 달은 '덜 받음' · 통장 내역 전 달은 '통장 출금 M.D부터' · 모르는 출금이 없으면 그 줄 없음", async () => {
+  it("모두 받은 달은 '다 받음'·'N곳 모두 받음' · 금액만 다른 달은 '일부만 받음' · 통장 내역 전 달은 '통장 출금 M.D부터' · 모르는 출금이 없으면 그 줄 없음", async () => {
     const months = MONTHS.map((row) => (row.month === "2026-12"
       ? { ...row, received: 2_400_000, diff: 0, statuses: statuses([0, 0], [0, 0], [0, 0], [3, 2_400_000]), supplierCounts: supplierCounts([0, 0, 0, 3], [0, 0], [0, 0]), unknown: amount(0, 0) }
-      // 11월: 세금계산서는 왔는데 30,000원 덜 옴(금액 다름 — 기다리는 것이 없어 기한 대신 '덜 받음') · 더 받은 공급사가 있어도 막대는 못 받은 돈만큼 비움
+      // 11월: 세금계산서는 왔는데 30,000원 덜 옴(금액 다름 — 기다리는 것이 없어 기한 대신 '일부만 받음') · 더 받은 공급사가 있어도 막대는 세금계산서 미수취만큼 비움
       : row.month === "2026-11"
         ? { ...row, received: 1_100_000, diff: 300_000, statuses: statuses([0, 0], [2, 800_000], [0, 0], [0, 0]), supplierCounts: supplierCounts([0, 2, 0, 0], [1, 30_000], [0, 0]), deadline: null }
         : row));
     stubApi(routes({ summary: viewOf({ months, bankFrom: "2026-09-02" }) }));
     renderPage();
     await waitFor(() => expect(names()).toHaveLength(3));
-    expect(cell("2026-12", "owed")).toBe("못 받은 돈0원다 받음");
+    expect(cell("2026-12", "owed")).toBe("세금계산서 미수취0원다 받음");
     expect(cell("2026-12", "state")).toBe("세금계산서받음3곳 모두 받음");
     expect(column("2026-12").className).toContain("is-received");
     expect(column("2026-12").querySelector(".prc-m-bar")!.className).toBe("prc-m-bar");
-    expect(cell("2026-11", "owed")).toBe("못 받은 돈30,000원덜 받음");
+    expect(cell("2026-11", "owed")).toBe("세금계산서 미수취30,000원일부만 받음");
     expect(cell("2026-11", "state")).toBe("세금계산서금액 다름확인할 것 2곳");
     expect((column("2026-11").querySelector(".prc-m-bar > span") as HTMLElement).style.width).toBe(`${((800_000 - 30_000) / 800_000) * 100}%`);
     expect(cell("2026-08", "sent")).toBe("보낸 돈0원통장 출금 9.2부터");
+    expect(cell("2026-01", "sent")).toBe("보낸 돈0원통장 출금 9.2부터");
     expect(cell("2026-09", "sent")).toBe("보낸 돈0원");
     expect(strip().querySelector(".prc-m-unknown")).toBeNull();
     expect(strip().className).not.toContain("has-unknown");
@@ -838,8 +842,8 @@ describe("출금 대조 — 달마다 대조 줄(2026-12-15 세 번째 요청)",
     expect(column("2026-11").className).toContain("is-on");
     expect(allButton().getAttribute("aria-pressed")).toBe("false");
     expect(select("기간").value).toBe("2026-11");
-    // 그 달 칸 = 숫자 카드(못 받은 돈 800,000원 · 기한 지남 800,000원)
-    expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("공급사 1곳800,000원");
+    // 그 달 칸 = 숫자 카드(세금계산서 미수취 800,000원 · 기한 지남 800,000원)
+    expect(textOf(card(/세금계산서 미수취/))).toContain("공급사 1곳800,000원");
     expect(textOf(card(/기한 지남/))).toContain("공급사 1곳800,000원");
     // 같은 달을 다시 누르면 모든 달
     fireEvent.click(column("2026-11"));
@@ -854,14 +858,115 @@ describe("출금 대조 — 달마다 대조 줄(2026-12-15 세 번째 요청)",
     expect(select("기간").value).toBe("all");
   });
 
-  it("공급사마다 모든 달을 합쳐 센 '모든 달' 못 받은 돈이 달마다 센 합보다 적으면 한 줄 안내(다른 달에 더 받은 세금계산서) · 달을 고르면 안내 없음", async () => {
+  it("공급사마다 모든 달을 합쳐 센 '모든 달' 세금계산서 미수취이 달마다 센 합보다 적으면 한 줄 안내(다른 달에 더 받은 세금계산서) · 달을 고르면 안내 없음", async () => {
     const months = MONTHS.map((row) => (row.month === "2026-12" ? { ...row, supplierCounts: supplierCounts([0, 1, 1, 2], [2, 500_000], [0, 0]) } : row));
     stubApi(routes({ summary: viewOf({ months }), november: viewOf({ month: "2026-11", months, withdrawals: [], withdrawalsTotal: 0, bySupplier: [BY_SUPPLIER[0]] }) }));
     renderPage();
     await waitFor(() => expect(names()).toHaveLength(3));
-    expect(textOf(document.querySelector(".prc-months-note"))).toBe("달마다 센 못 받은 돈을 더하면 1,300,000원이에요. 아래 '모든 달' 숫자는 공급사마다 모든 달을 합쳐 세서, 다른 달에 더 받은 세금계산서만큼(250,000원) 적어요.");
+    expect(textOf(document.querySelector(".prc-months-note"))).toBe("달마다 센 세금계산서 미수취를 더하면 1,300,000원이에요. 아래 '모든 달' 숫자는 공급사마다 모든 달을 합쳐 세서, 다른 달에 더 받은 세금계산서만큼(250,000원) 적어요.");
     fireEvent.click(column("2026-11"));
     await waitFor(() => expect(names()).toEqual(["들녘농원"]));
     expect(document.querySelector(".prc-months-note")).toBeNull();
+  });
+});
+
+// 2026-12-15 네 번째 요청("1월부터 쭉 보이게 — 그래야 정산이 정확"): 바로빌이 주지 않는 예전 통장 출금(계좌 등록 석 달 전보다 앞 · 바로빌에 없는
+// 기업은행 계좌)·받은 매입 세금계산서를 엑셀·CSV로 올리는 창(purchase-reconcile-import.tsx · 서버 services/reconcile-import.ts)
+describe("출금 대조 — 예전 내역 올리기(2026-12-15 네 번째 요청)", () => {
+  const PREVIEW = {
+    kind: "bank", applied: false, importId: null as string | null, fileRows: 5, newRows: 3, duplicates: 1,
+    skipped: { deposits: 1, invalid: 1, empty: 0, sales: 0, early: 1 }, problems: [{ line: 8, text: "날짜를 읽지 못했어요(합계)" }],
+    from: "2026-01-03", to: "2026-03-10", newAmount: 740_000,
+    groups: [{ label: "계좌 끝 1234", count: 3, amount: 740_000 }],
+    sample: [{ date: "2026-01-03", text: "봄날농원 · 상품 매입", amount: 300_000 }, { date: "2026-03-10", text: "봄날농원", amount: 220_000 }]
+  };
+  const RECORD = { id: "0123456789ab", kind: "bank", at: "2026-12-14T03:00:00.000Z", by: "kim@doogo.test", rows: 3, amount: 740_000, from: "2026-01-03", to: "2026-03-10", removedAt: null as string | null };
+  const dialog = () => screen.getByRole("dialog");
+  const pickFile = (name: string) => fireEvent.change(dialog().querySelector("#pri-file")!, { target: { files: [new File(["거래일시,출금\n"], name, { type: "text/csv" })] } });
+
+  it("머리 '예전 내역 올리기' → 파일 고르기 → 미리보기(새로 넣을 것 · 이미 있음 · 건너뜀 · 계좌마다 · 앞 5개 · 읽지 못한 줄) → 'N건 넣기' → 대조 다시 읽기 · 올린 기록 → 지우기(되묻기)", async () => {
+    let records: unknown[] = [];
+    stubApi((url, method, _body, form) => {
+      if (url.pathname === `${API}/imports` && method === "GET") return json(records);
+      if (url.pathname === `${API}/import` && method === "POST") {
+        if (form?.get("apply") !== "1") return json(PREVIEW);
+        records = [RECORD];
+        return json({ ...PREVIEW, applied: true, importId: RECORD.id });
+      }
+      if (url.pathname === `${API}/imports/${RECORD.id}/remove` && method === "POST") {
+        records = [{ ...RECORD, removedAt: "2026-12-14T03:05:00.000Z" }];
+        return json({ id: RECORD.id, kind: "bank", removed: 3, kept: 0 });
+      }
+      return routes()(url);
+    });
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    fireEvent.click(screen.getByRole("button", { name: /예전 내역 올리기/ }));
+    expect(await within(dialog()).findByText("아직 올린 파일이 없어요.")).toBeTruthy();
+    expect(textOf(dialog().querySelector(".pri-intro"))).toContain("약 석 달 전부터");
+
+    pickFile("기업은행 거래내역.csv");
+    const result = (await within(dialog()).findByText(/미리보기 · 통장 출금/)).closest("section") as HTMLElement;
+    const sent = callsTo("/import", "POST");
+    expect(sent).toHaveLength(1);
+    expect((sent[0].form?.get("file") as File).name).toBe("기업은행 거래내역.csv");
+    expect(sent[0].form?.get("apply")).toBeNull();
+    expect(textOf(result.querySelector("header"))).toBe("미리보기 · 통장 출금1월 3일 ~ 3월 10일");
+    expect(Array.from(result.querySelectorAll(".pri-nums > div")).map(textOf)).toEqual(["새로 넣을 것3건740,000원", "이미 있음1건바로빌·전에 올린 것", "파일 줄5건"]);
+    expect(within(result).getByText(/^건너뜀:/).textContent).toBe("건너뜀: 입금 1줄 · 대조 시작(1월 1일) 전 1줄 · 날짜·금액을 읽지 못한 줄 1줄(합계 줄 등)");
+    expect(within(within(result).getByRole("list", { name: "계좌마다" })).getAllByRole("listitem").map(textOf)).toEqual(["계좌 끝 12343건740,000원"]);
+    expect(within(within(result).getByRole("list", { name: "새로 넣을 것 앞 5개" })).getAllByRole("listitem").map(textOf)).toEqual(["1월 3일봄날농원 · 상품 매입300,000원", "3월 10일봄날농원220,000원"]);
+    expect(within(result).getByText(/^읽지 못한 줄 예:/).textContent).toBe("읽지 못한 줄 예: 8번째 줄 — 날짜를 읽지 못했어요(합계)");
+
+    // 넣기 → 알림 · 대조 다시 읽기 · 올린 기록
+    const readsBefore = callsTo("").length;
+    fireEvent.click(within(dialog()).getByRole("button", { name: /3건 넣기/ }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("통장 출금 3건을 넣었어요."));
+    expect(callsTo("/import", "POST")[1].form?.get("apply")).toBe("1");
+    await waitFor(() => expect(callsTo("").length).toBeGreaterThan(readsBefore));
+    expect(await within(dialog()).findByText(/넣었어요 · 통장 출금/)).toBeTruthy();
+    expect(within(dialog()).getByText(/대조 화면에 바로 들어갔어요/)).toBeTruthy();
+    expect(within(dialog()).queryByRole("button", { name: /건 넣기/ })).toBeNull();
+    const record = (await within(dialog()).findByText("통장 출금 3건")).closest("li") as HTMLElement;
+    expect(textOf(record.querySelector("small"))).toContain("1월 3일 ~ 3월 10일 · 740,000원");
+    expect(textOf(record.querySelector("small"))).toContain("kim@doogo.test");
+
+    // 지우기: 되묻고 지움
+    fireEvent.click(within(record).getByRole("button", { name: "지우기" }));
+    expect(within(record).getByText("이 기록으로 넣은 것을 지울까요?")).toBeTruthy();
+    fireEvent.click(within(record).getByRole("button", { name: "그대로" }));
+    expect(within(record).queryByText("이 기록으로 넣은 것을 지울까요?")).toBeNull();
+    fireEvent.click(within(record).getByRole("button", { name: "지우기" }));
+    fireEvent.click(within(record).getAllByRole("button", { name: /지우기/ }).find((button) => button.className.includes("pri-danger"))!);
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("올린 통장 출금 3건을 지웠어요."));
+    expect(callsTo(`/imports/${RECORD.id}/remove`, "POST")).toHaveLength(1);
+    expect(await within(dialog()).findByText(/^지움 ·/)).toBeTruthy();
+  });
+
+  it("칸 이름을 못 찾으면 까닭만(넣기 버튼 없음) · 새로 넣을 것이 없으면 '새로 넣을 것 없음'(누를 수 없음) · 통장 내역이 늦게 시작하면 알림 줄에서도 열기", async () => {
+    let mode: "bad" | "none" = "bad";
+    stubApi((url, method) => {
+      if (url.pathname === `${API}/imports`) return json([]);
+      if (url.pathname === `${API}/import` && method === "POST") {
+        return mode === "bad"
+          ? json({ message: "칸 이름을 찾지 못했어요. 통장 거래내역은 '거래일시 · 출금액 · 받는 분(또는 거래내용)' 칸이 있어야 해요." }, 400)
+          : json({ ...PREVIEW, newRows: 0, newAmount: 0, duplicates: 4, groups: [], sample: [], problems: [] });
+      }
+      return routes({ summary: viewOf({ bankFrom: "2026-09-02" }) })(url);
+    });
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    const note = document.querySelector('[data-notice="bank-from"]') as HTMLElement;
+    fireEvent.click(within(note).getByRole("button", { name: /예전 내역 올리기/ }));
+    await within(dialog()).findByText("아직 올린 파일이 없어요.");
+    pickFile("아무거나.csv");
+    expect((await within(dialog()).findByRole("alert")).textContent).toContain("칸 이름을 찾지 못했어요");
+    expect(within(dialog()).queryByRole("button", { name: /넣기|새로 넣을 것 없음/ })).toBeNull();
+    mode = "none";
+    pickFile("기업은행 거래내역.csv");
+    const button = await within(dialog()).findByRole("button", { name: "새로 넣을 것 없음" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(within(dialog()).queryByRole("alert")).toBeNull();
+    expect(textOf(dialog().querySelector(".pri-nums"))).toContain("이미 있음4건");
   });
 });

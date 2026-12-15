@@ -1,10 +1,11 @@
 // 출금 대조 '달마다 대조' 줄 — 2026-12-15 관리자 요청 세 번째("월별로 대조 — 8월에는 이렇게 보냈고 세금계산서 이렇게 받았는데, 해당 월에
 // 세금계산서를 받았는지 안 받았는지 월별로 정리 · 지금은 기간 고르기 안에만 있어서, 위에 따로 월별로 보였으면 더 직관적").
-//  · 숫자 카드 위 한 판: 왼쪽 칸 이름(보낸 돈 · 받은 세금계산서 · 못 받은 돈 · (모르는 출금) · 세금계산서) + 달마다 한 칸(8월 → 이번 달, 왼쪽부터)
+//  · 숫자 카드 위 한 판: 왼쪽 칸 이름(보낸 돈 · 받은 세금계산서 · 세금계산서 미수취(같은 날 다섯 번째 요청 전 '못 받은 돈') · (모르는 출금) · 세금계산서)
+//    + 달마다 한 칸(대조 시작 달 → 이번 달, 왼쪽부터 — 같은 날 네 번째 요청부터 1월)
 //  · 달 칸 숫자 = 그 달을 기간으로 골랐을 때 아래 숫자 카드·상태 탭에 보이는 숫자(공용 규칙 ReconcileMonthRow.supplierCounts —
-//    그 달 공급사마다 못 받은 돈 reconcileOwedOf · 기한 지남 · 가장 나쁜 상태). 달 = 출금한 달(통장 내역 전 지급은 입금일의 달)
+//    그 달 공급사마다 세금계산서 미수취 reconcileOwedOf · 기한 지남 · 가장 나쁜 상태). 달 = 출금한 달(통장 내역 전 지급은 입금일의 달)
 //  · 달 칸을 누르면 아래가 그 달로(주소 ?month=) · 고른 달을 다시 누르거나 '모든 달'을 누르면 모든 달
-//  · '모든 달' 못 받은 돈은 공급사마다 모든 달을 합쳐 세서(다른 달에 더 받은 세금계산서까지) 달 합과 다를 수 있어 그때만 한 줄 안내
+//  · '모든 달' 세금계산서 미수취는 공급사마다 모든 달을 합쳐 세서(다른 달에 더 받은 세금계산서까지) 달 합과 다를 수 있어 그때만 한 줄 안내
 //  · 휴대폰: 옆으로 밀어 봄(칸 이름은 왼쪽에 붙어 있음) · 처음에는 고른 달(모든 달이면 이번 달)이 보이게
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { CalendarRange, Info } from "lucide-react";
@@ -50,7 +51,7 @@ function MonthColumn({ month, row, loading, on, now, bankFrom, unknownRow, onPic
   const owed = counts?.owed.amount ?? 0;
   const late = counts?.late.amount ?? 0;
   const todo = counts ? counts.statuses.missing + counts.statuses.partial + counts.statuses.waiting : 0;
-  // 받은 몫 = 보낸 돈 중 못 받은 돈을 뺀 몫(공급사마다 셈 — 더 받은 공급사가 덜 받은 공급사를 채우지 않게)
+  // 받은 몫 = 보낸 돈 중 세금계산서 미수취를 뺀 몫(공급사마다 셈 — 더 받은 공급사가 덜 받은 공급사를 채우지 않게)
   const share = row && sent > 0 ? Math.max(0, Math.min(100, ((sent - owed) / sent) * 100)) : 0;
   const tone = worst ?? "none";
   return (
@@ -72,10 +73,10 @@ function MonthColumn({ month, row, loading, on, now, bankFrom, unknownRow, onPic
           : <small>{row && row.invoices.count > 0 ? `작성일 기준 ${count(row.invoices.count)}장` : ""}</small>}
       </span>
       <span className={`prc-m-cell prc-m-owed${!row || sent === 0 ? " is-none" : owed > 0 ? " is-owed" : " is-zero"}`}>
-        <i className="prc-label">못 받은 돈</i>
+        <i className="prc-label">세금계산서 미수취</i>
         <b>{!row || sent === 0 ? "–" : won(owed)}</b>
         <small className={late > 0 ? "is-late" : ""}>
-          {!row || sent === 0 ? "" : late > 0 ? `기한 지남 ${won(late)}` : owed > 0 ? (row.deadline ? `${dayText(row.deadline)}까지` : "덜 받음") : "다 받음"}
+          {!row || sent === 0 ? "" : late > 0 ? `기한 지남 ${won(late)}` : owed > 0 ? (row.deadline ? `${dayText(row.deadline)}까지` : "일부만 받음") : "다 받음"}
         </small>
       </span>
       {unknownRow && (
@@ -101,7 +102,7 @@ export function ReconcileMonthStrip({ months, period, thisMonth, bankFrom, allOw
   period: string;
   thisMonth: string;
   bankFrom: string | null;
-  /** 모든 달을 골랐을 때 숫자 카드의 '세금계산서 못 받은 돈'(달 합과 다르면 안내) — 그 밖에는 null */
+  /** 모든 달을 골랐을 때 숫자 카드의 '세금계산서 미수취'(달 합과 다르면 안내) — 그 밖에는 null */
   allOwed: number | null;
   onPick: (period: string) => void;
 }) {
@@ -149,7 +150,7 @@ export function ReconcileMonthStrip({ months, period, thisMonth, bankFrom, allOw
           </button>
           <span aria-hidden="true">보낸 돈</span>
           <span aria-hidden="true">받은 세금계산서</span>
-          <span aria-hidden="true">못 받은 돈</span>
+          <span aria-hidden="true">세금계산서 미수취</span>
           {unknownRow && <span aria-hidden="true" className="is-unknown">모르는 출금</span>}
           <span aria-hidden="true">세금계산서</span>
         </div>
@@ -177,7 +178,7 @@ export function ReconcileMonthStrip({ months, period, thisMonth, bankFrom, allOw
       {netted > 0 && (
         <p className="prc-months-note">
           <Info size={14} aria-hidden="true" />
-          <span>달마다 센 못 받은 돈을 더하면 <b>{won(monthOwed)}</b>이에요. 아래 '모든 달' 숫자는 공급사마다 모든 달을 합쳐 세서, 다른 달에 더 받은 세금계산서만큼({won(netted)}) 적어요.</span>
+          <span>달마다 센 세금계산서 미수취를 더하면 <b>{won(monthOwed)}</b>이에요. 아래 '모든 달' 숫자는 공급사마다 모든 달을 합쳐 세서, 다른 달에 더 받은 세금계산서만큼({won(netted)}) 적어요.</span>
         </p>
       )}
       {!all && !byMonth.has(period) && loaded && <p className="prc-months-note"><Info size={14} aria-hidden="true" /><span>{monthLabel(period)}은 대조 기간 밖이에요.</span></p>}

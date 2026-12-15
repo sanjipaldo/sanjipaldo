@@ -10,6 +10,7 @@
 //    · 공급사는 알지만 지급 기록이 없으면 '지급 기록 없음'(통장 출금 자체를 받을 세금계산서로 봄) · 모르면 '확인 필요'
 // 2) 받아야 할 것(지급 기록 · 지급 기록 없는 공급사 출금) → 공급사 사업자번호로 받은 세금계산서·계산서
 //    · 공급사가 알려 준 승인번호와 같음 → 금액이 같은 한 장 → 같은 날 두 장(과세 세금계산서 + 면세 계산서) 합 → 같은 달 합계가 같음
+//      → 달을 넘겨 여러 번 보낸 돈 = 한 장 · 한 번 보낸 돈 = 여러 장(150일 안, 2026-12-15 네 번째 요청 — 석 달 치 월세 한 장 등)
 //    · 남은 것: 그 달에 받은 것이 있으면 '금액 다름', 없으면 기한(공급한 달 다음 달 10일 — 입금일 + 7일이 더 늦으면 그날) 전 '기다리는 중', 지나면 '미발행'
 // 2026-12-15 두 번째 요청: 대조 시작 2026-08-01(RECONCILE_START_DATE — 공급사 정산 시작 2026-11-01과 따로) · 출금 정하기에
 // '매출처(위탁셀러) 환불'(위탁셀러가 주문했다가 두고홀딩스가 돌려준 돈 — 공급사 지급 아님과 같이 대조에서 빼고 따로 셈, ignoreReason "refund")
@@ -21,11 +22,15 @@ export const RECONCILE_AMOUNT_TOLERANCE = 10;
 export const RECONCILE_PAID_DAYS = 7;
 /** 이름 없이 금액·날짜로만 짝지을 때 입금일 차이(일) */
 export const RECONCILE_AMOUNT_ONLY_DAYS = 3;
+/** 여러 번 보낸 돈 ↔ 세금계산서 한 장(또는 한 번 보낸 돈 ↔ 여러 장)을 합으로 맞출 때 거슬러 보는 날(석 달 치 월세 등) */
+export const RECONCILE_MULTI_DAYS = 150;
 
-/** 출금 대조를 시작하는 날(2026-12-15 관리자 요청 "두고푸드 사업을 8월부터 시작해서 2026년 8월부터 대조"). 이 날부터 통장 출금을 가져와
- *  대조하고(받은 세금계산서는 한 달 전부터) 달 목록도 이 달부터예요. 공급사 정산 기록(지급)은 정산 시작(2026-11-01)부터만 있어서
- *  그 전 공급사 출금은 '지급 기록 없음' — 출금 금액으로 그 공급사 세금계산서와 맞춥니다. */
-export const RECONCILE_START_DATE = "2026-08-01";
+/** 출금 대조를 시작하는 날. 이 날부터 통장 출금을 가져와 대조하고(받은 세금계산서는 한 달 전부터) 달 목록도 이 달부터예요.
+ *  2026-12-15 두 번째 요청으로 8월 1일("두고푸드 사업을 8월부터"), 같은 날 네 번째 요청("1월부터 쭉 보이게 — 그래야 정산이 정확")으로
+ *  2026년 1월 1일. 바로빌은 한 번에 200일까지라 앞쪽은 서버가 한 번 나눠 채우고(services/purchase-reconcile.ts 예전 기간 채우기),
+ *  바로빌에 없는 통장 내역(계좌 등록 석 달 전보다 앞 · 바로빌에 없는 계좌)은 '예전 내역 올리기'(reconcile-import.ts)로 넣어요.
+ *  공급사 정산 기록(지급)은 정산 시작(2026-11-01)부터만 있어서 그 전 공급사 출금은 '지급 기록 없음' — 출금 금액으로 그 공급사 세금계산서와 맞춥니다. */
+export const RECONCILE_START_DATE = "2026-01-01";
 
 /** 공급사 지급이 아닌 출금의 까닭: other = 공급사 지급 아님(임대료·카드값·세금·월급…) · refund = 매출처(위탁셀러) 환불(2026-12-15) */
 export type ReconcileIgnoreReason = "other" | "refund";
@@ -97,7 +102,7 @@ export type ReconcileInvoiceInput = {
 export type WithdrawalStatus = "linked" | "no_record" | "unknown" | "ignored";
 export type WithdrawalHow = "decision" | "rule" | "name" | "amount" | "bulk";
 export type ReconcileInvoiceStatus = "received" | "partial" | "waiting" | "missing";
-export type InvoiceMatchHow = "approval" | "exact" | "pair" | "month" | "manual";
+export type InvoiceMatchHow = "approval" | "exact" | "pair" | "month" | "multi" | "manual";
 
 export const WITHDRAWAL_STATUS_LABELS: Record<WithdrawalStatus, string> = {
   linked: "지급 기록과 맞음",
@@ -126,6 +131,7 @@ export const INVOICE_MATCH_HOW_LABELS: Record<InvoiceMatchHow, string> = {
   exact: "금액이 같은 한 장",
   pair: "과세 + 면세 두 장 합",
   month: "그 달 합계",
+  multi: "여러 번·여러 장 합계",
   manual: "직접 발행 확인"
 };
 
@@ -207,10 +213,18 @@ export function digitsOnly(value: string | null | undefined) {
   return String(value ?? "").replace(/\D/g, "");
 }
 
+/**
+ * 국세청 승인번호 비교 열쇠: 영문·숫자만(소문자로). 승인번호는 24자리 = 작성일자 8 + 8 + 끝 8자리인데 끝 8자리에 영문 소문자가
+ * 섞일 수 있어요(예: 20251222-41000061-h5qghsch — 2026-12-15 클로브 매입 298장 중 149장). 숫자만 남기면 다른 장과 겹치거나 못 맞춤.
+ */
+export function approvalKey(value: string | null | undefined) {
+  return String(value ?? "").toLowerCase().replace(/[^0-9a-z]/g, "");
+}
+
 /** 국세청 승인번호 보기 좋게(24자리면 8-8-8) */
 export function formatApprovalNo(value: string) {
-  const digits = digitsOnly(value);
-  return digits.length === 24 ? `${digits.slice(0, 8)}-${digits.slice(8, 16)}-${digits.slice(16)}` : value;
+  const key = approvalKey(value);
+  return key.length === 24 ? `${key.slice(0, 8)}-${key.slice(8, 16)}-${key.slice(16)}` : value;
 }
 
 /** 같은 받는 분 규칙 열쇠: 비고 글자를 다듬고(띄어쓰기·기호·(주) 등 무시) 숫자는 뺌(날짜·번호가 섞여도 같은 받는 분) */
@@ -480,9 +494,9 @@ export function reconcilePurchases(input: {
 
     // ① 공급사가 알려 준 승인번호
     for (const obligation of open()) {
-      const approval = digitsOnly(obligation.payout?.goodsInvoice.approvalNo);
+      const approval = approvalKey(obligation.payout?.goodsInvoice.approvalNo);
       if (approval.length < 10) continue;
-      const found = unused().find((invoice) => digitsOnly(invoice.ntsSendKey) === approval);
+      const found = unused().find((invoice) => approvalKey(invoice.ntsSendKey) === approval);
       if (found) assign(obligation, [found], "approval");
     }
     // ② 금액이 같은 한 장(작성일자가 판매 기간 끝에 가장 가까운 것)
@@ -516,6 +530,26 @@ export function reconcilePurchases(input: {
         for (const invoice of monthInvoices) invoice.obligationIds.push(obligation.id);
         obligation.invoice = { status: "received", how: "month", keys: monthInvoices.map((invoice) => invoice.ntsSendKey), received: gotTotal, shared: group.length > 1 };
       }
+    }
+    // ④-2 달을 넘겨 모아 발행(2026-12-15 네 번째 요청 — 1월부터 대조하니 석 달 치 월세를 한 장으로, 주마다 보낸 돈을 다음 달 초 지급까지
+    //     한 장으로 받은 경우가 보임): 세금계산서 한 장 = 작성일자 150일 전 ~ 10일 뒤에 보낸 돈 여러 번의 합(오래된 것부터)
+    for (const invoice of unused()) {
+      const pool = open()
+        .filter((obligation) => obligation.end >= addDays(invoice.writeDate, -RECONCILE_MULTI_DAYS) && obligation.end <= addDays(invoice.writeDate, 10))
+        .sort((a, b) => a.end.localeCompare(b.end) || a.id.localeCompare(b.id));
+      const group = findSubsetSum(pool, (obligation) => obligation.amount, invoice.totalAmount);
+      if (!group) continue;
+      used.add(invoice.ntsSendKey);
+      for (const obligation of group) {
+        invoice.obligationIds.push(obligation.id);
+        obligation.invoice = { status: "received", how: "multi", keys: [invoice.ntsSendKey], received: invoice.totalAmount, shared: true };
+      }
+    }
+    // ④-3 한 번 보낸 돈 = 그 전 150일 ~ 45일 뒤 세금계산서 여러 장의 합(밀린 몇 달 치를 한 번에 보낸 경우)
+    for (const obligation of open()) {
+      const pool = unused().filter((invoice) => invoice.writeDate >= addDays(obligation.end, -RECONCILE_MULTI_DAYS) && invoice.writeDate <= addDays(obligation.paidOn ?? obligation.end, 45));
+      const picked = findSubsetSum(pool, (invoice) => invoice.totalAmount, obligation.amount);
+      if (picked) assign(obligation, picked, "multi");
     }
     // ⑤ 직접 '발행 확인'한 것(홈택스에서 못 찾았어도 받은 것으로)
     for (const obligation of open()) {

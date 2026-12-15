@@ -256,8 +256,11 @@ describe("관리자 공급사 정산 표: 송금 진행 · 물품 대금 세금�
     expect(within(confirm).getByText("100,800원")).toBeTruthy();
     const submit = within(confirm).getByRole("button", { name: /발행 완료로 표시/ }) as HTMLButtonElement;
     await act(async () => { fireEvent.change(within(confirm).getByLabelText("승인번호"), { target: { value: "12" } }); });
-    expect(within(confirm).getByText(/숫자와 붙임표\(-\)로 8자리 이상/)).toBeTruthy();
+    expect(within(confirm).getByText(/숫자·영문과 붙임표\(-\)로 적어 주세요/)).toBeTruthy();
     expect(submit.disabled).toBe(true);
+    // 홈택스 승인번호 끝 8자리에 영문 소문자가 섞여도 받음(2026-12-15)
+    await act(async () => { fireEvent.change(within(confirm).getByLabelText("승인번호"), { target: { value: "20261130-41000012-h5qghsch" } }); });
+    expect(within(confirm).queryByRole("alert")).toBeNull();
     await act(async () => { fireEvent.change(within(confirm).getByLabelText("승인번호"), { target: { value: "20261130-41000012-99999999" } }); });
     await act(async () => { fireEvent.change(within(confirm).getByLabelText("발행일"), { target: { value: "2026-11-30" } }); });
     await act(async () => { fireEvent.click(submit); });

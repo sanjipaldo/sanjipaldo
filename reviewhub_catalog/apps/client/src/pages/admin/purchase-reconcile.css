@@ -382,3 +382,59 @@
   .prc-m-head b { font-size: 16px; }
   .prc-m-cell small { font-size: 10.5px; }
 }
+
+/* ── 예전 내역 올리기(2026-12-15 네 번째 요청 — purchase-reconcile-import.tsx) ── */
+.prc-sync-more { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 4px; border: 0; color: var(--w-primary-deep, #163300); background: none; font-size: 12.5px; font-weight: 850; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.prc-sync-more:disabled { opacity: .5; cursor: not-allowed; }
+.pri-modal .asm-body { display: grid; gap: 14px; }
+/* 창 안 버튼(.outline-button은 화면마다 따로 꾸밈 — 출금 정하기 창 .trc-modal과 같은 모양) */
+.asm-dialog.pri-modal .outline-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 16px; border: 1px solid var(--w-ink, #0e0f0c); border-radius: 999px; color: var(--w-ink, #0e0f0c); background: #fff; font: inherit; font-size: 13.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.asm-dialog.pri-modal .outline-button:hover:not(:disabled) { background: var(--w-soft-2, #f2f4f1); }
+.asm-dialog.pri-modal .outline-button:disabled { opacity: .45; cursor: default; }
+.pri-intro p { margin: 0 0 8px; color: var(--w-body, #454745); font-size: 13.5px; line-height: 1.6; }
+.pri-intro ul { display: grid; gap: 5px; margin: 0; padding-left: 18px; color: var(--w-body, #454745); font-size: 13px; line-height: 1.55; }
+.pri-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.asm-dialog.pri-modal .pri-pick .outline-button { min-height: 44px; padding: 0 16px; }
+.pri-file { min-width: 0; max-width: 100%; overflow: hidden; color: var(--w-mute, #868685); font-size: 12.5px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.pri-error { margin: 0; }
+.pri-result { display: grid; gap: 10px; padding: 14px; border: 1.5px solid #cfe3c2; border-radius: 16px; background: #f6fbf2; }
+.pri-result.is-done { border-color: #9fd27f; background: #eef8e6; }
+.pri-result header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
+.pri-result header b { font-size: 14.5px; }
+.pri-result header small { color: var(--w-body, #454745); font-size: 12.5px; font-weight: 750; }
+.pri-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.pri-nums div { display: grid; gap: 2px; padding: 9px 10px; border-radius: 12px; background: #fff; }
+.pri-nums dt { color: var(--w-mute, #868685); font-size: 11.5px; font-weight: 800; }
+.pri-nums dd { display: grid; margin: 0; font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.pri-nums dd small { color: var(--w-body, #454745); font-size: 11.5px; font-weight: 700; overflow-wrap: anywhere; }
+.pri-nums .is-new dd { color: var(--w-primary-deep, #163300); }
+.pri-skip, .pri-done-note { margin: 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.55; }
+.pri-groups, .pri-sample { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.pri-groups li, .pri-sample li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 10px; background: #fff; font-size: 12.5px; }
+.pri-groups li span, .pri-sample .pri-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pri-groups li b, .pri-sample li b { font-variant-numeric: tabular-nums; }
+.pri-groups li em { color: var(--w-body, #454745); font-style: normal; font-variant-numeric: tabular-nums; }
+.pri-sample li { grid-template-columns: auto minmax(0, 1fr) auto; }
+.pri-sample li > span:first-child { color: var(--w-mute, #868685); font-weight: 750; white-space: nowrap; }
+.pri-records h3 { margin: 0 0 8px; font-size: 14px; }
+.pri-records ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pri-records li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid rgba(14, 15, 12, .12); border-radius: 12px; background: #fff; }
+.pri-records li.is-removed { opacity: .6; }
+.pri-rec-text { display: grid; gap: 2px; min-width: 0; }
+.pri-rec-text b { font-size: 13.5px; }
+.pri-rec-text small { color: var(--w-body, #454745); font-size: 12px; line-height: 1.45; }
+.pri-removed { color: var(--w-mute, #868685); font-size: 12px; font-style: normal; font-weight: 750; }
+.pri-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 750; }
+.asm-dialog.pri-modal .pri-records .outline-button { min-height: 38px; padding: 0 12px; font-size: 12.5px; }
+.pri-danger { border-color: #f0c4c7 !important; color: #a72027 !important; background: #fff5f5 !important; }
+.pri-empty { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--w-mute, #868685); font-size: 12.5px; }
+@media (max-width: 720px) {
+  /* 휴대폰: 새로 넣을 것(금액까지)에 자리를 더 — 360px에서도 '81,240,350원'이 한 줄 */
+  .pri-nums { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, .8fr); gap: 6px; }
+  .pri-nums div { padding: 8px; }
+  .pri-nums dd { font-size: 15px; }
+  .pri-nums dd small { font-size: 11px; overflow-wrap: normal; white-space: nowrap; }
+  .pri-nums div:not(.is-new) dd small { white-space: normal; }
+  .pri-groups li { grid-template-columns: minmax(0, 1fr) auto; }
+  .pri-groups li em { grid-column: 1 / -1; justify-self: end; }
+}

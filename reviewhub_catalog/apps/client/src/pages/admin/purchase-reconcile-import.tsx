@@ -1,0 +1,215 @@
+// 출금 대조 '예전 내역 올리기' 창(2026-12-15 네 번째 요청 "1월부터 쭉 보이게 — 그래야 정산이 정확"). 바로빌이 주지 않는 예전 통장 출금(계좌 등록
+// 석 달 전보다 앞 · 바로빌에 없는 기업은행 계좌)과 받은 매입 세금계산서를 엑셀(.xlsx)·CSV로 올려 대조에 넣어요(서버 services/reconcile-import.ts).
+//  · 파일 고르기 → 미리보기(새로 넣을 줄 · 이미 있는 줄 · 건너뛴 줄 · 기간 · 계좌/발행처마다) → 'N건 넣기' → 대조 다시 읽기
+//  · 올린 기록(최근 10개)과 기록마다 지우기(되묻기)
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FileSpreadsheet, Loader2, RotateCcw, Trash2, Upload } from "lucide-react";
+import { toast } from "sonner";
+import { RECONCILE_START_DATE } from "@repo/shared/purchase-reconcile";
+import { RECONCILE_IMPORT_KIND_LABELS, type ReconcileImportRecord, type ReconcileImportView } from "@repo/shared/reconcile-import";
+import { apiFetch } from "@/lib/api";
+import { AdminSheetModal } from "./admin-sheet-modal";
+import { RECONCILE_API, dayText, stampText } from "./purchase-reconcile-parts";
+import { readData, won } from "./sales-admin-shared";
+
+const count = (value: number) => value.toLocaleString("ko-KR");
+const rangeText = (from: string | null, to: string | null) => (from && to ? (from === to ? dayText(from) : `${dayText(from)} ~ ${dayText(to)}`) : "");
+
+function skippedText(view: ReconcileImportView) {
+  const { skipped } = view;
+  return [
+    skipped.deposits > 0 ? `입금 ${count(skipped.deposits)}줄` : "",
+    skipped.early > 0 ? `대조 시작(${dayText(RECONCILE_START_DATE)}) 전 ${count(skipped.early)}줄` : "",
+    skipped.sales > 0 ? `우리가 발행한 매출 세금계산서 ${count(skipped.sales)}장` : "",
+    skipped.invalid > 0 ? `날짜·금액을 읽지 못한 줄 ${count(skipped.invalid)}줄(합계 줄 등)` : ""
+  ].filter(Boolean).join(" · ");
+}
+
+export function ReconcileImportModal({ onClose, onImported }: { onClose: () => void; onImported: () => void }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<ReconcileImportView | null>(null);
+  const [done, setDone] = useState<ReconcileImportView | null>(null);
+  const [busy, setBusy] = useState<"preview" | "apply" | null>(null);
+  const [error, setError] = useState("");
+  const [records, setRecords] = useState<ReconcileImportRecord[] | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+
+  const loadRecords = useCallback(async () => {
+    try {
+      setRecords(await readData<ReconcileImportRecord[]>(await apiFetch(`${RECONCILE_API}/imports`, { silent: true })));
+    } catch {
+      setRecords([]);
+    }
+  }, []);
+  useEffect(() => { void loadRecords(); }, [loadRecords]);
+
+  const send = async (picked: File, apply: boolean) => {
+    const form = new FormData();
+    form.set("file", picked);
+    if (apply) form.set("apply", "1");
+    return readData<ReconcileImportView>(await apiFetch(`${RECONCILE_API}/import`, { method: "POST", body: form, silent: true }));
+  };
+
+  const pick = async (picked: File | null) => {
+    if (!picked) return;
+    setFile(picked);
+    setPreview(null);
+    setDone(null);
+    setError("");
+    setBusy("preview");
+    try {
+      setPreview(await send(picked, false));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "파일을 읽지 못했어요.");
+    } finally {
+      setBusy(null);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  const apply = async () => {
+    if (!file || !preview || preview.newRows === 0) return;
+    setBusy("apply");
+    setError("");
+    try {
+      const result = await send(file, true);
+      setDone(result);
+      setPreview(null);
+      toast.success(`${RECONCILE_IMPORT_KIND_LABELS[result.kind]} ${count(result.newRows)}${result.kind === "bank" ? "건" : "장"}을 넣었어요.`);
+      onImported();
+      void loadRecords();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "넣지 못했어요.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const remove = async (record: ReconcileImportRecord) => {
+    setRemoving(record.id);
+    try {
+      const result = await readData<{ removed: number; kept: number }>(await apiFetch(`${RECONCILE_API}/imports/${record.id}/remove`, { method: "POST", silent: true }));
+      toast.success(`올린 ${RECONCILE_IMPORT_KIND_LABELS[record.kind]} ${count(result.removed)}${record.kind === "bank" ? "건" : "장"}을 지웠어요.${result.kept > 0 ? ` 바로빌이 그 뒤 가져온 ${count(result.kept)}장은 남겼어요.` : ""}`);
+      setAsking(null);
+      onImported();
+      void loadRecords();
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "지우지 못했어요.");
+    } finally {
+      setRemoving(null);
+    }
+  };
+
+  const view = preview ?? done;
+  const unit = view?.kind === "invoices" ? "장" : "건";
+  return (
+    <AdminSheetModal
+      kicker="출금 대조"
+      title="예전 내역 올리기"
+      description="바로빌이 주지 않는 예전 통장 출금과 받은 매입 세금계산서를 엑셀·CSV 파일로 한 번 넣어요."
+      onClose={onClose}
+      className="pri-modal"
+      footer={(
+        <>
+          <button type="button" className="outline-button" onClick={onClose}>닫기</button>
+          {preview && (
+            <button type="button" className="primary-action" onClick={() => void apply()} disabled={busy !== null || preview.newRows === 0}>
+              {busy === "apply" ? <Loader2 size={15} className="prc-spin" aria-hidden="true" /> : <Upload size={15} aria-hidden="true" />}
+              {" "}{preview.newRows === 0 ? "새로 넣을 것 없음" : `${count(preview.newRows)}${unit} 넣기`}
+            </button>
+          )}
+        </>
+      )}
+    >
+      <div className="pri-intro">
+        <p>바로빌 계좌조회는 계좌를 등록한 날의 <b>약 석 달 전부터</b>만 통장 내역을 줘요. 그 전 출금과 바로빌에 없는 계좌(기업은행 등)의 출금, 그때 받은 세금계산서는 여기서 올리면 대조에 들어가요.</p>
+        <ul>
+          <li><b>통장 출금</b> — 은행 인터넷뱅킹 '거래내역 조회'에서 받은 엑셀(거래일시 · 출금액 · 받는 분 또는 거래내용 칸)</li>
+          <li><b>매입 세금계산서</b> — 홈택스 '전자(세금)계산서 목록 조회 › 매입'에서 받은 엑셀(승인번호 · 작성일자 · 공급자 사업자등록번호 · 합계금액 칸)</li>
+          <li>이미 들어 있는 출금·세금계산서(바로빌로 가져온 것 · 전에 올린 것)와 입금 줄은 건너뛰어요. 넣기 전에 무엇이 들어가는지 먼저 보여 드려요.</li>
+        </ul>
+      </div>
+
+      <div className="pri-pick">
+        <input ref={inputRef} id="pri-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden onChange={(event) => void pick(event.target.files?.[0] ?? null)} />
+        <button type="button" className="outline-button" onClick={() => inputRef.current?.click()} disabled={busy !== null}>
+          {busy === "preview" ? <Loader2 size={15} className="prc-spin" aria-hidden="true" /> : <FileSpreadsheet size={15} aria-hidden="true" />}
+          {" "}{file ? "다른 파일 고르기" : "엑셀·CSV 파일 고르기"}
+        </button>
+        {file && <span className="pri-file" title={file.name}>{file.name}</span>}
+      </div>
+
+      {error && <p className="prc-notice pri-error" role="alert"><span>{error}</span></p>}
+
+      {view && (
+        <section className={`pri-result${done ? " is-done" : ""}`} aria-live="polite">
+          <header>
+            <b>{done ? "넣었어요" : "미리보기"} · {RECONCILE_IMPORT_KIND_LABELS[view.kind]}</b>
+            {view.from && <small>{rangeText(view.from, view.to)}</small>}
+          </header>
+          <dl className="pri-nums">
+            <div className="is-new"><dt>{done ? "넣은 것" : "새로 넣을 것"}</dt><dd>{count(view.newRows)}{unit}<small>{won(view.newAmount)}</small></dd></div>
+            <div><dt>이미 있음</dt><dd>{count(view.duplicates)}{unit}<small>바로빌·전에 올린 것</small></dd></div>
+            <div><dt>파일 줄</dt><dd>{count(view.fileRows)}{unit}</dd></div>
+          </dl>
+          {skippedText(view) && <p className="pri-skip">건너뜀: {skippedText(view)}</p>}
+          {view.groups.length > 0 && (
+            <ul className="pri-groups" aria-label={view.kind === "bank" ? "계좌마다" : "발행처마다"}>
+              {view.groups.map((group) => (
+                <li key={group.label}><span>{group.label}</span><b>{count(group.count)}{unit}</b><em>{won(group.amount)}</em></li>
+              ))}
+            </ul>
+          )}
+          {!done && view.sample.length > 0 && (
+            <ul className="pri-sample" aria-label="새로 넣을 것 앞 5개">
+              {view.sample.map((row, index) => (
+                <li key={`${row.date}-${index}`}><span>{dayText(row.date)}</span><span className="pri-text">{row.text}</span><b>{won(row.amount)}</b></li>
+              ))}
+            </ul>
+          )}
+          {view.problems.length > 0 && (
+            <p className="pri-skip">읽지 못한 줄 예: {view.problems.slice(0, 3).map((item) => `${item.line}번째 줄 — ${item.text}`).join(" · ")}</p>
+          )}
+          {done && <p className="pri-done-note">대조 화면에 바로 들어갔어요. 잘못 올렸으면 아래 '올린 기록'에서 지울 수 있어요.</p>}
+        </section>
+      )}
+
+      <section className="pri-records" aria-label="올린 기록">
+        <h3>올린 기록</h3>
+        {records === null ? (
+          <p className="pri-empty"><Loader2 size={14} className="prc-spin" aria-hidden="true" /> 읽는 중…</p>
+        ) : records.length === 0 ? (
+          <p className="pri-empty">아직 올린 파일이 없어요.</p>
+        ) : (
+          <ul>
+            {records.map((record) => (
+              <li key={record.id} className={record.removedAt ? "is-removed" : ""}>
+                <div className="pri-rec-text">
+                  <b>{RECONCILE_IMPORT_KIND_LABELS[record.kind]} {count(record.rows)}{record.kind === "bank" ? "건" : "장"}</b>
+                  <small>{[rangeText(record.from, record.to), won(record.amount), `${stampText(record.at)}${record.by ? ` · ${record.by}` : ""}`].filter(Boolean).join(" · ")}</small>
+                </div>
+                {record.removedAt ? (
+                  <em className="pri-removed">지움 · {stampText(record.removedAt)}</em>
+                ) : asking === record.id ? (
+                  <span className="pri-ask">
+                    <span>이 기록으로 넣은 것을 지울까요?</span>
+                    <button type="button" className="outline-button pri-danger" onClick={() => void remove(record)} disabled={removing !== null}>
+                      {removing === record.id ? <Loader2 size={14} className="prc-spin" aria-hidden="true" /> : <Trash2 size={14} aria-hidden="true" />} 지우기
+                    </button>
+                    <button type="button" className="outline-button" onClick={() => setAsking(null)} disabled={removing !== null}><RotateCcw size={14} aria-hidden="true" /> 그대로</button>
+                  </span>
+                ) : (
+                  <button type="button" className="outline-button pri-remove" onClick={() => setAsking(record.id)} disabled={removing !== null || record.rows === 0}>
+                    <Trash2 size={14} aria-hidden="true" /> 지우기
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </AdminSheetModal>
+  );
+}

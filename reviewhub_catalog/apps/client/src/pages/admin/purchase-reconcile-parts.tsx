@@ -9,7 +9,7 @@
 //  · 2026-12-15 두 번째 요청: 고친 출금 줄(FixedWithdrawal — 무엇으로·누가·언제 정했는지 + '원래대로') · 대조 시작 8월 1일 알림(SyncNotices)
 //  · 가져오기 상태 알림(SyncNotices — 문제는 주황 · 알아 둘 것은 파랑) · 바로빌 화면 열기(useBarobillOpener)
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Info, Loader2, Scale, Undo2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Info, Loader2, Scale, Undo2, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -358,15 +358,17 @@ export function DecideModal({ row, suppliers, busy, onClose, onSubmit }: {
   );
 }
 
-type NoticeLine = { key: string; tone: "warn" | "info"; text: ReactNode; page?: "bank" | "hometax"; label?: string };
+type NoticeLine = { key: string; tone: "warn" | "info"; text: ReactNode; page?: "bank" | "hometax"; label?: string; importable?: boolean };
 
 const BAROBILL_PAGE_LABELS = { bank: "바로빌에서 계좌 등록", hometax: "홈택스 매입 조회 신청" } as const;
 
 /** 가져오기 알림 줄 — 문제(주황: 바로빌 준비 안 됨 · 아직 안 가져옴 · 통장 출금 · 홈택스 세금계산서)와
  *  알아 둘 것(파랑: 통장 내역이 바로빌 계좌조회를 등록한 날부터라 그 전 지급은 공급사 정산 입금 기록으로 셈) */
-export function SyncNotices({ view, syncing, onOpen, opening }: {
+export function SyncNotices({ view, syncing, onOpen, opening, onImport }: {
   view: PurchaseReconcileView;
   syncing: boolean;
+  /** '예전 내역 올리기' 창 열기(2026-12-15 네 번째 요청 — 통장 내역이 대조 시작보다 늦게 있을 때 알림 줄에도 버튼) */
+  onImport?: () => void;
   onOpen: (page: "bank" | "hometax") => void;
   opening: "bank" | "hometax" | null;
 }) {
@@ -389,12 +391,15 @@ export function SyncNotices({ view, syncing, onOpen, opening }: {
     } else if (!view.hasBankData) {
       lines.push({ key: "bank-empty", tone: "warn", text: `아직 가져온 통장 출금이 없어요. 바로빌 계좌조회에 공급사에 보낼 때 쓰는 하나은행 계좌를 등록해 주세요(하나은행 빠른조회 필요).${recordsNote}`, page: "bank" });
     } else if (view.bankFrom && (fromPayouts > 0 || view.bankFrom > addDays(RECONCILE_START_DATE, 7))) {
-      // 출금 대조는 8월 1일부터인데 바로빌이 준 가장 이른 출금이 그보다 늦음(바로빌 계좌조회를 등록하기 전 내역이 없을 때)
-      const first = view.bankFrom > addDays(RECONCILE_START_DATE, 7)
+      // 출금 대조는 1월 1일부터인데 바로빌이 준 가장 이른 출금이 그보다 늦음(바로빌 계좌조회를 등록하기 전 내역이 없을 때)
+      const late = view.bankFrom > addDays(RECONCILE_START_DATE, 7);
+      const first = late
         ? `통장 출금은 ${dayText(view.bankFrom)}부터 있어요 — 바로빌에서 받은 가장 이른 출금이에요(대조는 ${dayText(RECONCILE_START_DATE)}부터).`
         : `통장 출금은 ${dayText(view.bankFrom)}부터 있어요.`;
       const records = fromPayouts > 0 ? `${recordsNote} 그 뒤 지급부터 통장 출금과 맞춰요.` : "";
-      lines.push({ key: "bank-from", tone: "info", text: `${first}${records}` });
+      // 2026-12-15 네 번째 요청: 바로빌에 없는 그 전 통장 내역은 엑셀로 올려 채움
+      const more = late && onImport ? " 그 전 통장 출금은 '예전 내역 올리기'로 은행 거래내역 엑셀을 올리면 들어가요." : "";
+      lines.push({ key: "bank-from", tone: "info", text: `${first}${records}${more}`, importable: late && Boolean(onImport) });
     }
     if (sync.invoices && !sync.invoices.ok) {
       lines.push({ key: "hometax", tone: "warn", text: <>홈택스 매입 세금계산서: {sync.invoices.error ?? "가져오지 못했어요."}</>, page: "hometax" });
@@ -413,6 +418,11 @@ export function SyncNotices({ view, syncing, onOpen, opening }: {
             <button type="button" className="outline-button" onClick={() => onOpen(line.page!)} disabled={opening !== null || !view.barobill.ready}>
               {opening === line.page ? <Loader2 size={14} className="prc-spin" aria-hidden="true" /> : <ExternalLink size={14} aria-hidden="true" />}
               {" "}{line.label ?? BAROBILL_PAGE_LABELS[line.page]}
+            </button>
+          )}
+          {line.importable && onImport && (
+            <button type="button" className="outline-button" onClick={onImport}>
+              <Upload size={14} aria-hidden="true" /> 예전 내역 올리기
             </button>
           )}
         </p>
