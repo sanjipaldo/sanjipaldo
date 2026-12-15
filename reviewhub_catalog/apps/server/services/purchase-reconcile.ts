@@ -9,10 +9,14 @@
 //    '출금 대조'(/admin/purchaseReconcile)로 옮겼고, 응답에 달마다(months)·공급사마다(bySupplier) 합계를 더했습니다(주소는 그대로).
 //  · 운영 서버(BAROBILL_ENV=live)에서만: 홈택스 자료로 짝지어진 지급은 물품 대금 세금계산서 '발행 확인'을 저절로(공급사 센터 '세금계산서
 //    발행할 것'에서도 빠짐). 시험 서버 자료로는 정산 기록을 바꾸지 않습니다.
-//  · 관리자가 정하는 것: 출금마다 '공급사 지급 아님' · '이 공급사' · 원래대로(bank_transactions.decision*) + 같은 받는 분은 다음부터도
-//    (baljuora_sync_store "purchase_reconcile_rules"). 마지막 가져오기 결과는 "purchase_reconcile_sync".
-//  · 기록(console)에는 계좌번호·금액·받는 분 이름을 남기지 않습니다(건수만).
-import { createHash } from "node:crypto";
+//  · 관리자가 정하는 것: 출금마다 '공급사 지급 아님' · '매출처(위탁셀러) 환불' · '이 공급사' · 원래대로(bank_transactions.decision* —
+//    decision 글자 ignore · refund · supplier) + 같은 받는 분은 다음부터도(baljuora_sync_store "purchase_reconcile_rules").
+//    마지막 가져오기 결과는 "purchase_reconcile_sync".
+//  · 2026-12-15 두 번째 요청: 대조 시작 2026-08-01(RECONCILE_START_DATE — 출금·세금계산서를 그때부터 가져오고 달 목록도 8월부터, 정산 기록은
+//    그대로 정산 시작 2026-11-01부터) · 매출처(위탁셀러) 환불 · 고친 출금 모아 보기(list=decided) · 정한 것 바로 되돌리기(POST …/reconcile/undo —
+//    정할 때 바뀌기 전 값을 "purchase_reconcile_undo"에 하루 동안 둠, 그 뒤 다시 바뀌었으면 되돌리지 않음)
+//  · 기록(console)에는 계좌번호·금액·받는 분 이름을 남기지 않습니다(건수·날짜만).
+import { createHash, randomUUID } from "node:crypto";
 import { and, eq, gte, ne, sql } from "drizzle-orm";
 import { formatTaxBusinessNumber, isTaxInvoiceMonth, monthsBetween } from "@repo/shared/tax-invoice-records";
 import { seoulDateKey } from "@repo/shared/supplier-portal";
@@ -22,11 +26,13 @@ import {
   combineInvoiceStatus,
   counterpartyKeyOf,
   digitsOnly,
+  fixedAtOf,
   formatApprovalNo,
   isPayoutBeforeBank,
   RECONCILE_ALL_MONTHS,
   RECONCILE_LIST_KINDS,
   RECONCILE_LIST_LIMIT,
+  RECONCILE_START_DATE,
   reconcileMonthRows,
   reconcilePieces,
   reconcilePurchases,
@@ -34,7 +40,9 @@ import {
   type CounterpartyRule,
   type ObligationResult,
   type PurchaseReconcileView,
+  type ReconcileDecideResult,
   type ReconcileDecision,
+  type ReconcileDecisionKind,
   type ReconcileInvoiceInput,
   type ReconcileInvoiceSummary,
   type ReconcileListKind,
@@ -42,10 +50,14 @@ import {
   type ReconcilePayoutInput,
   type ReconcilePiece,
   type ReconcileResult,
+  type ReconcileRuleBrief,
   type ReconcileSupplierInput,
   type ReconcileSyncPart,
   type ReconcileSyncState,
-  type ReconcileWithdrawalInput
+  type ReconcileUndoResult,
+  type ReconcileWithdrawalInput,
+  type ReconcileWithdrawalRow,
+  type WithdrawalResult
 } from "@repo/shared/purchase-reconcile";
 import { DatabaseError, getDb } from "../_core/db";
 import { bankTransactions, purchaseTaxInvoices, supplierSettlements, suppliers, type BankTransactionRow, type PurchaseTaxInvoiceRow } from "../db/schema";
@@ -57,6 +69,10 @@ import { payoutPeriodOfKey, readGoodsInvoices, readPaidInfos, settlementStartDat
 
 export const RECONCILE_SYNC_KEY = "purchase_reconcile_sync";
 export const RECONCILE_RULES_KEY = "purchase_reconcile_rules";
+/** 정한 것 되돌리기(바뀌기 전 값) — 최근 UNDO_KEEP번 · 하루 동안 */
+export const RECONCILE_UNDO_KEY = "purchase_reconcile_undo";
+const UNDO_KEEP = 60;
+const UNDO_MAX_AGE_MS = 24 * 60 * 60_000;
 /** 화면을 열 때 이만큼 지났으면 다시 가져옴 */
 const STALE_MS = 30 * 60_000;
 /** 한 번 가져올 때 쓰는 시간(넘으면 다음 가져오기에서 이어서 — 저장은 하던 데까지) */
@@ -67,9 +83,9 @@ const DEFAULT_DEADLINE_MS = 50_000;
 const MIN_START_MS = 30_000;
 /** 바로빌 요청 하나의 시간 제한(남은 시간에 맞춰 줄임) */
 const CALL_TIMEOUT_MS = 25_000;
-/** 출금은 최근 120일, 세금계산서는 최근 150일(작성일자 기준, 정산 시작 한 달 전부터) — 바로빌은 한 번에 200일까지 */
-const BANK_DAYS = 120;
-const INVOICE_DAYS = 150;
+/** 출금은 출금 대조 시작일(RECONCILE_START_DATE, 2026-08-01)부터, 세금계산서는 그 한 달 전부터(작성일자) 가져오되 바로빌은 한 번에 200일까지라
+ *  최근 190일까지만 다시 가져옴(그 전 것은 이미 DB에 있음). 2026-12-15 전에는 정산 시작(11-01)부터 · 출금 120일 · 세금계산서 150일이었음 */
+const FETCH_MAX_DAYS = 190;
 export const AUTO_CONFIRMED_BY = "홈택스 자동 대조";
 
 function fail(message: string, status = 400): never {
@@ -126,10 +142,19 @@ async function readRules(): Promise<Record<string, CounterpartyRule>> {
   const rules: Record<string, CounterpartyRule> = {};
   for (const [key, value] of Object.entries(stored as Record<string, unknown>)) {
     const item = value as Partial<CounterpartyRule> & { supplierName?: unknown };
-    if (item?.kind === "ignore") rules[key] = { kind: "ignore", by: typeof item.by === "string" ? item.by : null, at: typeof item.at === "string" ? item.at : null };
-    else if (item?.kind === "supplier" && typeof item.supplierName === "string" && item.supplierName) rules[key] = { kind: "supplier", supplierName: item.supplierName, by: typeof item.by === "string" ? item.by : null, at: typeof item.at === "string" ? item.at : null };
+    const by = typeof item?.by === "string" ? item.by : null;
+    const at = typeof item?.at === "string" ? item.at : null;
+    if (item?.kind === "ignore" || item?.kind === "refund") rules[key] = { kind: item.kind, by, at };
+    else if (item?.kind === "supplier" && typeof item.supplierName === "string" && item.supplierName) rules[key] = { kind: "supplier", supplierName: item.supplierName, by, at };
   }
   return rules;
+}
+
+/** 규칙 두 개가 같은지(되돌리기 전에 그 뒤 바뀌지 않았는지 볼 때) */
+function sameRule(a: CounterpartyRule | null | undefined, b: CounterpartyRule | null | undefined) {
+  if (!a || !b) return !a && !b;
+  const name = (rule: CounterpartyRule) => (rule.kind === "supplier" ? rule.supplierName : null);
+  return a.kind === b.kind && name(a) === name(b) && (a.by ?? null) === (b.by ?? null) && (a.at ?? null) === (b.at ?? null);
 }
 
 // ── 바로빌 응답 읽기 ─────────────────────────────────────────────────────────────
@@ -343,9 +368,13 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
   const timeout = () => Math.max(2_000, Math.min(CALL_TIMEOUT_MS, left() - 5_000));
   const now = new Date().toISOString();
   const today = seoulDateKey();
-  const floor = settlementStartDate();
-  const bankFrom = [floor, addDays(today, -BANK_DAYS)].sort()[1];
-  const invoiceFrom = [addDays(floor, -31), addDays(today, -INVOICE_DAYS)].sort()[1];
+  const recent = addDays(today, -FETCH_MAX_DAYS);
+  const bankFrom = [RECONCILE_START_DATE, recent].sort()[1];
+  const invoiceFrom = [addDays(RECONCILE_START_DATE, -31), recent].sort()[1];
+  // 이번에 바로빌이 준 가장 이른 출금일·세금계산서 작성일(서버 기록 — 바로빌이 8월부터 내역을 주는지 보려고, 날짜만)
+  let bankFirst: string | null = null;
+  let invoiceFirst: string | null = null;
+  const earlier = (current: string | null, dates: string[]) => dates.reduce<string | null>((first, date) => (first === null || date < first ? date : first), current);
   const state: ReconcileSyncState = { at: now, env: barobillEnv(), trigger, bank: null, invoices: null, autoConfirmed: 0 };
   let context: Awaited<ReturnType<typeof barobillContext>>;
   try {
@@ -383,9 +412,10 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
             bank.partial = true;
             break;
           }
+          // 최근 것부터(OrderDirection 2 = DESC) — 기간이 길어 시간이 모자라 중간에 멈춰도 최근 출금은 먼저 저장
           const parsed = parseBankLogs(await callBarobill(env, "BANKACCOUNT", "GetPeriodBankAccountTransLog", [
             ["CERTKEY", key], ["CorpNum", corpNum], ["ID", userId], ["BankAccountNum", account.num],
-            ["StartDate", ymd(bankFrom)], ["EndDate", ymd(today)], ["TransDirection", 3], ["CountPerPage", 100], ["CurrentPage", page], ["OrderDirection", 1]
+            ["StartDate", ymd(bankFrom)], ["EndDate", ymd(today)], ["TransDirection", 3], ["CountPerPage", 100], ["CurrentPage", page], ["OrderDirection", 2]
           ], timeout()), env, account, now);
           if (parsed.code !== null) {
             bankIssue = parsed.code;
@@ -394,6 +424,7 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
           }
           await upsertBank(parsed.rows);
           bank.rows += parsed.rows.length;
+          bankFirst = earlier(bankFirst, parsed.rows.filter((row) => row.direction === "out").map((row) => row.transDate));
           if (page >= parsed.maxPage) break;
         }
         if (bank.partial) break;
@@ -426,6 +457,7 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
         }
         await upsertInvoices(parsed.rows);
         invoices.rows += parsed.rows.length;
+        invoiceFirst = earlier(invoiceFirst, parsed.rows.map((row) => row.writeDate));
         if (page >= parsed.maxPage) break;
       }
       if (invoices.error || invoices.partial) break;
@@ -443,7 +475,7 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
     console.warn("[purchase-reconcile] auto confirm failed", error instanceof Error ? error.message : error);
   }
   await writeSyncStore(RECONCILE_SYNC_KEY, state);
-  console.info(`[purchase-reconcile] sync ${JSON.stringify({ trigger, env, seconds: Math.round((Date.now() - started) / 1000), accounts: bank.accounts.length, withdrawals: bank.rows, bankOk: bank.ok, invoices: invoices.rows, invoicesOk: invoices.ok, partial: bank.partial || invoices.partial, autoConfirmed: state.autoConfirmed, bankIssue, invoiceIssue })}`);
+  console.info(`[purchase-reconcile] sync ${JSON.stringify({ trigger, env, seconds: Math.round((Date.now() - started) / 1000), accounts: bank.accounts.length, withdrawals: bank.rows, bankOk: bank.ok, invoices: invoices.rows, invoicesOk: invoices.ok, partial: bank.partial || invoices.partial, autoConfirmed: state.autoConfirmed, bankIssue, invoiceIssue, bankFrom, bankFirst, invoiceFrom, invoiceFirst })}`);
   return state;
 }
 
@@ -451,6 +483,7 @@ async function runSync(trigger: string, deadline: number): Promise<ReconcileSync
 
 function decisionOf(row: BankTransactionRow): ReconcileDecision | null {
   if (row.decision === "ignore") return { kind: "ignore" };
+  if (row.decision === "refund") return { kind: "refund" };
   if (row.decision === "supplier" && row.decisionSupplier) {
     let refs: string[] = [];
     try {
@@ -488,11 +521,12 @@ type Loaded = {
 
 async function loadAndReconcile(env: string): Promise<Loaded> {
   const today = seoulDateKey();
+  // 출금·세금계산서는 출금 대조 시작(2026-08-01)부터 · 공급사 정산 기록(지급)은 정산 시작(2026-11-01)부터 — 그 전 기록은 정산 시작 정리 때 지움
   const floor = settlementStartDate();
   const db = getDb();
   const [bankRows, invoiceRows, supplierRows, banks, rules] = await Promise.all([
-    db.select().from(bankTransactions).where(and(eq(bankTransactions.env, env), eq(bankTransactions.direction, "out"), gte(bankTransactions.transDate, floor))),
-    db.select().from(purchaseTaxInvoices).where(and(eq(purchaseTaxInvoices.env, env), gte(purchaseTaxInvoices.writeDate, addDays(floor, -31)))),
+    db.select().from(bankTransactions).where(and(eq(bankTransactions.env, env), eq(bankTransactions.direction, "out"), gte(bankTransactions.transDate, RECONCILE_START_DATE))),
+    db.select().from(purchaseTaxInvoices).where(and(eq(purchaseTaxInvoices.env, env), gte(purchaseTaxInvoices.writeDate, addDays(RECONCILE_START_DATE, -31)))),
     db.select({ id: suppliers.id, name: suppliers.name, businessNumber: suppliers.businessNumber, representative: suppliers.representative }).from(suppliers),
     readSupplierBankAccounts(),
     readRules()
@@ -618,15 +652,28 @@ async function barobillReadiness(): Promise<{ ready: boolean; problem: string | 
   return { ready: true, problem: null };
 }
 
-/** 그 기간 대조(읽기만 — 값을 바꾸지 않음). month = "YYYY-MM" 또는 "all"(정산 시작 달 ~ 이번 달).
- *  출금 = 그 기간 출금 · 세금계산서 상태 = 그 기간에 보낸 것. 목록은 supplier(그 공급사 것만) · list(unknown·ignored 출금만) —
- *  2026-12-15 한 표 화면: 표는 list=unknown으로 가볍게 읽고, 공급사를 펼칠 때 supplier=로 그 공급사 출금·세금계산서를 읽음 */
+/** 이 출금이 '고친 출금'인지 — 관리자가 직접 정함 · 같은 받는 분 규칙으로 정해짐(둘 다 '원래대로'로 되돌릴 수 있음) */
+const isFixed = (item: Pick<WithdrawalResult, "how">) => item.how === "decision" || item.how === "rule";
+
+/** 목록 고르기(list=) — ignored = 공급사 지급 아님(매출처 환불은 빼고) · refund = 매출처 환불 · decided = 고친 출금 */
+function inList(item: WithdrawalResult, list: ReconcileListKind) {
+  if (list === "all") return true;
+  if (list === "unknown") return item.status === "unknown";
+  if (list === "ignored") return item.status === "ignored" && item.ignoreReason !== "refund";
+  if (list === "refund") return item.status === "ignored" && item.ignoreReason === "refund";
+  return isFixed(item);
+}
+
+/** 그 기간 대조(읽기만 — 값을 바꾸지 않음). month = "YYYY-MM" 또는 "all"(출금 대조 시작 달 2026-08 ~ 이번 달).
+ *  출금 = 그 기간 출금 · 세금계산서 상태 = 그 기간에 보낸 것. 목록은 supplier(그 공급사 것만) · list(unknown·ignored·refund·decided 출금만) —
+ *  2026-12-15 한 표 화면: 표는 list=unknown으로 가볍게 읽고, 공급사를 펼칠 때 supplier=로 그 공급사 출금·세금계산서를 읽음.
+ *  고친 출금(list=decided)은 최근 고친 것부터(직접 정한 때 · 규칙을 만든 때) */
 export async function getPurchaseReconcile(monthInput: unknown, options: { supplier?: unknown; list?: unknown } = {}): Promise<PurchaseReconcileView> {
   const all = monthInput === RECONCILE_ALL_MONTHS;
   if (!all && !isTaxInvoiceMonth(monthInput)) fail("달을 YYYY-MM 형식(모든 달은 all)으로 골라 주세요.");
   const month = all ? RECONCILE_ALL_MONTHS : String(monthInput);
   const listInput = options.list === undefined || options.list === null || options.list === "" ? "all" : options.list;
-  if (!RECONCILE_LIST_KINDS.includes(listInput as ReconcileListKind)) fail("목록 종류를 확인해 주세요(all · unknown · ignored).");
+  if (!RECONCILE_LIST_KINDS.includes(listInput as ReconcileListKind)) fail("목록 종류를 확인해 주세요(all · unknown · ignored · refund · decided).");
   const list = listInput as ReconcileListKind;
   const supplier = typeof options.supplier === "string" && options.supplier.trim() ? options.supplier.trim().slice(0, 120) : null;
   const env = barobillEnv();
@@ -645,7 +692,7 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
     hasBankData: false,
     bankFrom: null,
     hasInvoiceData: false,
-    totals: { withdrawals: 0, withdrawalAmount: 0, linked: 0, noRecord: 0, unknown: 0, ignored: 0, received: 0, partial: 0, waiting: 0, missing: 0, missingAmount: 0 },
+    totals: { withdrawals: 0, withdrawalAmount: 0, linked: 0, noRecord: 0, unknown: 0, ignored: 0, refunds: 0, decided: 0, received: 0, partial: 0, waiting: 0, missing: 0, missingAmount: 0 },
     withdrawals: [],
     payoutsWithoutBank: [],
     payoutsBeforeBank: [],
@@ -671,8 +718,8 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
   const hasBankData = data.bankRows.length > 0;
   // 통장 출금이 있는 첫날 — 이 날 전 지급(지급 완료 기록)은 통장과 맞춰 볼 수 없어 지급 기록 금액을 보낸 돈으로 셈(2026-12-15)
   const bankFrom = bankCoverageStart(result.withdrawals);
-  // 기간: 한 달 또는 정산 시작 달 ~ 이번 달
-  const firstMonth = settlementStartDate().slice(0, 7);
+  // 기간: 한 달 또는 출금 대조 시작 달(2026-08) ~ 이번 달
+  const firstMonth = RECONCILE_START_DATE.slice(0, 7);
   const lastMonth = data.today.slice(0, 7);
   const allMonths = monthsBetween(firstMonth, lastMonth >= firstMonth ? lastMonth : firstMonth);
   const periodMonths = all ? allMonths : [month];
@@ -697,17 +744,22 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
   const bySupplier = reconcileSupplierRows(result, pieces, periodMonths, { bankFrom, noBusinessNumber: (name) => noBusiness(name), businessNumberOf });
 
   const owedOf = (item: { obligationIds: string[] }) => item.obligationIds.map((id) => obligationById.get(id)).filter((obligation): obligation is ObligationResult => Boolean(obligation));
-  const periodItems = result.withdrawals.filter((item) => inPeriod(item.date));
-  const pickedItems = periodItems
-    .filter((item) => (supplier
-      ? item.supplierName === supplier || owedOf(item).some((obligation) => obligation.supplierName === supplier)
-      : list === "all" || item.status === list))
-    .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time));
-  const withdrawals = pickedItems.slice(0, RECONCILE_LIST_LIMIT).map((item) => {
+  // 같은 받는 분 규칙마다 그 규칙으로 정해진 출금 수(가져온 모든 달) — '원래대로' 하면 규칙도 풀려 이만큼 다시 저절로 대조
+  const ruleFollowers = new Map<string, number>();
+  for (const item of result.withdrawals) {
+    if (item.how === "rule" && item.counterpartyKey) ruleFollowers.set(item.counterpartyKey, (ruleFollowers.get(item.counterpartyKey) ?? 0) + 1);
+  }
+  const ruleOf = (key: string): ReconcileRuleBrief | null => {
+    const rule = key ? data.rules[key] : undefined;
+    if (!rule) return null;
+    return { kind: rule.kind, supplierName: rule.kind === "supplier" ? rule.supplierName : null, by: rule.by ?? null, at: rule.at ?? null, count: ruleFollowers.get(key) ?? 0 };
+  };
+  const rowOf = (item: WithdrawalResult): ReconcileWithdrawalRow => {
     const row = bankById.get(item.id)!;
     const owed = owedOf(item);
     const names = [...new Set(owed.map((obligation) => obligation.supplierName))];
     const shares = sharesOf(item.id);
+    const decided = row.decision !== null;
     return {
       id: item.id,
       date: item.date,
@@ -719,7 +771,11 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
       how: item.how,
       supplierName: item.supplierName,
       candidates: item.candidates,
-      decided: row.decision !== null,
+      decided,
+      decidedBy: decided ? row.decisionBy : null,
+      decidedAt: decided ? row.decisionAt : null,
+      ignoreReason: item.ignoreReason,
+      rule: ruleOf(item.counterpartyKey),
       rulable: Boolean(item.counterpartyKey),
       payouts: owed.map(payoutBrief).filter((brief): brief is ReconcilePayoutBrief => Boolean(brief)),
       invoice: invoiceSummary(owed, invoiceByKey),
@@ -727,7 +783,18 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
       received: Math.round((piecesOf.get(item.id) ?? []).reduce((sum, piece) => sum + piece.received, 0)),
       shares: shares.length > 1 ? shares : []
     };
-  });
+  };
+  const periodItems = result.withdrawals.filter((item) => inPeriod(item.date));
+  const newestFirst = (a: WithdrawalResult, b: WithdrawalResult) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time);
+  // 고친 때: 직접 정함 → 정한 때 · 같은 받는 분 규칙 → 규칙을 만든 때(화면 줄의 fixedAtOf와 같음)
+  const fixedAt = (item: WithdrawalResult) => fixedAtOf({ how: item.how, decidedAt: bankById.get(item.id)?.decisionAt ?? null, rule: ruleOf(item.counterpartyKey) }) ?? "";
+  const pickedItems = periodItems
+    .filter((item) => (supplier
+      ? item.supplierName === supplier || owedOf(item).some((obligation) => obligation.supplierName === supplier)
+      : inList(item, list)))
+    // 고친 출금은 최근 고친 것부터(실수를 바로 찾게) · 나머지는 최근 출금부터
+    .sort(!supplier && list === "decided" ? (a, b) => fixedAt(b).localeCompare(fixedAt(a)) || newestFirst(a, b) : newestFirst);
+  const withdrawals = pickedItems.slice(0, RECONCILE_LIST_LIMIT).map(rowOf);
 
   // 그 기간에 보낸 것(지급 기록 입금일 · 지급 기록 없는 출금일)의 세금계산서 상태 — 못 찾은 지급·받은 세금계산서 목록은 전부 또는 그 공급사만
   const listsWanted = supplier !== null || list === "all";
@@ -781,7 +848,9 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
       linked: countWithdrawals("linked"),
       noRecord: countWithdrawals("no_record"),
       unknown: countWithdrawals("unknown"),
-      ignored: countWithdrawals("ignored"),
+      ignored: periodItems.filter((item) => inList(item, "ignored")).length,
+      refunds: periodItems.filter((item) => inList(item, "refund")).length,
+      decided: periodItems.filter(isFixed).length,
       received: count("received"),
       partial: count("partial"),
       waiting: count("waiting"),
@@ -806,10 +875,39 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
 
 // ── 관리자가 정하기 ─────────────────────────────────────────────────────────────
 
-export type ReconcileDecisionInput = { id: string; decision: "ignore" | "supplier" | "clear"; supplierName?: string | null; remember?: boolean };
+export type ReconcileDecisionInput = { id: string; decision: ReconcileDecisionKind; supplierName?: string | null; remember?: boolean };
 
-/** 출금 하나를 '공급사 지급 아님' · '이 공급사' · 원래대로. remember면 같은 받는 분의 다음 출금에도(규칙) */
-export async function decideWithdrawal(input: ReconcileDecisionInput, by: string | null) {
+/** 출금 한 줄의 정한 값(bank_transactions.decision*) — 되돌리기 기록에 그대로 둠 */
+type DecisionState = { decision: string | null; supplier: string | null; refs: string | null; by: string | null; at: string | null };
+type UndoAction = {
+  id: string;
+  at: string;
+  by: string | null;
+  withdrawalId: string;
+  before: DecisionState;
+  after: DecisionState;
+  /** 같은 받는 분 규칙을 바꿨으면 그 전·뒤(없으면 null) */
+  rule: { key: string; before: CounterpartyRule | null; after: CounterpartyRule | null } | null;
+};
+
+const stateOf = (row: BankTransactionRow): DecisionState => ({ decision: row.decision, supplier: row.decisionSupplier, refs: row.decisionRefs, by: row.decisionBy, at: row.decisionAt });
+/** 정한 내용이 같은지(누가·언제는 빼고) — 바뀐 것이 없으면 되돌리기 기록을 남기지 않음 */
+const sameDecision = (a: DecisionState, b: DecisionState) => a.decision === b.decision && a.supplier === b.supplier && a.refs === b.refs;
+const sameState = (a: DecisionState, b: DecisionState) => sameDecision(a, b) && a.by === b.by && a.at === b.at;
+
+async function readUndoLog(): Promise<UndoAction[]> {
+  const stored = await readSyncStore<unknown>(RECONCILE_UNDO_KEY, []);
+  if (!Array.isArray(stored)) return [];
+  const since = Date.now() - UNDO_MAX_AGE_MS;
+  return stored.filter((item): item is UndoAction => {
+    const action = item as Partial<UndoAction> | null;
+    return Boolean(action && typeof action.id === "string" && typeof action.withdrawalId === "string" && action.before && action.after && Date.parse(action.at ?? "") >= since);
+  });
+}
+
+/** 출금 하나를 '공급사 지급 아님' · '매출처(위탁셀러) 환불' · '이 공급사' · 원래대로(clear). remember면 같은 받는 분의 다음 출금에도(규칙 —
+ *  clear + remember = 규칙도 풂). 바뀐 것이 있으면 바뀌기 전 값을 되돌리기 기록에 두고 그 열쇠(action)를 돌려줌 */
+export async function decideWithdrawal(input: ReconcileDecisionInput, by: string | null): Promise<ReconcileDecideResult> {
   if (!(await purchaseReconcileReady())) fail("운영 배포 뒤에 쓸 수 있어요(출금 대조 표가 아직 없음).", 409);
   const db = getDb();
   const row = (await db.select().from(bankTransactions).where(eq(bankTransactions.id, input.id)).limit(1))[0];
@@ -823,26 +921,81 @@ export async function decideWithdrawal(input: ReconcileDecisionInput, by: string
   }
   const now = new Date().toISOString();
   const who = by ? by.slice(0, 120) : null;
-  await db.update(bankTransactions).set(input.decision === "clear"
-    ? { decision: null, decisionSupplier: null, decisionRefs: null, decisionBy: who, decisionAt: now }
-    : { decision: input.decision, decisionSupplier: supplierName, decisionRefs: "[]", decisionBy: who, decisionAt: now }).where(eq(bankTransactions.id, row.id));
+  const before = stateOf(row);
+  const after: DecisionState = input.decision === "clear"
+    ? { decision: null, supplier: null, refs: null, by: who, at: now }
+    : { decision: input.decision, supplier: supplierName, refs: "[]", by: who, at: now };
+  await db.update(bankTransactions).set({ decision: after.decision, decisionSupplier: after.supplier, decisionRefs: after.refs, decisionBy: after.by, decisionAt: after.at }).where(eq(bankTransactions.id, row.id));
   const key = counterpartyKeyOf([row.remark1, row.remark2]);
   let remembered = false;
+  let ruleChange: UndoAction["rule"] = null;
   if (input.remember && key) {
     const rules = await readRules();
-    if (input.decision === "clear") delete rules[key];
-    else rules[key] = input.decision === "ignore" ? { kind: "ignore", by: who, at: now } : { kind: "supplier", supplierName: supplierName!, by: who, at: now };
+    const ruleBefore = rules[key] ?? null;
+    let ruleAfter: CounterpartyRule | null;
+    if (input.decision === "clear") ruleAfter = null;
+    else if (input.decision === "supplier") ruleAfter = { kind: "supplier", supplierName: supplierName!, by: who, at: now };
+    else ruleAfter = { kind: input.decision, by: who, at: now };
+    if (ruleAfter) rules[key] = ruleAfter;
+    else delete rules[key];
     await writeSyncStore(RECONCILE_RULES_KEY, rules);
     remembered = true;
+    if (!sameRule(ruleBefore, ruleAfter)) ruleChange = { key, before: ruleBefore, after: ruleAfter };
   }
-  console.info(`[purchase-reconcile] decide ${JSON.stringify({ decision: input.decision, remembered })}`);
+  // 되돌리기 기록(바뀐 것이 있을 때만 · 최근 UNDO_KEEP번 · 하루) — 기록을 못 남겨도 정한 것은 그대로(되돌리기 단추만 없음)
+  let action: string | null = null;
+  if (!sameDecision(before, after) || ruleChange) {
+    try {
+      const entry: UndoAction = { id: randomUUID(), at: now, by: who, withdrawalId: row.id, before, after, rule: ruleChange };
+      const log = (await readUndoLog()).filter((item) => item.withdrawalId !== row.id);
+      await writeSyncStore(RECONCILE_UNDO_KEY, [entry, ...log].slice(0, UNDO_KEEP));
+      action = entry.id;
+    } catch (error) {
+      console.warn("[purchase-reconcile] undo record failed", error instanceof Error ? error.message : error);
+    }
+  }
+  console.info(`[purchase-reconcile] decide ${JSON.stringify({ decision: input.decision, remembered, undo: Boolean(action) })}`);
   let autoConfirmed = 0;
   try {
     autoConfirmed = await confirmMatched(barobillEnv());
   } catch (error) {
     console.warn("[purchase-reconcile] auto confirm failed", error instanceof Error ? error.message : error);
   }
-  return { id: row.id, decision: input.decision, supplierName, remembered, autoConfirmed };
+  return { id: row.id, decision: input.decision, supplierName, remembered, autoConfirmed, action };
+}
+
+/** 방금 정한 것 되돌리기(정하기 알림의 '되돌리기') — 그 출금(과 같은 받는 분 규칙)을 바뀌기 전 값으로.
+ *  그 뒤에 다시 바뀌었으면(다른 사람이 고침 · 같은 출금을 또 정함) 덮어쓰지 않고 409. 한 번 되돌린 기록은 지움 */
+export async function undoReconcileDecision(actionId: string): Promise<ReconcileUndoResult> {
+  if (!(await purchaseReconcileReady())) fail("운영 배포 뒤에 쓸 수 있어요(출금 대조 표가 아직 없음).", 409);
+  const log = await readUndoLog();
+  const action = log.find((item) => item.id === actionId);
+  if (!action) fail("되돌릴 수 있는 시간이 지났거나 이미 되돌렸어요. '고친 출금'에서 원래대로 할 수 있어요.", 409);
+  const db = getDb();
+  const row = (await db.select().from(bankTransactions).where(eq(bankTransactions.id, action.withdrawalId)).limit(1))[0];
+  if (!row) fail("출금을 찾지 못했어요. 새로 읽어 주세요.", 404);
+  if (!sameState(stateOf(row), action.after)) fail("그 뒤에 이 출금을 다시 고쳐서 되돌리지 않았어요. 새로 읽어 확인해 주세요.", 409);
+  let rules: Record<string, CounterpartyRule> | null = null;
+  if (action.rule) {
+    rules = await readRules();
+    if (!sameRule(rules[action.rule.key] ?? null, action.rule.after)) fail("그 뒤에 같은 받는 분 규칙이 다시 바뀌어 되돌리지 않았어요. 새로 읽어 확인해 주세요.", 409);
+  }
+  const { before } = action;
+  await db.update(bankTransactions).set({ decision: before.decision, decisionSupplier: before.supplier, decisionRefs: before.refs, decisionBy: before.by, decisionAt: before.at }).where(eq(bankTransactions.id, row.id));
+  if (action.rule && rules) {
+    if (action.rule.before) rules[action.rule.key] = action.rule.before;
+    else delete rules[action.rule.key];
+    await writeSyncStore(RECONCILE_RULES_KEY, rules);
+  }
+  await writeSyncStore(RECONCILE_UNDO_KEY, log.filter((item) => item.id !== action.id));
+  console.info(`[purchase-reconcile] undo ${JSON.stringify({ rule: Boolean(action.rule) })}`);
+  let autoConfirmed = 0;
+  try {
+    autoConfirmed = await confirmMatched(barobillEnv());
+  } catch (error) {
+    console.warn("[purchase-reconcile] auto confirm failed", error instanceof Error ? error.message : error);
+  }
+  return { id: row.id, autoConfirmed };
 }
 
 // ── 바로빌 화면(계좌 등록 · 홈택스 매입 조회 신청) ─────────────────────────────

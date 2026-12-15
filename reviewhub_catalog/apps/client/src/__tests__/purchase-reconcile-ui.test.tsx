@@ -6,6 +6,7 @@
 //  · 누구에게 보낸 돈인지 모르는 출금 칸 → 공급사 정하기 · 공급사 지급 아님(list=ignored) → 원래대로 · 규칙 풀기
 //  · 30분 넘게 안 가져왔으면 한 번 저절로 가져오기 · 지금 가져오기 · 바로빌 계좌 등록 창 · 바로빌 준비 안 됨 · 045 표가 없는 DB
 //  · 2026-12-15 바로빌 계좌조회를 늦게 등록: 통장 내역 전 지급은 지급 기록으로 셈(보낸 돈 칸 · 펼친 칸 · 알림) · 계좌는 등록됐는데 출금이 아직 없음 · 받은 세금계산서가 아직 없음
+//  · 2026-12-15 두 번째 요청: 기간 8월부터 · 상태 탭 6개(예전 select) · 매출처(위탁셀러) 환불 · 고친 출금(list=decided)과 원래대로 · 정한 뒤 알림의 되돌리기(undo)
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,7 +42,7 @@ const payout = (supplierName: string, amount: number, paidOn: string, start = "2
 const received = (amount: number, key: string, taxType = 3) => ({ status: "received", how: "exact", expected: amount, received: amount, deadline: "2027-01-10", invoices: [{ key, writeDate: "2026-12-06", total: amount, taxType, corpName: "" }] });
 
 function withdrawal(partial: Record<string, unknown>) {
-  return { id: "acct|R0", date: "2026-12-08", time: "10:15", amount: 0, account: "하나은행 1234", text: "", status: "linked", how: "name", supplierName: null as string | null, candidates: [] as string[], decided: false, rulable: true, payouts: [] as ReturnType<typeof payout>[], invoice: null as unknown, noBusinessNumber: false, received: 0, shares: [] as unknown[], ...partial };
+  return { id: "acct|R0", date: "2026-12-08", time: "10:15", amount: 0, account: "하나은행 1234", text: "", status: "linked", how: "name", supplierName: null as string | null, candidates: [] as string[], decided: false, decidedBy: null as string | null, decidedAt: null as string | null, ignoreReason: null as string | null, rule: null as unknown, rulable: true, payouts: [] as ReturnType<typeof payout>[], invoice: null as unknown, noBusinessNumber: false, received: 0, shares: [] as unknown[], ...partial };
 }
 
 const W = {
@@ -50,9 +51,12 @@ const W = {
   sandeul: withdrawal({ id: "acct|R3", date: "2026-12-10", time: "11:30", text: "산들농장 · 인터넷", amount: 700_000, status: "no_record", supplierName: "산들농장", invoice: { status: "partial", how: null, expected: 700_000, received: 650_000, deadline: "2027-01-10", invoices: [{ key: "20261210-41000000-00000066", writeDate: "2026-12-10", total: 650_000, taxType: 1, corpName: "산들농장" }] }, received: 650_000 }),
   bulk: withdrawal({ id: "acct|R4", date: "2026-12-09", time: "09:00", text: "대량이체 · 2건", amount: 500_000, how: "bulk", payouts: [payout("하늘과수원", 300_000, "2026-12-09"), payout("구름유통", 200_000, "2026-12-09")], invoice: { status: "waiting", how: null, expected: 500_000, received: 300_000, deadline: "2027-01-10", invoices: [] }, received: 300_000, shares: [{ supplierName: "구름유통", sent: 200_000, received: 0 }, { supplierName: "하늘과수원", sent: 300_000, received: 300_000 }] }),
   field: withdrawal({ id: "acct|R5", date: "2026-11-30", time: "08:30", text: "들녘농원", amount: 800_000, supplierName: "들녘농원", payouts: [payout("들녘농원", 800_000, "2026-11-30", "2026-11-01", "2026-11-30")], invoice: { status: "missing", how: null, expected: 800_000, received: 0, deadline: "2026-12-10", invoices: [] } }),
-  card: withdrawal({ id: "acct|R6", date: "2026-12-11", time: "14:00", text: "카드대금", amount: 330_000, status: "ignored", how: "decision", decided: true }),
+  card: withdrawal({ id: "acct|R6", date: "2026-12-11", time: "14:00", text: "카드대금", amount: 330_000, status: "ignored", how: "decision", decided: true, decidedBy: "kim@doogo.test", decidedAt: "2026-12-11T05:00:00.000Z", ignoreReason: "other" }),
   kim: withdrawal({ id: "acct|R7", date: "2026-12-12", time: "16:20", text: "김바다", amount: 410_000, status: "unknown", how: null, candidates: ["바다상회"] }),
-  rent2: withdrawal({ id: "acct|R8", date: "2026-12-13", time: "09:00", text: "건물 임대료 · 1월분", amount: 2_000_000, status: "ignored", how: "rule" })
+  rent2: withdrawal({ id: "acct|R8", date: "2026-12-13", time: "09:00", text: "건물 임대료 · 1월분", amount: 2_000_000, status: "ignored", how: "rule", ignoreReason: "other", rule: { kind: "ignore", supplierName: null, by: "kim@doogo.test", at: "2026-12-12T01:00:00.000Z", count: 2 } }),
+  // 2026-12-15 두 번째: 매출처(위탁셀러) 환불 · 직접 고친 공급사 지급
+  refund: withdrawal({ id: "acct|R9", date: "2026-12-12", time: "11:00", text: "나도건강 · 환불", amount: 35_000, status: "ignored", how: "decision", decided: true, decidedBy: "lee@doogo.test", decidedAt: "2026-12-13T02:30:00.000Z", ignoreReason: "refund" }),
+  sea: withdrawal({ id: "acct|R10", date: "2026-12-08", time: "10:30", text: "이바다 · 인터넷", amount: 550_000, how: "decision", decided: true, supplierName: "바다상회", decidedBy: "lee@doogo.test", decidedAt: "2026-12-14T01:10:00.000Z", payouts: [payout("바다상회", 550_000, "2026-12-08")], invoice: received(550_000, "20261206-41000000-00000011"), received: 550_000 })
 };
 const ROWS = [W.spring, W.rent, W.sandeul, W.bulk, W.field, W.card, W.kim, W.rent2];
 
@@ -75,6 +79,7 @@ const MONTHS = [
     deadline: "2027-01-10",
     unknown: amount(2, 2_410_000),
     ignored: amount(2, 2_330_000),
+    refunds: amount(0, 0),
     payoutsWithoutBank: amount(1, 300_000),
     invoices: { count: 2, amount: 1_850_000, unmatched: amount(1, 650_000) }
   },
@@ -90,9 +95,27 @@ const MONTHS = [
     deadline: "2026-12-10",
     unknown: amount(0, 0),
     ignored: amount(0, 0),
+    refunds: amount(0, 0),
     payoutsWithoutBank: amount(0, 0),
     invoices: { count: 0, amount: 0, unmatched: amount(0, 0) }
-  }
+  },
+  // 출금 대조 시작(2026-08) ~ 10월: 이 흉내에서는 출금 없음
+  ...["2026-10", "2026-09", "2026-08"].map((month) => ({
+    month,
+    withdrawals: amount(0, 0),
+    sent: amount(0, 0),
+    fromPayouts: amount(0, 0),
+    received: 0,
+    diff: 0,
+    manual: 0,
+    statuses: statuses([0, 0], [0, 0], [0, 0], [0, 0]),
+    deadline: null,
+    unknown: amount(0, 0),
+    ignored: amount(0, 0),
+    refunds: amount(0, 0),
+    payoutsWithoutBank: amount(0, 0),
+    invoices: { count: 0, amount: 0, unmatched: amount(0, 0) }
+  }))
 ];
 
 const supplierRow = (supplierName: string, businessNumber: string | null, status: string | null, sent: number, got: number, extra: Record<string, unknown> = {}) => ({
@@ -136,9 +159,9 @@ function viewOf(partial: Record<string, unknown> = {}) {
     stale: false,
     barobill: { ready: true, problem: null },
     hasBankData: true,
-    bankFrom: "2026-11-30" as string | null,
+    bankFrom: "2026-08-04" as string | null,
     hasInvoiceData: true,
-    totals: { withdrawals: 8, withdrawalAmount: 7_940_000, linked: 3, noRecord: 1, unknown: 2, ignored: 2, received: 1, partial: 1, waiting: 1, missing: 1, missingAmount: 800_000 },
+    totals: { withdrawals: 8, withdrawalAmount: 7_940_000, linked: 3, noRecord: 1, unknown: 2, ignored: 2, refunds: 0, decided: 2, received: 1, partial: 1, waiting: 1, missing: 1, missingAmount: 800_000 },
     withdrawals: [W.kim, W.rent],
     payoutsWithoutBank: [] as unknown[],
     payoutsBeforeBank: [] as unknown[],
@@ -163,8 +186,11 @@ function detailOf(name: string) {
 }
 
 /** 11월만: 들녘농원 미발행 한 곳 */
-const NOVEMBER = viewOf({ month: "2026-11", withdrawals: [], withdrawalsTotal: 0, bySupplier: [BY_SUPPLIER[0]] });
+const NOVEMBER = viewOf({ month: "2026-11", withdrawals: [], withdrawalsTotal: 0, bySupplier: [BY_SUPPLIER[0]], totals: { ...viewOf().totals, unknown: 0, ignored: 0, decided: 0 } });
 const IGNORED = viewOf({ list: "ignored", withdrawals: [W.rent2, W.card], withdrawalsTotal: 2 });
+const REFUNDS = viewOf({ list: "refund", withdrawals: [W.refund], withdrawalsTotal: 1 });
+/** 고친 출금(최근 고친 것부터): 바다상회로 고침 → 매출처 환불 → 규칙으로 정해진 1월분 임대료 → 카드대금 */
+const DECIDED = viewOf({ list: "decided", withdrawals: [W.sea, W.refund, W.rent2, W.card], withdrawalsTotal: 4 });
 
 /** 기본 흉내: 기간·목록·공급사에 맞는 응답 */
 function routes(override: { summary?: ReturnType<typeof viewOf>; november?: ReturnType<typeof viewOf> } = {}) {
@@ -173,6 +199,8 @@ function routes(override: { summary?: ReturnType<typeof viewOf>; november?: Retu
     const params = url.searchParams;
     if (params.get("supplier")) return json(detailOf(params.get("supplier")!));
     if (params.get("list") === "ignored") return json(IGNORED);
+    if (params.get("list") === "refund") return json(REFUNDS);
+    if (params.get("list") === "decided") return json(DECIDED);
     if (params.get("month") === "2026-11") return json(override.november ?? NOVEMBER);
     return json(override.summary ?? viewOf());
   };
@@ -202,6 +230,10 @@ const lineOf = (name: string) => lines().find((line) => line.querySelector(".prc
 /** 위 숫자 카드(표 줄에도 같은 말 — 예: "기한 지남" — 이 있어 카드 칸 안에서만 찾음) */
 const card = (label: RegExp) => within(document.querySelector(".prc-cards") as HTMLElement).getByRole("button", { name: label });
 const select = (name: string) => screen.getByRole("combobox", { name }) as HTMLSelectElement;
+/** 상태 탭(2026-12-15 두 번째 — 예전 상태 select) */
+const tabs = () => screen.getAllByRole("tab");
+const tab = (label: string) => tabs().find((item) => textOf(item).startsWith(label)) as HTMLButtonElement;
+const selectedTab = () => textOf(tabs().find((item) => item.getAttribute("aria-selected") === "true") ?? null);
 const searchBox = () => screen.getByRole("searchbox", { name: "공급사 검색" });
 
 beforeEach(() => {
@@ -251,9 +283,14 @@ describe("출금 대조 — 한 표", () => {
     expect(textOf(lineOf("구름유통").querySelector(".prc-c-owed"))).toBe("못 받은 돈200,000원기한 전");
     // 합계(보이는 줄)
     expect(Array.from(document.querySelectorAll(".prc-foot-sum > *")).map(textOf)).toEqual(["보낸 돈 1,700,000원", "받은 세금계산서 650,000원", "못 받은 돈 1,050,000원"]);
-    // 상태 거르기: 전체 → 받은 곳·보낸 돈 없는 곳도
-    expect(Array.from(select("상태").options).map((option) => option.textContent)).toEqual(["확인할 것 3", "미발행(기한 지남) 1", "금액 다름 1", "기다리는 중 1", "모두 받음 2", "전체 6"]);
-    fireEvent.change(select("상태"), { target: { value: "all" } });
+    // 상태 탭 6개(표 판 맨 위 — 예전 select는 없음): 전체 → 받은 곳·보낸 돈 없는 곳도
+    expect(tabs().map(textOf)).toEqual(["확인할 것 3", "미발행(기한 지남) 1", "금액 다름 1", "기다리는 중 1", "모두 받음 2", "전체 6"]);
+    expect(screen.queryByRole("combobox", { name: "상태" })).toBeNull();
+    expect(selectedTab()).toBe("확인할 것 3");
+    expect(screen.getByRole("tablist", { name: "세금계산서 상태" }).compareDocumentPosition(screen.getByRole("searchbox", { name: "공급사 검색" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe("prc-tab-todo");
+    fireEvent.click(tab("전체"));
+    expect(selectedTab()).toBe("전체 6");
     expect(names()).toEqual(["들녘농원", "산들농장", "구름유통", "봄날농원", "하늘과수원", "명일엠에스"]);
     expect(textOf(lineOf("봄날농원").querySelector(".prc-c-state"))).toBe("받음보낸 돈만큼 받음");
     expect(textOf(lineOf("봄날농원").querySelector(".prc-c-owed"))).toBe("못 받은 돈0원다 받음");
@@ -266,9 +303,18 @@ describe("출금 대조 — 한 표", () => {
     // 카드를 누르면 그 거르기
     fireEvent.click(card(/기한 지남/));
     expect(names()).toEqual(["들녘농원"]);
-    expect(select("상태").value).toBe("missing");
+    expect(selectedTab()).toBe("미발행(기한 지남) 1");
+    // 탭은 ←·→·Home·End로도(고르면 바로 그 탭)
+    fireEvent.keyDown(tab("미발행"), { key: "ArrowRight" });
+    expect(selectedTab()).toBe("금액 다름 1");
+    expect(names()).toEqual(["산들농장"]);
+    expect(document.activeElement).toBe(tab("금액 다름"));
+    fireEvent.keyDown(tab("금액 다름"), { key: "Home" });
+    expect(selectedTab()).toBe("확인할 것 3");
+    fireEvent.keyDown(tab("확인할 것"), { key: "ArrowLeft" });
+    expect(selectedTab()).toBe("전체 6");
     // 검색: 이름 · 사업자등록번호 숫자
-    fireEvent.change(select("상태"), { target: { value: "all" } });
+    fireEvent.keyDown(tab("전체"), { key: "End" });
     fireEvent.change(searchBox(), { target: { value: "봄날" } });
     expect(names()).toEqual(["봄날농원"]);
     fireEvent.change(searchBox(), { target: { value: "666-81" } });
@@ -307,7 +353,7 @@ describe("출금 대조 — 한 표", () => {
     expect(textOf(invoice)).toContain("20261210-41000000-00000066");
     expect(textOf(invoice)).toContain("짝 없음");
     // 명일엠에스(전체에서): 통장에서 못 찾은 지급
-    fireEvent.change(select("상태"), { target: { value: "all" } });
+    fireEvent.click(tab("전체"));
     fireEvent.click(lineOf("명일엠에스"));
     const myeongil = await screen.findByLabelText("명일엠에스 출금과 세금계산서");
     expect(await within(myeongil).findByText("통장 출금에서 못 찾은 지급")).toBeTruthy();
@@ -317,21 +363,22 @@ describe("출금 대조 — 한 표", () => {
   it("주소로 연 공급사(?supplier=)는 거르기에 걸려도 보이게(전체로) 펼쳐 둠 · 기간을 달로 바꾸면 ?month= 와 그 달 표", async () => {
     stubApi(routes());
     renderPage("/admin/purchaseReconcile?supplier=봄날농원");
-    await waitFor(() => expect(select("상태").value).toBe("all"));
+    await waitFor(() => expect(selectedTab()).toBe("전체 6"));
     await waitFor(() => expect(lineOf("봄날농원").getAttribute("aria-expanded")).toBe("true"));
     const detail = await screen.findByLabelText("봄날농원 출금과 세금계산서");
     expect(textOf((await within(detail).findByText("봄날농원 · 인터넷")).closest("li")!.querySelector(".prc-d-inv"))).toContain("받음금액이 같은 한 장");
     expect(textOf(within(detail).getByText("계산서(면세) · 사과").closest("li"))).toContain("출금과 맞음");
 
-    // 기간: 모든 달(2026년 11월부터) · 12월 · 11월(미발행 1)
-    expect(Array.from(select("기간").options).map((option) => option.textContent)).toEqual(["모든 달(2026년 11월부터)", "2026년 12월 · 진행 중", "2026년 11월 · 미발행 1"]);
+    // 기간: 모든 달(2026년 8월부터 — 출금 대조 시작) · 12월 · 11월(미발행 1) · 10월 · 9월 · 8월
+    expect(Array.from(select("기간").options).map((option) => option.textContent)).toEqual(["모든 달(2026년 8월부터)", "2026년 12월 · 진행 중", "2026년 11월 · 미발행 1", "2026년 10월", "2026년 9월", "2026년 8월"]);
     fireEvent.change(select("기간"), { target: { value: "2026-11" } });
     await waitFor(() => expect(search()).toBe("?month=2026-11"));
     await waitFor(() => expect(reads((params) => params.get("month") === "2026-11" && params.get("list") === "unknown")).toHaveLength(1));
     await waitFor(() => expect(names()).toEqual(["들녘농원"]));
     expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("공급사 1곳800,000원");
-    // 11월은 모르는 출금이 없어 그 칸이 없음
+    // 11월은 모르는 출금·대조에서 뺀 출금·고친 출금이 없어 그 칸이 없음
     expect(screen.queryByText(/누구에게 보낸 돈인지 모르는 출금/)).toBeNull();
+    expect(document.querySelector(".prc-loose")).toBeNull();
     fireEvent.change(select("기간"), { target: { value: "all" } });
     await waitFor(() => expect(search()).toBe(""));
   });
@@ -504,12 +551,12 @@ describe("출금 대조 — 한 표", () => {
     await waitFor(() => expect(names()).toEqual(["들녘농원", "구름유통"]));
     // 보낸 돈 칸: 지급 기록으로만 · 통장 출금 + 지급 기록
     expect(textOf(lineOf("들녘농원").querySelector(".prc-c-sent"))).toBe("보낸 돈800,000원지급 기록 1건");
-    fireEvent.change(select("상태"), { target: { value: "all" } });
+    fireEvent.click(tab("전체"));
     expect(textOf(lineOf("봄날농원").querySelector(".prc-c-sent"))).toBe("보낸 돈1,800,000원출금 1건 · 지급 기록 1건");
     // 파란 알림(문제 아님 — 버튼 없음)
     const note = document.querySelector('[data-notice="bank-from"]') as HTMLElement;
     expect(note.className).toContain("is-info");
-    expect(textOf(note)).toBe("통장 출금은 12월 15일부터 있어요. 그때까지 공급사에 보낸 돈 3건은 공급사 정산의 입금 기록으로 셌어요. 그 뒤 지급부터 통장 출금과 맞춰요.");
+    expect(textOf(note)).toBe("통장 출금은 12월 15일부터 있어요 — 바로빌에서 받은 가장 이른 출금이에요(대조는 8월 1일부터). 그때까지 공급사에 보낸 돈 3건은 공급사 정산의 입금 기록으로 셌어요. 그 뒤 지급부터 통장 출금과 맞춰요.");
     expect(within(note).queryByRole("button")).toBeNull();
     // 못 받은 돈 카드에 지급 기록으로 센 돈도 들어감
     expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("공급사 2곳1,700,000원");
@@ -586,3 +633,117 @@ describe("출금 대조 — 한 표", () => {
     expect(within(field).getByText("11.1~11.30 판매분 · 통장 출금을 아직 가져오지 않아 공급사 정산 입금 기록으로 셌어요")).toBeTruthy();
   });
 });
+
+describe("출금 대조 2차(2026-12-15 두 번째 요청): 매출처(위탁셀러) 환불 · 고친 출금 · 되돌리기 · 8월부터", () => {
+  const decideJson = (body: Record<string, unknown> | undefined, action: string | null = "act-1") => json({ id: body?.id, decision: body?.decision, supplierName: body?.supplierName ?? null, remembered: Boolean(body?.remember), autoConfirmed: 0, action });
+  const looseTab = (label: string) => within(screen.getByRole("group", { name: "출금 고르기" })).getAllByRole("button").find((button) => textOf(button).startsWith(label)) as HTMLButtonElement;
+
+  it("출금 정하기 창: 공급사에 보낸 돈 · 매출처(위탁셀러) 환불 · 공급사 지급 아님 → 환불로 저장(refund) · 알림의 '되돌리기'(undo) → 다시 읽음 · 되돌릴 수 없으면 까닭 한 번", async () => {
+    let undoOk = true;
+    stubApi((url, method, body) => {
+      if (url.pathname === `${API}/decide` && method === "POST") return decideJson(body);
+      if (url.pathname === `${API}/undo` && method === "POST") return undoOk ? json({ id: "acct|R7", autoConfirmed: 0 }) : json({ message: "그 뒤에 이 출금을 다시 고쳐서 되돌리지 않았어요. 새로 읽어 확인해 주세요." }, 409);
+      return routes()(url);
+    });
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    fireEvent.click(card(/누구에게 보낸 돈인지 모름/));
+    fireEvent.click(within(screen.getByText("김바다").closest("li") as HTMLElement).getByRole("button", { name: "공급사 정하기" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("b")?.textContent)).toEqual(["공급사에 보낸 돈", "매출처(위탁셀러) 환불", "공급사 지급 아님"]);
+    fireEvent.click(within(dialog).getByRole("radio", { name: /매출처\(위탁셀러\) 환불/ }));
+    expect(textOf(within(dialog).getByRole("radio", { name: /매출처\(위탁셀러\) 환불/ }).closest("label"))).toContain("공급사 세금계산서를 받지 않아요");
+    // 공급사 고르기는 숨고 바로 저장할 수 있음
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(callsTo("/decide", "POST")).toHaveLength(1));
+    expect(callsTo("/decide", "POST")[0].body).toEqual({ id: "acct|R7", decision: "refund", remember: true });
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledTimes(1));
+    const [message, options] = toastMock.success.mock.calls[0] as unknown as [string, { duration: number; action: { label: string; onClick: () => void } }];
+    expect(message).toBe("매출처(위탁셀러) 환불로 정했어요 — 공급사 세금계산서를 받지 않아요 · 같은 받는 분의 다음 출금도.");
+    expect(options.duration).toBe(10_000);
+    expect(options.action.label).toBe("되돌리기");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const before = reads((params) => params.get("list") === "unknown").length;
+    options.action.onClick();
+    await waitFor(() => expect(callsTo("/undo", "POST")).toHaveLength(1));
+    expect(callsTo("/undo", "POST")[0].body).toEqual({ action: "act-1" });
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("되돌렸어요. 고치기 전으로 다시 대조해요."));
+    await waitFor(() => expect(reads((params) => params.get("list") === "unknown").length).toBeGreaterThan(before));
+    undoOk = false;
+    options.action.onClick();
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("그 뒤에 이 출금을 다시 고쳐서 되돌리지 않았어요. 새로 읽어 확인해 주세요."));
+    expect(toastMock.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("출금 칸 탭: 모름 · 공급사 지급 아님 · 매출처 환불(list=refund) · 고친 출금(list=decided — 무엇으로·누가·언제 · 원래대로: 규칙이 걸린 출금은 규칙도 풀기)", async () => {
+    stubApi((url, method, body) => {
+      if (url.pathname === `${API}/decide` && method === "POST") return decideJson(body, null);
+      if (url.pathname !== API) return undefined;
+      if (url.searchParams.get("list") === "unknown") return json(viewOf({ months: MONTHS.map((row, index) => (index === 0 ? { ...row, refunds: amount(1, 35_000) } : row)), totals: { ...viewOf().totals, refunds: 1, decided: 4 } }));
+      return routes()(url);
+    });
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    fireEvent.click(card(/누구에게 보낸 돈인지 모름/));
+    expect(within(screen.getByRole("group", { name: "출금 고르기" })).getAllByRole("button").map(textOf)).toEqual(["모름 2", "공급사 지급 아님 2", "매출처 환불 1", "고친 출금 4"]);
+
+    // 매출처 환불: 고를 때 읽음
+    fireEvent.click(looseTab("매출처 환불"));
+    await waitFor(() => expect(reads((params) => params.get("list") === "refund")).toHaveLength(1));
+    const refundRow = (await screen.findByText("나도건강 · 환불")).closest("li") as HTMLElement;
+    expect(refundRow.className).toContain("is-refund");
+    expect(textOf(refundRow)).toContain("직접 정함");
+
+    // 고친 출금: 최근 고친 것부터 · 무엇으로(칩) · 누가·언제 · 규칙이 걸린 출금은 같이 풀리는 수
+    fireEvent.click(looseTab("고친 출금"));
+    await waitFor(() => expect(reads((params) => params.get("list") === "decided")).toHaveLength(1));
+    await screen.findByText(/잘못 고쳤으면/);
+    const fixed = Array.from(document.querySelectorAll(".prc-loose-row.is-fixed")) as HTMLElement[];
+    expect(fixed.map((row) => textOf(row.querySelector(".prc-fixed-as")))).toEqual([
+      "바다상회에 보낸 돈직접 정함 · 12월 14일 오전 10:10 · lee@doogo.test",
+      "매출처(위탁셀러) 환불직접 정함 · 12월 13일 오전 11:30 · lee@doogo.test",
+      "공급사 지급 아님같은 받는 분 규칙 · 12월 12일 오전 10:00 · kim@doogo.test",
+      "공급사 지급 아님직접 정함 · 12월 11일 오후 2:00 · kim@doogo.test"
+    ]);
+    expect(fixed.map((row) => Array.from(row.classList).filter((name) => ["is-supplier", "is-refund", "is-ignored"].includes(name)))).toEqual([["is-supplier"], ["is-refund"], ["is-ignored"], ["is-ignored"]]);
+    expect(textOf(fixed[2].querySelector(".prc-fixed-note"))).toBe("원래대로 하면 같은 받는 분 규칙도 풀려요 — 이 받는 분 다른 출금 1건도 다시 저절로 대조해요");
+    expect(fixed[3].querySelector(".prc-fixed-note")).toBeNull();
+
+    // 원래대로: 직접 정한 것만 → clear · 규칙으로 정해진 것 → 규칙도 풂
+    fireEvent.click(within(fixed[3]).getByRole("button", { name: /원래대로/ }));
+    await waitFor(() => expect(callsTo("/decide", "POST")).toHaveLength(1));
+    expect(callsTo("/decide", "POST")[0].body).toEqual({ id: "acct|R6", decision: "clear" });
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("원래대로 되돌렸어요. 다시 저절로 대조해요."));
+    // 정한 뒤 표와 고친 출금 목록을 새로 읽음
+    await waitFor(() => expect(reads((params) => params.get("list") === "decided").length).toBeGreaterThanOrEqual(2));
+    const again = Array.from(document.querySelectorAll(".prc-loose-row.is-fixed")) as HTMLElement[];
+    fireEvent.click(within(again[2]).getByRole("button", { name: /원래대로/ }));
+    await waitFor(() => expect(callsTo("/decide", "POST")).toHaveLength(2));
+    expect(callsTo("/decide", "POST")[1].body).toEqual({ id: "acct|R8", decision: "clear", remember: true });
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("같은 받는 분 규칙을 풀었어요. 다시 저절로 대조해요."));
+    // 고치기: 정하기 창은 지금 정한 것부터(매출처 환불)
+    fireEvent.click(within(again[1]).getByRole("button", { name: "고치기" }));
+    const dialog = await screen.findByRole("dialog");
+    expect((within(dialog).getByRole("radio", { name: /매출처\(위탁셀러\) 환불/ }) as HTMLInputElement).checked).toBe(true);
+    expect(within(dialog).getByRole("button", { name: /원래대로/ })).toBeTruthy();
+  });
+
+  it("바로빌이 준 가장 이른 출금이 8월 1일보다 늦으면 파란 알림(대조는 8월 1일부터) · 8월 초부터 있으면 알림 없음", async () => {
+    stubApi(routes({ summary: viewOf({ bankFrom: "2026-11-30" }) }));
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    const note = document.querySelector('[data-notice="bank-from"]') as HTMLElement;
+    expect(note.className).toContain("is-info");
+    expect(textOf(note)).toBe("통장 출금은 11월 30일부터 있어요 — 바로빌에서 받은 가장 이른 출금이에요(대조는 8월 1일부터).");
+    cleanup();
+
+    stubApi(routes());
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    expect(document.querySelector('[data-notice="bank-from"]')).toBeNull();
+    expect(Array.from(select("기간").options)[0].textContent).toBe("모든 달(2026년 8월부터)");
+  });
+});
+

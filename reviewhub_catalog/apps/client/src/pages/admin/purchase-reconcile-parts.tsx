@@ -4,16 +4,22 @@
 // 화면을 공급사 한 표로 바꾸며 부품도 작게 다시 만들었습니다.
 //  · 공급사를 펼친 칸의 출금 줄(DetailWithdrawal) · 통장에서 못 찾은 지급 줄(DetailPayout) · 받은 세금계산서 줄(DetailInvoice)
 //    (2026-12-15 바로빌 계좌조회를 늦게 등록해 그 전 지급은 지급 기록으로 셈 — DetailPayout beforeBank)
-//  · 누구에게 보낸 돈인지 모르는 출금 줄(LooseWithdrawal — 확인 필요 · 공급사 지급 아님)
-//  · 출금 정하기 창(DecideModal: 공급사에 보낸 돈 / 공급사 지급 아님 · 같은 받는 분 다음에도 · 원래대로 · 규칙 풀기)
+//  · 누구에게 보낸 돈인지 모르는 출금 줄(LooseWithdrawal — 확인 필요 · 공급사 지급 아님 · 매출처 환불)
+//  · 출금 정하기 창(DecideModal: 공급사에 보낸 돈 / 매출처(위탁셀러) 환불 / 공급사 지급 아님 · 같은 받는 분 다음에도 · 원래대로)
+//  · 2026-12-15 두 번째 요청: 고친 출금 줄(FixedWithdrawal — 무엇으로·누가·언제 정했는지 + '원래대로') · 대조 시작 8월 1일 알림(SyncNotices)
 //  · 가져오기 상태 알림(SyncNotices — 문제는 주황 · 알아 둘 것은 파랑) · 바로빌 화면 열기(useBarobillOpener)
 import { useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Info, Loader2, Scale, Undo2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
+  addDays,
   INVOICE_MATCH_HOW_LABELS,
+  RECONCILE_IGNORE_REASON_LABELS,
+  RECONCILE_START_DATE,
+  fixedAtOf,
   type PurchaseReconcileView,
+  type ReconcileDecisionKind,
   type ReconcileInvoiceStatus,
   type ReconcileInvoiceSummary,
   type ReconcilePayoutBrief,
@@ -186,11 +192,11 @@ export function DetailInvoice({ item }: { item: ReconcileSupplierInvoiceRow }) {
   );
 }
 
-/** 누구에게 보낸 돈인지 모르는 출금(확인 필요) · 공급사 지급 아님으로 뺀 출금 */
+/** 누구에게 보낸 돈인지 모르는 출금(확인 필요) · 공급사 지급 아님 · 매출처 환불로 뺀 출금 */
 export function LooseWithdrawal({ row, busy, onDecide }: { row: ReconcileWithdrawalRow; busy: boolean; onDecide: (row: ReconcileWithdrawalRow) => void }) {
   const unknown = row.status === "unknown";
   return (
-    <li className={`prc-loose-row${unknown ? " is-unknown" : " is-ignored"}`}>
+    <li className={`prc-loose-row${unknown ? " is-unknown" : row.ignoreReason === "refund" ? " is-ignored is-refund" : " is-ignored"}`}>
       <span className="prc-d-when"><b>{shortDay(row.date)}</b><small>{row.time}</small></span>
       <span className="prc-d-what">
         <strong>{row.text || "(받는 분 글자 없음)"}</strong>
@@ -207,7 +213,66 @@ export function LooseWithdrawal({ row, busy, onDecide }: { row: ReconcileWithdra
   );
 }
 
-export type DecideValue = { decision: "ignore" | "supplier" | "clear"; supplierName?: string; remember?: boolean };
+export type DecideValue = { decision: ReconcileDecisionKind; supplierName?: string; remember?: boolean };
+
+/** 같은 받는 분 규칙이 이 출금에 걸려 있는지(규칙으로 정해졌거나 직접 정했어도 이 받는 분 규칙이 있음) */
+const hasRule = (row: Pick<ReconcileWithdrawalRow, "rule" | "how">) => Boolean(row.rule) || row.how === "rule";
+
+/** '원래대로'(저절로 대조) — 이 받는 분에 같은 받는 분 규칙이 있으면 규칙도 풂(안 풀면 규칙대로 다시 정해져 그대로 보임) */
+export function restoreValueOf(row: Pick<ReconcileWithdrawalRow, "rule" | "how">): DecideValue {
+  return hasRule(row) ? { decision: "clear", remember: true } : { decision: "clear" };
+}
+
+/** 고친 출금을 무엇으로 정했는지(공급사 지급 아님 · 매출처(위탁셀러) 환불 · ○○에 보낸 돈) */
+export function fixedKindOf(row: Pick<ReconcileWithdrawalRow, "status" | "ignoreReason">): "ignored" | "refund" | "supplier" {
+  if (row.status !== "ignored") return "supplier";
+  return row.ignoreReason === "refund" ? "refund" : "ignored";
+}
+
+function fixedWhat(row: ReconcileWithdrawalRow) {
+  const kind = fixedKindOf(row);
+  if (kind === "refund") return RECONCILE_IGNORE_REASON_LABELS.refund;
+  if (kind === "ignored") return RECONCILE_IGNORE_REASON_LABELS.other;
+  const names = row.supplierName ? [row.supplierName] : [...new Set(row.payouts.map((payout) => payout.supplierName))];
+  return `${names.join(", ") || "공급사"}에 보낸 돈`;
+}
+
+/** 고친 출금(직접 정함 · 같은 받는 분 규칙) 한 줄 — 무엇으로 · 누가 · 언제 정했는지 + 고치기 · 원래대로(직원이 잘못 고친 것을 되돌림) */
+export function FixedWithdrawal({ row, busy, onDecide, onRestore }: {
+  row: ReconcileWithdrawalRow;
+  busy: boolean;
+  onDecide: (row: ReconcileWithdrawalRow) => void;
+  onRestore: (row: ReconcileWithdrawalRow) => void;
+}) {
+  const kind = fixedKindOf(row);
+  const byRule = !row.decided && row.how === "rule";
+  const at = fixedAtOf(row);
+  const who = row.decided ? row.decidedBy : row.rule?.by ?? null;
+  // 원래대로 하면 같이 풀리는 이 받는 분의 다른 출금(규칙으로 정해진 것)
+  const others = row.rule ? Math.max(0, row.rule.count - (byRule ? 1 : 0)) : 0;
+  return (
+    <li className={`prc-loose-row is-fixed is-${kind}`}>
+      <span className="prc-d-when"><b>{shortDay(row.date)}</b><small>{row.time}</small></span>
+      <span className="prc-d-what">
+        <strong>{row.text || "(받는 분 글자 없음)"}</strong>
+        <span className="prc-fixed-as">
+          <em className={`prc-fixed-chip is-${kind}`}>{fixedWhat(row)}</em>
+          <small>{byRule ? "같은 받는 분 규칙" : "직접 정함"}{at ? ` · ${stampText(at)}` : ""}{who ? ` · ${who}` : ""}</small>
+        </span>
+        {hasRule(row) && <small className="prc-fixed-note">원래대로 하면 같은 받는 분 규칙도 풀려요{others > 0 ? ` — 이 받는 분 다른 출금 ${others.toLocaleString("ko-KR")}건도 다시 저절로 대조해요` : ""}</small>}
+      </span>
+      <span className="prc-d-amount"><b>{won(row.amount)}</b></span>
+      <span className="prc-d-act">
+        <button type="button" className="outline-button prc-decide" onClick={() => onDecide(row)} disabled={busy}>고치기</button>
+        <button type="button" className="outline-button prc-decide prc-restore" onClick={() => onRestore(row)} disabled={busy}>
+          {busy ? <Loader2 size={14} className="prc-spin" aria-hidden="true" /> : <Undo2 size={14} aria-hidden="true" />} 원래대로
+        </button>
+      </span>
+    </li>
+  );
+}
+
+type DecideChoice = "supplier" | "refund" | "ignore";
 
 export function DecideModal({ row, suppliers, busy, onClose, onSubmit }: {
   row: ReconcileWithdrawalRow;
@@ -216,12 +281,13 @@ export function DecideModal({ row, suppliers, busy, onClose, onSubmit }: {
   onClose: () => void;
   onSubmit: (value: DecideValue) => void;
 }) {
-  const [choice, setChoice] = useState<"supplier" | "ignore">(row.status === "ignored" ? "ignore" : "supplier");
+  const [choice, setChoice] = useState<DecideChoice>(row.status !== "ignored" ? "supplier" : row.ignoreReason === "refund" ? "refund" : "ignore");
   const [supplierName, setSupplierName] = useState(row.supplierName ?? row.candidates[0] ?? "");
   const [remember, setRemember] = useState(row.status === "unknown");
   const others = suppliers.filter((name) => !row.candidates.includes(name));
-  const ready = choice === "ignore" || Boolean(supplierName);
+  const ready = choice !== "supplier" || Boolean(supplierName);
   const counterparty = row.text.split(" · ")[0] || row.text;
+  const ruleOn = hasRule(row);
   return (
     <AdminSheetModal
       kicker="출금 정하기"
@@ -232,7 +298,7 @@ export function DecideModal({ row, suppliers, busy, onClose, onSubmit }: {
       footer={(
         <div className="sa-modal-actions">
           <button type="button" className="outline-button" onClick={onClose} disabled={busy}>닫기</button>
-          <button type="button" className="primary-action" disabled={busy || !ready} onClick={() => onSubmit(choice === "ignore" ? { decision: "ignore", remember } : { decision: "supplier", supplierName, remember })}>
+          <button type="button" className="primary-action" disabled={busy || !ready} onClick={() => onSubmit(choice === "supplier" ? { decision: "supplier", supplierName, remember } : { decision: choice, remember })}>
             {busy ? <Loader2 size={15} className="prc-spin" aria-hidden="true" /> : null} 저장
           </button>
         </div>
@@ -259,6 +325,10 @@ export function DecideModal({ row, suppliers, busy, onClose, onSubmit }: {
             </select>
           </label>
         )}
+        <label className={`trc-choice${choice === "refund" ? " is-on" : ""}`}>
+          <input type="radio" name="trc-choice" checked={choice === "refund"} onChange={() => setChoice("refund")} />
+          <span><b>매출처(위탁셀러) 환불</b><small>위탁셀러가 주문했다가 취소·반품해서 두고홀딩스가 셀러에게 돌려준 돈이에요. 공급사 세금계산서를 받지 않아요.</small></span>
+        </label>
         <label className={`trc-choice${choice === "ignore" ? " is-on" : ""}`}>
           <input type="radio" name="trc-choice" checked={choice === "ignore"} onChange={() => setChoice("ignore")} />
           <span><b>공급사 지급 아님</b><small>임대료·카드값·세금·월급처럼 여기서 대조하지 않을 출금이에요.</small></span>
@@ -270,10 +340,16 @@ export function DecideModal({ row, suppliers, busy, onClose, onSubmit }: {
           받는 분이 같은 다음 출금('{counterparty}')도 이렇게 정하기
         </label>
       )}
-      {(row.decided || row.how === "rule") && (
+      {(row.decided || ruleOn) && (
         <div className="trc-reset">
-          <span>{row.decided ? "직접 정한 것을 풀면 다시 저절로 대조해요." : "같은 받는 분 규칙으로 정해진 출금이에요. 규칙을 풀면 이 받는 분의 다른 출금도 다시 저절로 대조해요."}</span>
-          <button type="button" className="outline-button" disabled={busy} onClick={() => onSubmit(row.decided ? { decision: "clear" } : { decision: "clear", remember: true })}>
+          <span>
+            {row.decided && ruleOn
+              ? "직접 정한 것과 같은 받는 분 규칙을 함께 풀어 다시 저절로 대조해요(이 받는 분의 다른 출금도)."
+              : row.decided
+                ? "직접 정한 것을 풀면 다시 저절로 대조해요."
+                : "같은 받는 분 규칙으로 정해진 출금이에요. 규칙을 풀면 이 받는 분의 다른 출금도 다시 저절로 대조해요."}
+          </span>
+          <button type="button" className="outline-button" disabled={busy} onClick={() => onSubmit(restoreValueOf(row))}>
             <Undo2 size={14} aria-hidden="true" /> {row.decided ? "원래대로" : "규칙 풀기"}
           </button>
         </div>
@@ -312,8 +388,13 @@ export function SyncNotices({ view, syncing, onOpen, opening }: {
       lines.push({ key: "bank-new", tone: "info", text: `바로빌 계좌조회에 ${names} 계좌가 등록돼 있어요. 아직 가져온 출금이 없어요 — 바로빌이 모은 출금은 매일 아침 8시(이 화면을 열 때는 30분마다) 가져와요.${recordsNote}`, page: "bank", label: "바로빌 계좌 보기" });
     } else if (!view.hasBankData) {
       lines.push({ key: "bank-empty", tone: "warn", text: `아직 가져온 통장 출금이 없어요. 바로빌 계좌조회에 공급사에 보낼 때 쓰는 하나은행 계좌를 등록해 주세요(하나은행 빠른조회 필요).${recordsNote}`, page: "bank" });
-    } else if (view.bankFrom && fromPayouts > 0) {
-      lines.push({ key: "bank-from", tone: "info", text: `통장 출금은 ${dayText(view.bankFrom)}부터 있어요.${recordsNote} 그 뒤 지급부터 통장 출금과 맞춰요.` });
+    } else if (view.bankFrom && (fromPayouts > 0 || view.bankFrom > addDays(RECONCILE_START_DATE, 7))) {
+      // 출금 대조는 8월 1일부터인데 바로빌이 준 가장 이른 출금이 그보다 늦음(바로빌 계좌조회를 등록하기 전 내역이 없을 때)
+      const first = view.bankFrom > addDays(RECONCILE_START_DATE, 7)
+        ? `통장 출금은 ${dayText(view.bankFrom)}부터 있어요 — 바로빌에서 받은 가장 이른 출금이에요(대조는 ${dayText(RECONCILE_START_DATE)}부터).`
+        : `통장 출금은 ${dayText(view.bankFrom)}부터 있어요.`;
+      const records = fromPayouts > 0 ? `${recordsNote} 그 뒤 지급부터 통장 출금과 맞춰요.` : "";
+      lines.push({ key: "bank-from", tone: "info", text: `${first}${records}` });
     }
     if (sync.invoices && !sync.invoices.ok) {
       lines.push({ key: "hometax", tone: "warn", text: <>홈택스 매입 세금계산서: {sync.invoices.error ?? "가져오지 못했어요."}</>, page: "hometax" });

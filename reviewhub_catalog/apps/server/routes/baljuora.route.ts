@@ -79,7 +79,8 @@ import { BAROBILL_PAGES } from "@repo/shared/barobill";
 import { getBarobillPageUrl, getBarobillStatus, saveBarobillSettings } from "../services/barobill";
 import { barobillDocUrl, cancelBarobillDoc, checkBarobillDocs, issueBarobillModify, issueWithBarobill, listBarobillDocs, previewBarobillIssue, previewBarobillModify } from "../services/barobill-issue";
 import { listGoodsInvoiceReceipts } from "../services/goods-invoice-receipts";
-import { decideWithdrawal, getPurchaseReconcile, getReconcileBarobillUrl, syncPurchaseReconcile } from "../services/purchase-reconcile";
+import { decideWithdrawal, getPurchaseReconcile, getReconcileBarobillUrl, syncPurchaseReconcile, undoReconcileDecision } from "../services/purchase-reconcile";
+import { RECONCILE_DECISION_KINDS } from "@repo/shared/purchase-reconcile";
 import { getSellerSettlementCheck } from "../services/seller-settlement";
 
 export const baljuoraRouter = new Hono();
@@ -997,10 +998,11 @@ baljuoraRouter.post("/admin/tax-invoices/reconcile/sync", adminRoute, async (c) 
   }
 });
 
+// 2026-12-15 두 번째: 정하기에 '매출처(위탁셀러) 환불'(refund) · 방금 정한 것 되돌리기(undo — 정하기 응답의 action, 하루 동안)
 baljuoraRouter.post("/admin/tax-invoices/reconcile/decide", adminRoute, async (c) => {
   const parsed = z.object({
     id: z.string().trim().min(3).max(120),
-    decision: z.enum(["ignore", "supplier", "clear"]),
+    decision: z.enum(RECONCILE_DECISION_KINDS),
     supplierName: z.string().trim().max(120).nullable().optional(),
     remember: z.boolean().optional()
   }).safeParse(await c.req.json().catch(() => null));
@@ -1008,6 +1010,16 @@ baljuoraRouter.post("/admin/tax-invoices/reconcile/decide", adminRoute, async (c
   try {
     const user = c.var.currentUser;
     return c.json(apiSuccess(await decideWithdrawal(parsed.data, user?.username || user?.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/tax-invoices/reconcile/undo", adminRoute, async (c) => {
+  const parsed = z.object({ action: z.string().trim().min(8).max(80) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "되돌릴 것을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await undoReconcileDecision(parsed.data.action)));
   } catch (error) {
     return errorResponse(c, error);
   }

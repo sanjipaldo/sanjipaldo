@@ -7,12 +7,15 @@
 //  · 응답·기록에 계좌번호 전체·연동인증키가 나오지 않음 · 045 표가 없는 DB(운영 배포 전 미리보기)는 ready false
 //  · '출금 대조' 메뉴(같은 날 두 번째 요청): 달마다(months)·공급사마다(bySupplier) 보낸 돈 ↔ 받은 세금계산서 — 대량이체는 지급 금액 비율로,
 //    같은 달 합계·금액 다름 세금계산서는 함께 쓰는 지급 금액 비율로, 한 지급을 두 번 보냈으면 보낸 금액 비율로(한 금액을 두 번 세지 않음)
+//  · 2026-12-15 두 번째 요청: 대조 시작 2026-08-01(출금은 8월 1일부터 최근 것부터 · 세금계산서는 7월 1일부터 · 달 목록 8월부터 · 정산 기록이 없는
+//    8~10월 공급사 출금은 '지급 기록 없음'으로 세금계산서와 맞춤) · 매출처(위탁셀러) 환불(refund — 대조에서 빼고 따로 셈) · 고친 출금(list=decided) ·
+//    정한 것 되돌리기(undo — 바뀌기 전 값으로, 규칙 포함 · 한 번만 · 그 뒤 다시 바뀌었으면 409)
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SUPPLIER_GOODS_INVOICE_KEY_PREFIX, SUPPLIER_PAID_KEY_PREFIX } from "@repo/shared/supplier-portal";
-import { bankCoverageStart, counterpartyKeyOf, findSubsetSum, invoiceDeadline, nameCandidates, reconcileMonthRows, reconcilePieces, reconcilePurchases, reconcileSupplierRows, type PurchaseReconcileView, type ReconcilePayoutInput, type ReconcileSyncState } from "@repo/shared/purchase-reconcile";
+import { bankCoverageStart, counterpartyKeyOf, findSubsetSum, fixedAtOf, invoiceDeadline, nameCandidates, reconcileMonthRows, reconcilePieces, reconcilePurchases, reconcileSupplierRows, type PurchaseReconcileView, type ReconcileDecideResult, type ReconcilePayoutInput, type ReconcileSyncState, type ReconcileUndoResult } from "@repo/shared/purchase-reconcile";
 
 process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "purchase-reconcile-")), "test.db")}`;
 const { default: app } = await import("../_core/create-app");
@@ -422,8 +425,8 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
     ]);
     expect(view.data.otherInvoices).toEqual({ count: 1, amount: 55_000 });
     expect(view.data.payoutsWithoutBank).toEqual([]);
-    // '출금 대조' 메뉴: 달마다(정산 시작 달 ~ 이번 달, 최근 달 먼저) 보낸 돈 ↔ 받은 세금계산서
-    expect(view.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11"]);
+    // '출금 대조' 메뉴: 달마다(출금 대조 시작 달 2026-08 ~ 이번 달, 최근 달 먼저) 보낸 돈 ↔ 받은 세금계산서
+    expect(view.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08"]);
     expect(view.data.months[0]).toMatchObject({
       withdrawals: { count: 5, amount: 4_950_000 },
       sent: { count: 4, amount: 2_950_000 },
@@ -477,7 +480,7 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
     expect(summary.data.withdrawals.map((row) => [row.text, row.status])).toEqual([["건물임대료 · 12월분 · 인터넷", "unknown"]]);
     // 합계는 목록과 상관없이 그 기간 전부(11월 1건 + 12월 5건)
     expect(summary.data.totals).toMatchObject({ withdrawals: 6, linked: 4, noRecord: 1, unknown: 1, ignored: 0, missing: 1, missingAmount: 800_000 });
-    expect(summary.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11"]);
+    expect(summary.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08"]);
     // 모든 달 공급사마다: 미발행(11월 들녘농원) → 금액 다름 → 기다리는 중 → 받음(이름 순)
     expect(summary.data.bySupplier.map((row) => [row.supplierName, row.status, row.sent.amount, row.received, row.diff, row.businessNumber])).toEqual([
       ["들녘농원", "missing", 800_000, 0, -800_000, "777-81-00006"],
@@ -672,10 +675,153 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
       expect(synced.data.at).toBeNull();
       expect(calls.some((item) => item.method === "GetPeriodBankAccountTransLog")).toBe(false);
       expect((await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: "x|1", decision: "ignore" })).status).toBe(409);
+      expect((await call(admin, "/admin/tax-invoices/reconcile/undo", "POST", { action: "00000000-0000-4000-8000-000000000000" })).status).toBe(409);
     } finally {
       const migration = readFileSync(join(import.meta.dirname, "../migrations/045_purchase_reconcile.sql"), "utf8");
       for (const statement of migration.replace(/--.*$/gm, "").split(";").map((part) => part.trim()).filter(Boolean)) await executeSql(statement);
       reconcile.resetPurchaseReconcileForTest();
     }
+  });
+});
+
+describe("출금 대조 2차(2026-12-15 두 번째 요청): 8월부터 대조 · 매출처(위탁셀러) 환불 · 고친 출금 · 되돌리기", () => {
+  const DECIDE = "/admin/tax-invoices/reconcile/decide";
+  const UNDO = "/admin/tax-invoices/reconcile/undo";
+  const view = (admin: string, query: string) => call<PurchaseReconcileView>(admin, `/admin/tax-invoices/reconcile?${query}`);
+  const head = (row: { text: string }) => row.text.split(" · ")[0];
+
+  it("8월부터 대조: 바로빌 출금은 8월 1일부터(최근 것부터) · 세금계산서는 7월 1일부터 · 정산 기록이 없는 9월 공급사 출금은 '지급 기록 없음'으로 세금계산서와 맞춤 · 7월 출금은 대조에 넣지 않음 · 달 목록 8월부터", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    bankPages = [[
+      log("R-0701", "20260730100000", 330_000, "봄날농원"),
+      log("R-0901", "20260915100000", 440_000, "봄날농원"),
+      log("R-1001", "20261020100000", 120_000, "카드대금"),
+      ...bankPages[0],
+      ...bankPages[1]
+    ]];
+    invoices.exempt.push(invoice("202609304100000000000201", "20260930", "2208100001", "봄날농원", 440_000, 0, 3));
+    const synced = await call<ReconcileSyncState>(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    expect(synced.ok, synced.message).toBe(true);
+    const bankCall = calls.find((item) => item.method === "GetPeriodBankAccountTransLog")!;
+    expect([tag(bankCall.body, "StartDate"), tag(bankCall.body, "EndDate"), tag(bankCall.body, "OrderDirection")]).toEqual(["20260801", "20261214", "2"]);
+    expect(calls.filter((item) => item.method === "GetPeriodTaxInvoicePurchaseListEx").map((item) => tag(item.body, "StartDate"))).toEqual(["20260701", "20260701"]);
+    expect(synced.data.bank).toMatchObject({ from: "2026-08-01", to: "2026-12-14", rows: 9 });
+    expect(synced.data.invoices).toMatchObject({ from: "2026-07-01" });
+
+    const all = await view(admin, "month=all");
+    expect(all.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08"]);
+    const month = (key: string) => all.data.months.find((row) => row.month === key)!;
+    expect(month("2026-09")).toMatchObject({ withdrawals: { count: 1, amount: 440_000 }, sent: { count: 1, amount: 440_000 }, received: 440_000, diff: 0, statuses: { received: { count: 1, amount: 440_000 } } });
+    expect(month("2026-10")).toMatchObject({ withdrawals: { count: 1, amount: 120_000 }, unknown: { count: 1, amount: 120_000 }, sent: { count: 0, amount: 0 } });
+    expect(month("2026-08")).toMatchObject({ withdrawals: { count: 0, amount: 0 } });
+    // 7월 출금은 저장돼도 대조에 넣지 않음 · 통장 출금이 있는 첫날 = 9월 15일
+    expect(all.data.withdrawals.some((row) => row.date < "2026-08-01")).toBe(false);
+    expect(all.data.bankFrom).toBe("2026-09-15");
+    const spring = await view(admin, `month=2026-09&supplier=${encodeURIComponent("봄날농원")}`);
+    expect(spring.data.withdrawals.map((row) => [row.date, row.status, row.how, row.invoice?.status, row.invoice?.how])).toEqual([["2026-09-15", "no_record", "name", "received", "exact"]]);
+    expect(spring.data.supplierInvoices.map((row) => [row.writeDate, row.linked])).toEqual([["2026-09-30", true]]);
+    // 12월 봄날농원 정산 지급은 그대로 12월 세금계산서와
+    const december = await view(admin, `month=2026-12&supplier=${encodeURIComponent("봄날농원")}`);
+    expect(december.data.withdrawals.map((row) => [row.date, row.status, row.invoice?.status])).toEqual([["2026-12-08", "linked", "received"]]);
+  });
+
+  it("매출처(위탁셀러) 환불: 공급사 지급 아님처럼 대조에서 빼고 따로 셈(months.refunds · totals.refunds · list=refund) · 같은 받는 분 다음 출금도 · 공급사 지급 아님 목록에는 안 나옴", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    const pages = [...bankPages[0], ...bankPages[1]];
+    bankPages = [[...pages, log("R-0201", "20261211090000", 35_000, "나도건강", "환불")]];
+    await call(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    const unknown = await view(admin, "month=2026-12&list=unknown");
+    const refund = byText(unknown.data, "나도건강");
+    expect(refund).toMatchObject({ status: "unknown", ignoreReason: null, rule: null });
+    const decided = await call<ReconcileDecideResult>(admin, DECIDE, "POST", { id: refund.id, decision: "refund", remember: true });
+    expect(decided.ok, decided.message).toBe(true);
+    expect(decided.data).toMatchObject({ decision: "refund", remembered: true, supplierName: null });
+    expect(decided.data.action).toEqual(expect.any(String));
+    // 같은 받는 분(숫자만 다름)의 다음 출금은 규칙으로 저절로 매출처 환불
+    bankPages = [[...pages, log("R-0201", "20261211090000", 35_000, "나도건강", "환불"), log("R-0202", "20261212090000", 12_000, "나도건강", "환불2")]];
+    await call(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    const refunds = await view(admin, "month=2026-12&list=refund");
+    expect(refunds.data.withdrawals.map((row) => [head(row), row.amount, row.status, row.ignoreReason, row.how, row.decided])).toEqual([
+      ["나도건강", 12_000, "ignored", "refund", "rule", false],
+      ["나도건강", 35_000, "ignored", "refund", "decision", true]
+    ]);
+    expect(refunds.data.withdrawals[0].rule).toMatchObject({ kind: "refund", supplierName: null, count: 1 });
+    expect(refunds.data.totals).toMatchObject({ refunds: 2, ignored: 0, unknown: 1, decided: 2 });
+    const december = refunds.data.months.find((row) => row.month === "2026-12")!;
+    expect(december.refunds).toEqual({ count: 2, amount: 47_000 });
+    expect(december.ignored).toEqual({ count: 0, amount: 0 });
+    // 공급사에 보낸 돈에는 들어가지 않음(12월 공급사 출금 그대로)
+    expect(december.sent.amount).toBe(unknown.data.months.find((row) => row.month === "2026-12")!.sent.amount);
+    expect((await view(admin, "month=2026-12&list=ignored")).data.withdrawals).toEqual([]);
+  });
+
+  it("고친 출금(list=decided): 직접 정한 출금·같은 받는 분 규칙으로 정해진 출금을 최근 고친 것부터(누가·언제·규칙 수) · 되돌리기는 바뀌기 전 값으로(규칙 포함) · 한 번만 · 그 뒤 규칙이 다시 바뀌었으면 409", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    bankPages = [[...bankPages[0], ...bankPages[1], log("R-0106", "20261211090000", 2_000_000, "건물 임대료", "1월분")]];
+    await call(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    const unknown = await view(admin, "month=2026-12&list=unknown");
+    const rentDec = byText(unknown.data, "건물임대료");
+    const rentJan = byText(unknown.data, "건물 임대료");
+    const sandeul = byText(await view(admin, `month=2026-12&supplier=${encodeURIComponent("산들농장")}`).then((res) => res.data), "산들농장");
+    expect(sandeul).toMatchObject({ status: "no_record", how: "name", decided: false });
+
+    // ① 12월분 임대료 → 공급사 지급 아님 + 같은 받는 분 다음에도(1월분도 규칙으로) ② 산들농장 출금을 잘못 봄날농원으로
+    vi.setSystemTime(new Date("2026-12-14T04:00:00.000Z"));
+    const first = await call<ReconcileDecideResult>(admin, DECIDE, "POST", { id: rentDec.id, decision: "ignore", remember: true });
+    vi.setSystemTime(new Date("2026-12-14T05:00:00.000Z"));
+    const second = await call<ReconcileDecideResult>(admin, DECIDE, "POST", { id: sandeul.id, decision: "supplier", supplierName: "봄날농원" });
+    expect([first.data.action, second.data.action].every((action) => typeof action === "string" && action.length > 8)).toBe(true);
+
+    const fixed = await view(admin, "month=2026-12&list=decided");
+    expect(fixed.data.totals.decided).toBe(3);
+    expect(fixed.data.withdrawals.map((row) => [head(row), row.status, row.how, row.decided, fixedAtOf(row), row.rule?.count ?? null])).toEqual([
+      ["산들농장", "no_record", "decision", true, "2026-12-14T05:00:00.000Z", null],
+      ["건물 임대료", "ignored", "rule", false, "2026-12-14T04:00:00.000Z", 1],
+      ["건물임대료", "ignored", "decision", true, "2026-12-14T04:00:00.000Z", 1]
+    ]);
+    expect(fixed.data.withdrawals[0]).toMatchObject({ supplierName: "봄날농원", decidedAt: "2026-12-14T05:00:00.000Z" });
+    expect(fixed.data.withdrawals[0].decidedBy).toEqual(expect.any(String));
+    expect(fixed.data.withdrawals[1]).toMatchObject({ decidedBy: null, decidedAt: null, rule: { kind: "ignore", at: "2026-12-14T04:00:00.000Z" } });
+
+    // 잘못 정한 산들농장 되돌리기 → 원래(받는 분 이름으로 산들농장 · 직접 정함 없음) · 두 번은 안 됨
+    const undone = await call<ReconcileUndoResult>(admin, UNDO, "POST", { action: second.data.action });
+    expect(undone.ok, undone.message).toBe(true);
+    expect(byText((await view(admin, `month=2026-12&supplier=${encodeURIComponent("산들농장")}`)).data, "산들농장")).toMatchObject({ status: "no_record", how: "name", supplierName: "산들농장", decided: false, decidedAt: null });
+    const twice = await call(admin, UNDO, "POST", { action: second.data.action });
+    expect(twice.status).toBe(409);
+
+    // 그 뒤 같은 받는 분 규칙을 다시 바꿈(1월분을 매출처 환불로 + 다음에도) → ① 되돌리기는 규칙이 달라 409
+    vi.setSystemTime(new Date("2026-12-14T06:00:00.000Z"));
+    const third = await call<ReconcileDecideResult>(admin, DECIDE, "POST", { id: rentJan.id, decision: "refund", remember: true });
+    expect(third.ok, third.message).toBe(true);
+    const blocked = await call(admin, UNDO, "POST", { action: first.data.action });
+    expect(blocked.status).toBe(409);
+    expect(blocked.message).toContain("같은 받는 분 규칙");
+    // ③ 되돌리기(1월분 직접 정함 풀고 규칙은 ① 때 공급사 지급 아님으로) → 이제 ① 되돌리기도 됨 → 두 임대료 다시 확인 필요 · 규칙 없음
+    expect((await call(admin, UNDO, "POST", { action: third.data.action })).ok).toBe(true);
+    let rents = (await view(admin, "month=2026-12")).data.withdrawals.filter((row) => row.text.replace(/\s/g, "").startsWith("건물임대료"));
+    expect(rents.map((row) => [row.status, row.how, row.ignoreReason])).toEqual([["ignored", "rule", "other"], ["ignored", "decision", "other"]]);
+    expect((await call(admin, UNDO, "POST", { action: first.data.action })).ok).toBe(true);
+    rents = (await view(admin, "month=2026-12")).data.withdrawals.filter((row) => row.text.replace(/\s/g, "").startsWith("건물임대료"));
+    expect(rents.map((row) => [row.status, row.decided, row.rule])).toEqual([["unknown", false, null], ["unknown", false, null]]);
+    expect((await view(admin, "month=2026-12&list=decided")).data.withdrawals).toEqual([]);
+  });
+
+  it("입력 검사: 모르는 정하기 400 · 되돌리기 열쇠 없음 400 · 없는 열쇠 409 · 로그인 없이 401 · 모르는 목록 400 · 바뀐 것이 없으면 되돌리기 열쇠 없음", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    await call(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    const rent = byText((await view(admin, "month=2026-12&list=unknown")).data, "건물임대료");
+    expect((await call(admin, DECIDE, "POST", { id: rent.id, decision: "bogus" })).status).toBe(400);
+    expect((await call(admin, UNDO, "POST", {})).status).toBe(400);
+    expect((await call(admin, UNDO, "POST", { action: "00000000-0000-4000-8000-000000000000" })).status).toBe(409);
+    expect((await call(null, UNDO, "POST", { action: "00000000-0000-4000-8000-000000000000" })).status).toBe(401);
+    expect((await view(admin, "month=2026-12&list=nope")).status).toBe(400);
+    const nothing = await call<ReconcileDecideResult>(admin, DECIDE, "POST", { id: rent.id, decision: "clear" });
+    expect(nothing.ok, nothing.message).toBe(true);
+    expect(nothing.data.action).toBeNull();
   });
 });

@@ -10,17 +10,22 @@
 //    · POST …/sync · …/decide · …/barobill-url (services/purchase-reconcile.ts · 규칙 packages/shared/src/purchase-reconcile.ts)
 //  · 주소 ?month=YYYY-MM(없으면 모든 달) · ?supplier=공급사(펼친 줄)
 //  · 실시간: 화면을 열 때 · 열어 둔 채 5분마다 · 다시 이 탭을 볼 때 새로 읽고, 바로빌에서 30분 넘게 가져오지 않았으면 한 번 저절로 가져옴(매일 아침 8시에도)
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+//  · 2026-12-15 두 번째 요청: 기간은 2026년 8월부터(사업 시작) · 상태 고르기를 탭 6개로(표 판 맨 위) · 마지막 가져온 때 진하게 ·
+//    출금 정하기에 '매출처(위탁셀러) 환불' · 출금 칸 탭 모름 / 공급사 지급 아님 / 매출처 환불 / 고친 출금(list=decided — '원래대로') ·
+//    정하면 알림에 '되돌리기'(POST …/undo, 바로 전 값으로)
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AlertTriangle, ChevronDown, CircleHelp, ExternalLink, FileSearch, Landmark, Loader2, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 import {
   RECONCILE_ALL_MONTHS,
   type PurchaseReconcileView,
+  type ReconcileDecideResult,
   type ReconcileInvoiceStatus,
   type ReconcileMonthRow,
   type ReconcileSupplierRow,
   type ReconcileSyncState,
+  type ReconcileUndoResult,
   type ReconcileWithdrawalRow
 } from "@repo/shared/purchase-reconcile";
 import { seoulDateKey } from "@repo/shared/supplier-portal";
@@ -31,11 +36,13 @@ import {
   DetailInvoice,
   DetailPayout,
   DetailWithdrawal,
+  FixedWithdrawal,
   LooseWithdrawal,
   RECONCILE_API,
   StatusChip,
   SyncNotices,
   dayText,
+  restoreValueOf,
   stampText,
   useBarobillOpener,
   type DecideValue
@@ -98,6 +105,15 @@ function sentNote(row: ReconcileSupplierRow) {
 
 type DetailState = { view: PurchaseReconcileView | null; loading: boolean; error: string };
 
+/** 출금 칸 탭: 모름(표와 같이 읽음) · 공급사 지급 아님 · 매출처(위탁셀러) 환불 · 고친 출금 — 뒤 셋은 고를 때 list=로 읽음 */
+type LooseTab = "unknown" | "ignored" | "refund" | "decided";
+type LooseListTab = Exclude<LooseTab, "unknown">;
+const LOOSE_EMPTY: Record<LooseListTab, string> = {
+  ignored: "공급사 지급 아님으로 뺀 출금이 없어요.",
+  refund: "매출처(위탁셀러) 환불로 정한 출금이 없어요.",
+  decided: "고친 출금이 없어요. 공급사를 정하거나 공급사 지급 아님·매출처 환불로 정한 출금이 여기 모여요."
+};
+
 function sumMonths(rows: ReconcileMonthRow[], pick: (row: ReconcileMonthRow) => { count: number; amount: number }) {
   return rows.reduce((sum, row) => ({ count: sum.count + pick(row).count, amount: sum.amount + pick(row).amount }), { count: 0, amount: 0 });
 }
@@ -116,8 +132,9 @@ export function PurchaseReconcileAdmin() {
   const [filter, setFilter] = useState<StatusFilter | null>(null);
   const [details, setDetails] = useState<Record<string, DetailState>>({});
   const [looseOpen, setLooseOpen] = useState(false);
-  const [looseTab, setLooseTab] = useState<"unknown" | "ignored">("unknown");
-  const [ignored, setIgnored] = useState<DetailState & { period: string } | null>(null);
+  const [looseTab, setLooseTab] = useState<LooseTab>("unknown");
+  /** 고른 출금 칸 탭의 목록(key = 기간|탭) — 공급사 지급 아님 · 매출처 환불 · 고친 출금 */
+  const [looseList, setLooseList] = useState<DetailState & { key: string } | null>(null);
   const [deciding, setDeciding] = useState<ReconcileWithdrawalRow | null>(null);
   const [busy, setBusy] = useState("");
   const { opening, open: openBarobill } = useBarobillOpener();
@@ -126,9 +143,10 @@ export function PurchaseReconcileAdmin() {
   const lastLoadRef = useRef(0);
   const lastAutoSyncRef = useRef(0);
   const looseRef = useRef<HTMLDivElement>(null);
-  /** 표를 새로 읽을 때마다 +1 — 펼친 공급사·공급사 지급 아님 목록도 그때 함께 새로 읽음 */
+  const tabsRef = useRef<HTMLDivElement>(null);
+  /** 표를 새로 읽을 때마다 +1 — 펼친 공급사·출금 칸 목록도 그때 함께 새로 읽음 */
   const [version, setVersion] = useState(0);
-  const ignoredWanted = looseOpen && looseTab === "ignored";
+  const listTab: LooseListTab | null = looseOpen && looseTab !== "unknown" ? looseTab : null;
 
   const setParam = (changes: Record<string, string | null>) => {
     const copy = new URLSearchParams(params);
@@ -150,13 +168,17 @@ export function PurchaseReconcileAdmin() {
     }
   }, [period]);
 
-  const loadIgnored = useCallback(async () => {
-    setIgnored((current) => ({ period, view: current?.period === period ? current.view : null, loading: true, error: "" }));
+  const loadLoose = useCallback(async (tab: LooseListTab) => {
+    const key = `${period}|${tab}`;
+    setLooseList((current) => ({ key, view: current?.key === key ? current.view : null, loading: true, error: "" }));
     try {
-      const next = await readData<PurchaseReconcileView>(await apiFetch(`${RECONCILE_API}?month=${period}&list=ignored`, { silent: true }));
-      setIgnored({ period, view: next, loading: false, error: "" });
+      const next = await readData<PurchaseReconcileView>(await apiFetch(`${RECONCILE_API}?month=${period}&list=${tab}`, { silent: true }));
+      // 읽는 사이 다른 탭으로 옮겼으면 그 탭 것을 덮지 않음
+      setLooseList((current) => (current && current.key !== key ? current : { key, view: next, loading: false, error: "" }));
     } catch (failure) {
-      setIgnored((current) => ({ period, view: current?.period === period ? current.view : null, loading: false, error: failure instanceof Error ? failure.message : "출금을 읽지 못했어요." }));
+      setLooseList((current) => (current && current.key !== key
+        ? current
+        : { key, view: current?.view ?? null, loading: false, error: failure instanceof Error ? failure.message : "출금을 읽지 못했어요." }));
     }
   }, [period]);
 
@@ -181,15 +203,15 @@ export function PurchaseReconcileAdmin() {
   }, [period]);
   useEffect(() => { void load(); }, [load]);
 
-  // 펼친 공급사 출금 · 공급사 지급 아님 목록: 펼치거나 고를 때와 표를 새로 읽을 때마다(읽는 동안 앞 내용은 그대로 보임)
+  // 펼친 공급사 출금 · 출금 칸 목록(공급사 지급 아님 · 매출처 환불 · 고친 출금): 펼치거나 고를 때와 표를 새로 읽을 때마다(읽는 동안 앞 내용은 그대로 보임)
   const detailKey = openSupplier ? `${period}|${openSupplier}` : null;
   const openDetail = detailKey ? details[detailKey] ?? null : null;
   useEffect(() => {
     if (openSupplier && version > 0) void loadDetail(openSupplier);
   }, [openSupplier, version, loadDetail]);
   useEffect(() => {
-    if (ignoredWanted && version > 0) void loadIgnored();
-  }, [ignoredWanted, version, loadIgnored]);
+    if (listTab && version > 0) void loadLoose(listTab);
+  }, [listTab, version, loadLoose]);
 
   const runSync = useCallback(async (trigger: "admin" | "view") => {
     if (syncingRef.current) return;
@@ -233,15 +255,37 @@ export function PurchaseReconcileAdmin() {
     };
   }, [load]);
 
+  /** 방금 정한 것 되돌리기(알림의 '되돌리기') — 서버가 바뀌기 전 값으로(그 뒤 다시 바뀌었으면 까닭만 알림) */
+  const undo = async (action: string) => {
+    try {
+      // 실패하면 아래에서 까닭을 한 번만 알림(공용 오류 알림과 겹치지 않게 silent)
+      await readData<ReconcileUndoResult>(await apiFetch(`${RECONCILE_API}/undo`, { ...jsonInit("POST", { action }), silent: true }));
+      toast.success("되돌렸어요. 고치기 전으로 다시 대조해요.");
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "되돌리지 못했어요.");
+    }
+    await load(true);
+  };
+
   const decide = async (row: ReconcileWithdrawalRow, value: DecideValue) => {
     setBusy(row.id);
     try {
-      const result = await readData<{ remembered: boolean; autoConfirmed: number }>(await apiFetch(`${RECONCILE_API}/decide`, jsonInit("POST", { id: row.id, ...value })));
-      toast.success(value.decision === "clear"
-        ? (value.remember ? "같은 받는 분 규칙을 풀었어요. 다시 저절로 대조해요." : "원래대로 되돌렸어요. 다시 저절로 대조해요.")
+      const result = await readData<ReconcileDecideResult>(await apiFetch(`${RECONCILE_API}/decide`, jsonInit("POST", { id: row.id, ...value })));
+      const message = value.decision === "clear"
+        ? (!value.remember
+          ? "원래대로 되돌렸어요. 다시 저절로 대조해요."
+          : row.decided
+            ? "원래대로 되돌렸어요 — 같은 받는 분 규칙도 풀었어요. 다시 저절로 대조해요."
+            : "같은 받는 분 규칙을 풀었어요. 다시 저절로 대조해요.")
         : value.decision === "ignore"
           ? `공급사 지급이 아닌 출금으로 정했어요${result.remembered ? " — 같은 받는 분의 다음 출금도 빼요" : ""}.`
-          : `${value.supplierName}에 보낸 돈으로 정했어요${result.remembered ? " — 같은 받는 분의 다음 출금도 이 공급사로" : ""}.`);
+          : value.decision === "refund"
+            ? `매출처(위탁셀러) 환불로 정했어요 — 공급사 세금계산서를 받지 않아요${result.remembered ? " · 같은 받는 분의 다음 출금도" : ""}.`
+            : `${value.supplierName}에 보낸 돈으로 정했어요${result.remembered ? " — 같은 받는 분의 다음 출금도 이 공급사로" : ""}.`;
+      // 직원이 잘못 눌렀을 때 바로 되돌리게(10초 — 지나면 '고친 출금'에서 원래대로)
+      const action = result.action;
+      if (action) toast.success(message, { duration: 10_000, action: { label: "되돌리기", onClick: () => void undo(action) } });
+      else toast.success(message);
       setDeciding(null);
       await load(true);
     } catch (failure) {
@@ -250,6 +294,8 @@ export function PurchaseReconcileAdmin() {
       setBusy("");
     }
   };
+  /** 고친 출금 '원래대로' — 직접 정한 것(과 이 받는 분 규칙)을 풀어 다시 저절로 대조 */
+  const restore = (row: ReconcileWithdrawalRow) => void decide(row, restoreValueOf(row));
 
   // ── 고른 기간 자료 ──
   const summary = view && view.month === period ? view : null;
@@ -257,6 +303,9 @@ export function PurchaseReconcileAdmin() {
   const periodMonths = period === RECONCILE_ALL_MONTHS ? months : months.filter((row) => row.month === period);
   const unknown = sumMonths(periodMonths, (row) => row.unknown);
   const ignoredSum = sumMonths(periodMonths, (row) => row.ignored);
+  const refundSum = sumMonths(periodMonths, (row) => row.refunds);
+  const decidedCount = summary?.totals.decided ?? 0;
+  const looseAny = unknown.count > 0 || ignoredSum.count > 0 || refundSum.count > 0 || decidedCount > 0;
   const rows = useMemo(() => summary?.bySupplier ?? [], [summary]);
   const counts = useMemo(() => {
     const result: Record<StatusFilter, number> = { todo: 0, missing: 0, partial: 0, waiting: 0, received: 0, all: 0 };
@@ -268,8 +317,37 @@ export function PurchaseReconcileAdmin() {
     }
     return result;
   }, [rows, query]);
-  const shownFilter: StatusFilter = filter ?? (rows.some(isTodo) ? "todo" : "all");
+  // 읽는 동안에도 '확인할 것'(읽은 뒤 확인할 것이 없으면 '전체') — 읽기 전 '전체'로 갔다가 돌아오며 탭 줄이 흔들리지 않게
+  const shownFilter: StatusFilter = filter ?? (!summary || rows.some(isTodo) ? "todo" : "all");
   const shown = useMemo(() => rows.filter((row) => inFilter(row, shownFilter) && inQuery(row, query)), [rows, shownFilter, query]);
+
+  // 상태 탭: ←·→·Home·End로 옮기기(고르면 바로 그 탭) · 휴대폰에서 가로로 밀리면 고른 탭을 가운데로
+  const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const keys = STATUS_FILTERS.map((item) => item.key);
+    const index = keys.indexOf(shownFilter);
+    const next = event.key === "ArrowRight" ? (index + 1) % keys.length
+      : event.key === "ArrowLeft" ? (index - 1 + keys.length) % keys.length
+        : event.key === "Home" ? 0
+          : event.key === "End" ? keys.length - 1
+            : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    setFilter(keys[next]);
+    tabsRef.current?.querySelector<HTMLButtonElement>(`#prc-tab-${keys[next]}`)?.focus();
+  };
+  // 고른 탭을 탭 줄 가운데로: 자료를 읽은 뒤에만(처음은 바로 · 그 뒤 고를 때는 부드럽게) — 5분마다 새로 읽어도 손으로 민 탭 줄은 그대로
+  const hasSummary = Boolean(summary);
+  const tabsPlacedRef = useRef(false);
+  useEffect(() => {
+    const bar = tabsRef.current;
+    const tab = bar?.querySelector<HTMLElement>(".prc-tab.is-on");
+    if (!hasSummary || !bar || !tab || bar.scrollWidth <= bar.clientWidth || typeof bar.scrollTo !== "function") return;
+    const barBox = bar.getBoundingClientRect();
+    const tabBox = tab.getBoundingClientRect();
+    const left = bar.scrollLeft + (tabBox.left - barBox.left) - (bar.clientWidth - tabBox.width) / 2;
+    bar.scrollTo({ left: Math.max(0, left), behavior: tabsPlacedRef.current ? "smooth" : "auto" });
+    tabsPlacedRef.current = true;
+  }, [shownFilter, hasSummary]);
   const paging = useListPaging(shown, "purchase-reconcile-board");
   const { resetPage, goPage } = paging;
   useEffect(() => { resetPage(); }, [period, shownFilter, query, resetPage]);
@@ -298,13 +376,13 @@ export function PurchaseReconcileAdmin() {
   const pickPeriod = (next: string) => {
     setFilter(null);
     setDetails({});
-    setIgnored(null);
+    setLooseList(null);
     setParam({ month: next === RECONCILE_ALL_MONTHS ? null : next, supplier: null });
   };
   const toggleSupplier = (name: string) => setParam({ supplier: openSupplier === name ? null : name });
   const openLoose = () => {
     setLooseOpen(true);
-    setLooseTab(unknown.count > 0 ? "unknown" : "ignored");
+    setLooseTab(unknown.count > 0 ? "unknown" : ignoredSum.count > 0 ? "ignored" : refundSum.count > 0 ? "refund" : "decided");
     window.setTimeout(() => {
       const target = looseRef.current;
       if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -347,7 +425,16 @@ export function PurchaseReconcileAdmin() {
   }
 
   const unknownList = summary?.withdrawals ?? [];
-  const ignoredList = ignored?.period === period ? ignored.view?.withdrawals ?? [] : [];
+  // 고른 출금 칸 탭(공급사 지급 아님 · 매출처 환불 · 고친 출금) 목록 — 다른 기간·탭 것이면 아직 읽는 중으로
+  const looseState = listTab && looseList?.key === `${period}|${listTab}` ? looseList : null;
+  const looseRows = looseState?.view?.withdrawals ?? [];
+  const looseTotal = looseState?.view?.withdrawalsTotal ?? 0;
+  // 출금 칸 머리 글(모르는 출금이 없을 때): 공급사 지급 아님 · 매출처 환불 · 고친 출금 수
+  const calmParts = [
+    ignoredSum.count > 0 ? `공급사 지급 아님 ${ignoredSum.count.toLocaleString("ko-KR")}건` : "",
+    refundSum.count > 0 ? `매출처 환불 ${refundSum.count.toLocaleString("ko-KR")}건` : "",
+    decidedCount > 0 ? `고친 출금 ${decidedCount.toLocaleString("ko-KR")}건` : ""
+  ].filter(Boolean);
   const emptyText = !summary
     ? ""
     : rows.length === 0
@@ -374,15 +461,36 @@ export function PurchaseReconcileAdmin() {
           <strong>{summary ? won(lateTotal) : "–"}</strong>
           <small>공급한 달 다음 달 10일이 지났어요 — 발행을 요청해 주세요</small>
         </button>
-        <button type="button" className={`prc-card is-unknown${unknown.count === 0 ? " is-zero" : ""}`} onClick={openLoose} disabled={unknown.count === 0 && ignoredSum.count === 0}>
+        <button type="button" className={`prc-card is-unknown${unknown.count === 0 ? " is-zero" : ""}`} onClick={openLoose} disabled={!looseAny}>
           <span>누구에게 보낸 돈인지 모름 · 출금 {unknown.count.toLocaleString("ko-KR")}건</span>
           <strong>{summary ? won(unknown.amount) : "–"}</strong>
           <small>공급사를 정하면 표에 들어가요</small>
         </button>
       </div>
 
-      {/* 한 판: 거르기 · 모르는 출금 · 공급사 표 · 쪽 */}
+      {/* 한 판: 상태 탭 · 거르기 · 모르는 출금 · 공급사 표 · 쪽 */}
       <section className="admin-card prc-board" aria-label="공급사마다 보낸 돈과 받은 세금계산서">
+        {/* 2026-12-15 상태 고르기(예전 select)를 탭 6개로 — 휴대폰은 가로로 밀어 봄 */}
+        <div className="prc-tabs" role="tablist" aria-label="세금계산서 상태" ref={tabsRef} onKeyDown={onTabKey}>
+          {STATUS_FILTERS.map((item) => {
+            const on = shownFilter === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                id={`prc-tab-${item.key}`}
+                aria-selected={on}
+                aria-controls="prc-board-table"
+                tabIndex={on ? 0 : -1}
+                className={`prc-tab is-${item.key}${on ? " is-on" : ""}${counts[item.key] === 0 ? " is-empty" : ""}`}
+                onClick={() => setFilter(item.key)}
+              >
+                <span>{item.label}</span>{" "}<b>{counts[item.key].toLocaleString("ko-KR")}</b>
+              </button>
+            );
+          })}
+        </div>
         <div className="prc-tools">
           <label className="prc-search">
             <Search size={16} aria-hidden="true" />
@@ -399,25 +507,19 @@ export function PurchaseReconcileAdmin() {
               })}
             </select>
           </label>
-          <label className="prc-select">
-            <span>상태</span>
-            <select value={shownFilter} onChange={(event) => setFilter(event.target.value as StatusFilter)} aria-label="상태">
-              {STATUS_FILTERS.map((item) => <option key={item.key} value={item.key}>{item.label} {counts[item.key].toLocaleString("ko-KR")}</option>)}
-            </select>
-          </label>
           <button type="button" className="prc-reload" onClick={() => void load()} disabled={loading} aria-label="새로 읽기" title="새로 읽기">
             <RefreshCw size={15} className={loading ? "prc-spin" : ""} aria-hidden="true" />
           </button>
         </div>
 
-        {summary && (unknown.count > 0 || ignoredSum.count > 0) && (
+        {summary && looseAny && (
           <div className={`prc-loose${looseOpen ? " is-open" : ""}${unknown.count === 0 ? " is-calm" : ""}`} ref={looseRef}>
             <button type="button" className="prc-loose-head" aria-expanded={looseOpen} onClick={() => (looseOpen ? setLooseOpen(false) : openLoose())}>
               <CircleHelp size={16} aria-hidden="true" />
               {unknown.count > 0
                 ? <span>누구에게 보낸 돈인지 모르는 출금 <b>{unknown.count.toLocaleString("ko-KR")}건 · {won(unknown.amount)}</b></span>
-                : <span>공급사 지급 아님으로 뺀 출금 <b>{ignoredSum.count.toLocaleString("ko-KR")}건</b></span>}
-              <small>{unknown.count > 0 ? "공급사를 정하면 아래 표에 들어가요" : "임대료·카드값처럼 대조하지 않는 출금"}</small>
+                : <span>대조에서 뺀 출금·고친 출금 <b>{calmParts.join(" · ")}</b></span>}
+              <small>{unknown.count > 0 ? "공급사를 정하면 아래 표에 들어가요" : "임대료·카드값·위탁셀러 환불처럼 대조하지 않는 출금 · 잘못 고친 출금은 여기서 원래대로"}</small>
               <ChevronDown size={16} className="prc-caret" aria-hidden="true" />
             </button>
             {looseOpen && (
@@ -425,6 +527,8 @@ export function PurchaseReconcileAdmin() {
                 <div className="prc-loose-tabs" role="group" aria-label="출금 고르기">
                   <button type="button" aria-pressed={looseTab === "unknown"} onClick={() => setLooseTab("unknown")}>모름 {unknown.count.toLocaleString("ko-KR")}</button>
                   <button type="button" aria-pressed={looseTab === "ignored"} onClick={() => setLooseTab("ignored")}>공급사 지급 아님 {ignoredSum.count.toLocaleString("ko-KR")}</button>
+                  <button type="button" aria-pressed={looseTab === "refund"} onClick={() => setLooseTab("refund")}>매출처 환불 {refundSum.count.toLocaleString("ko-KR")}</button>
+                  <button type="button" className="is-fixed" aria-pressed={looseTab === "decided"} onClick={() => setLooseTab("decided")}>고친 출금 {decidedCount.toLocaleString("ko-KR")}</button>
                 </div>
                 {looseTab === "unknown" ? (
                   unknownList.length === 0
@@ -435,21 +539,29 @@ export function PurchaseReconcileAdmin() {
                         {summary.withdrawalsTotal > unknownList.length && <p className="prc-empty-line">최근 {unknownList.length.toLocaleString("ko-KR")}건만 보여요(모두 {summary.withdrawalsTotal.toLocaleString("ko-KR")}건) — 기간을 달로 좁혀 보세요.</p>}
                       </>
                     )
-                ) : !ignored || ignored.period !== period || (ignored.loading && !ignored.view) ? (
+                ) : !looseState || (looseState.loading && !looseState.view) ? (
                   <p className="prc-loading"><Loader2 size={15} className="prc-spin" aria-hidden="true" /> 읽는 중…</p>
-                ) : ignored.error && !ignored.view ? (
-                  <p className="prc-empty-line">{ignored.error}</p>
-                ) : ignoredList.length === 0 ? (
-                  <p className="prc-empty-line">공급사 지급 아님으로 뺀 출금이 없어요.</p>
+                ) : looseState.error && !looseState.view ? (
+                  <p className="prc-empty-line">{looseState.error}</p>
+                ) : looseRows.length === 0 ? (
+                  <p className="prc-empty-line">{LOOSE_EMPTY[looseTab]}</p>
                 ) : (
-                  <ul className="prc-d-list">{ignoredList.map((row) => <LooseWithdrawal key={row.id} row={row} busy={busy === row.id} onDecide={setDeciding} />)}</ul>
+                  <>
+                    {looseTab === "decided" && <p className="prc-fixed-intro">직접 정하거나 같은 받는 분 규칙으로 정한 출금이에요(최근 고친 것부터). 잘못 고쳤으면 <b>원래대로</b>를 누르면 다시 저절로 대조해요.</p>}
+                    <ul className="prc-d-list">
+                      {looseRows.map((row) => (looseTab === "decided"
+                        ? <FixedWithdrawal key={row.id} row={row} busy={busy === row.id} onDecide={setDeciding} onRestore={restore} />
+                        : <LooseWithdrawal key={row.id} row={row} busy={busy === row.id} onDecide={setDeciding} />))}
+                    </ul>
+                    {looseTotal > looseRows.length && <p className="prc-empty-line">{looseTab === "decided" ? "최근 고친" : "최근"} {looseRows.length.toLocaleString("ko-KR")}건만 보여요(모두 {looseTotal.toLocaleString("ko-KR")}건) — 기간을 달로 좁혀 보세요.</p>}
+                  </>
                 )}
               </div>
             )}
           </div>
         )}
 
-        <div className="prc-table" ref={paging.listRef}>
+        <div className="prc-table" id="prc-board-table" role="tabpanel" aria-labelledby={`prc-tab-${shownFilter}`} ref={paging.listRef}>
           <div className="prc-thead" aria-hidden="true">
             <span>공급사</span><span>보낸 돈</span><span>받은 세금계산서</span><span>못 받은 돈</span><span>세금계산서</span>
           </div>

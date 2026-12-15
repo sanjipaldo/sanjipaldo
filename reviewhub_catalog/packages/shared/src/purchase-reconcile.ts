@@ -11,6 +11,8 @@
 // 2) 받아야 할 것(지급 기록 · 지급 기록 없는 공급사 출금) → 공급사 사업자번호로 받은 세금계산서·계산서
 //    · 공급사가 알려 준 승인번호와 같음 → 금액이 같은 한 장 → 같은 날 두 장(과세 세금계산서 + 면세 계산서) 합 → 같은 달 합계가 같음
 //    · 남은 것: 그 달에 받은 것이 있으면 '금액 다름', 없으면 기한(공급한 달 다음 달 10일 — 입금일 + 7일이 더 늦으면 그날) 전 '기다리는 중', 지나면 '미발행'
+// 2026-12-15 두 번째 요청: 대조 시작 2026-08-01(RECONCILE_START_DATE — 공급사 정산 시작 2026-11-01과 따로) · 출금 정하기에
+// '매출처(위탁셀러) 환불'(위탁셀러가 주문했다가 두고홀딩스가 돌려준 돈 — 공급사 지급 아님과 같이 대조에서 빼고 따로 셈, ignoreReason "refund")
 import { supplierNameKey } from "./baljuora-sales";
 
 /** 공급가액·세액 반올림 차이까지 같은 금액으로 봄(원) */
@@ -20,8 +22,26 @@ export const RECONCILE_PAID_DAYS = 7;
 /** 이름 없이 금액·날짜로만 짝지을 때 입금일 차이(일) */
 export const RECONCILE_AMOUNT_ONLY_DAYS = 3;
 
-export type ReconcileDecision = { kind: "ignore" } | { kind: "supplier"; supplierName: string; refs: string[] };
-export type CounterpartyRule = { kind: "ignore"; by?: string | null; at?: string | null } | { kind: "supplier"; supplierName: string; by?: string | null; at?: string | null };
+/** 출금 대조를 시작하는 날(2026-12-15 관리자 요청 "두고푸드 사업을 8월부터 시작해서 2026년 8월부터 대조"). 이 날부터 통장 출금을 가져와
+ *  대조하고(받은 세금계산서는 한 달 전부터) 달 목록도 이 달부터예요. 공급사 정산 기록(지급)은 정산 시작(2026-11-01)부터만 있어서
+ *  그 전 공급사 출금은 '지급 기록 없음' — 출금 금액으로 그 공급사 세금계산서와 맞춥니다. */
+export const RECONCILE_START_DATE = "2026-08-01";
+
+/** 공급사 지급이 아닌 출금의 까닭: other = 공급사 지급 아님(임대료·카드값·세금·월급…) · refund = 매출처(위탁셀러) 환불(2026-12-15) */
+export type ReconcileIgnoreReason = "other" | "refund";
+export const RECONCILE_IGNORE_REASON_LABELS: Record<ReconcileIgnoreReason, string> = {
+  other: "공급사 지급 아님",
+  refund: "매출처(위탁셀러) 환불"
+};
+
+export type ReconcileDecision = { kind: "ignore" } | { kind: "refund" } | { kind: "supplier"; supplierName: string; refs: string[] };
+export type CounterpartyRule =
+  | { kind: "ignore"; by?: string | null; at?: string | null }
+  | { kind: "refund"; by?: string | null; at?: string | null }
+  | { kind: "supplier"; supplierName: string; by?: string | null; at?: string | null };
+/** 출금 정하기(POST …/reconcile/decide) — clear = 원래대로(저절로 대조) */
+export const RECONCILE_DECISION_KINDS = ["ignore", "refund", "supplier", "clear"] as const;
+export type ReconcileDecisionKind = typeof RECONCILE_DECISION_KINDS[number];
 
 export type ReconcileWithdrawalInput = {
   id: string;
@@ -143,6 +163,8 @@ export type WithdrawalResult = ReconcileWithdrawalInput & {
   /** 받는 분 이름이 비슷한 공급사(확인 필요일 때 고를 수 있게) */
   candidates: string[];
   obligationIds: string[];
+  /** 공급사 지급 아님(status ignored)의 까닭 — 다른 상태는 null */
+  ignoreReason: ReconcileIgnoreReason | null;
 };
 
 export type InvoiceResult = ReconcileInvoiceInput & { supplierName: string | null; obligationIds: string[] };
@@ -304,9 +326,9 @@ export function reconcilePurchases(input: {
   const ordered = [...input.withdrawals].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
 
   const free = (payout: ReconcilePayoutInput) => !linkedTo.has(payoutId(payout));
-  const settle = (withdrawal: ReconcileWithdrawalInput, status: WithdrawalStatus, how: WithdrawalHow | null, supplierName: string | null, payouts: ReconcilePayoutInput[], candidates: string[] = []) => {
+  const settle = (withdrawal: ReconcileWithdrawalInput, status: WithdrawalStatus, how: WithdrawalHow | null, supplierName: string | null, payouts: ReconcilePayoutInput[], candidates: string[] = [], ignoreReason: ReconcileIgnoreReason = "other") => {
     for (const payout of payouts) linkedTo.set(payoutId(payout), [...(linkedTo.get(payoutId(payout)) ?? []), withdrawal.id]);
-    results.set(withdrawal.id, { ...withdrawal, status, how, supplierName, candidates, obligationIds: payouts.map(payoutId) });
+    results.set(withdrawal.id, { ...withdrawal, status, how, supplierName, candidates, obligationIds: payouts.map(payoutId), ignoreReason: status === "ignored" ? ignoreReason : null });
   };
   const pickPayout = (withdrawal: ReconcileWithdrawalInput, names: string[], days: number) => {
     const options = names.flatMap((name) => payoutsBySupplier.get(name) ?? [])
@@ -321,8 +343,8 @@ export function reconcilePurchases(input: {
   const pending: Pending[] = [];
   for (const withdrawal of ordered) {
     const decision = withdrawal.decision;
-    if (decision?.kind === "ignore") {
-      settle(withdrawal, "ignored", "decision", null, []);
+    if (decision?.kind === "ignore" || decision?.kind === "refund") {
+      settle(withdrawal, "ignored", "decision", null, [], [], decision.kind === "refund" ? "refund" : "other");
       continue;
     }
     if (decision?.kind === "supplier") {
@@ -332,8 +354,8 @@ export function reconcilePurchases(input: {
       continue;
     }
     const rule = withdrawal.counterpartyKey ? input.rules[withdrawal.counterpartyKey] : undefined;
-    if (rule?.kind === "ignore") {
-      settle(withdrawal, "ignored", "rule", null, []);
+    if (rule?.kind === "ignore" || rule?.kind === "refund") {
+      settle(withdrawal, "ignored", "rule", null, [], [], rule.kind === "refund" ? "refund" : "other");
       continue;
     }
     if (rule?.kind === "supplier") {
@@ -538,7 +560,8 @@ export type ReconcilePiece = {
   date: string;
   /** 출금한 달(지급 기록은 입금일의 달) */
   month: string;
-  kind: "supplier" | "unknown" | "ignored";
+  /** supplier 공급사 지급 · unknown 확인 필요 · ignored 공급사 지급 아님 · refund 매출처(위탁셀러) 환불 */
+  kind: "supplier" | "unknown" | "ignored" | "refund";
   /** 공급사(확인 필요·공급사 지급 아님은 null) */
   supplierName: string | null;
   obligationId: string | null;
@@ -599,7 +622,8 @@ export function reconcilePieces(result: ReconcileResult, bankFrom: string | null
   for (const withdrawal of result.withdrawals) {
     const month = withdrawal.date.slice(0, 7);
     if (withdrawal.status === "ignored" || withdrawal.status === "unknown") {
-      pieces.push({ withdrawalId: withdrawal.id, source: "bank", date: withdrawal.date, month, kind: withdrawal.status, supplierName: null, obligationId: null, status: null, manual: false, sent: withdrawal.amount, received: 0, deadline: null });
+      const kind = withdrawal.status === "unknown" ? "unknown" : withdrawal.ignoreReason === "refund" ? "refund" : "ignored";
+      pieces.push({ withdrawalId: withdrawal.id, source: "bank", date: withdrawal.date, month, kind, supplierName: null, obligationId: null, status: null, manual: false, sent: withdrawal.amount, received: 0, deadline: null });
       continue;
     }
     const owed = [...new Set(withdrawal.obligationIds)].map((id) => obligationById.get(id)).filter((obligation): obligation is ObligationResult => Boolean(obligation));
@@ -714,10 +738,13 @@ export type ReconcileInvoiceTally = ReconcileAmount & {
 
 export type ReconcileMonthRow = ReconcileTally & {
   month: string;
-  /** 그 달 통장 출금 전체(공급사 지급 · 확인 필요 · 공급사 지급 아님) */
+  /** 그 달 통장 출금 전체(공급사 지급 · 확인 필요 · 공급사 지급 아님 · 매출처 환불) */
   withdrawals: ReconcileAmount;
   unknown: ReconcileAmount;
+  /** 공급사 지급 아님(임대료·카드값… — 매출처 환불은 빼고) */
   ignored: ReconcileAmount;
+  /** 매출처(위탁셀러) 환불로 정한 출금(2026-12-15) */
+  refunds: ReconcileAmount;
   /** 지급 완료로 적었는데 통장 출금에서 못 찾은 지급(입금일이 그 달 — 통장 출금이 있는 첫날부터의 것만) */
   payoutsWithoutBank: ReconcileAmount;
   /** 그 달 작성일자 공급사 세금계산서(참고 — 보낸 돈과 맞춘 것은 received) */
@@ -765,6 +792,7 @@ export function reconcileMonthRows(result: ReconcileResult, pieces: ReconcilePie
       withdrawals: amountOfPieces(here.filter((piece) => piece.source === "bank")),
       unknown: amountOfPieces(here.filter((piece) => piece.kind === "unknown")),
       ignored: amountOfPieces(here.filter((piece) => piece.kind === "ignored")),
+      refunds: amountOfPieces(here.filter((piece) => piece.kind === "refund")),
       payoutsWithoutBank: amountOfObligations(withoutBank.filter((obligation) => obligationMonth(obligation) === month)),
       invoices: invoiceTally(result.invoices.filter((invoice) => invoice.supplierName && invoice.writeDate.slice(0, 7) === month), obligationById)
     };
@@ -813,12 +841,14 @@ export function reconcileSupplierRows(result: ReconcileResult, pieces: Reconcile
 // 표로 바꾸며 month=all(정산 시작 달 ~ 이번 달)과 목록 고르기를 더했습니다. 목록(출금·통장에서 못 찾은 지급·받은 세금계산서)은
 //  · supplier=공급사 → 그 공급사 것만(표에서 공급사를 펼칠 때)
 //  · list=unknown | ignored → 그 상태 출금만(받은 세금계산서·못 찾은 지급은 빈 목록 — 표 화면이 늘 부름)
+//    2026-12-15 두 번째: ignored = 공급사 지급 아님(매출처 환불은 빼고) · refund = 매출처(위탁셀러) 환불 ·
+//    decided = 고친 출금(직접 정함 + 같은 받는 분 규칙으로 정해진 것 — 최근 고친 것부터, '원래대로'로 되돌림)
 //  · 둘 다 없으면 예전처럼 그 기간 전부. 출금은 최근 것부터 RECONCILE_LIST_LIMIT 줄까지(withdrawalsTotal = 자르기 전 수)
 
-/** 정산 시작 달 ~ 이번 달 모두 */
+/** 출금 대조 시작 달(RECONCILE_START_DATE) ~ 이번 달 모두 */
 export const RECONCILE_ALL_MONTHS = "all";
-export type ReconcileListKind = "all" | "unknown" | "ignored";
-export const RECONCILE_LIST_KINDS: ReconcileListKind[] = ["all", "unknown", "ignored"];
+export type ReconcileListKind = "all" | "unknown" | "ignored" | "refund" | "decided";
+export const RECONCILE_LIST_KINDS: ReconcileListKind[] = ["all", "unknown", "ignored", "refund", "decided"];
 /** 출금 목록 최대 줄 수(서버 응답이 너무 커지지 않게) */
 export const RECONCILE_LIST_LIMIT = 500;
 
@@ -850,6 +880,9 @@ export type ReconcileInvoiceSummary = {
 
 export type ReconcilePayoutBrief = { id: string; supplierName: string; kind: "weekly" | "monthly" | "daily"; period: string; start: string; end: string; amount: number; paidOn: string | null };
 
+/** 이 출금의 받는 분에 걸린 같은 받는 분 규칙 — count = 이 규칙으로 정해진 출금 수(가져온 모든 달 · 직접 정한 출금은 빼고) */
+export type ReconcileRuleBrief = { kind: "ignore" | "refund" | "supplier"; supplierName: string | null; by: string | null; at: string | null; count: number };
+
 export type ReconcileWithdrawalRow = {
   id: string;
   date: string;
@@ -863,8 +896,15 @@ export type ReconcileWithdrawalRow = {
   how: WithdrawalHow | null;
   supplierName: string | null;
   candidates: string[];
-  /** 관리자가 직접 정함(공급사 아님·공급사 지정) — '원래대로'로 되돌릴 수 있음 */
+  /** 관리자가 직접 정함(공급사 아님·매출처 환불·공급사 지정) — '원래대로'로 되돌릴 수 있음 */
   decided: boolean;
+  /** 직접 정한 사람·때(decided일 때만) */
+  decidedBy: string | null;
+  decidedAt: string | null;
+  /** 공급사 지급 아님(status ignored)의 까닭 — other 공급사 지급 아님 · refund 매출처(위탁셀러) 환불 · 다른 상태는 null */
+  ignoreReason: ReconcileIgnoreReason | null;
+  /** 이 받는 분에 걸린 같은 받는 분 규칙(없으면 null) */
+  rule: ReconcileRuleBrief | null;
   /** 같은 받는 분 규칙을 걸 수 있는지(받는 분 글자가 있음) */
   rulable: boolean;
   payouts: ReconcilePayoutBrief[];
@@ -895,8 +935,18 @@ export type ReconcileSupplierInvoiceRow = {
   linked: boolean;
 };
 
+/** 출금 정하기 응답 — action = 방금 바꾼 것을 되돌리는 열쇠(POST …/reconcile/undo, 바뀐 것이 없으면 null · 하루 동안) */
+export type ReconcileDecideResult = { id: string; decision: ReconcileDecisionKind; supplierName: string | null; remembered: boolean; autoConfirmed: number; action: string | null };
+export type ReconcileUndoResult = { id: string; autoConfirmed: number };
+
+/** 고친 출금이 언제 정해졌는지(직접 정함 → 그때 · 같은 받는 분 규칙 → 규칙을 만든 때 · 저절로 대조한 출금은 null) — 최근 고친 것부터 줄 세울 때 */
+export function fixedAtOf(row: Pick<ReconcileWithdrawalRow, "decidedAt" | "how" | "rule">): string | null {
+  if (row.how === "decision") return row.decidedAt;
+  return row.how === "rule" ? row.rule?.at ?? null : null;
+}
+
 export type PurchaseReconcileView = {
-  /** "YYYY-MM" 또는 "all"(정산 시작 달 ~ 이번 달) */
+  /** "YYYY-MM" 또는 "all"(출금 대조 시작 달 ~ 이번 달) */
   month: string;
   /** 목록을 고른 방법(위 '화면 응답' 설명) */
   list: ReconcileListKind;
@@ -922,7 +972,12 @@ export type PurchaseReconcileView = {
     linked: number;
     noRecord: number;
     unknown: number;
+    /** 공급사 지급 아님(매출처 환불은 빼고) */
     ignored: number;
+    /** 매출처(위탁셀러) 환불 */
+    refunds: number;
+    /** 고친 출금(직접 정함 + 같은 받는 분 규칙) */
+    decided: number;
     received: number;
     partial: number;
     waiting: number;
