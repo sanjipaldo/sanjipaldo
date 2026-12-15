@@ -262,3 +262,10 @@
   .prc-card > strong { font-size: 22px; }
   .prc-card:not(.is-owed) > strong { font-size: 16px; }
 }
+
+/* 2026-12-15 알아 둘 것(파랑) — 통장 내역 전 지급을 지급 기록으로 셈 · 계좌는 등록됐는데 아직 출금이 없음 */
+.prc-notice.is-info { border-color: #c7d9f5; color: #1e3a5f; background: #f5f9ff; }
+.prc-notice.is-info > svg { color: #2563eb; }
+/* 통장 내역 전 지급 줄(지급 기록으로 셈 — 경고 아님) */
+.prc-d-row.is-before-bank { border-style: dashed; background: #fcfcfb; }
+.prc-d-row.is-before-bank .prc-d-what strong { color: var(--w-mute, #5d5d5b); }

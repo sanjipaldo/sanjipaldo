@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SUPPLIER_GOODS_INVOICE_KEY_PREFIX, SUPPLIER_PAID_KEY_PREFIX } from "@repo/shared/supplier-portal";
-import { counterpartyKeyOf, findSubsetSum, invoiceDeadline, nameCandidates, reconcileMonthRows, reconcilePieces, reconcilePurchases, reconcileSupplierRows, type PurchaseReconcileView, type ReconcilePayoutInput } from "@repo/shared/purchase-reconcile";
+import { bankCoverageStart, counterpartyKeyOf, findSubsetSum, invoiceDeadline, nameCandidates, reconcileMonthRows, reconcilePieces, reconcilePurchases, reconcileSupplierRows, type PurchaseReconcileView, type ReconcilePayoutInput, type ReconcileSyncState } from "@repo/shared/purchase-reconcile";
 
 process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "purchase-reconcile-")), "test.db")}`;
 const { default: app } = await import("../_core/create-app");
@@ -258,7 +258,9 @@ describe("공용 대조 규칙", () => {
       rules: {}
     });
     expect(result.obligations.filter((item) => item.supplierName === "라농장").map((item) => item.invoice.status)).toEqual(["partial", "partial"]);
-    const pieces = reconcilePieces(result);
+    const bankFrom = bankCoverageStart(result.withdrawals);
+    expect(bankFrom).toBe("2026-11-05");
+    const pieces = reconcilePieces(result, bankFrom);
     const byId = (id: string) => pieces.filter((piece) => piece.withdrawalId === id).map((piece) => [piece.status, Math.round(piece.sent), Math.round(piece.received), piece.manual]);
     expect(byId("a1")).toEqual([["received", 100_000, 100_000, false]]); // 같은 달 합계 250,000원 한 장 → 지급 금액 비율
     expect(byId("a2")).toEqual([["received", 150_000, 150_000, false]]);
@@ -268,11 +270,12 @@ describe("공용 대조 규칙", () => {
     expect(byId("d1")).toEqual([["partial", 100_000, 90_000, false]]); // 두 장(270,000원)을 두 지급이 함께 → 1 : 2
     expect(byId("d2")).toEqual([["partial", 200_000, 180_000, false]]);
     expect(byId("x1")).toEqual([[null, 999_000, 0, false]]);
-    const [december, november] = reconcileMonthRows(result, pieces, ["2026-12", "2026-11"], { hasBankData: true });
+    const [december, november] = reconcileMonthRows(result, pieces, ["2026-12", "2026-11"], { bankFrom });
     expect(november).toMatchObject({
       month: "2026-11",
       withdrawals: { count: 7, amount: 1_250_000 },
       sent: { count: 7, amount: 1_250_000 },
+      fromPayouts: { count: 0, amount: 0 },
       received: 1_220_000,
       diff: -30_000,
       manual: 300_000,
@@ -283,8 +286,8 @@ describe("공용 대조 규칙", () => {
     });
     expect(december).toMatchObject({ month: "2026-12", withdrawals: { count: 1, amount: 999_000 }, sent: { count: 0, amount: 0 }, received: 0, diff: 0, unknown: { count: 1, amount: 999_000 } });
     // 가져온 출금이 없으면 '통장에서 못 찾은 지급'을 세지 않음
-    expect(reconcileMonthRows(result, pieces, ["2026-11"], { hasBankData: false })[0].payoutsWithoutBank).toEqual({ count: 0, amount: 0 });
-    const rows = reconcileSupplierRows(result, pieces, "2026-11", { hasBankData: true, noBusinessNumber: (name) => name === "마농원" });
+    expect(reconcileMonthRows(result, pieces, ["2026-11"], { bankFrom: null })[0].payoutsWithoutBank).toEqual({ count: 0, amount: 0 });
+    const rows = reconcileSupplierRows(result, pieces, "2026-11", { bankFrom, noBusinessNumber: (name) => name === "마농원" });
     expect(rows.map((row) => [row.supplierName, row.status, row.sent.amount, row.received, row.diff])).toEqual([
       ["라농장", "partial", 300_000, 270_000, -30_000],
       ["가농원", "received", 250_000, 250_000, 0],
@@ -294,6 +297,82 @@ describe("공용 대조 규칙", () => {
     ]);
     expect(rows[4]).toMatchObject({ noBusinessNumber: true, payoutsWithoutBank: { count: 1, amount: 80_000 } });
     expect(rows[2].manual).toBe(300_000);
+  });
+
+  it("통장 내역 전 지급(2026-12-15 — 바로빌 계좌조회를 등록한 날부터만 출금이 있음): 첫 출금 전 지급은 지급 기록 금액을 보낸 돈으로 · 그 뒤 못 찾은 지급만 '통장에서 못 찾은 지급' · 통장 내역이 없으면 지급 기록 모두", () => {
+    const waiting = { status: "waiting" as const, approvalNo: null, issuedOn: null, confirmedBy: null };
+    const pay = (supplierName: string, period: string, amount: number, paidOn: string): ReconcilePayoutInput => {
+      const end = new Date(Date.parse(`${period}T00:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
+      return { supplierName, recordKey: `w:${period}`, kind: "weekly", period, start: period, end, paidOn, amount, amounts: [amount], goodsInvoice: waiting };
+    };
+    const out = (id: string, date: string, amount: number, who: string) => ({ id, date, time: "10:00", amount, parts: [who], counterpartyKey: counterpartyKeyOf([who]), decision: null });
+    const inv = (key: string, corpNum: string, writeDate: string, total: number) => ({ ntsSendKey: key, corpNum, corpName: "", writeDate, issueDate: writeDate, taxType: 3, supplyAmount: total, taxAmount: 0, totalAmount: total, modifyCode: "0", itemName: null });
+    const input = (withdrawals: ReturnType<typeof out>[]) => ({
+      today: "2026-12-15",
+      withdrawals,
+      payouts: [
+        pay("가농원", "2026-11-02", 100_000, "2026-11-10"), // 통장 내역 전 · 세금계산서 받음
+        pay("나상회", "2026-11-09", 300_000, "2026-11-20"), // 통장 내역 전 · 12월 10일 기한 지남(미발행)
+        pay("다유통", "2026-12-07", 200_000, "2026-12-12"), // 통장 출금과 맞음 · 기다리는 중
+        pay("라농장", "2026-12-07", 50_000, "2026-12-13") // 통장 내역이 있는 날 뒤인데 출금이 없음
+      ],
+      suppliers: [
+        { name: "가농원", businessNumber: "1000000001", names: ["가농원"] },
+        { name: "나상회", businessNumber: "1000000002", names: ["나상회"] },
+        { name: "다유통", businessNumber: "1000000003", names: ["다유통"] },
+        { name: "라농장", businessNumber: "1000000004", names: ["라농장"] }
+      ],
+      invoices: [inv("A", "1000000001", "2026-11-10", 100_000)],
+      rules: {}
+    });
+    const result = reconcilePurchases(input([out("w0", "2026-12-11", 1_000_000, "건물임대료"), out("w1", "2026-12-12", 200_000, "다유통")]));
+    const bankFrom = bankCoverageStart(result.withdrawals);
+    expect(bankFrom).toBe("2026-12-11");
+    const pieces = reconcilePieces(result, bankFrom);
+    expect(pieces.filter((piece) => piece.source === "payout").map((piece) => [piece.withdrawalId, piece.month, piece.supplierName, piece.status, piece.sent, Math.round(piece.received)])).toEqual([
+      ["pay:가농원|w:2026-11-02", "2026-11", "가농원", "received", 100_000, 100_000],
+      ["pay:나상회|w:2026-11-09", "2026-11", "나상회", "missing", 300_000, 0]
+    ]);
+    const [december, november] = reconcileMonthRows(result, pieces, ["2026-12", "2026-11"], { bankFrom });
+    expect(november).toMatchObject({
+      withdrawals: { count: 0, amount: 0 },
+      sent: { count: 2, amount: 400_000 },
+      fromPayouts: { count: 2, amount: 400_000 },
+      received: 100_000,
+      statuses: { missing: { count: 1, amount: 300_000 }, received: { count: 1, amount: 100_000 } },
+      payoutsWithoutBank: { count: 0, amount: 0 }
+    });
+    expect(december).toMatchObject({
+      withdrawals: { count: 2, amount: 1_200_000 },
+      sent: { count: 1, amount: 200_000 },
+      fromPayouts: { count: 0, amount: 0 },
+      unknown: { count: 1, amount: 1_000_000 },
+      payoutsWithoutBank: { count: 1, amount: 50_000 }
+    });
+    const rows = reconcileSupplierRows(result, pieces, ["2026-11", "2026-12"], { bankFrom, noBusinessNumber: () => false });
+    expect(rows.map((row) => [row.supplierName, row.status, row.sent.amount, row.fromPayouts.count, row.payoutsWithoutBank.count])).toEqual([
+      ["나상회", "missing", 300_000, 1, 0],
+      ["다유통", "waiting", 200_000, 0, 0],
+      ["가농원", "received", 100_000, 1, 0],
+      ["라농장", null, 0, 0, 1]
+    ]);
+    // 통장 내역이 하나도 없으면(계좌조회 전) 지급 기록 모두를 보낸 돈으로 — '통장에서 못 찾은 지급'은 없음
+    const bare = reconcilePurchases(input([]));
+    expect(bankCoverageStart(bare.withdrawals)).toBeNull();
+    const barePieces = reconcilePieces(bare, null);
+    expect(barePieces.map((piece) => [piece.source, piece.supplierName, piece.status])).toEqual([
+      ["payout", "가농원", "received"],
+      ["payout", "나상회", "missing"],
+      ["payout", "다유통", "waiting"],
+      ["payout", "라농장", "waiting"]
+    ]);
+    const bareRows = reconcileSupplierRows(bare, barePieces, ["2026-11", "2026-12"], { bankFrom: null, noBusinessNumber: () => false });
+    expect(bareRows.map((row) => [row.supplierName, row.status, row.sent.amount, row.payoutsWithoutBank.count])).toEqual([
+      ["나상회", "missing", 300_000, 0],
+      ["다유통", "waiting", 200_000, 0],
+      ["라농장", "waiting", 50_000, 0],
+      ["가농원", "received", 100_000, 0]
+    ]);
   });
 });
 
@@ -434,6 +513,50 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
     expect((await call(admin, "/admin/tax-invoices/reconcile?month=all&list=nope")).status).toBe(400);
     expect((await call(admin, "/admin/tax-invoices/reconcile?month=2026-13")).status).toBe(400);
     expect((await call(null, "/admin/tax-invoices/reconcile?month=all&list=unknown")).status).toBe(401);
+  });
+
+  it("계좌조회를 늦게 등록(2026-12-15): 통장 출금이 없으면 지급 기록으로 보낸 돈을 셈 · 첫 출금 전 지급도 지급 기록으로 · 받은 세금계산서 유무(hasInvoiceData)", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    type Line = [string, string | null, number, number, number];
+    const lines = (view: PurchaseReconcileView): Line[] => view.bySupplier.map((row) => [row.supplierName, row.status, row.sent.amount, row.fromPayouts.count, row.payoutsWithoutBank.count]);
+    // 가져오기 전: 통장 출금·세금계산서 없음 → 공급사 정산 지급 기록만으로(11월 들녘농원은 12월 10일 기한이 지나 미발행)
+    const before = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=all&list=unknown");
+    expect(before.ok, before.message).toBe(true);
+    expect(before.data).toMatchObject({ hasBankData: false, bankFrom: null, hasInvoiceData: false, payoutsWithoutBank: [], payoutsBeforeBank: [] });
+    expect(lines(before.data)).toEqual([
+      ["들녘농원", "missing", 800_000, 1, 0],
+      ["봄날농원", "waiting", 1_200_000, 1, 0],
+      ["바다상회", "waiting", 550_000, 1, 0],
+      ["하늘과수원", "waiting", 300_000, 1, 0],
+      ["구름유통", "waiting", 200_000, 1, 0]
+    ]);
+    const deul = await call<PurchaseReconcileView>(admin, `/admin/tax-invoices/reconcile?month=all&supplier=${encodeURIComponent("들녘농원")}`);
+    expect(deul.data.payoutsBeforeBank.map((row) => [row.supplierName, row.amount, row.paidOn, row.invoice.status])).toEqual([["들녘농원", 800_000, "2026-11-30", "missing"]]);
+    expect(deul.data.payoutsWithoutBank).toEqual([]);
+
+    // 계좌조회를 12월 10일에 등록해 그날 출금부터만 있음 → 그 전 지급은 지급 기록으로 · 세금계산서는 가져옴
+    bankPages = [[log("R-0104", "20261210090000", 2_000_000, "건물임대료", "12월분"), log("R-0105", "20261210113000", 700_000, "산들농장")]];
+    const synced = await call<ReconcileSyncState>(admin, "/admin/tax-invoices/reconcile/sync", "POST");
+    expect(synced.data.bank).toMatchObject({ ok: true, rows: 2 });
+    expect(synced.data.invoices).toMatchObject({ ok: true, rows: 6 });
+    const after = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=all&list=unknown");
+    expect(after.data).toMatchObject({ hasBankData: true, bankFrom: "2026-12-10", hasInvoiceData: true });
+    expect(lines(after.data)).toEqual([
+      ["들녘농원", "missing", 800_000, 1, 0],
+      ["산들농장", "partial", 700_000, 0, 0],
+      ["구름유통", "waiting", 200_000, 1, 0],
+      ["바다상회", "received", 550_000, 1, 0],
+      ["봄날농원", "received", 1_200_000, 1, 0],
+      ["하늘과수원", "received", 300_000, 1, 0]
+    ]);
+    const [december, november] = after.data.months;
+    expect(november).toMatchObject({ month: "2026-11", sent: { count: 1, amount: 800_000 }, fromPayouts: { count: 1, amount: 800_000 }, withdrawals: { count: 0, amount: 0 }, payoutsWithoutBank: { count: 0, amount: 0 } });
+    expect(december).toMatchObject({ month: "2026-12", fromPayouts: { count: 4, amount: 2_250_000 }, withdrawals: { count: 2, amount: 2_700_000 }, unknown: { count: 1, amount: 2_000_000 }, payoutsWithoutBank: { count: 0, amount: 0 } });
+    const spring = await call<PurchaseReconcileView>(admin, `/admin/tax-invoices/reconcile?month=all&supplier=${encodeURIComponent("봄날농원")}`);
+    expect(spring.data.withdrawals).toEqual([]);
+    expect(spring.data.payoutsBeforeBank.map((row) => [row.amount, row.paidOn, row.invoice.status, row.invoice.received])).toEqual([[1_200_000, "2026-12-08", "received", 1_200_000]]);
+    expect(spring.data.supplierInvoices.map((row) => row.total)).toEqual([1_200_000]);
   });
 
   it("운영 서버: 홈택스 세금계산서와 짝지어진 지급은 '발행 확인'을 저절로(승인번호·발행일 · 공급사 알림 기록은 그대로) · 다시 가져와도 한 번만", async () => {

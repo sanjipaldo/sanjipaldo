@@ -87,6 +87,15 @@ function stateNote(row: ReconcileSupplierRow) {
   return row.manual > 0 ? "직접 확인 포함" : "보낸 돈만큼 받음";
 }
 
+/** 보낸 돈 칸 아래 작은 글자 — 통장 내역 전 지급(바로빌 계좌조회를 등록하기 전)은 공급사 정산 입금 기록으로 셈 */
+function sentNote(row: ReconcileSupplierRow) {
+  const records = row.fromPayouts.count;
+  const bank = row.sent.count - records;
+  if (records === 0) return `출금 ${bank.toLocaleString("ko-KR")}건`;
+  if (bank <= 0) return `지급 기록 ${records.toLocaleString("ko-KR")}건`;
+  return `출금 ${bank.toLocaleString("ko-KR")}건 · 지급 기록 ${records.toLocaleString("ko-KR")}건`;
+}
+
 type DetailState = { view: PurchaseReconcileView | null; loading: boolean; error: string };
 
 function sumMonths(rows: ReconcileMonthRow[], pick: (row: ReconcileMonthRow) => { count: number; amount: number }) {
@@ -342,7 +351,7 @@ export function PurchaseReconcileAdmin() {
   const emptyText = !summary
     ? ""
     : rows.length === 0
-      ? (summary.hasBankData ? "이 기간에 공급사에 보낸 출금·받은 세금계산서가 없어요." : "아직 가져온 통장 출금이 없어요. 바로빌 계좌조회에 하나은행 계좌를 등록하면 매일 아침 저절로 가져와요.")
+      ? (summary.hasBankData ? "이 기간에 공급사에 보낸 출금·받은 세금계산서가 없어요." : "이 기간에 공급사 정산 입금 기록·받은 세금계산서가 없어요. 아직 가져온 통장 출금도 없어요 — 바로빌 계좌조회에 하나은행 계좌를 등록하면 매일 아침 저절로 가져와요.")
       : shownFilter === "todo" && !query
         ? "확인할 공급사가 없어요 — 보낸 돈마다 세금계산서를 모두 받았어요."
         : "찾는 공급사가 없어요.";
@@ -468,7 +477,7 @@ export function PurchaseReconcileAdmin() {
                         )}
                       </span>
                       <span className="prc-c-nums">
-                        <span className="prc-c-num prc-c-sent"><i className="prc-label">보낸 돈</i><b>{won(row.sent.amount)}</b><small>출금 {row.sent.count.toLocaleString("ko-KR")}건</small></span>
+                        <span className="prc-c-num prc-c-sent"><i className="prc-label">보낸 돈</i><b>{won(row.sent.amount)}</b><small>{sentNote(row)}</small></span>
                         <span className="prc-c-num prc-c-got"><i className="prc-label">받은 세금계산서</i><b>{won(row.received)}</b><small>{row.manual > 0 ? "직접 확인 포함" : row.invoices.count > 0 ? `${row.invoices.count.toLocaleString("ko-KR")}장` : "없음"}</small></span>
                         <span className={`prc-c-num prc-c-owed${!row.status ? " is-none" : owed > 0 ? " is-owed" : row.diff > 0 ? " is-plus" : " is-zero"}`}>
                           <i className="prc-label">못 받은 돈</i>
@@ -536,7 +545,7 @@ export function PurchaseReconcileAdmin() {
   );
 }
 
-/** 공급사 줄을 펼친 칸: 그 기간 통장 출금 · 통장에서 못 찾은 지급 · 받은 세금계산서 */
+/** 공급사 줄을 펼친 칸: 그 기간 통장 출금 · 통장에서 못 찾은 지급 · 통장 내역 전 지급(지급 기록으로 셈) · 받은 세금계산서 */
 function SupplierDetail({ name, state, busy, onDecide, onRetry }: {
   name: string;
   state: DetailState | null;
@@ -554,17 +563,21 @@ function SupplierDetail({ name, state, busy, onDecide, onRetry }: {
       </div>
     );
   }
-  const { withdrawals, payoutsWithoutBank, supplierInvoices } = state.view;
+  const { withdrawals, payoutsWithoutBank, payoutsBeforeBank, supplierInvoices, bankFrom } = state.view;
+  const records = payoutsBeforeBank.length;
   return (
     <div className="prc-detail" aria-label={`${name} 출금과 세금계산서`}>
       <div className="prc-d-sec">
-        <h4>통장 출금 <small>{withdrawals.length.toLocaleString("ko-KR")}건</small></h4>
-        {withdrawals.length === 0 && payoutsWithoutBank.length === 0
+        {records === 0
+          ? <h4>통장 출금 <small>{withdrawals.length.toLocaleString("ko-KR")}건</small></h4>
+          : <h4>보낸 돈 <small>{withdrawals.length > 0 ? `통장 출금 ${withdrawals.length.toLocaleString("ko-KR")}건 · ` : ""}지급 기록 {records.toLocaleString("ko-KR")}건{bankFrom ? ` · 통장 출금은 ${dayText(bankFrom)}부터` : " · 통장 출금은 아직 없음"}</small></h4>}
+        {withdrawals.length === 0 && payoutsWithoutBank.length === 0 && records === 0
           ? <p className="prc-empty-line">이 기간에 이 공급사로 나간 통장 출금이 없어요.</p>
           : (
             <ul className="prc-d-list">
               {withdrawals.map((row) => <DetailWithdrawal key={row.id} row={row} supplierName={name} busy={busy === row.id} onDecide={onDecide} />)}
               {payoutsWithoutBank.map((payout) => <DetailPayout key={payout.id} payout={payout} />)}
+              {payoutsBeforeBank.map((payout) => <DetailPayout key={payout.id} payout={payout} beforeBank bankFrom={bankFrom} />)}
             </ul>
           )}
       </div>

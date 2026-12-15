@@ -3,11 +3,12 @@
 // 만들며 이 파일로 옮겼습니다. 2026-12-15 관리자 요청("클로브처럼 원페이지로 — 출금했으면 공급사한테 세금계산서를 받았냐 안 받았냐")으로
 // 화면을 공급사 한 표로 바꾸며 부품도 작게 다시 만들었습니다.
 //  · 공급사를 펼친 칸의 출금 줄(DetailWithdrawal) · 통장에서 못 찾은 지급 줄(DetailPayout) · 받은 세금계산서 줄(DetailInvoice)
+//    (2026-12-15 바로빌 계좌조회를 늦게 등록해 그 전 지급은 지급 기록으로 셈 — DetailPayout beforeBank)
 //  · 누구에게 보낸 돈인지 모르는 출금 줄(LooseWithdrawal — 확인 필요 · 공급사 지급 아님)
 //  · 출금 정하기 창(DecideModal: 공급사에 보낸 돈 / 공급사 지급 아님 · 같은 받는 분 다음에도 · 원래대로 · 규칙 풀기)
-//  · 가져오기 상태 알림(SyncNotices) · 바로빌 화면 열기(useBarobillOpener)
+//  · 가져오기 상태 알림(SyncNotices — 문제는 주황 · 알아 둘 것은 파랑) · 바로빌 화면 열기(useBarobillOpener)
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Loader2, Scale, Undo2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Info, Loader2, Scale, Undo2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -142,16 +143,23 @@ export function DetailWithdrawal({ row, supplierName, busy, onDecide }: { row: R
   );
 }
 
-/** 공급사 정산에 지급 완료로 적었는데 가져온 통장 출금에서 못 찾은 지급 */
-export function DetailPayout({ payout }: { payout: ReconcilePayoutRow }) {
+/** 공급사 정산에 지급 완료로 적었는데 가져온 통장 출금에서 못 찾은 지급 ·
+ *  beforeBank = 통장 출금이 있는 첫날(bankFrom) 전 지급 — 통장과 맞춰 볼 수 없어 이 입금 기록을 보낸 돈으로 셈(경고 아님) */
+export function DetailPayout({ payout, beforeBank = false, bankFrom = null }: { payout: ReconcilePayoutRow; beforeBank?: boolean; bankFrom?: string | null }) {
+  const span = payout.start === payout.end ? shortDay(payout.start) : `${shortDay(payout.start)}~${shortDay(payout.end)}`;
+  const note = !beforeBank
+    ? "다른 계좌에서 보냈거나 입금 기록의 금액·날짜가 달라요"
+    : bankFrom
+      ? `통장 출금은 ${dayText(bankFrom)}부터 있어 공급사 정산 입금 기록으로 셌어요`
+      : "통장 출금을 아직 가져오지 않아 공급사 정산 입금 기록으로 셌어요";
   return (
-    <li className={`prc-d-row is-payout needs-${payout.invoice.status}`}>
+    <li className={`prc-d-row is-payout${beforeBank ? " is-before-bank" : ""} needs-${payout.invoice.status}`}>
       <span className="prc-d-when"><b>{payout.paidOn ? shortDay(payout.paidOn) : "모름"}</b><small>입금 기록</small></span>
       <span className="prc-d-what">
-        <strong>통장 출금에서 못 찾은 지급</strong>
-        <small>{payout.start === payout.end ? shortDay(payout.start) : `${shortDay(payout.start)}~${shortDay(payout.end)}`} 판매분 · 다른 계좌에서 보냈거나 입금 기록의 금액·날짜가 달라요</small>
+        <strong>{beforeBank ? "지급 기록 · 통장 내역 전" : "통장 출금에서 못 찾은 지급"}</strong>
+        <small>{span} 판매분 · {note}</small>
       </span>
-      <span className="prc-d-amount"><b>{won(payout.amount)}</b><small>입금 기록</small></span>
+      <span className="prc-d-amount"><b>{won(payout.amount)}</b><small>{beforeBank ? "보낸 돈" : "입금 기록"}</small></span>
       <InvoiceCell invoice={payout.invoice} />
       <span className="prc-d-act" />
     </li>
@@ -274,7 +282,12 @@ export function DecideModal({ row, suppliers, busy, onClose, onSubmit }: {
   );
 }
 
-/** 가져오기에 문제가 있을 때만 보이는 알림 줄(바로빌 준비 안 됨 · 통장 출금 · 홈택스 세금계산서 · 아직 안 가져옴) */
+type NoticeLine = { key: string; tone: "warn" | "info"; text: ReactNode; page?: "bank" | "hometax"; label?: string };
+
+const BAROBILL_PAGE_LABELS = { bank: "바로빌에서 계좌 등록", hometax: "홈택스 매입 조회 신청" } as const;
+
+/** 가져오기 알림 줄 — 문제(주황: 바로빌 준비 안 됨 · 아직 안 가져옴 · 통장 출금 · 홈택스 세금계산서)와
+ *  알아 둘 것(파랑: 통장 내역이 바로빌 계좌조회를 등록한 날부터라 그 전 지급은 공급사 정산 입금 기록으로 셈) */
 export function SyncNotices({ view, syncing, onOpen, opening }: {
   view: PurchaseReconcileView;
   syncing: boolean;
@@ -282,27 +295,43 @@ export function SyncNotices({ view, syncing, onOpen, opening }: {
   opening: "bank" | "hometax" | null;
 }) {
   const { sync } = view;
-  const lines: Array<{ key: string; text: ReactNode; page?: "bank" | "hometax" }> = [];
+  const lines: NoticeLine[] = [];
+  // 통장 내역 전이라 지급 기록으로 센 보낸 돈(모든 달)
+  const fromPayouts = view.months.reduce((sum, row) => sum + row.fromPayouts.count, 0);
+  const recordsNote = fromPayouts > 0 ? ` 그때까지 공급사에 보낸 돈 ${fromPayouts.toLocaleString("ko-KR")}건은 공급사 정산의 입금 기록으로 셌어요.` : "";
   if (!view.barobill.ready) {
-    lines.push({ key: "barobill", text: <>{view.barobill.problem} <Link to="/admin/taxInvoices">세금계산서 메뉴</Link></> });
+    lines.push({ key: "barobill", tone: "warn", text: <>{view.barobill.problem} <Link to="/admin/taxInvoices">세금계산서 메뉴</Link></> });
   } else if (!syncing && !sync.at) {
-    lines.push({ key: "never", text: "아직 바로빌에서 가져오지 않았어요. 오른쪽 위 '지금 가져오기'를 눌러 주세요." });
+    lines.push({ key: "never", tone: "warn", text: "아직 바로빌에서 가져오지 않았어요. 오른쪽 위 '지금 가져오기'를 눌러 주세요." });
   } else if (sync.at) {
-    if (sync.bank && !sync.bank.ok) lines.push({ key: "bank", text: <>통장 출금: {sync.bank.error ?? "가져오지 못했어요."}</>, page: "bank" });
-    else if (!view.hasBankData) lines.push({ key: "bank-empty", text: "아직 가져온 통장 출금이 없어요. 바로빌 계좌조회에 공급사에 보낼 때 쓰는 하나은행 계좌를 등록해 주세요(하나은행 빠른조회 필요).", page: "bank" });
-    if (sync.invoices && !sync.invoices.ok) lines.push({ key: "hometax", text: <>홈택스 매입 세금계산서: {sync.invoices.error ?? "가져오지 못했어요."}</>, page: "hometax" });
+    const accounts = sync.bank?.accounts ?? [];
+    if (sync.bank && !sync.bank.ok) {
+      lines.push({ key: "bank", tone: "warn", text: <>통장 출금: {sync.bank.error ?? "가져오지 못했어요."}{recordsNote}</>, page: "bank" });
+    } else if (!view.hasBankData && accounts.length > 0) {
+      const names = accounts.map((account) => `${account.bankName || "계좌"}(끝자리 ${account.tail})`).join(", ");
+      lines.push({ key: "bank-new", tone: "info", text: `바로빌 계좌조회에 ${names} 계좌가 등록돼 있어요. 아직 가져온 출금이 없어요 — 바로빌이 모은 출금은 매일 아침 8시(이 화면을 열 때는 30분마다) 가져와요.${recordsNote}`, page: "bank", label: "바로빌 계좌 보기" });
+    } else if (!view.hasBankData) {
+      lines.push({ key: "bank-empty", tone: "warn", text: `아직 가져온 통장 출금이 없어요. 바로빌 계좌조회에 공급사에 보낼 때 쓰는 하나은행 계좌를 등록해 주세요(하나은행 빠른조회 필요).${recordsNote}`, page: "bank" });
+    } else if (view.bankFrom && fromPayouts > 0) {
+      lines.push({ key: "bank-from", tone: "info", text: `통장 출금은 ${dayText(view.bankFrom)}부터 있어요.${recordsNote} 그 뒤 지급부터 통장 출금과 맞춰요.` });
+    }
+    if (sync.invoices && !sync.invoices.ok) {
+      lines.push({ key: "hometax", tone: "warn", text: <>홈택스 매입 세금계산서: {sync.invoices.error ?? "가져오지 못했어요."}</>, page: "hometax" });
+    } else if (!view.hasInvoiceData) {
+      lines.push({ key: "hometax-empty", tone: "warn", text: "받은 세금계산서를 아직 한 장도 가져오지 못했어요. 바로빌은 홈택스 매입 세금계산서를 매일 새벽에 모아요(신청한 다음 날부터) — 그 전까지 '미발행'·'기다리는 중'은 아직 확인 전이에요.", page: "hometax", label: "바로빌 홈택스 신청 보기" });
+    }
   }
   if (lines.length === 0) return null;
   return (
     <div className="prc-notices" role="status">
       {lines.map((line) => (
-        <p key={line.key} className="prc-notice">
-          <AlertTriangle size={15} aria-hidden="true" />
+        <p key={line.key} className={`prc-notice${line.tone === "info" ? " is-info" : ""}`} data-notice={line.key}>
+          {line.tone === "info" ? <Info size={15} aria-hidden="true" /> : <AlertTriangle size={15} aria-hidden="true" />}
           <span>{line.text}</span>
           {line.page && (
             <button type="button" className="outline-button" onClick={() => onOpen(line.page!)} disabled={opening !== null || !view.barobill.ready}>
               {opening === line.page ? <Loader2 size={14} className="prc-spin" aria-hidden="true" /> : <ExternalLink size={14} aria-hidden="true" />}
-              {line.page === "bank" ? " 바로빌에서 계좌 등록" : " 홈택스 매입 조회 신청"}
+              {" "}{line.label ?? BAROBILL_PAGE_LABELS[line.page]}
             </button>
           )}
         </p>

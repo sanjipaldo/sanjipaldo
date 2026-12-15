@@ -5,6 +5,7 @@
 //  · 줄을 누르면 그 공급사 출금·세금계산서(supplier=)가 펼쳐짐 · 대량이체는 그 공급사 몫 · 주소 ?supplier= · ?month=
 //  · 누구에게 보낸 돈인지 모르는 출금 칸 → 공급사 정하기 · 공급사 지급 아님(list=ignored) → 원래대로 · 규칙 풀기
 //  · 30분 넘게 안 가져왔으면 한 번 저절로 가져오기 · 지금 가져오기 · 바로빌 계좌 등록 창 · 바로빌 준비 안 됨 · 045 표가 없는 DB
+//  · 2026-12-15 바로빌 계좌조회를 늦게 등록: 통장 내역 전 지급은 지급 기록으로 셈(보낸 돈 칸 · 펼친 칸 · 알림) · 계좌는 등록됐는데 출금이 아직 없음 · 받은 세금계산서가 아직 없음
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -66,6 +67,7 @@ const MONTHS = [
     month: "2026-12",
     withdrawals: amount(7, 7_140_000),
     sent: amount(3, 2_400_000),
+    fromPayouts: amount(0, 0),
     received: 2_150_000,
     diff: -250_000,
     manual: 0,
@@ -80,6 +82,7 @@ const MONTHS = [
     month: "2026-11",
     withdrawals: amount(1, 800_000),
     sent: amount(1, 800_000),
+    fromPayouts: amount(0, 0),
     received: 0,
     diff: -800_000,
     manual: 0,
@@ -97,6 +100,7 @@ const supplierRow = (supplierName: string, businessNumber: string | null, status
   businessNumber,
   status,
   sent: amount(sent > 0 ? 1 : 0, sent),
+  fromPayouts: amount(0, 0),
   received: got,
   diff: got - sent,
   manual: 0,
@@ -132,9 +136,12 @@ function viewOf(partial: Record<string, unknown> = {}) {
     stale: false,
     barobill: { ready: true, problem: null },
     hasBankData: true,
+    bankFrom: "2026-11-30" as string | null,
+    hasInvoiceData: true,
     totals: { withdrawals: 8, withdrawalAmount: 7_940_000, linked: 3, noRecord: 1, unknown: 2, ignored: 2, received: 1, partial: 1, waiting: 1, missing: 1, missingAmount: 800_000 },
     withdrawals: [W.kim, W.rent],
     payoutsWithoutBank: [] as unknown[],
+    payoutsBeforeBank: [] as unknown[],
     supplierInvoices: [] as unknown[],
     otherInvoices: { count: 1, amount: 55_000 },
     open: { missing: 1, missingAmount: 800_000, months: ["2026-11"] },
@@ -464,10 +471,118 @@ describe("출금 대조 — 한 표", () => {
     expect(screen.queryByRole("list", { name: "공급사마다 보낸 돈과 받은 세금계산서" })).toBeNull();
     cleanup();
 
-    stubApi(routes({ summary: viewOf({ hasBankData: false, withdrawals: [], withdrawalsTotal: 0, bySupplier: [], months: MONTHS.map((row) => ({ ...row, unknown: amount(0, 0), ignored: amount(0, 0) })) }) }));
+    stubApi(routes({ summary: viewOf({ hasBankData: false, bankFrom: null, sync: { ...SYNC, bank: { ...SYNC.bank, rows: 0, accounts: [] } }, withdrawals: [], withdrawalsTotal: 0, bySupplier: [], months: MONTHS.map((row) => ({ ...row, unknown: amount(0, 0), ignored: amount(0, 0) })) }) }));
     renderPage();
-    expect(await screen.findByText(/아직 가져온 통장 출금이 없어요. 바로빌 계좌조회에 하나은행 계좌를 등록하면/)).toBeTruthy();
+    expect(await screen.findByText(/아직 가져온 통장 출금도 없어요 — 바로빌 계좌조회에 하나은행 계좌를 등록하면/)).toBeTruthy();
     expect(screen.getByText(/공급사에 보낼 때 쓰는 하나은행 계좌를 등록해 주세요/)).toBeTruthy();
     expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("0원");
+  });
+  // 2026-12-15: 바로빌 계좌조회를 오늘 등록 — 통장 출금은 12월 15일부터라 그 전 지급은 공급사 정산 입금 기록으로 셈
+  it("통장 내역 전 지급(바로빌 계좌조회를 12월 15일에 등록): 보낸 돈 칸 '지급 기록 N건' · 펼친 칸 '지급 기록 · 통장 내역 전' · 파란 알림", async () => {
+    const lateMonths = [
+      { ...MONTHS[0], withdrawals: amount(1, 1_200_000), sent: amount(3, 2_700_000), fromPayouts: amount(2, 1_500_000), unknown: amount(0, 0), ignored: amount(0, 0) },
+      { ...MONTHS[1], withdrawals: amount(0, 0), fromPayouts: amount(1, 800_000) }
+    ];
+    const lateRows = [
+      supplierRow("들녘농원", "777-81-00006", "missing", 800_000, 0, { deadline: "2026-12-10", fromPayouts: amount(1, 800_000) }),
+      supplierRow("구름유통", "666-81-00005", "waiting", 900_000, 0, { deadline: "2027-01-10", fromPayouts: amount(1, 900_000) }),
+      supplierRow("봄날농원", "220-81-00001", "received", 1_800_000, 1_800_000, { sent: amount(2, 1_800_000), fromPayouts: amount(1, 600_000) })
+    ];
+    const spring = withdrawal({ id: "acct|R9", date: "2026-12-15", time: "10:00", text: "봄날농원 · 인터넷", amount: 1_200_000, supplierName: "봄날농원", payouts: [payout("봄날농원", 1_200_000, "2026-12-15", "2026-12-07", "2026-12-13")], invoice: received(1_200_000, "20261213-41000000-00000009"), received: 1_200_000 });
+    const recordOf = (name: string, value: number, paidOn: string, start: string, end: string, invoice: Record<string, unknown>) => ({ ...payout(name, value, paidOn, start, end), kind: "weekly", period: start, invoice, noBusinessNumber: false });
+    const fieldRecord = recordOf("들녘농원", 800_000, "2026-11-30", "2026-11-01", "2026-11-30", { status: "missing", how: null, expected: 800_000, received: 0, deadline: "2026-12-10", invoices: [] });
+    const springRecord = recordOf("봄날농원", 600_000, "2026-12-01", "2026-11-23", "2026-11-29", received(600_000, "20261129-41000000-00000003"));
+    const base = { bankFrom: "2026-12-15", months: lateMonths, bySupplier: lateRows, withdrawals: [], withdrawalsTotal: 0 };
+    stubApi((url) => {
+      if (url.pathname !== API) return undefined;
+      const name = url.searchParams.get("supplier");
+      if (name === "들녘농원") return json(viewOf({ ...base, list: "all", supplier: name, payoutsBeforeBank: [fieldRecord] }));
+      if (name === "봄날농원") return json(viewOf({ ...base, list: "all", supplier: name, withdrawals: [spring], withdrawalsTotal: 1, payoutsBeforeBank: [springRecord] }));
+      return json(viewOf(base));
+    });
+    renderPage();
+    await waitFor(() => expect(names()).toEqual(["들녘농원", "구름유통"]));
+    // 보낸 돈 칸: 지급 기록으로만 · 통장 출금 + 지급 기록
+    expect(textOf(lineOf("들녘농원").querySelector(".prc-c-sent"))).toBe("보낸 돈800,000원지급 기록 1건");
+    fireEvent.change(select("상태"), { target: { value: "all" } });
+    expect(textOf(lineOf("봄날농원").querySelector(".prc-c-sent"))).toBe("보낸 돈1,800,000원출금 1건 · 지급 기록 1건");
+    // 파란 알림(문제 아님 — 버튼 없음)
+    const note = document.querySelector('[data-notice="bank-from"]') as HTMLElement;
+    expect(note.className).toContain("is-info");
+    expect(textOf(note)).toBe("통장 출금은 12월 15일부터 있어요. 그때까지 공급사에 보낸 돈 3건은 공급사 정산의 입금 기록으로 셌어요. 그 뒤 지급부터 통장 출금과 맞춰요.");
+    expect(within(note).queryByRole("button")).toBeNull();
+    // 못 받은 돈 카드에 지급 기록으로 센 돈도 들어감
+    expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("공급사 2곳1,700,000원");
+
+    // 펼친 칸: 지급 기록만
+    fireEvent.click(lineOf("들녘농원"));
+    const field = await screen.findByLabelText("들녘농원 출금과 세금계산서");
+    const record = (await within(field).findByText("지급 기록 · 통장 내역 전")).closest("li") as HTMLElement;
+    expect(textOf(field.querySelector("h4"))).toBe("보낸 돈 지급 기록 1건 · 통장 출금은 12월 15일부터");
+    expect(record.className).toContain("is-before-bank");
+    expect(textOf(record.querySelector(".prc-d-when"))).toBe("11.30입금 기록");
+    expect(within(record).getByText("11.1~11.30 판매분 · 통장 출금은 12월 15일부터 있어 공급사 정산 입금 기록으로 셌어요")).toBeTruthy();
+    expect(textOf(record.querySelector(".prc-d-amount"))).toBe("800,000원보낸 돈");
+    expect(textOf(record.querySelector(".prc-d-inv"))).toContain("미발행");
+    expect(within(field).queryByText("통장 출금에서 못 찾은 지급")).toBeNull();
+
+    // 펼친 칸: 통장 출금 + 지급 기록
+    fireEvent.click(lineOf("봄날농원"));
+    const springDetail = await screen.findByLabelText("봄날농원 출금과 세금계산서");
+    await within(springDetail).findByText("봄날농원 · 인터넷");
+    expect(textOf(springDetail.querySelector("h4"))).toBe("보낸 돈 통장 출금 1건 · 지급 기록 1건 · 통장 출금은 12월 15일부터");
+    const rows = Array.from(springDetail.querySelectorAll(".prc-d-list > li"));
+    expect(rows.map((row) => row.classList.contains("is-before-bank"))).toEqual([false, true]);
+    expect(textOf(rows[1].querySelector(".prc-d-inv"))).toContain("받음");
+  });
+
+  it("계좌는 바로빌에 등록됐는데 아직 출금이 없음 · 받은 세금계산서를 아직 한 장도 못 가져옴 → 파란 알림(계좌 끝자리) · 주황 알림 · 바로빌 홈택스 신청 창", async () => {
+    const recordMonths = [
+      { ...MONTHS[0], withdrawals: amount(0, 0), sent: amount(3, 2_400_000), fromPayouts: amount(3, 2_400_000), received: 0, diff: -2_400_000, unknown: amount(0, 0), ignored: amount(0, 0), invoices: { count: 0, amount: 0, unmatched: amount(0, 0) } },
+      { ...MONTHS[1], withdrawals: amount(0, 0), fromPayouts: amount(1, 800_000) }
+    ];
+    const recordRows = [supplierRow("들녘농원", "777-81-00006", "missing", 800_000, 0, { deadline: "2026-12-10", fromPayouts: amount(1, 800_000) })];
+    const fieldRecord = { ...payout("들녘농원", 800_000, "2026-11-30", "2026-11-01", "2026-11-30"), kind: "monthly", period: "2026-11", invoice: { status: "missing", how: null, expected: 800_000, received: 0, deadline: "2026-12-10", invoices: [] }, noBusinessNumber: false };
+    const base = {
+      hasBankData: false,
+      bankFrom: null,
+      hasInvoiceData: false,
+      sync: { ...SYNC, bank: { ...SYNC.bank, rows: 0 }, invoices: { ...SYNC.invoices, rows: 0 } },
+      months: recordMonths,
+      bySupplier: recordRows,
+      withdrawals: [],
+      withdrawalsTotal: 0
+    };
+    stubApi((url, method) => {
+      if (url.pathname === `${API}/barobill-url` && method === "POST") return json({ page: "hometax", url: "https://www.barobill.co.kr/hometax?token=xyz", env: "live" });
+      if (url.pathname !== API) return undefined;
+      const name = url.searchParams.get("supplier");
+      if (name) return json(viewOf({ ...base, list: "all", supplier: name, payoutsBeforeBank: [fieldRecord] }));
+      return json(viewOf(base));
+    });
+    renderPage();
+    await waitFor(() => expect(names()).toEqual(["들녘농원"]));
+    expect(textOf(lineOf("들녘농원").querySelector(".prc-c-sent"))).toBe("보낸 돈800,000원지급 기록 1건");
+    const bankNote = document.querySelector('[data-notice="bank-new"]') as HTMLElement;
+    expect(bankNote.className).toContain("is-info");
+    expect(textOf(bankNote.querySelector("span"))).toBe("바로빌 계좌조회에 하나은행(끝자리 1234) 계좌가 등록돼 있어요. 아직 가져온 출금이 없어요 — 바로빌이 모은 출금은 매일 아침 8시(이 화면을 열 때는 30분마다) 가져와요. 그때까지 공급사에 보낸 돈 4건은 공급사 정산의 입금 기록으로 셌어요.");
+    expect(within(bankNote).getByRole("button", { name: /바로빌 계좌 보기/ })).toBeTruthy();
+    expect(document.querySelector('[data-notice="bank-empty"]')).toBeNull();
+    const invoiceNote = document.querySelector('[data-notice="hometax-empty"]') as HTMLElement;
+    expect(invoiceNote.className).not.toContain("is-info");
+    expect(textOf(invoiceNote.querySelector("span"))).toContain("받은 세금계산서를 아직 한 장도 가져오지 못했어요.");
+    expect(textOf(invoiceNote.querySelector("span"))).toContain("그 전까지 '미발행'·'기다리는 중'은 아직 확인 전이에요.");
+    const fakeWindow = { document: { title: "", body: { textContent: "" } }, closed: false, location: { href: "" }, opener: {} as unknown, close: vi.fn() };
+    vi.spyOn(window, "open").mockImplementation(() => fakeWindow as unknown as Window);
+    fireEvent.click(within(invoiceNote).getByRole("button", { name: /바로빌 홈택스 신청 보기/ }));
+    await waitFor(() => expect(fakeWindow.location.href).toBe("https://www.barobill.co.kr/hometax?token=xyz"));
+    expect(callsTo("/barobill-url", "POST")[0].body).toEqual({ page: "hometax" });
+
+    // 펼친 칸: 통장 출금이 아직 없어 지급 기록으로
+    fireEvent.click(lineOf("들녘농원"));
+    const field = await screen.findByLabelText("들녘농원 출금과 세금계산서");
+    await within(field).findByText("지급 기록 · 통장 내역 전");
+    expect(textOf(field.querySelector("h4"))).toBe("보낸 돈 지급 기록 1건 · 통장 출금은 아직 없음");
+    expect(within(field).getByText("11.1~11.30 판매분 · 통장 출금을 아직 가져오지 않아 공급사 정산 입금 기록으로 셌어요")).toBeTruthy();
   });
 });
