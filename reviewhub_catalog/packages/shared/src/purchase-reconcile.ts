@@ -681,7 +681,9 @@ export type ReconcileMonthRow = ReconcileTally & {
 
 export type ReconcileSupplierRow = ReconcileTally & {
   supplierName: string;
-  /** 가장 나쁜 세금계산서 상태(그 달 보낸 돈이 없으면 null) */
+  /** 사업자등록번호("123-45-67890", 없으면 null — 2026-12-15 한 표 화면의 검색·이름 밑 글자) */
+  businessNumber: string | null;
+  /** 가장 나쁜 세금계산서 상태(그 기간 보낸 돈이 없으면 null) */
   status: ReconcileInvoiceStatus | null;
   noBusinessNumber: boolean;
   payoutsWithoutBank: ReconcileAmount;
@@ -723,22 +725,24 @@ export function reconcileMonthRows(result: ReconcileResult, pieces: ReconcilePie
   });
 }
 
-/** 그 달 공급사마다 — 미발행 → 금액 다름 → 기다리는 중 → 받음 → 보낸 돈 없음, 같으면 차이가 큰 것 · 이름 순 */
-export function reconcileSupplierRows(result: ReconcileResult, pieces: ReconcilePiece[], month: string, options: { hasBankData: boolean; noBusinessNumber: (supplierName: string) => boolean }): ReconcileSupplierRow[] {
+/** 그 기간 공급사마다 — 미발행 → 금액 다름 → 기다리는 중 → 받음 → 보낸 돈 없음, 같으면 차이가 큰 것 · 이름 순.
+ *  months = 한 달("2026-12") 또는 여러 달(2026-12-15 한 표 화면의 '모든 달' — 정산 시작 달 ~ 이번 달) */
+export function reconcileSupplierRows(result: ReconcileResult, pieces: ReconcilePiece[], months: string | string[], options: { hasBankData: boolean; noBusinessNumber: (supplierName: string) => boolean; businessNumberOf?: (supplierName: string) => string | null }): ReconcileSupplierRow[] {
   const obligationById = new Map(result.obligations.map((obligation) => [obligation.id, obligation]));
+  const period = new Set(Array.isArray(months) ? months : [months]);
   const piecesBy = new Map<string, ReconcilePiece[]>();
   for (const piece of pieces) {
-    if (piece.month !== month || piece.kind !== "supplier" || !piece.supplierName) continue;
+    if (!period.has(piece.month) || piece.kind !== "supplier" || !piece.supplierName) continue;
     piecesBy.set(piece.supplierName, [...(piecesBy.get(piece.supplierName) ?? []), piece]);
   }
   const withoutBankBy = new Map<string, ObligationResult[]>();
   for (const obligation of payoutsWithoutBankOf(result, options.hasBankData)) {
-    if (obligationMonth(obligation) !== month) continue;
+    if (!period.has(obligationMonth(obligation))) continue;
     withoutBankBy.set(obligation.supplierName, [...(withoutBankBy.get(obligation.supplierName) ?? []), obligation]);
   }
   const invoicesBy = new Map<string, InvoiceResult[]>();
   for (const invoice of result.invoices) {
-    if (!invoice.supplierName || invoice.writeDate.slice(0, 7) !== month) continue;
+    if (!invoice.supplierName || !period.has(invoice.writeDate.slice(0, 7))) continue;
     invoicesBy.set(invoice.supplierName, [...(invoicesBy.get(invoice.supplierName) ?? []), invoice]);
   }
   const names = [...new Set([...piecesBy.keys(), ...withoutBankBy.keys(), ...invoicesBy.keys()])];
@@ -748,6 +752,7 @@ export function reconcileSupplierRows(result: ReconcileResult, pieces: Reconcile
     const status = RECONCILE_STATUS_ORDER.find((item) => tally.statuses[item].count > 0) ?? null;
     return {
       supplierName,
+      businessNumber: options.businessNumberOf?.(supplierName) ?? null,
       ...tally,
       status,
       noBusinessNumber: options.noBusinessNumber(supplierName),
@@ -758,6 +763,18 @@ export function reconcileSupplierRows(result: ReconcileResult, pieces: Reconcile
 }
 
 // ── 화면 응답(GET /api/baljuora/admin/tax-invoices/reconcile?month) ─────────────────────────────
+// 2026-12-15 관리자 요청("클로브처럼 원페이지로 — 출금했으면 공급사한테 세금계산서를 받았냐 안 받았냐")으로 '출금 대조' 화면을 공급사 한
+// 표로 바꾸며 month=all(정산 시작 달 ~ 이번 달)과 목록 고르기를 더했습니다. 목록(출금·통장에서 못 찾은 지급·받은 세금계산서)은
+//  · supplier=공급사 → 그 공급사 것만(표에서 공급사를 펼칠 때)
+//  · list=unknown | ignored → 그 상태 출금만(받은 세금계산서·못 찾은 지급은 빈 목록 — 표 화면이 늘 부름)
+//  · 둘 다 없으면 예전처럼 그 기간 전부. 출금은 최근 것부터 RECONCILE_LIST_LIMIT 줄까지(withdrawalsTotal = 자르기 전 수)
+
+/** 정산 시작 달 ~ 이번 달 모두 */
+export const RECONCILE_ALL_MONTHS = "all";
+export type ReconcileListKind = "all" | "unknown" | "ignored";
+export const RECONCILE_LIST_KINDS: ReconcileListKind[] = ["all", "unknown", "ignored"];
+/** 출금 목록 최대 줄 수(서버 응답이 너무 커지지 않게) */
+export const RECONCILE_LIST_LIMIT = 500;
 
 export type ReconcileSyncPart = { ok: boolean; error: string | null; rows: number; from: string | null; to: string | null; partial: boolean };
 
@@ -833,7 +850,13 @@ export type ReconcileSupplierInvoiceRow = {
 };
 
 export type PurchaseReconcileView = {
+  /** "YYYY-MM" 또는 "all"(정산 시작 달 ~ 이번 달) */
   month: string;
+  /** 목록을 고른 방법(위 '화면 응답' 설명) */
+  list: ReconcileListKind;
+  supplier: string | null;
+  /** 출금 목록을 자르기 전 수(withdrawals는 최근 것부터 RECONCILE_LIST_LIMIT 줄까지) */
+  withdrawalsTotal: number;
   env: "test" | "live";
   /** migration 045 표가 있음(없으면 운영 배포 전) */
   ready: boolean;
@@ -865,6 +888,6 @@ export type PurchaseReconcileView = {
   suppliers: string[];
   /** 달마다(정산 시작 달 ~ 이번 달, 최근 달 먼저): 공급사에 보낸 돈 ↔ 받은 세금계산서('출금 대조' 메뉴) */
   months: ReconcileMonthRow[];
-  /** 고른 달 공급사마다(미발행 → 금액 다름 → 기다리는 중 → 받음 순) */
+  /** 고른 기간(한 달 또는 모든 달) 공급사마다(미발행 → 금액 다름 → 기다리는 중 → 받음 순) */
   bySupplier: ReconcileSupplierRow[];
 };

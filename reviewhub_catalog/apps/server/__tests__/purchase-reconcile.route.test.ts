@@ -383,6 +383,59 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
     expect(await goodsInvoice("하늘과수원", "w:2026-11-30")).toMatchObject({ status: "reported" });
   });
 
+  it("한 표 화면(2026-12-15): 모든 달(month=all) 공급사마다 · 표는 확인 필요 출금만(list=unknown) · 펼치면 그 공급사 출금·세금계산서(supplier=) · 공급사 지급 아님(list=ignored) · 사업자등록번호", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    await call(admin, "/admin/tax-invoices/reconcile/sync", "POST", {});
+    // 예전 주소(그 달 · 목록 전부)는 그대로
+    const december = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-12");
+    expect(december.data).toMatchObject({ month: "2026-12", list: "all", supplier: null, withdrawalsTotal: 5 });
+    expect(december.data.withdrawals).toHaveLength(5);
+
+    const summary = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=all&list=unknown");
+    expect(summary.ok, summary.message).toBe(true);
+    expect(summary.data).toMatchObject({ month: "all", list: "unknown", supplier: null, withdrawalsTotal: 1, payoutsWithoutBank: [], supplierInvoices: [] });
+    expect(summary.data.withdrawals.map((row) => [row.text, row.status])).toEqual([["건물임대료 · 12월분 · 인터넷", "unknown"]]);
+    // 합계는 목록과 상관없이 그 기간 전부(11월 1건 + 12월 5건)
+    expect(summary.data.totals).toMatchObject({ withdrawals: 6, linked: 4, noRecord: 1, unknown: 1, ignored: 0, missing: 1, missingAmount: 800_000 });
+    expect(summary.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11"]);
+    // 모든 달 공급사마다: 미발행(11월 들녘농원) → 금액 다름 → 기다리는 중 → 받음(이름 순)
+    expect(summary.data.bySupplier.map((row) => [row.supplierName, row.status, row.sent.amount, row.received, row.diff, row.businessNumber])).toEqual([
+      ["들녘농원", "missing", 800_000, 0, -800_000, "777-81-00006"],
+      ["산들농장", "partial", 700_000, 650_000, -50_000, "444-81-00003"],
+      ["구름유통", "waiting", 200_000, 0, -200_000, "666-81-00005"],
+      ["바다상회", "received", 550_000, 550_000, 0, "333-81-00002"],
+      ["봄날농원", "received", 1_200_000, 1_200_000, 0, "220-81-00001"],
+      ["하늘과수원", "received", 300_000, 300_000, 0, "555-81-00004"]
+    ]);
+    expect(summary.data.bySupplier[0]).toMatchObject({ deadline: "2026-12-10", statuses: { missing: { count: 1, amount: 800_000 } } });
+
+    // 펼치기: 그 공급사 출금(대량이체 포함) · 받은 세금계산서만
+    const cloud = await call<PurchaseReconcileView>(admin, `/admin/tax-invoices/reconcile?month=all&supplier=${encodeURIComponent("구름유통")}`);
+    expect(cloud.data).toMatchObject({ supplier: "구름유통", withdrawalsTotal: 1, supplierInvoices: [] });
+    expect(cloud.data.withdrawals.map((row) => row.text)).toEqual(["대량이체 · 2건 · 인터넷"]);
+    const sea = await call<PurchaseReconcileView>(admin, `/admin/tax-invoices/reconcile?month=all&supplier=${encodeURIComponent("바다상회")}`);
+    expect(sea.data.withdrawals.map((row) => row.text)).toEqual(["김철수 · 인터넷"]);
+    expect(sea.data.supplierInvoices.map((item) => [item.supplierName, item.total, item.linked])).toEqual([["바다상회", 330_000, true], ["바다상회", 220_000, true]]);
+    const field = await call<PurchaseReconcileView>(admin, `/admin/tax-invoices/reconcile?month=2026-11&supplier=${encodeURIComponent("들녘농원")}`);
+    expect(field.data.withdrawals.map((row) => [row.text, row.invoice?.status])).toEqual([["들녘농원 · 인터넷", "missing"]]);
+    expect(field.data.bySupplier.map((row) => row.supplierName)).toEqual(["들녘농원"]);
+
+    // 공급사 지급 아님으로 정하면 확인 필요 목록에서 빠지고 list=ignored 에 보임
+    const rent = summary.data.withdrawals[0];
+    await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: rent.id, decision: "ignore" });
+    const unknownAfter = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=all&list=unknown");
+    expect(unknownAfter.data.withdrawals).toEqual([]);
+    const ignored = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=all&list=ignored");
+    expect(ignored.data.withdrawals.map((row) => [row.text, row.status, row.decided])).toEqual([["건물임대료 · 12월분 · 인터넷", "ignored", true]]);
+    expect(ignored.data.totals).toMatchObject({ unknown: 0, ignored: 1 });
+
+    // 잘못된 값
+    expect((await call(admin, "/admin/tax-invoices/reconcile?month=all&list=nope")).status).toBe(400);
+    expect((await call(admin, "/admin/tax-invoices/reconcile?month=2026-13")).status).toBe(400);
+    expect((await call(null, "/admin/tax-invoices/reconcile?month=all&list=unknown")).status).toBe(401);
+  });
+
   it("운영 서버: 홈택스 세금계산서와 짝지어진 지급은 '발행 확인'을 저절로(승인번호·발행일 · 공급사 알림 기록은 그대로) · 다시 가져와도 한 번만", async () => {
     const admin = await adminToken();
     await seed(admin);

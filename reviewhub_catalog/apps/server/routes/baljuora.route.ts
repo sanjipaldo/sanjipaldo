@@ -977,11 +977,11 @@ baljuoraRouter.get("/admin/tax-invoices/goods", adminRoute, async (c) => {
 });
 
 // 통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서 대조(2026-12-14 — services/purchase-reconcile.ts, 매입처 탭 '출금 대조' 칸).
-// 그 달 대조(읽기만) · 바로빌에서 지금 가져오기(통장 출금 · 홈택스 매입 세금계산서 — 운영 서버면 짝지어진 지급의 '발행 확인'을 저절로) ·
+// 그 달·모든 달(month=all) 대조(읽기만 — 목록은 supplier=그 공급사만 · list=unknown|ignored 그 출금만, 2026-12-15 한 표 화면) · 바로빌에서 지금 가져오기(통장 출금 · 홈택스 매입 세금계산서 — 운영 서버면 짝지어진 지급의 '발행 확인'을 저절로) ·
 // 출금마다 '공급사 지급 아님' · '이 공급사' · 원래대로(+ 같은 받는 분은 다음부터도) · 바로빌 화면(계좌 등록 · 홈택스 매입 조회 신청, 60초 안에 열기).
 baljuoraRouter.get("/admin/tax-invoices/reconcile", adminRoute, async (c) => {
   try {
-    return c.json(apiSuccess(await getPurchaseReconcile(c.req.query("month"))));
+    return c.json(apiSuccess(await getPurchaseReconcile(c.req.query("month"), { supplier: c.req.query("supplier"), list: c.req.query("list") })));
   } catch (error) {
     return errorResponse(c, error);
   }

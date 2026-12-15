@@ -1,23 +1,23 @@
 // '출금 대조' 메뉴(PurchaseReconcileAdmin.tsx) 부품. 2026-12-14 처음에는 세금계산서 메뉴 매입처 탭 칸(tax-invoice-reconcile.tsx)이었고,
 // 같은 날 두 번째 요청("메뉴를 따로 만들어서 실시간 월별로 쭉 대조 — 통장 출금 금액 = 공급사(매입처)한테 받은 세금계산서")으로 메뉴를 따로
-// 만들며 이 파일로 옮겼습니다.
-//  · 출금 줄(WithdrawalItem: 날짜 · 받는 분·공급사 · 출금 ↔ 맞춘 세금계산서 금액 · 세금계산서 상태 · 정하기) · 세금계산서 상태 칸(InvoiceState)
+// 만들며 이 파일로 옮겼습니다. 2026-12-15 관리자 요청("클로브처럼 원페이지로 — 출금했으면 공급사한테 세금계산서를 받았냐 안 받았냐")으로
+// 화면을 공급사 한 표로 바꾸며 부품도 작게 다시 만들었습니다.
+//  · 공급사를 펼친 칸의 출금 줄(DetailWithdrawal) · 통장에서 못 찾은 지급 줄(DetailPayout) · 받은 세금계산서 줄(DetailInvoice)
+//  · 누구에게 보낸 돈인지 모르는 출금 줄(LooseWithdrawal — 확인 필요 · 공급사 지급 아님)
 //  · 출금 정하기 창(DecideModal: 공급사에 보낸 돈 / 공급사 지급 아님 · 같은 받는 분 다음에도 · 원래대로 · 규칙 풀기)
-//  · 가져오기 줄(SyncBar) · 받은 세금계산서 줄(SupplierInvoiceItem) · 바로빌 화면 열기(useBarobillOpener)
-import { useState } from "react";
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, ExternalLink, FileSearch, Landmark, Loader2, RefreshCw, Scale, ShieldCheck, Undo2 } from "lucide-react";
+//  · 가져오기 상태 알림(SyncNotices) · 바로빌 화면 열기(useBarobillOpener)
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Loader2, Scale, Undo2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
   INVOICE_MATCH_HOW_LABELS,
-  RECONCILE_INVOICE_STATUS_LABELS,
-  WITHDRAWAL_HOW_LABELS,
-  WITHDRAWAL_STATUS_LABELS,
   type PurchaseReconcileView,
   type ReconcileInvoiceStatus,
   type ReconcileInvoiceSummary,
   type ReconcilePayoutBrief,
+  type ReconcilePayoutRow,
   type ReconcileSupplierInvoiceRow,
-  type ReconcileSyncState,
   type ReconcileWithdrawalRow
 } from "@repo/shared/purchase-reconcile";
 import { apiFetch } from "@/lib/api";
@@ -28,7 +28,7 @@ import { shortDay } from "./settlement-labels";
 export const RECONCILE_API = "/baljuora/admin/tax-invoices/reconcile";
 
 export type ReconcileAttention = "unknown" | "missing" | "partial" | "waiting";
-/** 출금 줄 종류(거르기): 확인 필요 · 미발행 · 금액 다름 · 기다리는 중 · 맞음 · 공급사 지급 아님 */
+/** 출금 줄 종류: 확인 필요 · 미발행 · 금액 다름 · 기다리는 중 · 맞음 · 공급사 지급 아님 */
 export type ReconcileRowKind = ReconcileAttention | "received" | "ignored";
 
 /** 확인할 출금인지(무엇을 확인해야 하는지) — null이면 모두 맞음 또는 공급사 지급 아님 */
@@ -77,6 +77,9 @@ export function gapOf(diff: number): { tone: "same" | "minus" | "plus"; sign: st
     : { tone: "plus", sign: `+${won(value)}`, text: `${won(value)} 더 받음` };
 }
 
+/** 한 표 화면의 세금계산서 상태 글자(짧게) */
+export const STATUS_SHORT: Record<ReconcileInvoiceStatus, string> = { missing: "미발행", partial: "금액 다름", waiting: "기다리는 중", received: "받음" };
+
 export function StatusIcon({ status, size = 14 }: { status: ReconcileInvoiceStatus; size?: number }) {
   if (status === "received") return <CheckCircle2 size={size} aria-hidden="true" />;
   if (status === "missing") return <AlertTriangle size={size} aria-hidden="true" />;
@@ -84,88 +87,114 @@ export function StatusIcon({ status, size = 14 }: { status: ReconcileInvoiceStat
   return <Scale size={size} aria-hidden="true" />;
 }
 
-/** 세금계산서 상태 칸(출금 줄 · 통장에서 못 찾은 지급 줄 공용) — several = 지급 여러 개(대량이체)를 합쳐 봄 */
-export function InvoiceState({ invoice, ignored = false, several = false }: { invoice: ReconcileInvoiceSummary | null; ignored?: boolean; several?: boolean }) {
-  if (!invoice) {
-    return (
-      <div className="trc-inv is-none">
-        <span className="trc-chip is-none">{ignored ? "대조하지 않음" : "공급사를 정하면 대조해요"}</span>
-      </div>
-    );
-  }
-  return (
-    <div className={`trc-inv is-${invoice.status}`}>
-      <span className={`trc-chip is-${invoice.status}`}>
-        <StatusIcon status={invoice.status} />
-        {RECONCILE_INVOICE_STATUS_LABELS[invoice.status]}
-      </span>
-      <small>
-        {invoice.status === "received"
-          ? `${invoice.how ? INVOICE_MATCH_HOW_LABELS[invoice.how] : "받음"}${several ? ` · 받을 금액 ${won(invoice.expected)}` : ""}`
-          : invoice.status === "partial"
-            ? `받을 ${won(invoice.expected)} · 그 달 받은 ${won(invoice.received)}`
-            : invoice.status === "waiting"
-              ? `${dayText(invoice.deadline)}까지 받아야 해요${several ? ` · ${won(invoice.expected)}` : ""}`
-              : `${dayText(invoice.deadline)}이 지났어요 · 공급사에 발행을 요청해 주세요`}
-      </small>
-      {invoice.invoices.length > 0 && (
-        <ul className="trc-inv-list">
-          {invoice.invoices.slice(0, 3).map((item) => (
-            <li key={item.key}><span>{shortDay(item.writeDate)} {taxTypeText(item.taxType)}</span><b>{won(item.total)}</b><code>{item.key}</code></li>
-          ))}
-          {invoice.invoices.length > 3 && <li className="trc-more">외 {(invoice.invoices.length - 3).toLocaleString("ko-KR")}장</li>}
-        </ul>
-      )}
-    </div>
-  );
+export function StatusChip({ status }: { status: ReconcileInvoiceStatus }) {
+  return <em className={`prc-chip is-${status}`}><StatusIcon status={status} size={13} />{STATUS_SHORT[status]}</em>;
 }
 
-function MatchLine({ row }: { row: ReconcileWithdrawalRow }) {
+/** 세금계산서 상태 한 줄 설명(출금 줄 · 못 찾은 지급 줄) */
+function invoiceNote(invoice: ReconcileInvoiceSummary) {
+  if (invoice.status === "received") return invoice.how ? INVOICE_MATCH_HOW_LABELS[invoice.how] : "받음";
+  if (invoice.status === "partial") return `받을 ${won(invoice.expected)} · 받은 ${won(invoice.received)}`;
+  if (invoice.status === "waiting") return `${dayText(invoice.deadline)}까지 받아야 해요`;
+  return `${dayText(invoice.deadline)} 기한이 지났어요 — 공급사에 발행을 요청해 주세요`;
+}
+
+function InvoiceCell({ invoice, several = false }: { invoice: ReconcileInvoiceSummary | null; several?: boolean }) {
+  if (!invoice) return <span className="prc-d-inv"><em className="prc-chip is-none">공급사를 정하면 대조해요</em></span>;
   return (
-    <span className={`trc-match is-${row.status}`}>
-      <em>{WITHDRAWAL_STATUS_LABELS[row.status]}</em>
-      {row.how && row.status !== "unknown" ? <small>{WITHDRAWAL_HOW_LABELS[row.how]}</small> : null}
-      {row.supplierName ? <><ArrowRight size={13} aria-hidden="true" /><b>{row.supplierName}</b></> : null}
+    <span className={`prc-d-inv is-${invoice.status}`}>
+      <StatusChip status={invoice.status} />
+      <small>{invoiceNote(invoice)}{several && invoice.status !== "partial" ? ` · 함께 받을 ${won(invoice.expected)}` : ""}</small>
+      {invoice.invoices.length > 0 && (
+        <small className="prc-d-keys">
+          {invoice.invoices.slice(0, 2).map((item) => `${shortDay(item.writeDate)} ${won(item.total)} · ${item.key}`).join(" / ")}
+          {invoice.invoices.length > 2 ? ` 외 ${(invoice.invoices.length - 2).toLocaleString("ko-KR")}장` : ""}
+        </small>
+      )}
     </span>
   );
 }
 
-/** 출금 줄. focusSupplier = 공급사별 대조에서 고른 공급사(대량이체면 그 공급사 몫을 함께 보여 줌) */
-export function WithdrawalItem({ row, busy, onDecide, focusSupplier = null }: { row: ReconcileWithdrawalRow; busy: boolean; onDecide: (row: ReconcileWithdrawalRow) => void; focusSupplier?: string | null }) {
+/** 공급사를 펼친 칸의 출금 줄. supplierName = 펼친 공급사(대량이체면 그 공급사 몫을 보여 줌) */
+export function DetailWithdrawal({ row, supplierName, busy, onDecide }: { row: ReconcileWithdrawalRow; supplierName: string; busy: boolean; onDecide: (row: ReconcileWithdrawalRow) => void }) {
+  const share = row.shares.find((item) => item.supplierName === supplierName) ?? null;
+  const mine = row.payouts.filter((payout) => payout.supplierName === supplierName);
   const attention = reconcileAttention(row);
-  const paid = isSupplierPayment(row);
-  const gap = gapOf(row.received - row.amount);
-  const focus = focusSupplier ? row.shares.find((share) => share.supplierName === focusSupplier) ?? null : null;
   return (
-    <li className={`trc-row is-${row.status}${attention ? ` needs-${attention}` : ""}`}>
-      <div className="trc-when">
-        <b>{shortDay(row.date)}</b>
-        <small>{row.time}</small>
-        <small className="trc-account">{row.account}</small>
-      </div>
-      <div className="trc-who">
-        <strong className="trc-text">{row.text || "(받는 분 글자 없음)"}</strong>
-        <MatchLine row={row} />
-        {row.payouts.length > 0 && <small className="trc-payouts">{row.payouts.map(payoutText).join(" + ")}</small>}
-        {focus && <small className="trc-note">{focus.supplierName} 몫: 보낸 돈 {won(focus.sent)} · 세금계산서 {won(focus.received)}</small>}
-        {row.status === "no_record" && <small className="trc-note">공급사 정산에 이 금액의 지급 기록이 없어요 — 통장 출금 금액을 받을 세금계산서로 봐요.</small>}
-        {row.status === "unknown" && row.candidates.length > 0 && <small className="trc-note">이름이 비슷한 공급사: {row.candidates.join(", ")}</small>}
-        {row.noBusinessNumber && <small className="trc-note is-warn">이 공급사는 사업자등록번호가 없어 세금계산서를 찾을 수 없어요 — 공급사 관리에서 넣어 주세요.</small>}
-      </div>
-      <div className="trc-amount">
-        <span>출금</span>
-        <b>{won(row.amount)}</b>
-        {paid && <small className="trc-got">세금계산서 {won(row.received)}</small>}
-        {paid && gap.tone !== "same" && <small className={`trc-gap is-${gap.tone}`}>{gap.text}</small>}
-      </div>
-      <InvoiceState invoice={row.invoice} ignored={row.status === "ignored"} several={row.payouts.length > 1} />
-      <div className="trc-actions">
-        {row.decided ? <span className="trc-tag">직접 정함</span> : row.how === "rule" ? <span className="trc-tag">같은 받는 분 규칙</span> : null}
-        <button type="button" className={row.status === "unknown" ? "primary-action trc-decide" : "outline-button trc-decide"} onClick={() => onDecide(row)} disabled={busy}>
-          {busy ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : null}
-          {row.status === "unknown" ? "어디에 보낸 돈인지 정하기" : "고치기"}
+    <li className={`prc-d-row${attention ? ` needs-${attention}` : ""}`}>
+      <span className="prc-d-when"><b>{shortDay(row.date)}</b><small>{row.time}</small></span>
+      <span className="prc-d-what">
+        <strong>{row.text || "(받는 분 글자 없음)"}</strong>
+        {mine.length > 0 && <small>{mine.map((payout) => (payout.start === payout.end ? shortDay(payout.start) : `${shortDay(payout.start)}~${shortDay(payout.end)}`)).join(", ")} 판매분 정산</small>}
+        {share && <small>대량이체 {won(row.amount)} 중 이 공급사 몫</small>}
+        {row.status === "no_record" && <small>공급사 정산에 이 금액의 지급 기록이 없어 출금 금액으로 맞춰요</small>}
+        {row.noBusinessNumber && <small className="is-warn">사업자등록번호가 없어 세금계산서를 찾을 수 없어요 — 공급사 관리에서 넣어 주세요</small>}
+      </span>
+      <span className="prc-d-amount"><b>{won(share ? share.sent : row.amount)}</b><small>보낸 돈</small></span>
+      <InvoiceCell invoice={row.invoice} several={row.payouts.length > 1} />
+      <span className="prc-d-act">
+        {row.decided ? <small>직접 정함</small> : row.how === "rule" ? <small>같은 받는 분 규칙</small> : null}
+        <button type="button" className="prc-link-button" onClick={() => onDecide(row)} disabled={busy}>
+          {busy ? <Loader2 size={13} className="prc-spin" aria-hidden="true" /> : null}고치기
         </button>
-      </div>
+      </span>
+    </li>
+  );
+}
+
+/** 공급사 정산에 지급 완료로 적었는데 가져온 통장 출금에서 못 찾은 지급 */
+export function DetailPayout({ payout }: { payout: ReconcilePayoutRow }) {
+  return (
+    <li className={`prc-d-row is-payout needs-${payout.invoice.status}`}>
+      <span className="prc-d-when"><b>{payout.paidOn ? shortDay(payout.paidOn) : "모름"}</b><small>입금 기록</small></span>
+      <span className="prc-d-what">
+        <strong>통장 출금에서 못 찾은 지급</strong>
+        <small>{payout.start === payout.end ? shortDay(payout.start) : `${shortDay(payout.start)}~${shortDay(payout.end)}`} 판매분 · 다른 계좌에서 보냈거나 입금 기록의 금액·날짜가 달라요</small>
+      </span>
+      <span className="prc-d-amount"><b>{won(payout.amount)}</b><small>입금 기록</small></span>
+      <InvoiceCell invoice={payout.invoice} />
+      <span className="prc-d-act" />
+    </li>
+  );
+}
+
+export function DetailInvoice({ item }: { item: ReconcileSupplierInvoiceRow }) {
+  return (
+    <li className={`prc-d-row is-invoice${item.linked ? "" : " needs-partial"}`}>
+      <span className="prc-d-when"><b>{shortDay(item.writeDate)}</b><small>작성일</small></span>
+      <span className="prc-d-what">
+        <strong>{taxTypeText(item.taxType)}{item.itemName ? ` · ${item.itemName}` : ""}</strong>
+        <small className="prc-d-key">{item.key}{item.modified ? " · 수정세금계산서" : ""}{item.late ? " · 지연발급" : ""}</small>
+      </span>
+      <span className="prc-d-amount"><b>{won(item.total)}</b><small>{item.tax ? `세액 ${won(item.tax)} 포함` : "합계"}</small></span>
+      <span className="prc-d-inv">
+        {item.linked
+          ? <em className="prc-chip is-received"><CheckCircle2 size={13} aria-hidden="true" />출금과 맞음</em>
+          : <em className="prc-chip is-partial"><Scale size={13} aria-hidden="true" />짝 없음</em>}
+        {!item.linked && <small>금액이 맞는 출금·지급을 못 찾았어요</small>}
+      </span>
+      <span className="prc-d-act" />
+    </li>
+  );
+}
+
+/** 누구에게 보낸 돈인지 모르는 출금(확인 필요) · 공급사 지급 아님으로 뺀 출금 */
+export function LooseWithdrawal({ row, busy, onDecide }: { row: ReconcileWithdrawalRow; busy: boolean; onDecide: (row: ReconcileWithdrawalRow) => void }) {
+  const unknown = row.status === "unknown";
+  return (
+    <li className={`prc-loose-row${unknown ? " is-unknown" : " is-ignored"}`}>
+      <span className="prc-d-when"><b>{shortDay(row.date)}</b><small>{row.time}</small></span>
+      <span className="prc-d-what">
+        <strong>{row.text || "(받는 분 글자 없음)"}</strong>
+        <small>{row.account}{unknown && row.candidates.length > 0 ? ` · 이름이 비슷한 공급사: ${row.candidates.join(", ")}` : ""}{!unknown ? (row.decided ? " · 직접 정함" : row.how === "rule" ? " · 같은 받는 분 규칙" : "") : ""}</small>
+      </span>
+      <span className="prc-d-amount"><b>{won(row.amount)}</b></span>
+      <span className="prc-d-act">
+        <button type="button" className={unknown ? "primary-action prc-decide" : "outline-button prc-decide"} onClick={() => onDecide(row)} disabled={busy}>
+          {busy ? <Loader2 size={14} className="prc-spin" aria-hidden="true" /> : null}
+          {unknown ? "공급사 정하기" : "고치기"}
+        </button>
+      </span>
     </li>
   );
 }
@@ -196,7 +225,7 @@ export function DecideModal({ row, suppliers, busy, onClose, onSubmit }: {
         <div className="sa-modal-actions">
           <button type="button" className="outline-button" onClick={onClose} disabled={busy}>닫기</button>
           <button type="button" className="primary-action" disabled={busy || !ready} onClick={() => onSubmit(choice === "ignore" ? { decision: "ignore", remember } : { decision: "supplier", supplierName, remember })}>
-            {busy ? <Loader2 size={15} className="tix-spin" aria-hidden="true" /> : null} 저장
+            {busy ? <Loader2 size={15} className="prc-spin" aria-hidden="true" /> : null} 저장
           </button>
         </div>
       )}
@@ -245,71 +274,40 @@ export function DecideModal({ row, suppliers, busy, onClose, onSubmit }: {
   );
 }
 
-export function SyncBar({ view, syncing, onSync, onOpen, opening }: {
+/** 가져오기에 문제가 있을 때만 보이는 알림 줄(바로빌 준비 안 됨 · 통장 출금 · 홈택스 세금계산서 · 아직 안 가져옴) */
+export function SyncNotices({ view, syncing, onOpen, opening }: {
   view: PurchaseReconcileView;
   syncing: boolean;
-  onSync: () => void;
   onOpen: (page: "bank" | "hometax") => void;
   opening: "bank" | "hometax" | null;
 }) {
-  const sync: ReconcileSyncState = view.sync;
-  const bank = sync.bank;
-  const invoices = sync.invoices;
+  const { sync } = view;
+  const lines: Array<{ key: string; text: ReactNode; page?: "bank" | "hometax" }> = [];
+  if (!view.barobill.ready) {
+    lines.push({ key: "barobill", text: <>{view.barobill.problem} <Link to="/admin/taxInvoices">세금계산서 메뉴</Link></> });
+  } else if (!syncing && !sync.at) {
+    lines.push({ key: "never", text: "아직 바로빌에서 가져오지 않았어요. 오른쪽 위 '지금 가져오기'를 눌러 주세요." });
+  } else if (sync.at) {
+    if (sync.bank && !sync.bank.ok) lines.push({ key: "bank", text: <>통장 출금: {sync.bank.error ?? "가져오지 못했어요."}</>, page: "bank" });
+    else if (!view.hasBankData) lines.push({ key: "bank-empty", text: "아직 가져온 통장 출금이 없어요. 바로빌 계좌조회에 공급사에 보낼 때 쓰는 하나은행 계좌를 등록해 주세요(하나은행 빠른조회 필요).", page: "bank" });
+    if (sync.invoices && !sync.invoices.ok) lines.push({ key: "hometax", text: <>홈택스 매입 세금계산서: {sync.invoices.error ?? "가져오지 못했어요."}</>, page: "hometax" });
+  }
+  if (lines.length === 0) return null;
   return (
-    <div className={`trc-sync${!view.barobill.ready ? " is-blocked" : ""}`}>
-      <div className="trc-sync-text">
-        {!view.barobill.ready ? (
-          <p className="trc-sync-line is-warn"><AlertTriangle size={15} aria-hidden="true" /><span>{view.barobill.problem}</span></p>
-        ) : syncing ? (
-          <p className="trc-sync-line"><Loader2 size={15} className="tix-spin" aria-hidden="true" /><span>바로빌에서 통장 출금·홈택스 매입 세금계산서를 가져오는 중…</span></p>
-        ) : !sync.at ? (
-          <p className="trc-sync-line"><Clock3 size={15} aria-hidden="true" /><span>아직 가져오지 않았어요. '지금 가져오기'를 눌러 주세요.</span></p>
-        ) : (
-          <>
-            <p className="trc-sync-line"><RefreshCw size={15} aria-hidden="true" /><span>마지막으로 가져온 때 <b>{stampText(sync.at)}</b>{sync.trigger === "cron" ? " (매일 아침 저절로)" : ""}{sync.env === "test" ? <em className="trc-env">바로빌 시험 서버 자료</em> : null}</span></p>
-            <p className={`trc-sync-line${bank && !bank.ok ? " is-warn" : ""}`}>
-              <Landmark size={15} aria-hidden="true" />
-              {bank && bank.ok ? (
-                <span>통장 출금 <b>{bank.rows.toLocaleString("ko-KR")}건</b>{bank.from && bank.to ? ` (${shortDay(bank.from)}~${shortDay(bank.to)})` : ""} · {bank.accounts.map((account) => `${account.bankName} ${account.tail}`).join(", ")}{bank.partial ? " · 일부만 — 다음 가져오기에서 이어서" : ""}</span>
-              ) : (
-                <span>통장 출금: {bank?.error ?? "가져오지 못했어요."}</span>
-              )}
-              {bank && !bank.ok && <button type="button" className="outline-button" onClick={() => onOpen("bank")} disabled={opening !== null}>{opening === "bank" ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : <ExternalLink size={14} aria-hidden="true" />} 바로빌에서 계좌 등록</button>}
-            </p>
-            <p className={`trc-sync-line${invoices && !invoices.ok ? " is-warn" : ""}`}>
-              <FileSearch size={15} aria-hidden="true" />
-              {invoices && invoices.ok ? (
-                <span>홈택스 매입 세금계산서·계산서 <b>{invoices.rows.toLocaleString("ko-KR")}장</b>{invoices.from && invoices.to ? ` (작성일 ${shortDay(invoices.from)}~${shortDay(invoices.to)})` : ""}{invoices.partial ? " · 일부만 — 다음 가져오기에서 이어서" : ""}</span>
-              ) : (
-                <span>홈택스 매입 세금계산서: {invoices?.error ?? "가져오지 못했어요."}</span>
-              )}
-              {invoices && !invoices.ok && <button type="button" className="outline-button" onClick={() => onOpen("hometax")} disabled={opening !== null}>{opening === "hometax" ? <Loader2 size={14} className="tix-spin" aria-hidden="true" /> : <ExternalLink size={14} aria-hidden="true" />} 홈택스 매입 조회 신청</button>}
-            </p>
-            {sync.autoConfirmed > 0 && <p className="trc-sync-line is-good"><ShieldCheck size={15} aria-hidden="true" /><span>홈택스 자료와 맞은 물품 대금 세금계산서 <b>{sync.autoConfirmed.toLocaleString("ko-KR")}건</b>을 저절로 '발행 확인'했어요.</span></p>}
-          </>
-        )}
-      </div>
-      <button type="button" className="outline-button trc-sync-button" onClick={onSync} disabled={syncing || !view.barobill.ready}>
-        <RefreshCw size={14} className={syncing ? "tix-spin" : ""} aria-hidden="true" /> 지금 가져오기
-      </button>
+    <div className="prc-notices" role="status">
+      {lines.map((line) => (
+        <p key={line.key} className="prc-notice">
+          <AlertTriangle size={15} aria-hidden="true" />
+          <span>{line.text}</span>
+          {line.page && (
+            <button type="button" className="outline-button" onClick={() => onOpen(line.page!)} disabled={opening !== null || !view.barobill.ready}>
+              {opening === line.page ? <Loader2 size={14} className="prc-spin" aria-hidden="true" /> : <ExternalLink size={14} aria-hidden="true" />}
+              {line.page === "bank" ? " 바로빌에서 계좌 등록" : " 홈택스 매입 조회 신청"}
+            </button>
+          )}
+        </p>
+      ))}
     </div>
-  );
-}
-
-export function SupplierInvoiceItem({ item }: { item: ReconcileSupplierInvoiceRow }) {
-  return (
-    <li className={`trc-irow${item.linked ? " is-linked" : ""}`}>
-      <div className="trc-when"><b>{shortDay(item.writeDate)}</b><small>작성일</small></div>
-      <div className="trc-who">
-        <strong className="trc-text">{item.supplierName}</strong>
-        <small className="trc-payouts">{taxTypeText(item.taxType)}{item.itemName ? ` · ${item.itemName}` : ""}{item.modified ? " · 수정세금계산서" : ""}{item.late ? " · 지연발급" : ""}</small>
-        <code className="trc-key">{item.key}</code>
-      </div>
-      <div className="trc-amount"><span>합계</span><b>{won(item.total)}</b><small>공급가 {won(item.supply)}{item.tax ? ` · 세액 ${won(item.tax)}` : ""}</small></div>
-      <div className="trc-inv">
-        <span className={`trc-chip ${item.linked ? "is-received" : "is-partial"}`}>{item.linked ? <><CheckCircle2 size={14} aria-hidden="true" /> 지급과 맞음</> : <><Scale size={14} aria-hidden="true" /> 짝 없음</>}</span>
-      </div>
-    </li>
   );
 }
 

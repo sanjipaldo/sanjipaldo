@@ -14,7 +14,7 @@
 //  · 기록(console)에는 계좌번호·금액·받는 분 이름을 남기지 않습니다(건수만).
 import { createHash } from "node:crypto";
 import { and, eq, gte, ne, sql } from "drizzle-orm";
-import { isTaxInvoiceMonth, monthsBetween } from "@repo/shared/tax-invoice-records";
+import { formatTaxBusinessNumber, isTaxInvoiceMonth, monthsBetween } from "@repo/shared/tax-invoice-records";
 import { seoulDateKey } from "@repo/shared/supplier-portal";
 import {
   addDays,
@@ -22,6 +22,9 @@ import {
   counterpartyKeyOf,
   digitsOnly,
   formatApprovalNo,
+  RECONCILE_ALL_MONTHS,
+  RECONCILE_LIST_KINDS,
+  RECONCILE_LIST_LIMIT,
   reconcileMonthRows,
   reconcilePieces,
   reconcilePurchases,
@@ -32,6 +35,7 @@ import {
   type ReconcileDecision,
   type ReconcileInvoiceInput,
   type ReconcileInvoiceSummary,
+  type ReconcileListKind,
   type ReconcilePayoutBrief,
   type ReconcilePayoutInput,
   type ReconcilePiece,
@@ -602,15 +606,25 @@ async function barobillReadiness(): Promise<{ ready: boolean; problem: string | 
   return { ready: true, problem: null };
 }
 
-/** 그 달 대조(읽기만 — 값을 바꾸지 않음). 출금 = 그 달 출금 · 세금계산서 상태 = 그 달에 보낸 것 */
-export async function getPurchaseReconcile(monthInput: unknown): Promise<PurchaseReconcileView> {
-  if (!isTaxInvoiceMonth(monthInput)) fail("달을 YYYY-MM 형식으로 골라 주세요.");
-  const month = monthInput;
+/** 그 기간 대조(읽기만 — 값을 바꾸지 않음). month = "YYYY-MM" 또는 "all"(정산 시작 달 ~ 이번 달).
+ *  출금 = 그 기간 출금 · 세금계산서 상태 = 그 기간에 보낸 것. 목록은 supplier(그 공급사 것만) · list(unknown·ignored 출금만) —
+ *  2026-12-15 한 표 화면: 표는 list=unknown으로 가볍게 읽고, 공급사를 펼칠 때 supplier=로 그 공급사 출금·세금계산서를 읽음 */
+export async function getPurchaseReconcile(monthInput: unknown, options: { supplier?: unknown; list?: unknown } = {}): Promise<PurchaseReconcileView> {
+  const all = monthInput === RECONCILE_ALL_MONTHS;
+  if (!all && !isTaxInvoiceMonth(monthInput)) fail("달을 YYYY-MM 형식(모든 달은 all)으로 골라 주세요.");
+  const month = all ? RECONCILE_ALL_MONTHS : String(monthInput);
+  const listInput = options.list === undefined || options.list === null || options.list === "" ? "all" : options.list;
+  if (!RECONCILE_LIST_KINDS.includes(listInput as ReconcileListKind)) fail("목록 종류를 확인해 주세요(all · unknown · ignored).");
+  const list = listInput as ReconcileListKind;
+  const supplier = typeof options.supplier === "string" && options.supplier.trim() ? options.supplier.trim().slice(0, 120) : null;
   const env = barobillEnv();
   const [ready, sync, barobill] = await Promise.all([purchaseReconcileReady(), readReconcileSync(), barobillReadiness()]);
   const stale = !sync.at || sync.env !== env || Date.now() - Date.parse(sync.at) > STALE_MS;
   const empty: PurchaseReconcileView = {
     month,
+    list,
+    supplier,
+    withdrawalsTotal: 0,
     env,
     ready,
     sync,
@@ -633,10 +647,20 @@ export async function getPurchaseReconcile(monthInput: unknown): Promise<Purchas
   const obligationById = new Map(result.obligations.map((obligation) => [obligation.id, obligation]));
   const invoiceByKey = new Map(data.invoiceRows.map((row) => [row.ntsSendKey, row]));
   const bankById = new Map(data.bankRows.map((row) => [row.id, row]));
-  const businessOf = new Map(data.suppliers.map((supplier) => [supplier.name, supplier.businessNumber]));
+  const businessOf = new Map(data.suppliers.map((item) => [item.name, item.businessNumber]));
   const noBusiness = (name: string | null) => Boolean(name) && (businessOf.get(name!) ?? "").length !== 10;
-  const inMonth = (date: string | null) => Boolean(date && date.slice(0, 7) === month);
+  const businessNumberOf = (name: string) => {
+    const digits = businessOf.get(name) ?? "";
+    return digits.length === 10 ? formatTaxBusinessNumber(digits) : null;
+  };
   const hasBankData = data.bankRows.length > 0;
+  // 기간: 한 달 또는 정산 시작 달 ~ 이번 달
+  const firstMonth = settlementStartDate().slice(0, 7);
+  const lastMonth = data.today.slice(0, 7);
+  const allMonths = monthsBetween(firstMonth, lastMonth >= firstMonth ? lastMonth : firstMonth);
+  const periodMonths = all ? allMonths : [month];
+  const period = new Set(periodMonths);
+  const inPeriod = (date: string | null) => Boolean(date && period.has(date.slice(0, 7)));
   // 달마다 · 공급사마다 합계(출금 한 줄을 지급마다 나눈 조각으로 — 공용 규칙 3)
   const pieces = reconcilePieces(result);
   const piecesOf = new Map<string, ReconcilePiece[]>();
@@ -652,51 +676,56 @@ export async function getPurchaseReconcile(monthInput: unknown): Promise<Purchas
     }
     return [...bySupplier.values()].map((share) => ({ ...share, sent: Math.round(share.sent), received: Math.round(share.received) }));
   };
-  const firstMonth = settlementStartDate().slice(0, 7);
-  const lastMonth = data.today.slice(0, 7);
-  const months = reconcileMonthRows(result, pieces, monthsBetween(firstMonth, lastMonth >= firstMonth ? lastMonth : firstMonth).reverse(), { hasBankData });
-  const bySupplier = reconcileSupplierRows(result, pieces, month, { hasBankData, noBusinessNumber: (name) => noBusiness(name) });
+  const months = reconcileMonthRows(result, pieces, [...allMonths].reverse(), { hasBankData });
+  const bySupplier = reconcileSupplierRows(result, pieces, periodMonths, { hasBankData, noBusinessNumber: (name) => noBusiness(name), businessNumberOf });
 
-  const withdrawals = result.withdrawals
-    .filter((item) => inMonth(item.date))
-    .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time))
-    .map((item) => {
-      const row = bankById.get(item.id)!;
-      const owed = item.obligationIds.map((id) => obligationById.get(id)).filter((obligation): obligation is ObligationResult => Boolean(obligation));
-      const names = [...new Set(owed.map((obligation) => obligation.supplierName))];
-      const shares = sharesOf(item.id);
-      return {
-        id: item.id,
-        date: item.date,
-        time: item.time,
-        amount: item.amount,
-        account: `${row.bankName ?? "계좌"} ${row.accountTail}`,
-        text: item.parts.join(" · "),
-        status: item.status,
-        how: item.how,
-        supplierName: item.supplierName,
-        candidates: item.candidates,
-        decided: row.decision !== null,
-        rulable: Boolean(item.counterpartyKey),
-        payouts: owed.map(payoutBrief).filter((brief): brief is ReconcilePayoutBrief => Boolean(brief)),
-        invoice: invoiceSummary(owed, invoiceByKey),
-        noBusinessNumber: names.some((name) => noBusiness(name)),
-        received: Math.round((piecesOf.get(item.id) ?? []).reduce((sum, piece) => sum + piece.received, 0)),
-        shares: shares.length > 1 ? shares : []
-      };
-    });
+  const owedOf = (item: { obligationIds: string[] }) => item.obligationIds.map((id) => obligationById.get(id)).filter((obligation): obligation is ObligationResult => Boolean(obligation));
+  const periodItems = result.withdrawals.filter((item) => inPeriod(item.date));
+  const pickedItems = periodItems
+    .filter((item) => (supplier
+      ? item.supplierName === supplier || owedOf(item).some((obligation) => obligation.supplierName === supplier)
+      : list === "all" || item.status === list))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time));
+  const withdrawals = pickedItems.slice(0, RECONCILE_LIST_LIMIT).map((item) => {
+    const row = bankById.get(item.id)!;
+    const owed = owedOf(item);
+    const names = [...new Set(owed.map((obligation) => obligation.supplierName))];
+    const shares = sharesOf(item.id);
+    return {
+      id: item.id,
+      date: item.date,
+      time: item.time,
+      amount: item.amount,
+      account: `${row.bankName ?? "계좌"} ${row.accountTail}`,
+      text: item.parts.join(" · "),
+      status: item.status,
+      how: item.how,
+      supplierName: item.supplierName,
+      candidates: item.candidates,
+      decided: row.decision !== null,
+      rulable: Boolean(item.counterpartyKey),
+      payouts: owed.map(payoutBrief).filter((brief): brief is ReconcilePayoutBrief => Boolean(brief)),
+      invoice: invoiceSummary(owed, invoiceByKey),
+      noBusinessNumber: names.some((name) => noBusiness(name)),
+      received: Math.round((piecesOf.get(item.id) ?? []).reduce((sum, piece) => sum + piece.received, 0)),
+      shares: shares.length > 1 ? shares : []
+    };
+  });
 
-  // 그 달에 보낸 것(지급 기록 입금일 · 지급 기록 없는 출금일)의 세금계산서 상태
-  const monthObligations = result.obligations.filter((obligation) => inMonth(obligation.paidOn ?? obligation.end));
-  const payoutsWithoutBank = hasBankData
-    ? monthObligations.filter((obligation) => obligation.source === "payout" && obligation.withdrawalIds.length === 0).map((obligation) => ({
-      ...payoutBrief(obligation)!,
-      invoice: invoiceSummary([obligation], invoiceByKey)!,
-      noBusinessNumber: noBusiness(obligation.supplierName)
-    }))
+  // 그 기간에 보낸 것(지급 기록 입금일 · 지급 기록 없는 출금일)의 세금계산서 상태 — 못 찾은 지급·받은 세금계산서 목록은 전부 또는 그 공급사만
+  const listsWanted = supplier !== null || list === "all";
+  const periodObligations = result.obligations.filter((obligation) => inPeriod(obligation.paidOn ?? obligation.end));
+  const payoutsWithoutBank = hasBankData && listsWanted
+    ? periodObligations
+      .filter((obligation) => obligation.source === "payout" && obligation.withdrawalIds.length === 0 && (!supplier || obligation.supplierName === supplier))
+      .map((obligation) => ({
+        ...payoutBrief(obligation)!,
+        invoice: invoiceSummary([obligation], invoiceByKey)!,
+        noBusinessNumber: noBusiness(obligation.supplierName)
+      }))
     : [];
-  const supplierInvoices = result.invoices
-    .filter((invoice) => invoice.supplierName && inMonth(invoice.writeDate))
+  const supplierInvoices = !listsWanted ? [] : result.invoices
+    .filter((invoice) => invoice.supplierName && inPeriod(invoice.writeDate) && (!supplier || invoice.supplierName === supplier))
     .sort((a, b) => b.writeDate.localeCompare(a.writeDate) || a.supplierName!.localeCompare(b.supplierName!, "ko") || a.ntsSendKey.localeCompare(b.ntsSendKey))
     .map((invoice) => {
       const row = invoiceByKey.get(invoice.ntsSendKey);
@@ -716,24 +745,26 @@ export async function getPurchaseReconcile(monthInput: unknown): Promise<Purchas
         linked: invoice.obligationIds.some((id) => obligationById.get(id)?.invoice.status === "received")
       };
     });
-  const others = result.invoices.filter((invoice) => !invoice.supplierName && inMonth(invoice.writeDate));
+  const others = result.invoices.filter((invoice) => !invoice.supplierName && inPeriod(invoice.writeDate));
   const missingAll = result.obligations.filter((obligation) => obligation.invoice.status === "missing");
-  const count = (status: string) => monthObligations.filter((obligation) => obligation.invoice.status === status).length;
+  const count = (status: string) => periodObligations.filter((obligation) => obligation.invoice.status === status).length;
+  const countWithdrawals = (status: string) => periodItems.filter((item) => item.status === status).length;
   return {
     ...empty,
+    withdrawalsTotal: pickedItems.length,
     hasBankData,
     totals: {
-      withdrawals: withdrawals.length,
-      withdrawalAmount: withdrawals.reduce((sum, item) => sum + item.amount, 0),
-      linked: withdrawals.filter((item) => item.status === "linked").length,
-      noRecord: withdrawals.filter((item) => item.status === "no_record").length,
-      unknown: withdrawals.filter((item) => item.status === "unknown").length,
-      ignored: withdrawals.filter((item) => item.status === "ignored").length,
+      withdrawals: periodItems.length,
+      withdrawalAmount: periodItems.reduce((sum, item) => sum + item.amount, 0),
+      linked: countWithdrawals("linked"),
+      noRecord: countWithdrawals("no_record"),
+      unknown: countWithdrawals("unknown"),
+      ignored: countWithdrawals("ignored"),
       received: count("received"),
       partial: count("partial"),
       waiting: count("waiting"),
       missing: count("missing"),
-      missingAmount: monthObligations.filter((obligation) => obligation.invoice.status === "missing").reduce((sum, obligation) => sum + obligation.amount, 0)
+      missingAmount: periodObligations.filter((obligation) => obligation.invoice.status === "missing").reduce((sum, obligation) => sum + obligation.amount, 0)
     },
     withdrawals,
     payoutsWithoutBank,
@@ -744,7 +775,7 @@ export async function getPurchaseReconcile(monthInput: unknown): Promise<Purchas
       missingAmount: missingAll.reduce((sum, obligation) => sum + obligation.amount, 0),
       months: [...new Set(missingAll.map((obligation) => (obligation.paidOn ?? obligation.end).slice(0, 7)))].sort()
     },
-    suppliers: data.suppliers.map((supplier) => supplier.name).sort((a, b) => a.localeCompare(b, "ko")),
+    suppliers: data.suppliers.map((item) => item.name).sort((a, b) => a.localeCompare(b, "ko")),
     months,
     bySupplier
   };
