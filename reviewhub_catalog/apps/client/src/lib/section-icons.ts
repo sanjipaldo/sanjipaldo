@@ -29,6 +29,8 @@ export const ADMIN_SECTION_ICONS = {
   taxInvoices: { name: "receipt", tone: "violet" },
   // 출금 대조(2026-12-14): 세금계산서 다음, 통장(하나은행) 출금이라 은행 그림
   purchaseReconcile: { name: "bank", tone: "violet" },
+  // 입/출금 계좌 조회(2026-12-15): 출금 대조 다음, 통장에 들어온 돈을 보는 메뉴라 받은 편지함(들어옴) 그림
+  bankAccount: { name: "inbox-tray", tone: "violet" },
   supplierRequests: { name: "clipboard", tone: "violet" },
   sourcing: { name: "handshake", tone: "violet" },
   notices: { name: "loudspeaker", tone: "teal" },

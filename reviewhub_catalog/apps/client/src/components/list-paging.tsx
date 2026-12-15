@@ -28,9 +28,10 @@ export type ListPaging = { page: number; pageCount: number; pageSize: number; to
 /** 위 오른쪽 '페이지당 N개씩 보기'가 쓰는 값 */
 export type ListPageSizeState = { pageSize: number; setPageSize: (value: number) => void; storageKey?: string };
 
-/** 목록을 한 번에 받는 화면의 쪽 나누기 상태. 페이지당 개수(기본 10개)는 이 브라우저에 기억합니다(storageKey). */
-export function useListPaging<T>(items: T[], storageKey: string, max = LIST_PAGE_SIZE_MAX) {
-  const [pageSize, setPageSizeState] = useState(() => readStoredPageSize(storageKey, LIST_PAGE_SIZE, max));
+/** 목록을 한 번에 받는 화면의 쪽 나누기 상태. 페이지당 개수(기본 10개 — fallback으로 바꿀 수 있음, 입/출금 계좌 조회는 20개)는
+ *  이 브라우저에 기억합니다(storageKey). */
+export function useListPaging<T>(items: T[], storageKey: string, max = LIST_PAGE_SIZE_MAX, fallback = LIST_PAGE_SIZE) {
+  const [pageSize, setPageSizeState] = useState(() => readStoredPageSize(storageKey, fallback, max));
   const [page, setPage] = useState(1);
   const listRef = useRef<HTMLDivElement>(null);
   const pageCount = Math.max(1, Math.ceil(items.length / pageSize));

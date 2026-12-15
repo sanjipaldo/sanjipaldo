@@ -173,7 +173,8 @@ function dateOf(value: string): string | null {
   return digits.length >= 8 ? `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}` : null;
 }
 
-type BankAccountInfo = { num: string; bankName: string; alias: string };
+/** 바로빌 등록 계좌(계좌번호 전체는 서버 안에서만 — 화면·기록에는 열쇠·끝 4자리만). cycle = 수집주기(MINUTE10 … DAY1, 모르면 "") */
+export type BankAccountInfo = { num: string; bankName: string; alias: string; cycle: string };
 
 /** 계좌를 가르는 열쇠(계좌번호 SHA-256 앞 16자리) — 저장·화면에는 계좌번호 전체 대신 이것과 끝 4자리만 */
 export function bankAccountKey(num: string) {
@@ -191,7 +192,7 @@ export function parseBankAccounts(xml: string): { code: number | null; accounts:
     }
     const num = digitsOnly(raw);
     if (!num || accounts.some((account) => account.num === num)) continue;
-    accounts.push({ num, bankName: (text(block, "BankName") || text(block, "BankCode")).slice(0, 30), alias: text(block, "Alias").slice(0, 50) });
+    accounts.push({ num, bankName: (text(block, "BankName") || text(block, "BankCode")).slice(0, 30), alias: text(block, "Alias").slice(0, 50), cycle: text(block, "CollectCycle").slice(0, 12) });
   }
   return { code: null, accounts };
 }
@@ -330,7 +331,7 @@ async function upsertInvoices(rows: Array<typeof purchaseTaxInvoices.$inferInser
 
 const ymd = (date: string) => date.replace(/-/g, "");
 
-function httpMessage(error: unknown) {
+export function httpMessage(error: unknown) {
   if (error instanceof BarobillHttpError) return error.message;
   if (error instanceof DatabaseError) return error.message;
   return "바로빌에 연결하지 못했어요. 잠시 뒤 다시 해 주세요.";
@@ -645,7 +646,8 @@ function payoutBrief(obligation: ObligationResult): ReconcilePayoutBrief | null 
   return { id: obligation.id, supplierName: payout.supplierName, kind: payout.kind, period: payout.period, start: payout.start, end: payout.end, amount: payout.amount, paidOn: payout.paidOn };
 }
 
-async function barobillReadiness(): Promise<{ ready: boolean; problem: string | null }> {
+/** 바로빌을 부르기 전 준비물(연동인증키 · 바로빌 아이디) — 바로빌에 묻지 않고 봄(입/출금 계좌 조회도 씀) */
+export async function barobillReadiness(): Promise<{ ready: boolean; problem: string | null }> {
   if (!String(process.env.BAROBILL_CERT_KEY ?? "").trim()) return { ready: false, problem: "서버에 바로빌 연동인증키가 없어요(Vercel 환경 변수 BAROBILL_CERT_KEY)." };
   const settings = await readBarobillSettings();
   if (!settings.userId) return { ready: false, problem: "세금계산서 메뉴의 '바로빌 연결' 칸에서 두고홀딩스 바로빌 아이디를 먼저 넣어 주세요." };

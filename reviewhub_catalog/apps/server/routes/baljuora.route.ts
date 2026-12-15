@@ -82,6 +82,8 @@ import { listGoodsInvoiceReceipts } from "../services/goods-invoice-receipts";
 import { decideWithdrawal, getPurchaseReconcile, getReconcileBarobillUrl, syncPurchaseReconcile, undoReconcileDecision } from "../services/purchase-reconcile";
 import { RECONCILE_DECISION_KINDS } from "@repo/shared/purchase-reconcile";
 import { getSellerSettlementCheck } from "../services/seller-settlement";
+import { BANK_LOG_MEMO_MAX } from "@repo/shared/bank-account-log";
+import { getBankAccountBarobillUrl, getBankAccountLog, saveBankLogMemo } from "../services/bank-account-log";
 
 export const baljuoraRouter = new Hono();
 // 관리자 저장·책갈피 결과가 성공하면 공개 단가표 "바뀜 표시"를 새로 적습니다(services/catalog-version.ts).
@@ -1030,6 +1032,40 @@ baljuoraRouter.post("/admin/tax-invoices/reconcile/barobill-url", adminRoute, as
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "열 바로빌 화면을 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess(await getReconcileBarobillUrl(parsed.data.page)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 입/출금 계좌 조회(2026-12-15 — services/bank-account-log.ts, 관리자 메뉴 '입/출금 계좌 조회'). 바로빌 계좌조회에서 그 기간 입금·출금을 바로 읽음
+// (DB에 저장 안 함 · 같은 기간 1분 안이면 같은 결과, fresh=1이면 10초 뒤부터 다시) · 거래마다 바로빌 메모 · 바로빌 화면(입출금내역 · 계좌 관리, 60초 안에 열기).
+baljuoraRouter.get("/admin/bank-account", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await getBankAccountLog({ from: c.req.query("from"), to: c.req.query("to"), fresh: c.req.query("fresh") })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/bank-account/memo", adminRoute, async (c) => {
+  const parsed = z.object({
+    account: z.string().trim().regex(/^[0-9a-f]{16}$/),
+    ref: z.string().trim().min(1).max(40),
+    memo: z.string().max(BANK_LOG_MEMO_MAX * 2)
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "메모를 남길 거래와 메모를 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await saveBankLogMemo(parsed.data)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/bank-account/barobill-url", adminRoute, async (c) => {
+  const parsed = z.object({ page: z.enum(["log", "manage"]) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "열 바로빌 화면을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await getBankAccountBarobillUrl(parsed.data.page)));
   } catch (error) {
     return errorResponse(c, error);
   }

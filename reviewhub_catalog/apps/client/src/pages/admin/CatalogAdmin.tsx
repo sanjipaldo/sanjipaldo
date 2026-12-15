@@ -81,7 +81,7 @@ import "@/components/navigation/topbar-tools.css";
 import { NEW_PRODUCT_DEFAULT_DAYS, NEW_PRODUCT_MAX_DAYS, NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, seoulDayKey, shortDayLabel } from "@/lib/new-products";
 import type { AdminCatalogData, Category, GuideContent, Notice, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
 
-type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "popups" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "taxInvoices" | "purchaseReconcile" | "settlements" | "settlementMails" | "admins" | "settings";
+type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "popups" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "taxInvoices" | "purchaseReconcile" | "bankAccount" | "settlements" | "settlementMails" | "admins" | "settings";
 
 // 공급사 센터 관련 관리자 화면(변경 요청 검토 · 공급사 계정 창)은 처음 열 때만 불러옵니다.
 const SupplierRequestsAdmin = lazy(() => import("./SupplierPortalAdmin").then((module) => ({ default: module.SupplierRequestsAdmin })));
@@ -100,6 +100,8 @@ const SalesAnalysisAdmin = lazy(() => import("./SalesAnalysisAdmin").then((modul
 const BuyersAdmin = lazy(() => import("./BuyersAdmin").then((module) => ({ default: module.BuyersAdmin })));
 const TaxInvoiceAdmin = lazy(() => import("./TaxInvoiceAdmin").then((module) => ({ default: module.TaxInvoiceAdmin })));
 const PurchaseReconcileAdmin = lazy(() => import("./PurchaseReconcileAdmin").then((module) => ({ default: module.PurchaseReconcileAdmin })));
+// 입/출금 계좌 조회(2026-12-15): 바로빌 계좌조회로 통장 입금·출금을 은행 접속 없이(처음 열 때 불러옴)
+const BankAccountAdmin = lazy(() => import("./BankAccountAdmin").then((module) => ({ default: module.BankAccountAdmin })));
 const SupplierSettlementsAdmin = lazy(() => import("./SupplierSettlementsAdmin").then((module) => ({ default: module.SupplierSettlementsAdmin })));
 const SettlementMailHistoryAdmin = lazy(() => import("./SettlementMailHistoryAdmin").then((module) => ({ default: module.SettlementMailHistoryAdmin })));
 // 운영 홈(2026-11-24: 판매 요약·매출처·공급사·칸 편집)과 관리자 계정(서브 마스터)은 처음 열 때 불러옵니다.
@@ -601,6 +603,9 @@ const adminNav: Array<{ section: AdminSection; label: string; group?: AdminNavGr
   // 출금 대조(2026-12-14 관리자 요청 "메뉴를 따로 만들어서 실시간 월별로 쭉 대조 — 통장 출금 금액 = 공급사(매입처)한테 받은 세금계산서"):
   // 같은 날 세금계산서 메뉴 매입처 탭에 처음 만든 '통장 출금 ↔ 세금계산서 대조'를 따로 뺀 메뉴(하나은행 출금 · 홈택스 매입 세금계산서 · 바로빌)
   { section: "purchaseReconcile", label: "출금 대조", group: "supplier" },
+  // 입/출금 계좌 조회(2026-12-15 관리자 요청 "발주오라 정산 관리 > 입/출금 계좌 조회처럼 — 버튼을 누르면 실시간으로, 일반 직원은 은행에
+  // 접속할 수 없으니 돈이 들어왔는지 DB센터에서"): 바로빌 계좌조회로 등록 계좌의 입금·출금을 바로 읽음(메모는 바로빌 입출금내역 메모)
+  { section: "bankAccount", label: "입/출금 계좌 조회", group: "supplier" },
   { section: "supplierRequests", label: "변경 요청", group: "supplier" },
   { section: "sourcing", label: "입점·소싱 요청", group: "supplier" },
   { section: "notices", label: "공지·필독", group: "operations" },
@@ -759,7 +764,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     // 2,347-product catalog here made the bundle list wait for data it never
     // renders.
     // 운영 홈(home)도 자기 칸 자료를 스스로 부릅니다 — 예전에는 여기서 운영 홈 숫자(overview)를 다 받을 때까지 화면 전체가 '데이터 불러오는 중'이었음(2026-12-06).
-    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "taxInvoices", "purchaseReconcile", "settlements", "settlementMails", "admins", "settings", "popups"]);
+    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "taxInvoices", "purchaseReconcile", "bankAccount", "settlements", "settlementMails", "admins", "settings", "popups"]);
     if (childOwnsData.has(section)) {
       if (!silent) setLoading(false);
       return;
@@ -942,13 +947,14 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
               {section === "settlementMails" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>정산서 발송내역을 불러오는 중…</span></div>}><SettlementMailHistoryAdmin /></Suspense>}
               {section === "admins" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>관리자 계정을 불러오는 중…</span></div>}><AdminAccountsAdmin /></Suspense>}
               {section === "settings" && <AdminSettingsPage name={adminName} username={(adminSession?.user as { username?: string | null } | undefined)?.username ?? null} isPrimary={isPrimaryAdmin} onSignOut={() => void signOut()} />}
-              {(section === "sales" || section === "salesAnalysis" || section === "buyers" || section === "taxInvoices" || section === "purchaseReconcile" || section === "settlements") && (
+              {(section === "sales" || section === "salesAnalysis" || section === "buyers" || section === "taxInvoices" || section === "purchaseReconcile" || section === "bankAccount" || section === "settlements") && (
                 <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>불러오는 중…</span></div>}>
                   {section === "sales" && <SalesDashboardAdmin />}
                   {section === "salesAnalysis" && <SalesAnalysisAdmin />}
                   {section === "buyers" && <BuyersAdmin />}
                   {section === "taxInvoices" && <TaxInvoiceAdmin />}
                   {section === "purchaseReconcile" && <PurchaseReconcileAdmin />}
+                  {section === "bankAccount" && <BankAccountAdmin />}
                   {section === "settlements" && <SupplierSettlementsAdmin />}
                 </Suspense>
               )}
