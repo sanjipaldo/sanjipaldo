@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SUPPLIER_GOODS_INVOICE_KEY_PREFIX, SUPPLIER_PAID_KEY_PREFIX } from "@repo/shared/supplier-portal";
-import { bankCoverageStart, counterpartyKeyOf, findSubsetSum, fixedAtOf, invoiceDeadline, nameCandidates, reconcileMonthRows, reconcilePieces, reconcilePurchases, reconcileSupplierRows, type PurchaseReconcileView, type ReconcileDecideResult, type ReconcilePayoutInput, type ReconcileSyncState, type ReconcileUndoResult } from "@repo/shared/purchase-reconcile";
+import { bankCoverageStart, counterpartyKeyOf, findSubsetSum, fixedAtOf, invoiceDeadline, nameCandidates, reconcileMonthRows, reconcileOwedOf, reconcilePieces, reconcilePurchases, reconcileSupplierRows, type PurchaseReconcileView, type ReconcileDecideResult, type ReconcilePayoutInput, type ReconcileSyncState, type ReconcileUndoResult } from "@repo/shared/purchase-reconcile";
 
 process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "purchase-reconcile-")), "test.db")}`;
 const { default: app } = await import("../_core/create-app");
@@ -377,6 +377,57 @@ describe("공용 대조 규칙", () => {
       ["가농원", "received", 100_000, 0]
     ]);
   });
+
+  it("달마다 대조(2026-12-15 세 번째 — 월별 정리): 달 줄 supplierCounts = 그 달만 고른 공급사 표의 못 받은 돈·기한 지남·상태 수 · '모든 달'은 공급사마다 달을 합쳐 세서 다른 달에 더 받은 세금계산서가 덜 받은 달을 채움", () => {
+    const waiting = { status: "waiting" as const, approvalNo: null, issuedOn: null, confirmedBy: null };
+    const pay = (supplierName: string, period: string, amount: number, paidOn: string): ReconcilePayoutInput => {
+      const end = new Date(Date.parse(`${period}T00:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
+      return { supplierName, recordKey: `w:${period}`, kind: "weekly", period, start: period, end, paidOn, amount, amounts: [amount], goodsInvoice: waiting };
+    };
+    const out = (id: string, date: string, amount: number, who: string) => ({ id, date, time: "10:00", amount, parts: [who], counterpartyKey: counterpartyKeyOf([who]), decision: null });
+    const inv = (key: string, corpNum: string, writeDate: string, total: number) => ({ ntsSendKey: key, corpNum, corpName: "", writeDate, issueDate: writeDate, taxType: 3, supplyAmount: total, taxAmount: 0, totalAmount: total, modifyCode: "0", itemName: null });
+    const result = reconcilePurchases({
+      today: "2026-12-15",
+      withdrawals: [
+        out("g11", "2026-11-10", 100_000, "가농원"),
+        out("n11", "2026-11-17", 300_000, "나상회"),
+        out("d11", "2026-11-12", 100_000, "다유통"),
+        out("g12", "2026-12-14", 200_000, "가농원"),
+        out("d12", "2026-12-14", 100_000, "다유통")
+      ],
+      payouts: [
+        pay("가농원", "2026-11-02", 100_000, "2026-11-10"), // 11월 · 세금계산서 같은 금액 → 받음
+        pay("나상회", "2026-11-09", 300_000, "2026-11-17"), // 11월 · 12월 10일 기한 지남 → 미발행
+        pay("다유통", "2026-11-02", 100_000, "2026-11-12"), // 11월 · 150,000원짜리 한 장 → 금액 다름(50,000원 더 받음)
+        pay("가농원", "2026-12-07", 200_000, "2026-12-14"), // 12월 · 기다리는 중
+        pay("다유통", "2026-12-07", 100_000, "2026-12-14") // 12월 · 기다리는 중
+      ],
+      suppliers: [
+        { name: "가농원", businessNumber: "1000000001", names: ["가농원"] },
+        { name: "나상회", businessNumber: "1000000002", names: ["나상회"] },
+        { name: "다유통", businessNumber: "1000000003", names: ["다유통"] }
+      ],
+      invoices: [inv("G", "1000000001", "2026-11-08", 100_000), inv("D", "1000000003", "2026-11-08", 150_000)],
+      rules: {}
+    });
+    const bankFrom = bankCoverageStart(result.withdrawals);
+    const pieces = reconcilePieces(result, bankFrom);
+    const [december, november] = reconcileMonthRows(result, pieces, ["2026-12", "2026-11"], { bankFrom });
+    expect(november.supplierCounts).toEqual({ count: 3, statuses: { missing: 1, partial: 1, waiting: 0, received: 1 }, owed: { count: 1, amount: 300_000 }, late: { count: 1, amount: 300_000 } });
+    expect(december.supplierCounts).toEqual({ count: 2, statuses: { missing: 0, partial: 0, waiting: 2, received: 0 }, owed: { count: 2, amount: 300_000 }, late: { count: 0, amount: 0 } });
+    // 그 달만 고른 공급사 표(숫자 카드)와 같은 셈
+    for (const row of [november, december]) {
+      const rows = reconcileSupplierRows(result, pieces, row.month, { bankFrom, noBusinessNumber: () => false });
+      const owedRows = rows.filter((item) => reconcileOwedOf(item) > 0);
+      expect(row.supplierCounts.owed).toEqual({ count: owedRows.length, amount: owedRows.reduce((sum, item) => sum + reconcileOwedOf(item), 0) });
+      const lateRows = rows.filter((item) => item.statuses.missing.count > 0);
+      expect(row.supplierCounts.late).toEqual({ count: lateRows.length, amount: lateRows.reduce((sum, item) => sum + item.statuses.missing.amount, 0) });
+      for (const status of ["missing", "partial", "waiting", "received"] as const) expect(row.supplierCounts.statuses[status]).toBe(rows.filter((item) => item.status === status).length);
+    }
+    // 모든 달: 가농원 200,000(기다리는 중) + 나상회 300,000 + 다유통 50,000(11월에 50,000원 더 받아 12월 100,000원 중 50,000원만) = 550,000원 < 달 합 600,000원
+    const all = reconcileSupplierRows(result, pieces, ["2026-11", "2026-12"], { bankFrom, noBusinessNumber: () => false });
+    expect(all.map((item) => [item.supplierName, item.status, reconcileOwedOf(item)])).toEqual([["나상회", "missing", 300_000], ["다유통", "partial", 50_000], ["가농원", "waiting", 200_000]]);
+  });
 });
 
 describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => {
@@ -481,6 +532,10 @@ describe("통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서", () => 
     // 합계는 목록과 상관없이 그 기간 전부(11월 1건 + 12월 5건)
     expect(summary.data.totals).toMatchObject({ withdrawals: 6, linked: 4, noRecord: 1, unknown: 1, ignored: 0, missing: 1, missingAmount: 800_000 });
     expect(summary.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08"]);
+    // 2026-12-15 세 번째(달마다 대조 줄): 그 달을 공급사마다 센 것 — 그 달을 고르면 보이는 숫자 카드·상태 탭과 같음
+    expect(summary.data.months[0].supplierCounts).toEqual({ count: 5, statuses: { missing: 0, partial: 1, waiting: 1, received: 3 }, owed: { count: 2, amount: 250_000 }, late: { count: 0, amount: 0 } });
+    expect(summary.data.months[1].supplierCounts).toEqual({ count: 1, statuses: { missing: 1, partial: 0, waiting: 0, received: 0 }, owed: { count: 1, amount: 800_000 }, late: { count: 1, amount: 800_000 } });
+    expect(summary.data.months[4].supplierCounts).toEqual({ count: 0, statuses: { missing: 0, partial: 0, waiting: 0, received: 0 }, owed: { count: 0, amount: 0 }, late: { count: 0, amount: 0 } });
     // 모든 달 공급사마다: 미발행(11월 들녘농원) → 금액 다름 → 기다리는 중 → 받음(이름 순)
     expect(summary.data.bySupplier.map((row) => [row.supplierName, row.status, row.sent.amount, row.received, row.diff, row.businessNumber])).toEqual([
       ["들녘농원", "missing", 800_000, 0, -800_000, "777-81-00006"],

@@ -65,6 +65,13 @@ const INVOICE_SPRING = { key: "20261206-41000000-00000001", writeDate: "2026-12-
 
 const amount = (count: number, value: number) => ({ count, amount: value });
 const statuses = (missing: [number, number], partial: [number, number], waiting: [number, number], got: [number, number]) => ({ missing: amount(...missing), partial: amount(...partial), waiting: amount(...waiting), received: amount(...got) });
+/** 그 달 공급사마다 센 것(2026-12-15 세 번째 — 달마다 대조 줄): [미발행, 금액 다름, 기다리는 중, 받음] 공급사 수 · 못 받은 돈 · 기한 지남 */
+const supplierCounts = (byStatus: [number, number, number, number], owed: [number, number], late: [number, number]) => ({
+  count: byStatus.reduce((sum, value) => sum + value, 0),
+  statuses: { missing: byStatus[0], partial: byStatus[1], waiting: byStatus[2], received: byStatus[3] },
+  owed: amount(...owed),
+  late: amount(...late)
+});
 
 const MONTHS = [
   {
@@ -76,6 +83,8 @@ const MONTHS = [
     diff: -250_000,
     manual: 0,
     statuses: statuses([0, 0], [1, 700_000], [1, 200_000], [2, 1_500_000]),
+    // 산들농장 50,000원 덜 받음 + 구름유통 200,000원 기다리는 중
+    supplierCounts: supplierCounts([0, 1, 1, 2], [2, 250_000], [0, 0]),
     deadline: "2027-01-10",
     unknown: amount(2, 2_410_000),
     ignored: amount(2, 2_330_000),
@@ -92,6 +101,7 @@ const MONTHS = [
     diff: -800_000,
     manual: 0,
     statuses: statuses([1, 800_000], [0, 0], [0, 0], [0, 0]),
+    supplierCounts: supplierCounts([1, 0, 0, 0], [1, 800_000], [1, 800_000]),
     deadline: "2026-12-10",
     unknown: amount(0, 0),
     ignored: amount(0, 0),
@@ -109,6 +119,7 @@ const MONTHS = [
     diff: 0,
     manual: 0,
     statuses: statuses([0, 0], [0, 0], [0, 0], [0, 0]),
+    supplierCounts: supplierCounts([0, 0, 0, 0], [0, 0], [0, 0]),
     deadline: null,
     unknown: amount(0, 0),
     ignored: amount(0, 0),
@@ -747,3 +758,110 @@ describe("출금 대조 2차(2026-12-15 두 번째 요청): 매출처(위탁셀�
   });
 });
 
+
+// 2026-12-15 세 번째 요청("월별로 대조 — 8월에는 이렇게 보냈고 세금계산서 이렇게 받았는데, 해당 월에 세금계산서를 받았는지 안 받았는지
+// 월별로 정리 · 지금은 기간 고르기 안에만 있어서 위에 따로 월별로"): 숫자 카드 위 '달마다 대조' 줄
+describe("출금 대조 — 달마다 대조 줄(2026-12-15 세 번째 요청)", () => {
+  const strip = () => screen.getByRole("group", { name: "달 고르기" });
+  const column = (month: string) => strip().querySelector<HTMLButtonElement>(`.prc-m-col[data-month="${month}"]`)!;
+  const cell = (month: string, name: string) => textOf(column(month).querySelector(`.prc-m-${name}`));
+  const allButton = () => within(strip()).getByRole("button", { name: /^모든 달/ });
+
+  it("숫자 카드 위에 8월 → 이번 달(왼쪽부터) · 달마다 보낸 돈 · 받은 세금계산서(받은 몫 막대) · 못 받은 돈 · 모르는 출금 · 세금계산서 상태", async () => {
+    stubApi(routes());
+    renderPage();
+    await waitFor(() => expect(names()).toEqual(["들녘농원", "산들농장", "구름유통"]));
+    expect(strip().compareDocumentPosition(document.querySelector(".prc-cards")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "달마다 대조" })).toBeTruthy();
+    expect(Array.from(strip().querySelectorAll(".prc-m-col")).map((item) => item.getAttribute("data-month"))).toEqual(["2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]);
+    // 12월(진행 중): 산들농장 50,000원 덜 받음 + 구름유통 기다리는 중 → 못 받은 돈 250,000원 · 가장 나쁜 상태 금액 다름
+    expect(cell("2026-12", "head")).toBe("12월2026년 · 진행 중");
+    expect(cell("2026-12", "sent")).toBe("보낸 돈2,400,000원출금 3건");
+    expect(cell("2026-12", "got")).toBe("받은 세금계산서2,150,000원");
+    // 받은 몫 = (보낸 돈 − 못 받은 돈) ÷ 보낸 돈 — 더 받은 공급사가 덜 받은 공급사를 채우지 않게 공급사마다 센 못 받은 돈으로
+    expect((column("2026-12").querySelector(".prc-m-bar > span") as HTMLElement).style.width).toBe(`${((2_400_000 - 250_000) / 2_400_000) * 100}%`);
+    expect(column("2026-12").querySelector(".prc-m-bar")!.className).toBe("prc-m-bar is-short");
+    expect(cell("2026-12", "owed")).toBe("못 받은 돈250,000원1월 10일까지");
+    expect(cell("2026-12", "unknown")).toBe("모르는 출금2건2,410,000원");
+    expect(cell("2026-12", "state")).toBe("세금계산서금액 다름확인할 것 2곳");
+    expect(column("2026-12").className).toContain("is-partial");
+    // 11월: 들녘농원 미발행 → 빨강
+    expect(cell("2026-11", "head")).toBe("11월2026년");
+    expect(cell("2026-11", "owed")).toBe("못 받은 돈800,000원기한 지남 800,000원");
+    expect(column("2026-11").querySelector(".prc-m-bar")!.className).toBe("prc-m-bar is-late");
+    expect(cell("2026-11", "unknown")).toBe("모르는 출금–");
+    expect(cell("2026-11", "state")).toBe("세금계산서미발행확인할 것 1곳");
+    expect(column("2026-11").className).toContain("is-missing");
+    // 8월: 보낸 돈 없음
+    expect(cell("2026-08", "sent")).toBe("보낸 돈0원");
+    expect(cell("2026-08", "owed")).toBe("못 받은 돈–");
+    expect(cell("2026-08", "state")).toBe("세금계산서보낸 돈 없음");
+    expect(column("2026-08").className).toContain("is-none");
+    // 처음은 모든 달 · 달마다 못 받은 돈 합(250,000 + 800,000)이 모든 달 숫자 카드와 같아 안내 없음
+    expect(allButton().getAttribute("aria-pressed")).toBe("true");
+    expect(strip().querySelectorAll('.prc-m-col[aria-pressed="true"]')).toHaveLength(0);
+    expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("1,050,000원");
+    expect(document.querySelector(".prc-months-note")).toBeNull();
+  });
+
+  it("모두 받은 달은 '다 받음'·'N곳 모두 받음' · 금액만 다른 달은 '덜 받음' · 통장 내역 전 달은 '통장 출금 M.D부터' · 모르는 출금이 없으면 그 줄 없음", async () => {
+    const months = MONTHS.map((row) => (row.month === "2026-12"
+      ? { ...row, received: 2_400_000, diff: 0, statuses: statuses([0, 0], [0, 0], [0, 0], [3, 2_400_000]), supplierCounts: supplierCounts([0, 0, 0, 3], [0, 0], [0, 0]), unknown: amount(0, 0) }
+      // 11월: 세금계산서는 왔는데 30,000원 덜 옴(금액 다름 — 기다리는 것이 없어 기한 대신 '덜 받음') · 더 받은 공급사가 있어도 막대는 못 받은 돈만큼 비움
+      : row.month === "2026-11"
+        ? { ...row, received: 1_100_000, diff: 300_000, statuses: statuses([0, 0], [2, 800_000], [0, 0], [0, 0]), supplierCounts: supplierCounts([0, 2, 0, 0], [1, 30_000], [0, 0]), deadline: null }
+        : row));
+    stubApi(routes({ summary: viewOf({ months, bankFrom: "2026-09-02" }) }));
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    expect(cell("2026-12", "owed")).toBe("못 받은 돈0원다 받음");
+    expect(cell("2026-12", "state")).toBe("세금계산서받음3곳 모두 받음");
+    expect(column("2026-12").className).toContain("is-received");
+    expect(column("2026-12").querySelector(".prc-m-bar")!.className).toBe("prc-m-bar");
+    expect(cell("2026-11", "owed")).toBe("못 받은 돈30,000원덜 받음");
+    expect(cell("2026-11", "state")).toBe("세금계산서금액 다름확인할 것 2곳");
+    expect((column("2026-11").querySelector(".prc-m-bar > span") as HTMLElement).style.width).toBe(`${((800_000 - 30_000) / 800_000) * 100}%`);
+    expect(cell("2026-08", "sent")).toBe("보낸 돈0원통장 출금 9.2부터");
+    expect(cell("2026-09", "sent")).toBe("보낸 돈0원");
+    expect(strip().querySelector(".prc-m-unknown")).toBeNull();
+    expect(strip().className).not.toContain("has-unknown");
+  });
+
+  it("달 칸을 누르면 그 달(?month=) — 아래 숫자 카드가 그 달 칸과 같음 · 같은 달을 다시 누르거나 '모든 달'이면 모든 달 · 기간 고르기와 함께 움직임", async () => {
+    stubApi(routes());
+    renderPage();
+    await waitFor(() => expect(names()).toEqual(["들녘농원", "산들농장", "구름유통"]));
+    fireEvent.click(column("2026-11"));
+    await waitFor(() => expect(search()).toBe("?month=2026-11"));
+    await waitFor(() => expect(names()).toEqual(["들녘농원"]));
+    expect(column("2026-11").getAttribute("aria-pressed")).toBe("true");
+    expect(column("2026-11").className).toContain("is-on");
+    expect(allButton().getAttribute("aria-pressed")).toBe("false");
+    expect(select("기간").value).toBe("2026-11");
+    // 그 달 칸 = 숫자 카드(못 받은 돈 800,000원 · 기한 지남 800,000원)
+    expect(textOf(card(/세금계산서 못 받은 돈/))).toContain("공급사 1곳800,000원");
+    expect(textOf(card(/기한 지남/))).toContain("공급사 1곳800,000원");
+    // 같은 달을 다시 누르면 모든 달
+    fireEvent.click(column("2026-11"));
+    await waitFor(() => expect(search()).toBe(""));
+    await waitFor(() => expect(names()).toEqual(["들녘농원", "산들농장", "구름유통"]));
+    expect(allButton().getAttribute("aria-pressed")).toBe("true");
+    // 기간 고르기로 바꿔도 달 칸이 따라 골라짐 → '모든 달'로 돌아감
+    fireEvent.change(select("기간"), { target: { value: "2026-11" } });
+    await waitFor(() => expect(column("2026-11").getAttribute("aria-pressed")).toBe("true"));
+    fireEvent.click(allButton());
+    await waitFor(() => expect(search()).toBe(""));
+    expect(select("기간").value).toBe("all");
+  });
+
+  it("공급사마다 모든 달을 합쳐 센 '모든 달' 못 받은 돈이 달마다 센 합보다 적으면 한 줄 안내(다른 달에 더 받은 세금계산서) · 달을 고르면 안내 없음", async () => {
+    const months = MONTHS.map((row) => (row.month === "2026-12" ? { ...row, supplierCounts: supplierCounts([0, 1, 1, 2], [2, 500_000], [0, 0]) } : row));
+    stubApi(routes({ summary: viewOf({ months }), november: viewOf({ month: "2026-11", months, withdrawals: [], withdrawalsTotal: 0, bySupplier: [BY_SUPPLIER[0]] }) }));
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    expect(textOf(document.querySelector(".prc-months-note"))).toBe("달마다 센 못 받은 돈을 더하면 1,300,000원이에요. 아래 '모든 달' 숫자는 공급사마다 모든 달을 합쳐 세서, 다른 달에 더 받은 세금계산서만큼(250,000원) 적어요.");
+    fireEvent.click(column("2026-11"));
+    await waitFor(() => expect(names()).toEqual(["들녘농원"]));
+    expect(document.querySelector(".prc-months-note")).toBeNull();
+  });
+});

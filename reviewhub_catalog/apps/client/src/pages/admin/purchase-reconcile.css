@@ -311,3 +311,74 @@
   .prc-tab { min-height: 44px; padding: 0 10px; font-size: 13px; }
   .prc-loose-row.is-fixed .prc-d-act .prc-decide { flex: 1 1 0; justify-content: center; min-height: 40px; }
 }
+
+/* 2026-12-15 세 번째 요청 — 달마다 대조(숫자 카드 위, purchase-reconcile-months.tsx): 왼쪽 칸 이름 + 달마다 한 칸(8월 → 이번 달) ·
+ * 칸 위 색 줄 = 그 달 가장 나쁜 세금계산서 상태 · 받은 세금계산서 아래 막대 = 보낸 돈 중 받은 몫 · 누르면 그 달(초록 테두리) ·
+ * 칸 이름은 가로 스크롤 밖(그리드 칸의 sticky는 자기 칸 밖으로 못 나감) — 휴대폰은 달 칸만 옆으로 밀어 봄 */
+.prc-months { display: grid; gap: 10px; min-width: 0; padding: 14px 16px 12px; border: 1px solid rgba(14, 15, 12, .1); border-radius: 18px; background: #fff; }
+.prc-months-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.prc-months-head h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--w-ink, #0e0f0c); font-size: 15px; font-weight: 850; letter-spacing: -.01em; }
+.prc-months-head h2 > svg { flex: none; align-self: center; color: #159565; }
+.prc-months-head p { margin: 0; color: var(--w-mute, #868685); font-size: 12.5px; line-height: 1.5; }
+.prc-months-body { --prc-m-rows: 50px 44px 44px 44px 50px; display: grid; grid-template-columns: 112px minmax(0, 1fr); min-width: 0; }
+.prc-months-body.has-unknown { --prc-m-rows: 50px 44px 44px 44px 40px 50px; }
+.prc-months-scroll { position: relative; min-width: 0; padding: 0 0 4px 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.prc-months-grid { display: grid; grid-template-columns: repeat(var(--prc-month-count, 5), minmax(136px, 1fr)); gap: 0 4px; }
+.prc-m-labels, .prc-m-col { display: grid; grid-template-rows: var(--prc-m-rows); min-width: 0; }
+.prc-m-labels { padding-right: 8px; border-right: 1px solid rgba(14, 15, 12, .08); }
+.prc-m-labels > span { display: flex; align-items: center; border-top: 1px solid rgba(14, 15, 12, .08); color: var(--w-body, #454745); font-size: 12.5px; font-weight: 750; line-height: 1.3; }
+.prc-m-labels > span.is-unknown { color: #6d43c9; }
+.prc-m-all { display: grid; align-content: center; justify-items: start; gap: 1px; margin: 4px 0; padding: 0 12px; border: 1px solid rgba(14, 15, 12, .16); border-radius: 12px; color: var(--w-ink, #0e0f0c); background: #fff; font: inherit; text-align: left; cursor: pointer; }
+.prc-m-all b { font-size: 13.5px; font-weight: 850; }
+.prc-m-all small { color: var(--w-mute, #868685); font-size: 11px; font-weight: 700; }
+.prc-m-all:hover { border-color: rgba(14, 15, 12, .3); }
+.prc-m-all:focus-visible { outline: 2px solid #159565; outline-offset: 2px; }
+.prc-m-all.is-on { border-color: #159565; color: #0d6a30; background: #f3faf6; box-shadow: inset 0 0 0 1px #159565; }
+.prc-m-col { position: relative; padding: 0 10px; border: 1px solid transparent; border-radius: 14px; color: var(--w-ink, #0e0f0c); background: transparent; font: inherit; text-align: right; cursor: pointer; }
+.prc-m-col::before { content: ""; position: absolute; top: 6px; right: 12px; left: 12px; height: 3px; border-radius: 3px; background: #dcdfd9; }
+.prc-m-col.is-missing::before { background: #d03238; }
+.prc-m-col.is-partial::before { background: #ea580c; }
+.prc-m-col.is-waiting::before { background: #e8b04a; }
+.prc-m-col.is-received::before { background: #22a05b; }
+.prc-m-col:hover { background: #f7f8f6; }
+.prc-m-col:focus-visible { outline: 2px solid #159565; outline-offset: -2px; }
+.prc-m-col.is-on { border-color: #159565; background: #f3faf6; box-shadow: inset 0 0 0 1px #159565; }
+.prc-m-cell { display: grid; align-content: center; justify-items: end; gap: 3px; min-width: 0; border-top: 1px solid rgba(14, 15, 12, .08); }
+.prc-m-cell b { font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.01em; white-space: nowrap; }
+.prc-m-cell small { max-width: 100%; overflow: hidden; color: var(--w-mute, #868685); font-size: 11.5px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.prc-m-head { padding-top: 8px; border-top: 0; }
+.prc-m-head b { font-size: 17px; font-weight: 850; }
+.prc-m-head small em { color: #0d6a30; font-style: normal; font-weight: 800; }
+/* 받은 몫 막대: 초록 = 세금계산서로 채운 몫 · 바탕 = 못 받은 것(기한 지남 빨강 · 기한 전 노랑) */
+.prc-m-bar { display: block; width: 100%; height: 5px; overflow: hidden; border-radius: 999px; background: #e6e9e3; }
+.prc-m-bar > span { display: block; height: 100%; border-radius: inherit; background: #22a05b; }
+.prc-m-bar.is-short { background: #f6e3bd; }
+.prc-m-bar.is-late { background: #f5c6c8; }
+.prc-m-owed.is-owed b { color: #d03238; }
+.prc-m-owed.is-zero b, .prc-m-owed.is-none b, .prc-m-unknown b { color: var(--w-mute, #868685); }
+.prc-m-owed small.is-late { color: #b42a2f; font-weight: 800; }
+.prc-m-owed.is-zero small { color: #0d6a30; font-weight: 750; }
+.prc-m-unknown.is-some b { color: #6d43c9; }
+.prc-m-state .prc-chip { min-height: 22px; padding: 0 8px; font-size: 11.5px; }
+.prc-months-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.5; }
+.prc-months-note > svg { flex: none; margin-top: 3px; color: #2563eb; }
+.prc-months-note b { color: var(--w-ink, #0e0f0c); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 720px) {
+  .prc-months { gap: 8px; padding: 12px 10px 10px; border-radius: 16px; }
+  .prc-months-head h2 { font-size: 14.5px; }
+  .prc-months-head p { font-size: 12px; }
+  .prc-months-body { --prc-m-rows: 48px 44px 44px 44px 50px; grid-template-columns: 74px minmax(0, 1fr); }
+  .prc-months-body.has-unknown { --prc-m-rows: 48px 44px 44px 44px 40px 50px; }
+  .prc-months-grid { grid-template-columns: repeat(var(--prc-month-count, 5), minmax(116px, 1fr)); }
+  .prc-m-labels { padding-right: 6px; }
+  .prc-m-labels > span { font-size: 11.5px; }
+  .prc-m-all { padding: 0 8px; }
+  .prc-m-col { padding: 0 8px; }
+  .prc-m-col::before { right: 10px; left: 10px; }
+  /* 공급사 표의 휴대폰 칸 이름(.prc-label 보임)은 달 칸에서는 숨김 — 왼쪽 칸 이름이 있어서 */
+  .prc-m-col .prc-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .prc-m-cell b { font-size: 13px; }
+  .prc-m-head b { font-size: 16px; }
+  .prc-m-cell small { font-size: 10.5px; }
+}

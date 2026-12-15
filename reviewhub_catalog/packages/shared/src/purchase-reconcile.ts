@@ -736,8 +736,49 @@ export type ReconcileInvoiceTally = ReconcileAmount & {
   unmatched: ReconcileAmount;
 };
 
+/** 못 받은 돈 = 보낸 돈 − 받은 세금계산서(0 아래면 0) · '받음'은 0(금액을 ±10원까지 같게 보고 맞춘 것이라 몇 원 남아도 못 받은 돈이
+ *  아님) — 공급사 표 · 숫자 카드 · 달마다 대조 줄이 함께 씀(2026-12-15 월별 정리 때 화면에서 옮김) */
+export function reconcileOwedOf(row: Pick<ReconcileTally, "sent" | "received"> & { status: ReconcileInvoiceStatus | null }) {
+  return row.status === "received" ? 0 : Math.max(0, row.sent.amount - row.received);
+}
+
+/** 그 기간을 공급사마다 센 것 — 그 기간만 골랐을 때 숫자 카드('세금계산서 못 받은 돈'·'기한 지남')와 상태 탭 수와 같음 */
+export type ReconcileSupplierCounts = {
+  /** 그 기간 공급사에 보낸 돈이 있는 공급사 수 */
+  count: number;
+  /** 가장 나쁜 세금계산서 상태마다 공급사 수 */
+  statuses: Record<ReconcileInvoiceStatus, number>;
+  /** 못 받은 돈이 있는 공급사 수 · 금액(공급사마다 reconcileOwedOf) */
+  owed: ReconcileAmount;
+  /** 기한 지난(미발행) 돈이 있는 공급사 수 · 그 보낸 돈 */
+  late: ReconcileAmount;
+};
+
+/** 공급사 지급 조각들 → 공급사마다 상태·못 받은 돈을 세어 합침(reconcileSupplierRows와 같은 묶음·규칙) */
+export function supplierCountsOf(pieces: ReconcilePiece[]): ReconcileSupplierCounts {
+  const bySupplier = new Map<string, ReconcilePiece[]>();
+  for (const piece of pieces) {
+    if (piece.kind !== "supplier" || !piece.supplierName) continue;
+    bySupplier.set(piece.supplierName, [...(bySupplier.get(piece.supplierName) ?? []), piece]);
+  }
+  const counts: ReconcileSupplierCounts = { count: 0, statuses: { missing: 0, partial: 0, waiting: 0, received: 0 }, owed: { count: 0, amount: 0 }, late: { count: 0, amount: 0 } };
+  for (const list of bySupplier.values()) {
+    const tally = tallyReconcile(list);
+    const status = RECONCILE_STATUS_ORDER.find((item) => tally.statuses[item].count > 0) ?? null;
+    if (!status) continue;
+    counts.count += 1;
+    counts.statuses[status] += 1;
+    const owed = reconcileOwedOf({ ...tally, status });
+    if (owed > 0) counts.owed = { count: counts.owed.count + 1, amount: counts.owed.amount + owed };
+    if (tally.statuses.missing.count > 0) counts.late = { count: counts.late.count + 1, amount: counts.late.amount + tally.statuses.missing.amount };
+  }
+  return counts;
+}
+
 export type ReconcileMonthRow = ReconcileTally & {
   month: string;
+  /** 그 달을 공급사마다 센 것(2026-12-15 '달마다 대조' 줄 — 그 달을 고르면 보이는 숫자 카드·상태 탭과 같음) */
+  supplierCounts: ReconcileSupplierCounts;
   /** 그 달 통장 출금 전체(공급사 지급 · 확인 필요 · 공급사 지급 아님 · 매출처 환불) */
   withdrawals: ReconcileAmount;
   unknown: ReconcileAmount;
@@ -789,6 +830,7 @@ export function reconcileMonthRows(result: ReconcileResult, pieces: ReconcilePie
     return {
       month,
       ...tallyReconcile(here),
+      supplierCounts: supplierCountsOf(here),
       withdrawals: amountOfPieces(here.filter((piece) => piece.source === "bank")),
       unknown: amountOfPieces(here.filter((piece) => piece.kind === "unknown")),
       ignored: amountOfPieces(here.filter((piece) => piece.kind === "ignored")),

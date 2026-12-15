@@ -19,6 +19,7 @@ import { AlertTriangle, ChevronDown, CircleHelp, ExternalLink, FileSearch, Landm
 import { toast } from "sonner";
 import {
   RECONCILE_ALL_MONTHS,
+  reconcileOwedOf,
   type PurchaseReconcileView,
   type ReconcileDecideResult,
   type ReconcileInvoiceStatus,
@@ -47,6 +48,7 @@ import {
   useBarobillOpener,
   type DecideValue
 } from "./purchase-reconcile-parts";
+import { ReconcileMonthStrip } from "./purchase-reconcile-months";
 import { jsonInit, monthLabel, readData, won } from "./sales-admin-shared";
 import "./sales-admin.css";
 import "./purchase-reconcile.css";
@@ -68,8 +70,8 @@ const STATUS_FILTERS: Array<{ key: StatusFilter; label: string }> = [
 
 const isMonth = (value: string | null): value is string => Boolean(value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value));
 
-/** 못 받은 돈 = 보낸 돈 − 받은 세금계산서(0 아래면 0) · '받음'은 0(금액을 ±10원까지 같게 보고 맞춘 것이라 몇 원 남아도 못 받은 돈이 아님) */
-const owedOf = (row: ReconcileSupplierRow) => (row.status === "received" ? 0 : Math.max(0, row.sent.amount - row.received));
+/** 못 받은 돈 = 보낸 돈 − 받은 세금계산서(0 아래면 0 · '받음'은 0) — 공용 규칙(달마다 대조 줄과 같은 셈) */
+const owedOf = (row: ReconcileSupplierRow) => reconcileOwedOf(row);
 const isTodo = (row: ReconcileSupplierRow) => row.status === "missing" || row.status === "partial" || row.status === "waiting";
 const inFilter = (row: ReconcileSupplierRow, filter: StatusFilter) => (filter === "all" ? true : filter === "todo" ? isTodo(row) : row.status === filter);
 const squash = (text: string) => text.toLowerCase().replace(/\s+/g, "");
@@ -448,6 +450,16 @@ export function PurchaseReconcileAdmin() {
       {heading}
       {error && <p className="prc-notice"><AlertTriangle size={15} aria-hidden="true" /><span>{error}</span></p>}
       {view && <SyncNotices view={view} syncing={syncing} onOpen={(page) => void openBarobill(page)} opening={opening} />}
+
+      {/* 2026-12-15 세 번째 요청 — 달마다 대조(달 칸을 누르면 아래가 그 달로) */}
+      <ReconcileMonthStrip
+        months={months}
+        period={period}
+        thisMonth={thisMonth}
+        bankFrom={view?.bankFrom ?? null}
+        allOwed={period === RECONCILE_ALL_MONTHS && summary ? owedTotal : null}
+        onPick={pickPeriod}
+      />
 
       {/* 숫자 카드 */}
       <div className="prc-cards">
