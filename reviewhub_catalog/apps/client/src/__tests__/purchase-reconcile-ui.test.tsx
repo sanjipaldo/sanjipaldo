@@ -80,6 +80,8 @@ const MONTHS = [
   {
     month: "2026-12",
     withdrawals: amount(7, 7_140_000),
+    // 그 달 통장 입금 전체(2026-12-16 '총 입금')
+    deposits: amount(12, 9_800_000),
     sent: amount(3, 2_400_000),
     fromPayouts: amount(0, 0),
     received: 2_150_000,
@@ -98,6 +100,7 @@ const MONTHS = [
   {
     month: "2026-11",
     withdrawals: amount(1, 800_000),
+    deposits: amount(8, 3_200_000),
     sent: amount(1, 800_000),
     fromPayouts: amount(0, 0),
     received: 0,
@@ -116,6 +119,7 @@ const MONTHS = [
   ...["2026-10", "2026-09", "2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03", "2026-02", "2026-01"].map((month) => ({
     month,
     withdrawals: amount(0, 0),
+    deposits: amount(0, 0),
     sent: amount(0, 0),
     fromPayouts: amount(0, 0),
     received: 0,
@@ -1125,5 +1129,122 @@ describe("출금 대조 — 홈택스 .xls · 여러 파일 · 세금계산서 �
     expect(textOf(document.querySelector('.prc-m-col[data-month="2026-12"] .prc-m-sent small'))).toBe("출금 3건");
     fireEvent.click(within(note).getByRole("button", { name: /예전 내역 올리기/ }));
     expect(await within(screen.getByRole("dialog")).findByText("아직 올린 파일이 없어요.")).toBeTruthy();
+  });
+});
+
+// 2026-12-16(관리자 "여기 하단에 그 달에 총 입금금액 · 총 출금금액 2개로 — 더 깔끔하게 처리"): 달마다 대조 판 맨 아래 두 줄(통장 전체 — 바로빌 + 올린 통장 파일) ·
+// 출금은 있는데 입금이 빈 달 안내(입금을 넣기 전에 올린 파일) · 올리기 창의 입금 줄(출금이 모두 이미 있어도 입금만 넣기)
+describe("출금 대조 — 달마다 총 입금 · 총 출금(2026-12-16)", () => {
+  const strip = () => screen.getByRole("group", { name: "달 고르기" });
+  const column = (month: string) => strip().querySelector<HTMLButtonElement>(`.prc-m-col[data-month="${month}"]`)!;
+  const bank = (month: string, kind: "in" | "out") => column(month).querySelector(`.prc-m-bank.is-${kind}`)!;
+  const dialog = () => screen.getByRole("dialog");
+  /** 1·2·11월: 출금은 있는데 입금이 비어 있음 */
+  const NO_DEPOSITS = MONTHS.map((row) => (row.month === "2026-11"
+    ? { ...row, deposits: amount(0, 0) }
+    : row.month === "2026-01"
+      ? { ...row, withdrawals: amount(3, 1_500_000) }
+      : row.month === "2026-02" ? { ...row, withdrawals: amount(2, 300_000) } : row));
+
+  it("맨 아래 두 줄: 칸 이름 '총 입금'(파랑) · '총 출금'(빨강) · 달마다 금액·건수 · 통장 내역이 없는 달 0원 · 입금이 다 있으면 안내 없음", async () => {
+    stubApi(routes());
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    const labels = strip().querySelector(".prc-m-labels")!;
+    expect(textOf(labels.querySelector(".is-bank.is-in"))).toBe("총 입금");
+    expect(textOf(labels.querySelector(".is-bank.is-out"))).toBe("총 출금");
+    // 칸 이름 줄 수 = 달 칸 줄 수(머리 · 보낸 돈 · 받은 세금계산서 · 미수취 · 모르는 출금 · 세금계산서 · 총 입금 · 총 출금)
+    expect(labels.children).toHaveLength(8);
+    expect(column("2026-12").children).toHaveLength(8);
+    expect(textOf(bank("2026-12", "in"))).toBe("총 입금9,800,000원12건");
+    expect(textOf(bank("2026-12", "out"))).toBe("총 출금7,140,000원7건");
+    expect(bank("2026-12", "in").className).toContain("is-some");
+    expect(bank("2026-12", "out").className).toContain("is-some");
+    expect(textOf(bank("2026-11", "in"))).toBe("총 입금3,200,000원8건");
+    expect(textOf(bank("2026-11", "out"))).toBe("총 출금800,000원1건");
+    expect(textOf(bank("2026-05", "in"))).toBe("총 입금0원");
+    expect(textOf(bank("2026-05", "out"))).toBe("총 출금0원");
+    expect(bank("2026-05", "out").className).not.toContain("is-some");
+    expect(document.querySelector(".prc-months-note.is-deposits")).toBeNull();
+  });
+
+  it("출금은 있는데 입금이 빈 달: 칸 '입금 자료 없음' · 판 아래 '1월~2월 · 11월' 안내(입금 넣기 전에 올린 파일 → 원본을 다시) · 안내의 '예전 내역 올리기'로 창 열기", async () => {
+    stubApi((url) => {
+      if (url.pathname === `${API}/imports`) return json([]);
+      return routes({ summary: viewOf({ months: NO_DEPOSITS, bankImportsWithoutDeposits: 2 }) })(url);
+    });
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    expect(textOf(bank("2026-11", "in"))).toBe("총 입금–입금 자료 없음");
+    expect(bank("2026-11", "in").className).toContain("is-missing");
+    expect(textOf(bank("2026-01", "out"))).toBe("총 출금1,500,000원3건");
+    expect(textOf(bank("2026-12", "in"))).toBe("총 입금9,800,000원12건");
+    const note = document.querySelector(".prc-months-note.is-deposits") as HTMLElement;
+    expect(textOf(note)).toBe("1월~2월 · 11월은 출금은 있는데 총 입금이 비어 있어요. 예전에 올린 통장 파일은 출금만 넣었어요 — 은행에서 받은 거래내역 엑셀(입금·출금이 함께 있는 원본)을 '예전 내역 올리기'로 다시 올리면 입금이 채워져요. 이미 들어간 출금은 건너뛰어요. 예전 내역 올리기");
+    fireEvent.click(within(note).getByRole("button", { name: /예전 내역 올리기/ }));
+    expect(await within(dialog()).findByText("아직 올린 파일이 없어요.")).toBeTruthy();
+    expect(textOf(dialog().querySelector(".pri-intro"))).toContain("입금은 달마다 대조 판 '총 입금'");
+  });
+
+  it("입금을 넣기 전 기록이 없으면 다른 안내(그 달 거래내역을 올리라고)", async () => {
+    stubApi(routes({ summary: viewOf({ months: NO_DEPOSITS, bankImportsWithoutDeposits: 0 }) }));
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    expect(textOf(document.querySelector(".prc-months-note.is-deposits span"))).toBe("1월~2월 · 11월은 출금은 있는데 총 입금이 비어 있어요. 그 달 은행 거래내역 엑셀(입금·출금이 함께 있는 원본)을 '예전 내역 올리기'로 올리면 채워져요. 이미 들어간 출금은 건너뛰어요.");
+  });
+
+  it("올리기 창: 입금 줄(새로 넣을 것 · 이미 있음) · 출금이 모두 이미 있어도 '입금 N건 넣기' · 알림 · 올린 기록 '입금 N건'과 예전 기록 '출금만' · 지우기 알림 · 둘 다 새로 있으면 '출금 N건 · 입금 N건 넣기'", async () => {
+    const OLD = { id: "0000000000a1", kind: "bank", at: "2026-12-15T01:00:00.000Z", by: "kim@doogo.test", rows: 226, amount: 118_175_110, from: "2026-01-03", to: "2026-09-21", removedAt: null as string | null };
+    const NEW = { id: "0000000000b2", kind: "bank", at: "2026-12-16T03:00:00.000Z", by: "kim@doogo.test", rows: 0, amount: 0, from: "2026-01-02", to: "2026-03-28", removedAt: null as string | null, files: 1, deposits: 4, depositAmount: 1_250_000 };
+    const PREVIEW = {
+      kind: "bank", applied: false, importId: null as string | null, fileRows: 3, newRows: 0, duplicates: 3,
+      skipped: { deposits: 5, invalid: 0, empty: 0, sales: 0, early: 0 }, problems: [], from: "2026-01-02", to: "2026-03-28", newAmount: 0,
+      groups: [], sample: [], files: 1,
+      deposits: { fileRows: 5, newRows: 4, duplicates: 1, early: 0, newAmount: 1_250_000 }
+    };
+    let records: unknown[] = [OLD];
+    let both = false;
+    stubApi((url, method, _body, form) => {
+      if (url.pathname === `${API}/imports` && method === "GET") return json(records);
+      if (url.pathname === `${API}/import` && method === "POST") {
+        if (both) return json({ ...PREVIEW, newRows: 2, duplicates: 1, newAmount: 70_000, deposits: { ...PREVIEW.deposits, newRows: 3 } });
+        if (form?.get("apply") !== "1") return json(PREVIEW);
+        records = [NEW, OLD];
+        return json({ ...PREVIEW, applied: true, importId: NEW.id });
+      }
+      if (url.pathname === `${API}/imports/${NEW.id}/remove` && method === "POST") {
+        records = [{ ...NEW, removedAt: "2026-12-16T03:05:00.000Z" }, OLD];
+        return json({ id: NEW.id, kind: "bank", removed: 4, kept: 0 });
+      }
+      return routes()(url);
+    });
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    fireEvent.click(screen.getByRole("button", { name: /예전 내역 올리기/ }));
+    // 입금을 넣기 전에 올린 기록은 '출금만'
+    const old = (await within(dialog()).findByText(/통장 출금 226건/)).closest("li") as HTMLElement;
+    expect(textOf(old.querySelector("b"))).toBe("통장 출금 226건출금만");
+
+    fireEvent.change(dialog().querySelector("#pri-file")!, { target: { files: [new File(["거래일시,출금,입금\n"], "거래내역조회.xlsx")] } });
+    const deposits = await within(dialog()).findByText("입금", { selector: ".pri-deposits > b" });
+    expect(textOf(deposits.closest("p"))).toBe("입금새로 넣을 것 4건 1,250,000원 · 이미 있음 1건출금 대조에는 쓰지 않고 달마다 대조 판 '총 입금'에 더해요.");
+    // 입금 줄은 '건너뜀'에 넣지 않음
+    expect(within(dialog()).queryByText(/^건너뜀:/)).toBeNull();
+    const apply = within(dialog()).getByRole("button", { name: "입금 4건 넣기" }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(false);
+    fireEvent.click(apply);
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("통장 입금 4건을 넣었어요."));
+    const added = (await within(dialog()).findByText(/통장 출금 0건/)).closest("li") as HTMLElement;
+    expect(textOf(added.querySelector("b"))).toBe("통장 출금 0건 · 입금 4건");
+    expect(textOf(added.querySelector("small"))).toContain("1월 2일 ~ 3월 28일 · 0원 · 입금 1,250,000원");
+    // 출금 0건이어도 입금이 있으면 지울 수 있음 → 지운 줄 수는 출금·입금을 합쳐
+    fireEvent.click(within(added).getByRole("button", { name: "지우기" }));
+    fireEvent.click(within(added).getAllByRole("button", { name: /지우기/ }).find((button) => button.className.includes("pri-danger"))!);
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("올린 통장 내역 4줄(출금·입금)을 지웠어요."));
+
+    // 출금·입금 둘 다 새로 있으면 버튼에 둘 다
+    both = true;
+    fireEvent.change(dialog().querySelector("#pri-file")!, { target: { files: [new File(["거래일시,출금,입금\n"], "거래내역조회 2.xlsx")] } });
+    expect(await within(dialog()).findByRole("button", { name: "출금 2건 · 입금 3건 넣기" })).toBeTruthy();
   });
 });

@@ -1,7 +1,7 @@
 // 통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서 대조(2026-12-14 관리자 요청 "공급사에 돈을 보내면 공급사가 세금계산서를 발행해 줘야 하는데
 // 깜빡하는 경우가 있어 — 통장에서 출금할 때마다 그 거래의 세금계산서를 받았는지 DB센터에서 대조 · 바로빌로 자동").
 //  · 가져오기(바로빌 — 화면 '지금 가져오기' · 화면을 열 때 30분 넘게 지났으면 · 매일 아침 8시 정산 메일 cron 뒤):
-//    통장 출금 = 계좌조회 GetBankAccountEx2(등록 계좌) → GetPeriodBankAccountTransLog(출금만, 100건씩) → bank_transactions
+//    통장 출금 = 계좌조회 GetBankAccountEx2(등록 계좌) → GetPeriodBankAccountTransLog(입금·출금 함께 — 대조는 출금만 읽음, 100건씩) → bank_transactions
 //    받은 세금계산서 = 홈택스 매입매출 조회 GetPeriodTaxInvoicePurchaseListEx(과세+영세 · 면세, 작성일자, 100건씩) → purchase_tax_invoices
 //    (계좌 등록·홈택스 부서사용자 아이디 등록은 바로빌 화면에서 — 은행·홈택스 비밀번호는 DB센터에 두지 않음, 둘 다 바로빌 월정액 서비스)
 //  · 대조: packages/shared/src/purchase-reconcile.ts(출금 → 공급사·지급 기록 → 세금계산서). 값은 바꾸지 않고 짝만 짓습니다.
@@ -18,6 +18,8 @@
 //  · 2026-12-15 네 번째 요청("1월부터 쭉 보이게 — 그래야 정산이 정확"): 대조 시작 2026-01-01 · 바로빌 200일 한도 앞쪽은 190일씩 한 번만 채움
 //    (fillOlder · "purchase_reconcile_backfill") · 바로빌에 없는 예전 통장 출금·세금계산서는 '예전 내역 올리기'(services/reconcile-import.ts —
 //    올린 줄은 id·입출금내역 키가 "file:"로 시작) · 읽을 때 같은 출금(올린 줄 ↔ 바로빌 줄)·같은 승인번호('-' 있고 없고)는 한 번만
+//  · 2026-12-16(관리자 "그 달 총 입금금액 · 총 출금금액 두 줄로 — 더 깔끔하게 처리"): 달마다 대조 판 아래 '총 입금' · '총 출금'. 바로빌 계좌조회는
+//    처음부터 입금도 bank_transactions(direction "in")에 넣고 있었고 대조는 출금만 읽음 — 화면은 입금을 따로 읽어 달마다 더함(loadDepositTotals)
 //  · 기록(console)에는 계좌번호·금액·받는 분 이름을 남기지 않습니다(건수·날짜만).
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, gte, ne, sql } from "drizzle-orm";
@@ -27,6 +29,7 @@ import { seoulDateKey } from "@repo/shared/supplier-portal";
 import {
   addDays,
   bankCoverageStart,
+  bankMonthTotals,
   combineInvoiceStatus,
   counterpartyKeyOf,
   digitsOnly,
@@ -45,6 +48,7 @@ import {
   type CounterpartyRule,
   type ObligationResult,
   type PurchaseReconcileView,
+  type ReconcileAmount,
   type ReconcileDecideResult,
   type ReconcileDecision,
   type ReconcileDecisionKind,
@@ -77,6 +81,8 @@ export const RECONCILE_SYNC_KEY = "purchase_reconcile_sync";
 export const RECONCILE_RULES_KEY = "purchase_reconcile_rules";
 /** 예전 기간 채우기(2026-12-15 네 번째 요청 — 대조 시작 1월): 바로빌 환경마다 다 가져온 가장 이른 날(통장 출금 · 세금계산서) */
 export const RECONCILE_BACKFILL_KEY = "purchase_reconcile_backfill";
+/** '예전 내역 올리기' 기록(services/reconcile-import.ts가 쓰고 · 화면 응답이 입금을 넣기 전 기록 수를 셈) */
+export const RECONCILE_IMPORTS_KEY = "purchase_reconcile_imports";
 /** 정한 것 되돌리기(바뀌기 전 값) — 최근 UNDO_KEEP번 · 하루 동안 */
 export const RECONCILE_UNDO_KEY = "purchase_reconcile_undo";
 const UNDO_KEEP = 60;
@@ -620,6 +626,25 @@ function issuersOf(rows: Array<Pick<PurchaseTaxInvoiceRow, "invoicerCorpNum" | "
   return rows.map((row) => ({ corpNum: row.invoicerCorpNum, corpName: row.invoicerName, ceo: row.invoicerCeo, writeDate: row.writeDate }));
 }
 
+/** 달마다 통장 입금(2026-12-16 '총 입금') — 바로빌로 가져온 입금 + 올린 통장 파일의 입금(같은 입금은 한 번). 출금 대조에는 쓰지 않음 */
+async function loadDepositTotals(env: string): Promise<Map<string, ReconcileAmount>> {
+  const rows = await getDb()
+    .select({ id: bankTransactions.id, accountTail: bankTransactions.accountTail, transAt: bankTransactions.transAt, transDate: bankTransactions.transDate, amount: bankTransactions.amount })
+    .from(bankTransactions)
+    .where(and(eq(bankTransactions.env, env), eq(bankTransactions.direction, "in"), gte(bankTransactions.transDate, RECONCILE_START_DATE)));
+  return bankMonthTotals(withoutDuplicateImports(rows));
+}
+
+/** 입금을 함께 넣기 전(2026-12-16 전)에 올린 통장 파일 기록 수(이 환경 · 지우지 않은 것) — 그 기록은 입금 칸(deposits)이 없음 */
+async function bankImportsWithoutDeposits(env: string): Promise<number> {
+  const stored = await readSyncStore<unknown>(RECONCILE_IMPORTS_KEY, []);
+  if (!Array.isArray(stored)) return 0;
+  return stored.filter((item) => {
+    const record = item as { kind?: unknown; env?: unknown; removedAt?: unknown; deposits?: unknown } | null;
+    return Boolean(record && record.kind === "bank" && record.env === env && !record.removedAt && record.deposits === undefined);
+  }).length;
+}
+
 async function loadAndReconcile(env: string): Promise<Loaded> {
   const today = seoulDateKey();
   // 출금·세금계산서는 출금 대조 시작(2026-01-01)부터 · 공급사 정산 기록(지급)은 정산 시작(2026-11-01)부터 — 그 전 기록은 정산 시작 정리 때 지움
@@ -800,6 +825,7 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
     hasBankData: false,
     bankFrom: null,
     bankGaps: [],
+    bankImportsWithoutDeposits: 0,
     hasInvoiceData: false,
     totals: { withdrawals: 0, withdrawalAmount: 0, linked: 0, noRecord: 0, unknown: 0, ignored: 0, refunds: 0, decided: 0, received: 0, partial: 0, waiting: 0, missing: 0, missingAmount: 0 },
     withdrawals: [],
@@ -813,7 +839,7 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
     bySupplier: []
   };
   if (!ready) return empty;
-  const data = await loadAndReconcile(env);
+  const [data, depositTotals, oldBankImports] = await Promise.all([loadAndReconcile(env), loadDepositTotals(env), bankImportsWithoutDeposits(env)]);
   const { result } = data;
   const obligationById = new Map(result.obligations.map((obligation) => [obligation.id, obligation]));
   const invoiceByKey = new Map(data.invoiceRows.map((row) => [row.ntsSendKey, row]));
@@ -849,7 +875,7 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
     }
     return [...bySupplier.values()].map((share) => ({ ...share, sent: Math.round(share.sent), received: Math.round(share.received) }));
   };
-  const months = reconcileMonthRows(result, pieces, [...allMonths].reverse(), { bankFrom });
+  const months = reconcileMonthRows(result, pieces, [...allMonths].reverse(), { bankFrom, deposits: depositTotals });
   const issuerNames = new Set(data.suppliers.filter((item) => item.fromInvoices).map((item) => item.name));
   const bySupplier = reconcileSupplierRows(result, pieces, periodMonths, { bankFrom, noBusinessNumber: (name) => noBusiness(name), businessNumberOf, fromInvoices: (name) => issuerNames.has(name) });
 
@@ -953,6 +979,7 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
     bankFrom,
     // 바로빌 계좌 중 앞 기간이 빈 계좌(2026-12-16 — 다른 계좌를 올려 bankFrom이 1월이어도 이 계좌 앞 출금은 빠져 있을 수 있음)
     bankGaps: bankHistoryGaps(data.bankRows, RECONCILE_START_DATE),
+    bankImportsWithoutDeposits: oldBankImports,
     hasInvoiceData: data.invoiceRows.length > 0,
     totals: {
       withdrawals: periodItems.length,
@@ -1023,7 +1050,8 @@ export async function decideWithdrawal(input: ReconcileDecisionInput, by: string
   if (!(await purchaseReconcileReady())) fail("운영 배포 뒤에 쓸 수 있어요(출금 대조 표가 아직 없음).", 409);
   const db = getDb();
   const row = (await db.select().from(bankTransactions).where(eq(bankTransactions.id, input.id)).limit(1))[0];
-  if (!row) fail("출금을 찾지 못했어요. 새로 읽어 주세요.", 404);
+  // 입금 줄(2026-12-16부터 '총 입금'에 씀 — 바로빌·올린 파일)은 출금 대조 대상이 아님
+  if (!row || row.direction !== "out") fail("출금을 찾지 못했어요. 새로 읽어 주세요.", 404);
   let supplierName: string | null = null;
   if (input.decision === "supplier") {
     const name = String(input.supplierName ?? "").trim();

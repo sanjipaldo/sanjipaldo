@@ -6,6 +6,8 @@
 //    우리가 발행한 매출 세금계산서 건너뜀 · 올린 출금과 맞춤 · 지우기는 그 뒤 바로빌이 고친 장을 남김
 //  · 읽을 때 한 번만: 올린 출금과 같은 바로빌 출금이 나중에 들어와도 한 번만 · 같은 승인번호('-' 있고 없고)는 한 장만
 //  · 여러 번 보낸 돈 = 세금계산서 한 장(몇 달 치 월세) · 한 번 보낸 돈 = 여러 장(밀린 달)
+//  · 2026-12-16 달마다 총 입금·총 출금: 통장 파일의 입금 줄도 넣음(direction "in" · 이미 있는 입금 건너뜀) · 바로빌 입금과 한 번만 ·
+//    입금을 넣기 전에 올린 기록 수 · 입금 줄은 정하기 404 · 여러 파일을 함께 올려도 같은 파일 안의 같은 줄(다른 거래)은 그대로
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,6 +121,15 @@ async function barobillWithdrawal(ref: string, transAt: string, amount: number, 
   );
 }
 
+/** 바로빌 계좌조회로 가져온 입금 흉내(바로빌은 처음부터 입금도 direction "in"으로 저장 — 2026-12-16부터 '총 입금'에 씀) */
+async function barobillDeposit(ref: string, transAt: string, amount: number, remark1: string) {
+  const key = reconcile.bankAccountKey(ACCOUNT);
+  await executeSql(
+    "INSERT INTO bank_transactions (id, env, accountKey, accountTail, bankName, transRefKey, direction, amount, balance, transAt, transDate, transType, office, remark1, remark2, memo, importedAt, updatedAt) VALUES (?, 'test', ?, '1234', '하나은행', ?, 'in', ?, NULL, ?, ?, '인터넷', NULL, ?, NULL, NULL, ?, ?)",
+    [`${key}|${ref}`, key, ref, amount, transAt, transAt.slice(0, 10), remark1, transAt, transAt]
+  );
+}
+
 /** 바로빌 홈택스 매입 조회로 가져온 계산서(면세) 흉내 */
 async function barobillInvoice(key: string, writeDate: string, corpNum: string, name: string, total: number) {
   await executeSql(
@@ -151,10 +162,13 @@ describe("공용 칸 읽기(parseReconcileImport)", () => {
     expect(hana.headerLine).toBe(2);
     expect(hana.rows).toEqual([expect.objectContaining({ line: 3, date: "2026-01-03", time: "17:10:00", amount: 300_000, counterparty: "(주)봄날농원", description: "인터넷", transType: "타행송금", account: "", accountTail: "" })]);
     expect(hana.skipped).toMatchObject({ deposits: 1, invalid: 0 });
+    // 입금 줄도 읽음(2026-12-16 — 출금 대조에는 쓰지 않고 달마다 '총 입금')
+    expect(hana.kind === "bank" && hana.deposits).toEqual([expect.objectContaining({ line: 4, date: "2026-01-04", time: "09:01:02", amount: 1_000, counterparty: "급여", transType: "입금" })]);
 
-    const signed = parseReconcileImport([["일자", "거래금액", "입출금구분", "거래처"], ["20260105", "-15,000", "출금", "구름유통"], ["20260106", "9000", "입금", "누구"]]);
+    const signed = parseReconcileImport([["일자", "거래금액", "입출금구분", "거래처"], ["20260105", "-15,000", "출금", "구름유통"], ["20260106", "9000", "입금", "누구"], ["20260107", "0", "입금", "영원"]]);
     expect(signed.kind === "bank" && signed.rows.map((row) => [row.date, row.time, row.amount, row.counterparty])).toEqual([["2026-01-05", "00:00:00", 15_000, "구름유통"]]);
-    expect(signed.skipped.deposits).toBe(1);
+    expect(signed.kind === "bank" && signed.deposits.map((row) => [row.date, row.amount, row.counterparty])).toEqual([["2026-01-06", 9_000, "누구"]]);
+    expect(signed.skipped).toMatchObject({ deposits: 1, invalid: 1 });
 
     expect(importDateTime("2026년 1월 3일")).toEqual({ date: "2026-01-03", time: null });
     expect(importDateTime("2026-02-30")).toBeNull();
@@ -174,7 +188,9 @@ describe("출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청)"
     expect(preview.ok, preview.message).toBe(true);
     expect(preview.data).toMatchObject({
       kind: "bank", applied: false, importId: null, fileRows: 5, newRows: 3, duplicates: 1, newAmount: 740_000,
-      skipped: { deposits: 1, early: 1, invalid: 1, empty: 0, sales: 0 }, from: "2026-01-03", to: "2026-03-10"
+      skipped: { deposits: 1, early: 1, invalid: 1, empty: 0, sales: 0 }, from: "2026-01-03", to: "2026-03-10",
+      // 입금 줄(1월 5일 500,000원)은 통장 입금으로 따로(2026-12-16)
+      deposits: { fileRows: 1, newRows: 1, duplicates: 0, early: 0, newAmount: 500_000 }
     });
     expect(preview.data.problems).toEqual([{ line: 8, text: "날짜를 읽지 못했어요(합계)" }]);
     expect(preview.data.groups).toEqual([{ label: "계좌 끝 1234", count: 3, amount: 740_000 }]);
@@ -186,7 +202,7 @@ describe("출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청)"
     expect(applied.ok, applied.message).toBe(true);
     expect(applied.data).toMatchObject({ kind: "bank", applied: true, newRows: 3, duplicates: 1, newAmount: 740_000 });
     expect(applied.data.importId).toMatch(/^[0-9a-f]{12}$/);
-    const stored = await rowsOf<Record<string, unknown>>("SELECT id, accountKey, accountTail, transAt, transRefKey, remark1, remark2, memo FROM bank_transactions WHERE id LIKE 'file:%' ORDER BY transAt, id");
+    const stored = await rowsOf<Record<string, unknown>>("SELECT id, accountKey, accountTail, transAt, transRefKey, remark1, remark2, memo FROM bank_transactions WHERE id LIKE 'file:%' AND direction = 'out' ORDER BY transAt, id");
     expect(stored.map((row) => [row.id, row.accountTail, row.transAt, row.remark2, row.memo])).toEqual([
       [`file:${applied.data.importId}:1`, "1234", "2026-01-03T17:10:07", "봄날농원", "상품 매입"],
       [`file:${applied.data.importId}:2`, "1234", "2026-03-10T10:00:00", "봄날농원", null],
@@ -195,12 +211,19 @@ describe("출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청)"
     // 계좌 열쇠는 바로빌 줄과 같음(같은 계좌) · 계좌번호 전체는 어디에도 없음
     expect(stored.every((row) => row.accountKey === reconcile.bankAccountKey(ACCOUNT) && row.transRefKey === `file:${applied.data.importId}`)).toBe(true);
     expect(JSON.stringify(stored)).not.toContain(ACCOUNT);
+    // 입금 줄은 direction "in" · id 끝 "i번호"(지우기는 같은 올린 기록 id로)
+    const deposits = await rowsOf<Record<string, unknown>>("SELECT id, accountTail, transAt, amount, remark2 FROM bank_transactions WHERE direction = 'in'");
+    expect(deposits).toEqual([{ id: `file:${applied.data.importId}:i1`, accountTail: "1234", transAt: "2026-01-05T09:00:00", amount: 500_000, remark2: "입금" }]);
 
     // 1월부터 대조: 달 목록 12월 ~ 1월 · 1월 봄날농원 300,000원(지급 기록 없음 · 세금계산서 없음 → 기한 지남)
     const all = await view(admin, "month=all");
     expect(all.data.months.map((row) => row.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03", "2026-02", "2026-01"]);
     expect(all.data.bankFrom).toBe("2026-01-03");
-    expect(monthOf(all.data, "2026-01")).toMatchObject({ withdrawals: { count: 1, amount: 300_000 }, sent: { count: 1, amount: 300_000 }, statuses: { missing: { count: 1, amount: 300_000 } } });
+    expect(monthOf(all.data, "2026-01")).toMatchObject({ withdrawals: { count: 1, amount: 300_000 }, deposits: { count: 1, amount: 500_000 }, sent: { count: 1, amount: 300_000 }, statuses: { missing: { count: 1, amount: 300_000 } } });
+    expect(monthOf(all.data, "2026-03")).toMatchObject({ deposits: { count: 0, amount: 0 } });
+    // 입금 줄은 출금 목록·대조에 없음
+    expect(all.data.totals.withdrawals).toBe(4);
+    expect(all.data.bankImportsWithoutDeposits).toBe(0);
     expect(monthOf(all.data, "2026-03")).toMatchObject({ withdrawals: { count: 2, amount: 440_000 } });
     // 9월은 바로빌 줄 하나만(파일의 같은 출금은 넣지 않음)
     expect(monthOf(all.data, "2026-09")).toMatchObject({ withdrawals: { count: 1, amount: 440_000 } });
@@ -209,16 +232,17 @@ describe("출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청)"
 
     // 같은 파일을 다시 올리면 모두 이미 있음
     const again = await upload(admin, "기업은행 거래내역.csv", BANK_CSV);
-    expect(again.data).toMatchObject({ fileRows: 5, newRows: 0, duplicates: 4, newAmount: 0 });
+    expect(again.data).toMatchObject({ fileRows: 5, newRows: 0, duplicates: 4, newAmount: 0, deposits: { fileRows: 1, newRows: 0, duplicates: 1, newAmount: 0 } });
 
     // 올린 기록 · 지우기
     const records = await call<ReconcileImportRecord[]>(admin, "/admin/tax-invoices/reconcile/imports");
-    expect(records.data).toEqual([expect.objectContaining({ id: applied.data.importId, kind: "bank", rows: 3, amount: 740_000, from: "2026-01-03", to: "2026-03-10", removedAt: null })]);
+    expect(records.data).toEqual([expect.objectContaining({ id: applied.data.importId, kind: "bank", rows: 3, amount: 740_000, deposits: 1, depositAmount: 500_000, from: "2026-01-03", to: "2026-03-10", removedAt: null })]);
     const removed = await call<{ kind: string; removed: number; kept: number }>(admin, `/admin/tax-invoices/reconcile/imports/${applied.data.importId}/remove`, "POST");
     expect(removed.ok, removed.message).toBe(true);
-    expect(removed.data).toMatchObject({ kind: "bank", removed: 3, kept: 0 });
+    // 출금 3줄 + 입금 1줄
+    expect(removed.data).toMatchObject({ kind: "bank", removed: 4, kept: 0 });
     const after = await view(admin, "month=all");
-    expect(monthOf(after.data, "2026-01")).toMatchObject({ withdrawals: { count: 0, amount: 0 } });
+    expect(monthOf(after.data, "2026-01")).toMatchObject({ withdrawals: { count: 0, amount: 0 }, deposits: { count: 0, amount: 0 } });
     expect(after.data.bankFrom).toBe("2026-09-15");
     expect((await call<ReconcileImportRecord[]>(admin, "/admin/tax-invoices/reconcile/imports")).data[0].removedAt).toEqual(expect.any(String));
     // 이미 지운 기록은 다시 지워도 0 · 이상한 id 400 · 없는 기록 404
@@ -622,5 +646,109 @@ describe("발행처 이름 규칙(공용 invoiceIssuerSuppliers · nameCandidate
     });
     expect(result.obligations.map((item) => [item.id, item.supplierName, item.invoice.status])).toEqual([["tx:w-full", "주식회사 누리", "received"]]);
     expect(result.withdrawals.map((item) => [item.id, item.status, item.supplierName])).toEqual([["w-full", "no_record", "주식회사 누리"], ["w-ceo", "unknown", null]]);
+  });
+});
+
+// 2026-12-16(관리자 "달마다 대조 판 아래 그 달 총 입금금액 · 총 출금금액 두 줄 — 더 깔끔하게 처리"): 바로빌은 처음부터 입금도 저장했고 올린 통장 파일은
+// 출금만 넣었음 → 화면 응답에 달마다 총 입금(months[].deposits) · 통장 파일의 입금 줄도 넣기 · 입금을 넣기 전에 올린 기록 수(같은 파일을 다시 올리면 채워짐)
+describe("달마다 총 입금 · 총 출금(2026-12-16)", () => {
+  it("바로빌 입금 + 올린 입금 · 같은 입금은 한 번 · 입금을 넣기 전 기록 수 · 다시 올리면 출금은 이미 있음·입금만 새로 · 입금 줄은 정하기 404", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    await barobillWithdrawal("R-1110", "2026-11-10T10:00:00", 300_000, "봄날농원");
+    await barobillDeposit("D-1105", "2026-11-05T09:00:00", 1_000_000, "나도건강");
+    await barobillDeposit("D-1120", "2026-11-20T14:00:00", 250_000, "구름마켓");
+    await barobillDeposit("D-1201", "2026-12-01T08:00:00", 70_000, "이자");
+    // 입금을 넣기 전(2026-12-16 전)에 올린 통장 기록(deposits 칸 없음) · 지운 기록 · 세금계산서 기록은 세지 않음
+    const old = (id: string, kind: string, removedAt: string | null) => ({ id, env: "test", kind, at: "2026-12-15T01:00:00.000Z", by: null, rows: 2, amount: 50_000, from: "2026-10-01", to: "2026-10-31", removedAt, files: 1 });
+    await executeSql("INSERT INTO baljuora_sync_store (key, value, updatedAt) VALUES ('purchase_reconcile_imports', ?, '2026-12-15')", [JSON.stringify([old("0000000000a1", "bank", null), old("0000000000a2", "bank", "2026-12-15T02:00:00.000Z"), old("0000000000a3", "invoices", null)])]);
+    await executeSql(
+      "INSERT INTO bank_transactions (id, env, accountKey, accountTail, bankName, transRefKey, direction, amount, balance, transAt, transDate, transType, office, remark1, remark2, memo, importedAt, updatedAt) VALUES ('file:0000000000a1:1', 'test', 'tail:4017', '4017', '기업은행', 'file:0000000000a1', 'out', 50000, NULL, '2026-10-07T10:00:00', '2026-10-07', NULL, NULL, '가짜임대', NULL, NULL, '2026-12-15', '2026-12-15')"
+    );
+
+    const first = await view(admin, "month=all&list=unknown");
+    expect(first.ok, first.message).toBe(true);
+    expect(first.data.bankImportsWithoutDeposits).toBe(1);
+    expect(monthOf(first.data, "2026-11")).toMatchObject({ deposits: { count: 2, amount: 1_250_000 }, withdrawals: { count: 1, amount: 300_000 } });
+    expect(monthOf(first.data, "2026-12")).toMatchObject({ deposits: { count: 1, amount: 70_000 }, withdrawals: { count: 0, amount: 0 } });
+    // 출금만 있고 입금이 비어 있는 달(예전 파일) — 화면이 '같은 파일을 다시 올리면 입금이 채워져요' 안내
+    expect(monthOf(first.data, "2026-10")).toMatchObject({ deposits: { count: 0, amount: 0 }, withdrawals: { count: 1, amount: 50_000 } });
+    // 출금 대조(출금 수·모르는 출금)에는 입금이 들어가지 않음
+    expect(first.data.totals.withdrawals).toBe(2);
+    expect(first.data.withdrawals.every((row) => !row.id.includes("D-"))).toBe(true);
+
+    // 같은 예전 파일을 다시 올림(이번에는 입금 줄 포함): 출금은 이미 있음 · 바로빌과 같은 입금(30초 다름)은 이미 있음 · 새 입금만
+    const csv = [
+      "거래일시,출금,입금,거래내용,계좌번호",
+      "2026-10-07 10:00:00,50000,0,가짜임대,987-654321-04017",
+      "2026-10-15 11:00:00,0,330000,봄날마켓,987-654321-01234",
+      "2026-11-05 09:00:30,0,1000000,나도건강,987-654321-01234",
+      "2025-12-31 09:00:00,0,9000,작년 입금,987-654321-04017"
+    ].join("\n");
+    const preview = await upload(admin, "기업은행 다시.csv", csv);
+    expect(preview.ok, preview.message).toBe(true);
+    expect(preview.data).toMatchObject({ newRows: 0, duplicates: 1, newAmount: 0, deposits: { fileRows: 3, newRows: 1, duplicates: 1, early: 1, newAmount: 330_000 }, from: "2026-10-15", to: "2026-10-15" });
+    const applied = await upload(admin, "기업은행 다시.csv", csv, true);
+    expect(applied.ok, applied.message).toBe(true);
+    expect(applied.data).toMatchObject({ applied: true, newRows: 0, deposits: { newRows: 1, newAmount: 330_000 } });
+    const records = await call<ReconcileImportRecord[]>(admin, "/admin/tax-invoices/reconcile/imports");
+    expect(records.data[0]).toMatchObject({ id: applied.data.importId, kind: "bank", rows: 0, amount: 0, deposits: 1, depositAmount: 330_000 });
+    // 예전 기록(입금 넣기 전)은 deposits 칸 없음 그대로
+    expect(records.data.find((record) => record.id === "0000000000a1")).not.toHaveProperty("deposits");
+
+    const second = await view(admin, "month=all&list=unknown");
+    expect(monthOf(second.data, "2026-10")).toMatchObject({ deposits: { count: 1, amount: 330_000 }, withdrawals: { count: 1, amount: 50_000 } });
+    expect(monthOf(second.data, "2026-11")).toMatchObject({ deposits: { count: 2, amount: 1_250_000 } });
+    expect(second.data.bankImportsWithoutDeposits).toBe(1);
+
+    // 올린 입금과 같은 입금을 바로빌이 나중에 가져와도 한 번만(읽을 때)
+    await barobillDeposit("D-1015", "2026-10-15T11:00:40", 330_000, "봄날마켓");
+    expect(monthOf((await view(admin, "month=2026-10")).data, "2026-10")).toMatchObject({ deposits: { count: 1, amount: 330_000 } });
+
+    // 입금 줄은 출금 대조 대상이 아님 → 정하기 404(값도 그대로)
+    const depositId = `${reconcile.bankAccountKey(ACCOUNT)}|D-1105`;
+    const decided = await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: depositId, decision: "ignore", remember: true });
+    expect(decided.status).toBe(404);
+    expect(await rowsOf("SELECT decision FROM bank_transactions WHERE id = '" + depositId + "'")).toEqual([{ decision: null }]);
+    expect(await rowsOf("SELECT key FROM baljuora_sync_store WHERE key = 'purchase_reconcile_rules'")).toEqual([]);
+
+    // 지우면 그 기록의 입금도 함께
+    const removed = await call<{ removed: number }>(admin, `/admin/tax-invoices/reconcile/imports/${applied.data.importId}/remove`, "POST");
+    expect(removed.data).toMatchObject({ removed: 1 });
+    // 지운 뒤 10월 입금은 나중에 들어온 바로빌 입금 하나
+    expect(monthOf((await view(admin, "month=2026-10")).data, "2026-10")).toMatchObject({ deposits: { count: 1, amount: 330_000 } });
+  });
+
+  it("여러 파일을 함께 올려도 같은 파일 안의 같은 줄은 다른 거래로 그대로(같은 시각 등록면허세 세 번 · 몇 초 사이 3,000원 입금 여럿) · 파일끼리 겹친 줄만 하나씩 짝", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    const head = "거래일시,출금,입금,거래내용,계좌번호";
+    const fileA = [
+      head,
+      "2026-02-02 17:43:59,14200,0,등록면허세,987-654321-04017",
+      "2026-02-02 17:43:59,14200,0,등록면허세,987-654321-04017",
+      "2026-02-02 17:43:59,14200,0,등록면허세,987-654321-04017",
+      "2026-08-26 00:16:37,0,3000,가나다,987-654321-04017",
+      "2026-08-26 00:16:36,0,3000,라마바,987-654321-04017",
+      "2026-08-26 00:16:28,0,3000,사아자,987-654321-04017"
+    ].join("\n");
+    // 기간을 겹쳐 받은 둘째 파일: 8월 26일 3,000원 두 줄은 첫 파일과 같은 거래 · 한 줄(00:20)은 새 거래 · 등록면허세 한 줄은 같은 거래
+    const fileB = [
+      head,
+      "2026-02-02 17:43:59,14200,0,등록면허세,987-654321-04017",
+      "2026-08-26 00:16:37,0,3000,가나다,987-654321-04017",
+      "2026-08-26 00:16:36,0,3000,라마바,987-654321-04017",
+      "2026-08-26 00:20:10,0,3000,차카타,987-654321-04017"
+    ].join("\n");
+    const preview = await uploadMany(admin, [{ name: "가.csv", content: fileA }, { name: "나.csv", content: fileB }]);
+    expect(preview.ok, preview.message).toBe(true);
+    expect(preview.data).toMatchObject({ files: 2, fileRows: 4, newRows: 3, duplicates: 1, newAmount: 42_600, deposits: { fileRows: 6, newRows: 4, duplicates: 2, newAmount: 12_000 } });
+    const applied = await uploadMany(admin, [{ name: "가.csv", content: fileA }, { name: "나.csv", content: fileB }], true);
+    expect(applied.ok, applied.message).toBe(true);
+    const all = await view(admin, "month=all&list=unknown");
+    expect(monthOf(all.data, "2026-02")).toMatchObject({ withdrawals: { count: 3, amount: 42_600 } });
+    expect(monthOf(all.data, "2026-08")).toMatchObject({ deposits: { count: 4, amount: 12_000 } });
+    // 다시 올리면 모두 이미 있음(하나씩 짝 — 세 번 낸 세금도 세 줄 모두)
+    expect((await uploadMany(admin, [{ name: "가.csv", content: fileA }, { name: "나.csv", content: fileB }])).data).toMatchObject({ newRows: 0, duplicates: 4, deposits: { newRows: 0, duplicates: 6 } });
   });
 });

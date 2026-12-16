@@ -928,8 +928,14 @@ export type ReconcileMonthRow = ReconcileTally & {
   month: string;
   /** 그 달을 공급사마다 센 것(2026-12-15 '달마다 대조' 줄 — 그 달을 고르면 보이는 숫자 카드·상태 탭과 같음) */
   supplierCounts: ReconcileSupplierCounts;
-  /** 그 달 통장 출금 전체(공급사 지급 · 확인 필요 · 공급사 지급 아님 · 매출처 환불) */
+  /** 그 달 통장 출금 전체(공급사 지급 · 확인 필요 · 공급사 지급 아님 · 매출처 환불) — 달마다 대조 판 아래 '총 출금' */
   withdrawals: ReconcileAmount;
+  /**
+   * 그 달 통장 입금 전체(2026-12-16 관리자 "그 달 총 입금금액 · 총 출금금액 두 줄로 — 더 깔끔하게 처리") — 바로빌 계좌조회 입금 + 올린 통장 파일의
+   * 입금(같은 입금은 한 번, withoutDuplicateImports). 출금 대조(공급사 지급 ↔ 세금계산서)에는 쓰지 않고 통장 내역이 다 들어왔는지 은행 거래내역과
+   * 견줘 보는 데만 씀
+   */
+  deposits: ReconcileAmount;
   unknown: ReconcileAmount;
   /** 공급사 지급 아님(임대료·카드값… — 매출처 환불은 빼고) */
   ignored: ReconcileAmount;
@@ -972,8 +978,19 @@ function amountOfObligations(list: ObligationResult[]): ReconcileAmount {
   return { count: list.length, amount: list.reduce((sum, obligation) => sum + obligation.amount, 0) };
 }
 
-/** 달마다(months 순서 그대로) 보낸 돈 ↔ 받은 세금계산서 */
-export function reconcileMonthRows(result: ReconcileResult, pieces: ReconcilePiece[], months: string[], options: { bankFrom: string | null }): ReconcileMonthRow[] {
+/** 통장 줄(입금 또는 출금 한 가지) → 달마다 줄 수 · 금액(2026-12-16 달마다 대조 판 '총 입금') */
+export function bankMonthTotals(rows: Array<{ transDate: string; amount: number }>): Map<string, ReconcileAmount> {
+  const totals = new Map<string, ReconcileAmount>();
+  for (const row of rows) {
+    const month = row.transDate.slice(0, 7);
+    const total = totals.get(month) ?? { count: 0, amount: 0 };
+    totals.set(month, { count: total.count + 1, amount: total.amount + row.amount });
+  }
+  return totals;
+}
+
+/** 달마다(months 순서 그대로) 보낸 돈 ↔ 받은 세금계산서. deposits = 달마다 통장 입금(bankMonthTotals — 없으면 0) */
+export function reconcileMonthRows(result: ReconcileResult, pieces: ReconcilePiece[], months: string[], options: { bankFrom: string | null; deposits?: Map<string, ReconcileAmount> }): ReconcileMonthRow[] {
   const obligationById = new Map(result.obligations.map((obligation) => [obligation.id, obligation]));
   const withoutBank = payoutsWithoutBankOf(result, options.bankFrom);
   return months.map((month) => {
@@ -983,6 +1000,7 @@ export function reconcileMonthRows(result: ReconcileResult, pieces: ReconcilePie
       ...tallyReconcile(here),
       supplierCounts: supplierCountsOf(here),
       withdrawals: amountOfPieces(here.filter((piece) => piece.source === "bank")),
+      deposits: options.deposits?.get(month) ?? { count: 0, amount: 0 },
       unknown: amountOfPieces(here.filter((piece) => piece.kind === "unknown")),
       ignored: amountOfPieces(here.filter((piece) => piece.kind === "ignored")),
       refunds: amountOfPieces(here.filter((piece) => piece.kind === "refund")),
@@ -1163,6 +1181,11 @@ export type PurchaseReconcileView = {
    * 다른 계좌(기업은행) 엑셀을 올려 bankFrom이 1월이 돼도 이 계좌 앞 출금은 빠져 있을 수 있어 계좌마다 알려 줌(`bankHistoryGaps`)
    */
   bankGaps: ReconcileBankGap[];
+  /**
+   * 입금을 함께 넣기 전(2026-12-16 전)에 올린 통장 파일 기록 수(지우지 않은 것) — 그 파일은 출금만 넣어서 그 기간 '총 입금'이 비어 있음.
+   * 같은 파일을 다시 올리면 입금이 채워져요(출금은 이미 있어 건너뜀). 달마다 대조 판 아래 안내 글을 고르는 데 씀
+   */
+  bankImportsWithoutDeposits: number;
   /** 받은 세금계산서(홈택스 매입)를 한 장이라도 가져옴 — 없으면 바로빌이 아직 모으기 전일 수 있어 화면이 안내 */
   hasInvoiceData: boolean;
   totals: {

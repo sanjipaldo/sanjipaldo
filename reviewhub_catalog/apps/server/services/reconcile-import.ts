@@ -7,6 +7,9 @@
 //  · 넣기(apply): 통장 출금은 bank_transactions(id "file:<올린 기록>:<번호>", 입출금내역 키 "file:<올린 기록>", 받는 분 → remark1, 거래 내용 → remark2),
 //    세금계산서는 purchase_tax_invoices(승인번호 영문·숫자 24자리 '-' 없이 — 끝 8자리에 영문이 섞일 수 있음). 계좌번호 전체는 저장하지 않고 열쇠(SHA-256 앞 16자리)·끝 4자리만.
 //  · 같은 출금: 같은 날 · 같은 금액 · 같은 계좌 끝 4자리 · 시각 2분 안(바로빌 줄과 겹치면 바로빌 줄을 남김 — 읽을 때도 한 번 더 걸러 냄)
+//  · 2026-12-16(관리자 "그 달 총 입금금액 · 총 출금금액"): 통장 파일의 입금 줄도 넣음(id "file:<올린 기록>:i<번호>", direction "in" — 출금 대조에는
+//    쓰지 않고 달마다 대조 판 '총 입금'에만). 같은 입금은 출금과 같은 규칙으로 한 번만. 그 전에 올린 기록은 출금만 들어 있어(기록에 deposits 없음)
+//    같은 파일을 다시 올리면 출금은 '이미 있음'으로 건너뛰고 입금만 들어감
 //  · 올린 기록(최근 10개, baljuora_sync_store "purchase_reconcile_imports") · 기록마다 지우기(통장 줄은 그 기록 id로, 세금계산서는 그때 넣고
 //    바로빌이 그 뒤 고치지 않은 것만)
 //  · 기록(console)에는 건수·날짜만(금액·이름·계좌번호 없음)
@@ -34,10 +37,10 @@ import { bankTransactions, purchaseTaxInvoices } from "../db/schema";
 import { getHometaxSettings } from "./baljuora-sales";
 import { readSyncStore, writeSyncStore } from "./baljuora-sync";
 import { barobillEnv } from "./barobill";
-import { bankAccountKey, purchaseReconcileReady } from "./purchase-reconcile";
+import { RECONCILE_IMPORTS_KEY, bankAccountKey, purchaseReconcileReady } from "./purchase-reconcile";
 import { XlsReadError, xlsSheets } from "./xls-grid";
 
-export const RECONCILE_IMPORTS_KEY = "purchase_reconcile_imports";
+export { RECONCILE_IMPORTS_KEY };
 const IMPORTS_KEEP = 10;
 
 function fail(message: string, status = 400): never {
@@ -177,7 +180,8 @@ const publicRecord = (record: StoredRecord): ReconcileImportRecord => ({
   from: record.from ?? null,
   to: record.to ?? null,
   removedAt: record.removedAt ?? null,
-  files: record.files ?? 1
+  files: record.files ?? 1,
+  ...(record.kind === "bank" && record.deposits !== undefined ? { deposits: record.deposits, depositAmount: record.depositAmount ?? 0 } : {})
 });
 
 export async function listReconcileImports(): Promise<ReconcileImportRecord[]> {
@@ -214,30 +218,48 @@ const shortName = (name: string) => {
   return base.length > 40 ? `${base.slice(0, 39)}…` : base;
 };
 
-/** 파일끼리 겹친 줄 한 번만: 세금계산서는 같은 승인번호, 통장은 같은 출금(같은 날 · 금액 · 계좌 끝 4자리 · 시각 2분 안) */
-function withoutSameUpload<T extends ImportBankRow | ImportInvoiceRow>(kind: ReconcileImportKind, rows: T[]): { rows: T[]; dropped: number } {
+/**
+ * 파일끼리 겹친 줄 한 번만(files = 파일마다 줄): 세금계산서는 같은 승인번호, 통장은 앞 파일의 같은 줄(같은 날 · 금액 · 계좌 끝 4자리 · 시각 2분 안)과
+ * 하나씩 짝. 2026-12-16 고침: 같은 파일 안의 줄끼리는 견주지 않음 — 통장 거래내역 한 장에 같은 줄이 두 번 나오면 다른 거래(같은 시각에 낸
+ * 등록면허세 14,200원 세 번 · 몇 초 사이 여러 사람이 보낸 3,000원 입금)인데, 예전에는 여러 파일을 함께 올리면 하나만 남았음
+ */
+function withoutSameUpload<T extends ImportBankRow | ImportInvoiceRow>(kind: ReconcileImportKind, files: T[][]): { rows: T[]; dropped: number } {
+  const total = files.reduce((sum, rows) => sum + rows.length, 0);
   if (kind === "invoices") {
     const seen = new Set<string>();
-    const kept = (rows as ImportInvoiceRow[]).filter((row) => {
+    const kept = (files.flat() as ImportInvoiceRow[]).filter((row) => {
       const key = approvalKey(row.approvalNo) || row.approvalNo;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     }) as T[];
-    return { rows: kept, dropped: rows.length - kept.length };
+    return { rows: kept, dropped: total - kept.length };
   }
-  const buckets = new Map<string, ImportBankRow[]>();
+  const bucketOf = (row: ImportBankRow) => `${row.date}|${row.amount}`;
+  const movementOf = (row: ImportBankRow) => ({ accountTail: row.accountTail, transAt: `${row.date}T${row.time}`, amount: row.amount });
+  // 앞 파일들에서 남긴 줄(같은 날 · 같은 금액끼리)
+  const earlier = new Map<string, ImportBankRow[]>();
   const kept: T[] = [];
-  for (const row of rows as ImportBankRow[]) {
-    const bucketKey = `${row.date}|${row.amount}`;
-    const bucket = buckets.get(bucketKey) ?? [];
-    const movement = { accountTail: row.accountTail, transAt: `${row.date}T${row.time}`, amount: row.amount };
-    if (bucket.some((other) => sameBankMovement(movement, { accountTail: other.accountTail, transAt: `${other.date}T${other.time}`, amount: other.amount }))) continue;
-    bucket.push(row);
-    buckets.set(bucketKey, bucket);
-    kept.push(row as T);
+  for (const rows of files as ImportBankRow[][]) {
+    // 이 파일 줄이 앞 파일의 한 줄과 한 번만 짝(같은 거래가 두 번 있으면 두 줄 다 짝)
+    const used = new Set<ImportBankRow>();
+    const keptHere: ImportBankRow[] = [];
+    for (const row of rows) {
+      const twin = (earlier.get(bucketOf(row)) ?? []).find((other) => !used.has(other) && sameBankMovement(movementOf(row), movementOf(other)));
+      if (twin) {
+        used.add(twin);
+        continue;
+      }
+      keptHere.push(row);
+      kept.push(row as T);
+    }
+    for (const row of keptHere) {
+      const bucket = earlier.get(bucketOf(row));
+      if (bucket) bucket.push(row);
+      else earlier.set(bucketOf(row), [row]);
+    }
   }
-  return { rows: kept, dropped: rows.length - kept.length };
+  return { rows: kept, dropped: total - kept.length };
 }
 
 /** 한 파일(예전 API 그대로 — 테스트·다른 곳에서 씀) */
@@ -282,19 +304,26 @@ export async function importReconcileFiles(input: { files: ReconcileImportFile[]
   const kind = parsedFiles[0].parsed.kind;
   const skipped = { deposits: 0, invalid: 0, empty: 0, sales: 0, early: 0 } as ReconcileImportView["skipped"];
   const problems: ReconcileImportView["problems"] = [];
-  const allRows: Array<ImportBankRow | ImportInvoiceRow> = [];
+  // 파일마다 줄(파일끼리 겹친 줄을 견줄 때 같은 파일 안의 줄끼리는 견주지 않음) · 통장 파일의 입금 줄(2026-12-16 — '총 입금'에만 씀)
+  const rowsByFile: Array<Array<ImportBankRow | ImportInvoiceRow>> = [];
+  const depositsByFile: ImportBankRow[][] = [];
   for (const { file, parsed } of parsedFiles) {
     for (const [key, value] of Object.entries(parsed.skipped) as Array<[keyof ReconcileImportView["skipped"], number]>) skipped[key] = (skipped[key] ?? 0) + value;
     for (const problem of parsed.problems) problems.push(many ? { ...problem, file: shortName(file.fileName) } : problem);
-    allRows.push(...(parsed.rows as Array<ImportBankRow | ImportInvoiceRow>));
+    rowsByFile.push(parsed.rows as Array<ImportBankRow | ImportInvoiceRow>);
+    if (parsed.kind === "bank") depositsByFile.push(parsed.deposits);
   }
-  const { rows, dropped } = many ? withoutSameUpload(kind, allRows) : { rows: allRows, dropped: 0 };
+  const allRows = rowsByFile.flat();
+  const allDeposits = depositsByFile.flat();
+  const { rows, dropped } = many ? withoutSameUpload(kind, rowsByFile) : { rows: allRows, dropped: 0 };
+  const sameDeposits = many ? withoutSameUpload("bank", depositsByFile) : { rows: allDeposits, dropped: 0 };
   const env = barobillEnv();
   const now = new Date().toISOString();
   const importId = randomUUID().replace(/-/g, "").slice(0, 12);
   const common = { skipped, problems: problems.slice(0, 30), fileRows: allRows.length, sameUpload: dropped };
+  const deposits = { rows: sameDeposits.rows, fileRows: allDeposits.length, sameUpload: sameDeposits.dropped };
   const { view, addedKeys } = kind === "bank"
-    ? await importBank(rows as ImportBankRow[], common, env, now, importId, input.apply)
+    ? await importBank(rows as ImportBankRow[], deposits, common, env, now, importId, input.apply)
     : await importInvoices(rows as ImportInvoiceRow[], common, env, now, importId, input.apply);
   view.files = files.length;
   if (input.apply) {
@@ -311,36 +340,41 @@ export async function importReconcileFiles(input: { files: ReconcileImportFile[]
       to: view.to,
       removedAt: null,
       files: files.length,
-      ...(view.kind === "invoices" ? { keys: addedKeys } : {})
+      ...(view.kind === "invoices" ? { keys: addedKeys } : {}),
+      ...(view.kind === "bank" ? { deposits: view.deposits?.newRows ?? 0, depositAmount: view.deposits?.newAmount ?? 0 } : {})
     };
     await writeSyncStore(RECONCILE_IMPORTS_KEY, [record, ...records].slice(0, IMPORTS_KEEP));
   }
-  console.info(`[purchase-reconcile] import ${JSON.stringify({ kind: view.kind, env, apply: input.apply, files: files.length, fileRows: view.fileRows, added: view.newRows, duplicates: view.duplicates, skipped: view.skipped, from: view.from, to: view.to })}`);
+  const depositLog = view.deposits ? { deposits: { fileRows: view.deposits.fileRows, added: view.deposits.newRows, duplicates: view.deposits.duplicates, early: view.deposits.early } } : {};
+  console.info(`[purchase-reconcile] import ${JSON.stringify({ kind: view.kind, env, apply: input.apply, files: files.length, fileRows: view.fileRows, added: view.newRows, duplicates: view.duplicates, skipped: view.skipped, from: view.from, to: view.to, ...depositLog })}`);
   return view;
 }
 
 type Imported = { view: ReconcileImportView; addedKeys: string[] };
 
 type ImportCommon = { skipped: ReconcileImportView["skipped"]; problems: ReconcileImportView["problems"]; fileRows: number; sameUpload: number };
+/** 통장 파일의 입금 줄 — rows는 함께 올린 파일끼리 겹친 줄을 뺀 것 · fileRows = 읽은 입금 줄 · sameUpload = 파일끼리 겹친 줄 */
+type ImportDeposits = { rows: ImportBankRow[]; fileRows: number; sameUpload: number };
 
-async function importBank(rows: ImportBankRow[], parsed: ImportCommon, env: string, now: string, importId: string, apply: boolean): Promise<Imported> {
-  const skipped = { ...parsed.skipped };
-  const inRange = rows.filter((row) => {
-    if (row.date >= RECONCILE_START_DATE) return true;
-    skipped.early += 1;
-    return false;
-  });
-  const range = rangeOf(inRange.map((row) => row.date));
-  // 이미 있는 출금(바로빌로 가져왔거나 전에 올린 것) — 같은 날·같은 금액·같은 계좌 끝 4자리·시각 2분 안이면 같은 출금(하나씩 짝)
+/** 대조 시작(2026-01-01) 전 줄을 뺌 */
+function splitEarly(rows: ImportBankRow[]) {
+  const inRange = rows.filter((row) => row.date >= RECONCILE_START_DATE);
+  return { inRange, early: rows.length - inRange.length };
+}
+
+/** 이미 있는 통장 줄(바로빌로 가져왔거나 전에 올린 것 — 같은 방향만)과 겹치지 않는 줄 · 겹친 수. 같은 날·같은 금액·같은 계좌 끝 4자리·시각 2분 안이면
+ *  같은 줄(하나씩 짝) */
+async function withoutExisting(rows: ImportBankRow[], direction: "out" | "in", env: string) {
+  const range = rangeOf(rows.map((row) => row.date));
   const existing = range.from && range.to
     ? await getDb().select({ id: bankTransactions.id, accountTail: bankTransactions.accountTail, transAt: bankTransactions.transAt, amount: bankTransactions.amount })
       .from(bankTransactions)
-      .where(and(eq(bankTransactions.env, env), eq(bankTransactions.direction, "out"), gte(bankTransactions.transDate, range.from), lte(bankTransactions.transDate, range.to)))
+      .where(and(eq(bankTransactions.env, env), eq(bankTransactions.direction, direction), gte(bankTransactions.transDate, range.from), lte(bankTransactions.transDate, range.to)))
     : [];
   const used = new Set<string>();
   const fresh: ImportBankRow[] = [];
   let duplicates = 0;
-  for (const row of inRange) {
+  for (const row of rows) {
     const movement = { accountTail: row.accountTail, transAt: `${row.date}T${row.time}`, amount: row.amount };
     const twin = existing.find((other) => !used.has(other.id) && sameBankMovement(movement, other));
     if (twin) {
@@ -348,32 +382,49 @@ async function importBank(rows: ImportBankRow[], parsed: ImportCommon, env: stri
       duplicates += 1;
     } else fresh.push(row);
   }
-  if (apply && fresh.length > 0) {
-    const values = fresh.map((row, index) => ({
-      id: `${IMPORTED_BANK_PREFIX}${importId}:${index + 1}`,
-      env,
-      accountKey: accountKeyOf(row),
-      accountTail: row.accountTail,
-      bankName: row.bankName,
-      transRefKey: `${IMPORTED_BANK_PREFIX}${importId}`,
-      direction: "out",
-      amount: row.amount,
-      balance: null,
-      transAt: `${row.date}T${row.time}`,
-      transDate: row.date,
-      transType: row.transType,
-      office: null,
-      remark1: row.counterparty,
-      remark2: row.description,
-      memo: row.memo,
-      importedAt: now,
-      updatedAt: now
-    }));
-    for (let index = 0; index < values.length; index += 25) {
-      await getDb().insert(bankTransactions).values(values.slice(index, index + 25)).onConflictDoNothing();
-    }
+  return { fresh, duplicates };
+}
+
+/** 통장 줄 넣기 — 출금 id "file:<올린 기록>:<번호>" · 입금 id "file:<올린 기록>:i<번호>"(지우기는 둘 다 "file:<올린 기록>:%") */
+async function insertBankRows(rows: ImportBankRow[], direction: "out" | "in", env: string, now: string, importId: string) {
+  const values = rows.map((row, index) => ({
+    id: `${IMPORTED_BANK_PREFIX}${importId}:${direction === "in" ? "i" : ""}${index + 1}`,
+    env,
+    accountKey: accountKeyOf(row),
+    accountTail: row.accountTail,
+    bankName: row.bankName,
+    transRefKey: `${IMPORTED_BANK_PREFIX}${importId}`,
+    direction,
+    amount: row.amount,
+    balance: null,
+    transAt: `${row.date}T${row.time}`,
+    transDate: row.date,
+    transType: row.transType,
+    office: null,
+    remark1: row.counterparty,
+    remark2: row.description,
+    memo: row.memo,
+    importedAt: now,
+    updatedAt: now
+  }));
+  for (let index = 0; index < values.length; index += 25) {
+    await getDb().insert(bankTransactions).values(values.slice(index, index + 25)).onConflictDoNothing();
   }
-  const freshRange = rangeOf(fresh.map((row) => row.date));
+}
+
+async function importBank(rows: ImportBankRow[], deposits: ImportDeposits, parsed: ImportCommon, env: string, now: string, importId: string, apply: boolean): Promise<Imported> {
+  const skipped = { ...parsed.skipped };
+  const { inRange, early } = splitEarly(rows);
+  skipped.early += early;
+  const { fresh, duplicates } = await withoutExisting(inRange, "out", env);
+  // 입금 줄(2026-12-16): 출금과 같은 규칙으로 이미 있는 입금은 건너뜀 · 대조 시작 전 입금은 넣지 않음
+  const depositSplit = splitEarly(deposits.rows);
+  const depositResult = await withoutExisting(depositSplit.inRange, "in", env);
+  if (apply && fresh.length > 0) await insertBankRows(fresh, "out", env, now, importId);
+  if (apply && depositResult.fresh.length > 0) await insertBankRows(depositResult.fresh, "in", env, now, importId);
+  // 기간: 새로 넣을 줄(출금·입금) — 없으면 파일의 대조 기간 안 줄
+  const freshRange = rangeOf([...fresh, ...depositResult.fresh].map((row) => row.date));
+  const fileRange = rangeOf([...inRange, ...depositSplit.inRange].map((row) => row.date));
   const view: ReconcileImportView = {
     kind: "bank",
     applied: apply,
@@ -383,12 +434,19 @@ async function importBank(rows: ImportBankRow[], parsed: ImportCommon, env: stri
     duplicates: duplicates + parsed.sameUpload,
     skipped,
     problems: parsed.problems,
-    from: freshRange.from ?? range.from,
-    to: freshRange.to ?? range.to,
+    from: freshRange.from ?? fileRange.from,
+    to: freshRange.to ?? fileRange.to,
     newAmount: fresh.reduce((sum, row) => sum + row.amount, 0),
     groups: topGroups(fresh.map((row) => ({ label: accountLabel(row.bankName, row.accountTail), amount: row.amount }))),
     sample: fresh.slice(0, 5).map((row) => ({ date: row.date, text: [row.counterparty, row.description].filter(Boolean).join(" · ") || "(받는 분 없음)", amount: row.amount })),
-    files: 1
+    files: 1,
+    deposits: {
+      fileRows: deposits.fileRows,
+      newRows: depositResult.fresh.length,
+      duplicates: depositResult.duplicates + deposits.sameUpload,
+      early: depositSplit.early,
+      newAmount: depositResult.fresh.reduce((sum, row) => sum + row.amount, 0)
+    }
   };
   return { view, addedKeys: [] };
 }

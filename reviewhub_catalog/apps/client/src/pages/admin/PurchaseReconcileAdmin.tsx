@@ -465,6 +465,8 @@ export function PurchaseReconcileAdmin() {
         bankFrom={view?.bankFrom ?? null}
         gaps={view?.bankGaps ?? []}
         allOwed={period === RECONCILE_ALL_MONTHS && summary ? owedTotal : null}
+        oldBankImports={view?.bankImportsWithoutDeposits ?? 0}
+        onImport={view?.ready ? () => setImporting(true) : undefined}
         onPick={pickPeriod}
       />
 

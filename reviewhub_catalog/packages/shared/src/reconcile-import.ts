@@ -4,7 +4,8 @@
 //   · 통장 출금 — 은행 인터넷뱅킹 거래내역(거래일시 · 출금액 · 받는 분/거래내용 · 메모 · 계좌번호) · DB센터 양식
 //   · 매입 세금계산서 — 홈택스 매입 전자(세금)계산서 목록(승인번호 · 작성일자 · 공급자 사업자등록번호 · 상호 · 합계금액) · DB센터 양식
 // 서버(services/reconcile-import.ts)는 엑셀 칸 값을 글자로 바꿔 여기 parseReconcileImport에 넘기고, 이미 있는 줄(바로빌로 가져온 줄 포함)은
-// 건너뛰고 새 줄만 넣어요. 입금 줄·빈 줄·금액 없는 줄은 건너뜀.
+// 건너뛰고 새 줄만 넣어요. 빈 줄·금액 없는 줄은 건너뜀. 통장 파일의 입금 줄은 2026-12-16부터(관리자 "그 달 총 입금금액 · 총 출금금액") 출금 대조에는
+// 쓰지 않고 통장 입금으로 따로 넣어 달마다 대조 판 '총 입금'에만 써요(그 전에 올린 파일은 출금만 — 같은 파일을 다시 올리면 입금이 채워짐).
 import { addDays, approvalKey, type ReconcileBankGap } from "./purchase-reconcile";
 
 export type ReconcileImportKind = "bank" | "invoices";
@@ -58,13 +59,14 @@ export type ImportInvoiceRow = {
   itemName: string | null;
 };
 
-/** 건너뛴 줄: deposits 입금 · invalid 날짜·금액을 못 읽음(합계 줄 등) · empty 빈 줄 · sales 우리가 발행한 매출 세금계산서 · early 대조 시작 전(서버가 셈) */
+/** 출금으로 넣지 않은 줄: deposits 입금 줄(2026-12-16부터 통장 입금으로 따로 넣음 — 미리보기·결과의 deposits) · invalid 날짜·금액을 못 읽음(합계 줄 등) ·
+ *  empty 빈 줄 · sales 우리가 발행한 매출 세금계산서 · early 대조 시작 전(서버가 셈) */
 export type ImportSkipped = { deposits: number; invalid: number; empty: number; sales: number; early: number };
 /** 읽지 못한 줄(여러 파일을 함께 올리면 file = 그 파일 이름) */
 export type ImportProblem = { line: number; text: string; file?: string };
 
 export type ReconcileImportParse =
-  | { kind: "bank"; headerLine: number; rows: ImportBankRow[]; skipped: ImportSkipped; problems: ImportProblem[] }
+  | { kind: "bank"; headerLine: number; rows: ImportBankRow[]; deposits: ImportBankRow[]; skipped: ImportSkipped; problems: ImportProblem[] }
   | { kind: "invoices"; headerLine: number; rows: ImportInvoiceRow[]; skipped: ImportSkipped; problems: ImportProblem[] }
   | { kind: null; headerLine: 0; rows: []; skipped: ImportSkipped; problems: ImportProblem[]; problem: string };
 
@@ -238,8 +240,10 @@ export function accountAboveHeader(grid: string[][], headerIndex: number): strin
   return "";
 }
 
+/** 통장 줄 → 출금(rows) · 입금(deposits — 2026-12-16부터 '총 입금'에 씀, 금액은 입금액) */
 function parseBankRows(grid: string[][], headerIndex: number, columns: ColumnSet<typeof BANK_COLUMNS>, skipped: ImportSkipped, problems: ImportProblem[]) {
   const rows: ImportBankRow[] = [];
+  const deposits: ImportBankRow[] = [];
   // 계좌번호 칸이 없으면 칸 이름 줄 위에서(파일 하나 = 계좌 하나)
   const aboveAccount = columns.account < 0 ? accountAboveHeader(grid, headerIndex) : "";
   const body = grid.slice(headerIndex + 1, headerIndex + 1 + RECONCILE_IMPORT_MAX_ROWS);
@@ -257,31 +261,24 @@ function parseBankRows(grid: string[][], headerIndex: number, columns: ColumnSet
       return;
     }
     let out = columns.withdraw >= 0 ? importAmount(cell(row, columns.withdraw)) : null;
-    const deposit = columns.deposit >= 0 ? importAmount(cell(row, columns.deposit)) : null;
+    let deposit = columns.deposit >= 0 ? importAmount(cell(row, columns.deposit)) : null;
     if (columns.withdraw < 0 && columns.signedAmount >= 0) {
       const amount = importAmount(cell(row, columns.signedAmount));
       const direction = cell(row, columns.direction);
       out = /출금|지급|out/i.test(direction) ? Math.abs(amount ?? 0) : /입금|in/i.test(direction) ? null : amount !== null && amount < 0 ? -amount : null;
-      if (out === null && amount) {
-        skipped.deposits += 1;
-        return;
-      }
-    }
-    if (!out || out <= 0) {
-      if (deposit && deposit > 0) skipped.deposits += 1;
-      else skipped.invalid += 1;
-      return;
+      // 거래금액 + 입출금구분 모양: 출금이 아니고 금액이 있으면 입금
+      if (out === null && amount) deposit = Math.abs(amount);
     }
     const accountText = columns.account >= 0 ? cell(row, columns.account) : aboveAccount;
     const account = digits(accountText);
     // 가린 번호("123-****-1234" · "****1234")는 끝 4자리만(계좌 열쇠는 번호 전체가 보일 때만)
     const masked = /\*/.test(accountText);
     const time = stamp.time ?? importTime(cell(row, columns.time)) ?? "00:00:00";
-    rows.push({
+    const movement = (amount: number): ImportBankRow => ({
       line,
       date: stamp.date,
       time,
-      amount: out,
+      amount,
       account: account.length >= 8 && !masked ? account : "",
       accountTail: masked ? (accountText.match(/(\d{4})\D*$/)?.[1] ?? "") : account.slice(-4),
       bankName: textOrNull(cell(row, columns.bank), 30),
@@ -290,8 +287,16 @@ function parseBankRows(grid: string[][], headerIndex: number, columns: ColumnSet
       memo: textOrNull(cell(row, columns.memo), 120),
       transType: textOrNull(cell(row, columns.transType), 60)
     });
+    if (!out || out <= 0) {
+      if (deposit && deposit > 0) {
+        skipped.deposits += 1;
+        deposits.push(movement(deposit));
+      } else skipped.invalid += 1;
+      return;
+    }
+    rows.push(movement(out));
   });
-  return { rows };
+  return { rows, deposits };
 }
 
 function parseInvoiceRows(grid: string[][], headerIndex: number, columns: ColumnSet<typeof INVOICE_COLUMNS>, ourCorpNum: string | null, skipped: ImportSkipped, problems: ImportProblem[]) {
@@ -371,6 +376,11 @@ export type ReconcileImportView = {
   files: number;
   /** 매입 세금계산서: 파일에 든 전자세금계산서(과세·영세) · 전자계산서(면세) 장 수(대조 기간 안) — 홈택스는 둘을 따로 내려받아서 한쪽이 없으면 알려 줌 */
   invoiceTypes?: { taxable: number; exempt: number };
+  /**
+   * 통장: 파일의 입금 줄(2026-12-16 — 출금 대조에는 쓰지 않고 달마다 대조 판 '총 입금'에만). fileRows = 읽은 입금 줄 = newRows + duplicates + early ·
+   * duplicates = 이미 있는 입금(바로빌로 가져왔거나 전에 올린 것 · 함께 올린 파일끼리 겹친 것) · early = 대조 시작(2026-01-01) 전
+   */
+  deposits?: { fileRows: number; newRows: number; duplicates: number; early: number; newAmount: number };
 };
 
 /** 올린 기록(최근 10개) */
@@ -387,6 +397,9 @@ export type ReconcileImportRecord = {
   removedAt: string | null;
   /** 함께 올린 파일 수(2026-12-16부터 · 예전 기록은 없음 = 1개) */
   files?: number;
+  /** 통장: 함께 넣은 입금 줄 수 · 금액(2026-12-16부터 — 없으면 입금을 넣기 전에 올린 기록이라 출금만 들어 있음) */
+  deposits?: number;
+  depositAmount?: number;
 };
 
 // ── 읽을 때 한 번만 세기(올린 줄 ↔ 바로빌 줄) ──────────────────────────────────────
@@ -413,15 +426,23 @@ export function sameBankMovement(a: Omit<BankMovement, "id">, b: Omit<BankMoveme
   return Math.abs(left - right) <= RECONCILE_IMPORT_SAME_SECONDS;
 }
 
-/** 올린 줄 중 바로빌로도 가져온 출금은 빼고(바로빌 줄을 남김) — 한 바로빌 줄은 올린 줄 하나만 지움 */
+/** 올린 줄 중 바로빌로도 가져온 출금(또는 입금 — 한 가지만 넘김)은 빼고(바로빌 줄을 남김) — 한 바로빌 줄은 올린 줄 하나만 지움 */
 export function withoutDuplicateImports<T extends BankMovement>(rows: T[]): T[] {
   const barobill = rows.filter((row) => !row.id.startsWith(IMPORTED_BANK_PREFIX));
   if (barobill.length === rows.length) return rows;
+  // 같은 날 · 같은 금액끼리만 견줌(sameBankMovement가 먼저 보는 두 칸 — 입금 줄이 많아도 빠르게, 순서는 그대로)
+  const bucketOf = (row: Omit<BankMovement, "id">) => `${row.transAt.slice(0, 10)}|${row.amount}`;
+  const buckets = new Map<string, T[]>();
+  for (const row of barobill) {
+    const bucket = buckets.get(bucketOf(row));
+    if (bucket) bucket.push(row);
+    else buckets.set(bucketOf(row), [row]);
+  }
   const used = new Set<string>();
   const drop = new Set<string>();
   for (const row of rows) {
     if (!row.id.startsWith(IMPORTED_BANK_PREFIX)) continue;
-    const twin = barobill.find((other) => !used.has(other.id) && sameBankMovement(row, other));
+    const twin = (buckets.get(bucketOf(row)) ?? []).find((other) => !used.has(other.id) && sameBankMovement(row, other));
     if (twin) {
       used.add(twin.id);
       drop.add(row.id);

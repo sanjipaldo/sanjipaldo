@@ -4,6 +4,8 @@
 //  · 올린 기록(최근 10개)과 기록마다 지우기(되묻기)
 //  · 2026-12-16(관리자 "홈택스에서 바로 받은 매입 세금계산서 — xls로 업로드 가능하게"): 홈택스 예전 엑셀(.xls) 그대로 · 같은 종류 파일 여러 개를
 //    한 번에(기간을 나눠 받은 파일 · 전자세금계산서와 전자계산서) — 보내기 전에 파일 수·크기를 서버와 같은 한도로 먼저 봐요
+//  · 같은 날 "그 달 총 입금금액 · 총 출금금액": 통장 파일의 입금 줄도 넣어 달마다 대조 판 '총 입금'에 더함(출금 대조에는 안 씀) — 미리보기에 입금 줄 ·
+//    출금이 모두 이미 있어도 입금만 새로 있으면 넣을 수 있음(예전에 출금만 넣은 파일을 다시 올릴 때) · 올린 기록에 입금 수 · 입금 전 기록은 '출금만'
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileSpreadsheet, Loader2, RotateCcw, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -54,11 +56,31 @@ const rangeText = (from: string | null, to: string | null) => (from && to ? (fro
 function skippedText(view: ReconcileImportView) {
   const { skipped } = view;
   return [
-    skipped.deposits > 0 ? `입금 ${count(skipped.deposits)}줄` : "",
+    // 2026-12-16부터 입금 줄은 건너뛰지 않고 따로 넣음(view.deposits) — 그 칸이 없는 응답만 예전처럼
+    skipped.deposits > 0 && !view.deposits ? `입금 ${count(skipped.deposits)}줄` : "",
     skipped.early > 0 ? `대조 시작(${dayText(RECONCILE_START_DATE)}) 전 ${count(skipped.early)}줄` : "",
     skipped.sales > 0 ? `우리가 발행한 매출 세금계산서 ${count(skipped.sales)}장` : "",
     skipped.invalid > 0 ? `날짜·금액을 읽지 못한 줄 ${count(skipped.invalid)}줄(합계 줄 등)` : ""
   ].filter(Boolean).join(" · ");
+}
+
+/** 새로 넣을 통장 입금 줄 수(통장 파일만 — 세금계산서·예전 응답은 0) */
+const newDepositsOf = (view: ReconcileImportView | null) => (view?.kind === "bank" ? view.deposits?.newRows ?? 0 : 0);
+
+/** 넣기 버튼 글자 — 출금(·장) · 입금 */
+function applyLabel(view: ReconcileImportView, unit: string) {
+  const deposits = newDepositsOf(view);
+  if (view.newRows === 0 && deposits === 0) return "새로 넣을 것 없음";
+  if (deposits === 0) return `${count(view.newRows)}${unit} 넣기`;
+  if (view.newRows === 0) return `입금 ${count(deposits)}건 넣기`;
+  return `출금 ${count(view.newRows)}건 · 입금 ${count(deposits)}건 넣기`;
+}
+
+/** 넣은 뒤 알림 글자 */
+function appliedText(view: ReconcileImportView) {
+  const deposits = newDepositsOf(view);
+  if (view.kind === "bank" && deposits > 0) return view.newRows > 0 ? `통장 출금 ${count(view.newRows)}건 · 입금 ${count(deposits)}건을 넣었어요.` : `통장 입금 ${count(deposits)}건을 넣었어요.`;
+  return `${RECONCILE_IMPORT_KIND_LABELS[view.kind]} ${count(view.newRows)}${view.kind === "bank" ? "건" : "장"}을 넣었어요.`;
 }
 
 export function ReconcileImportModal({ onClose, onImported }: { onClose: () => void; onImported: () => void }) {
@@ -110,14 +132,14 @@ export function ReconcileImportModal({ onClose, onImported }: { onClose: () => v
   };
 
   const apply = async () => {
-    if (files.length === 0 || !preview || preview.newRows === 0) return;
+    if (files.length === 0 || !preview || (preview.newRows === 0 && newDepositsOf(preview) === 0)) return;
     setBusy("apply");
     setError("");
     try {
       const result = await send(files, true);
       setDone(result);
       setPreview(null);
-      toast.success(`${RECONCILE_IMPORT_KIND_LABELS[result.kind]} ${count(result.newRows)}${result.kind === "bank" ? "건" : "장"}을 넣었어요.`);
+      toast.success(appliedText(result));
       onImported();
       void loadRecords();
     } catch (failure) {
@@ -131,7 +153,9 @@ export function ReconcileImportModal({ onClose, onImported }: { onClose: () => v
     setRemoving(record.id);
     try {
       const result = await readData<{ removed: number; kept: number }>(await apiFetch(`${RECONCILE_API}/imports/${record.id}/remove`, { method: "POST", silent: true }));
-      toast.success(`올린 ${RECONCILE_IMPORT_KIND_LABELS[record.kind]} ${count(result.removed)}${record.kind === "bank" ? "건" : "장"}을 지웠어요.${result.kept > 0 ? ` 바로빌이 그 뒤 가져온 ${count(result.kept)}장은 남겼어요.` : ""}`);
+      // 입금도 넣은 통장 기록은 지운 줄 수에 입금이 들어 있음
+      const what = record.kind === "bank" && (record.deposits ?? 0) > 0 ? `통장 내역 ${count(result.removed)}줄(출금·입금)` : `${RECONCILE_IMPORT_KIND_LABELS[record.kind]} ${count(result.removed)}${record.kind === "bank" ? "건" : "장"}`;
+      toast.success(`올린 ${what}을 지웠어요.${result.kept > 0 ? ` 바로빌이 그 뒤 가져온 ${count(result.kept)}장은 남겼어요.` : ""}`);
       setAsking(null);
       onImported();
       void loadRecords();
@@ -155,9 +179,9 @@ export function ReconcileImportModal({ onClose, onImported }: { onClose: () => v
         <>
           <button type="button" className="outline-button" onClick={onClose}>닫기</button>
           {preview && (
-            <button type="button" className="primary-action" onClick={() => void apply()} disabled={busy !== null || preview.newRows === 0}>
+            <button type="button" className="primary-action" onClick={() => void apply()} disabled={busy !== null || (preview.newRows === 0 && newDepositsOf(preview) === 0)}>
               {busy === "apply" ? <Loader2 size={15} className="prc-spin" aria-hidden="true" /> : <Upload size={15} aria-hidden="true" />}
-              {" "}{preview.newRows === 0 ? "새로 넣을 것 없음" : `${count(preview.newRows)}${unit} 넣기`}
+              {" "}{applyLabel(preview, unit)}
             </button>
           )}
         </>
@@ -166,10 +190,10 @@ export function ReconcileImportModal({ onClose, onImported }: { onClose: () => v
       <div className="pri-intro">
         <p>바로빌 계좌조회는 계좌를 등록한 날의 <b>약 석 달 전부터</b>만 통장 내역을 줘요. 그 전 출금과 바로빌에 없는 계좌(기업은행 등)의 출금, 그때 받은 세금계산서는 여기서 올리면 대조에 들어가요.</p>
         <ul>
-          <li><b>통장 출금</b> — 은행 인터넷뱅킹 '거래내역 조회'에서 받은 엑셀(거래일시 · 출금액 · 받는 분 또는 거래내용 칸)</li>
+          <li><b>통장 거래내역</b> — 은행 인터넷뱅킹 '거래내역 조회'에서 받은 엑셀 원본(거래일시 · 출금액 · 입금액 · 받는 분 또는 거래내용 칸). 출금은 대조에, <b>입금은 달마다 대조 판 '총 입금'</b>에 들어가요.</li>
           <li><b>매입 세금계산서</b> — 홈택스 '전자(세금)계산서 목록 조회 › 매입'에서 받은 엑셀을 <b>.xls 그대로</b>(승인번호 · 작성일자 · 공급자 사업자등록번호 · 합계금액 칸). 홈택스는 <b>전자세금계산서</b>(과세)와 <b>전자계산서</b>(면세)를 따로 내려받으니 둘 다 받아 주세요.</li>
           <li>기간을 나눠 받은 파일은 <b>여러 개를 한 번에</b> 골라도 돼요(같은 종류 {RECONCILE_IMPORT_MAX_FILES}개까지 · 파일끼리 겹친 줄은 한 번만).</li>
-          <li>이미 들어 있는 출금·세금계산서(바로빌로 가져온 것 · 전에 올린 것)와 입금 줄은 건너뛰어요. 넣기 전에 무엇이 들어가는지 먼저 보여 드려요.</li>
+          <li>이미 들어 있는 출금·입금·세금계산서(바로빌로 가져온 것 · 전에 올린 것)는 건너뛰어요 — 예전에 출금만 넣은 파일을 다시 올리면 입금만 새로 들어가요. 넣기 전에 무엇이 들어가는지 먼저 보여 드려요.</li>
         </ul>
       </div>
 
@@ -190,11 +214,25 @@ export function ReconcileImportModal({ onClose, onImported }: { onClose: () => v
             <b>{done ? "넣었어요" : "미리보기"} · {RECONCILE_IMPORT_KIND_LABELS[view.kind]}{view.files > 1 ? ` · 파일 ${count(view.files)}개` : ""}</b>
             {view.from && <small>{rangeText(view.from, view.to)}</small>}
           </header>
+          {/* 입금 줄도 있는 통장 파일(2026-12-16)이면 세 칸은 출금이라고 적음 — 입금은 아래 줄 */}
           <dl className="pri-nums">
-            <div className="is-new"><dt>{done ? "넣은 것" : "새로 넣을 것"}</dt><dd>{count(view.newRows)}{unit}<small>{won(view.newAmount)}</small></dd></div>
-            <div><dt>이미 있음</dt><dd>{count(view.duplicates)}{unit}<small>{view.files > 1 ? "바로빌·전에 올린 것·겹친 줄" : "바로빌·전에 올린 것"}</small></dd></div>
-            <div><dt>파일 줄</dt><dd>{count(view.fileRows)}{unit}</dd></div>
+            <div className="is-new"><dt>{done ? "넣은" : "새로 넣을"} {view.deposits ? "출금" : "것"}</dt><dd>{count(view.newRows)}{unit}<small>{won(view.newAmount)}</small></dd></div>
+            <div><dt>{view.deposits ? "이미 있는 출금" : "이미 있음"}</dt><dd>{count(view.duplicates)}{unit}<small>{view.files > 1 ? "바로빌·전에 올린 것·겹친 줄" : "바로빌·전에 올린 것"}</small></dd></div>
+            <div><dt>{view.deposits ? "파일의 출금 줄" : "파일 줄"}</dt><dd>{count(view.fileRows)}{unit}</dd></div>
           </dl>
+          {view.kind === "bank" && view.deposits && view.deposits.fileRows > 0 && (
+            <p className="pri-deposits">
+              <b>입금</b>
+              <span>
+                <span>
+                  {done ? "넣은 것" : "새로 넣을 것"} <strong>{count(view.deposits.newRows)}건</strong> {won(view.deposits.newAmount)}
+                  {" · "}이미 있음 {count(view.deposits.duplicates)}건
+                  {view.deposits.early > 0 ? ` · 대조 시작(${dayText(RECONCILE_START_DATE)}) 전 ${count(view.deposits.early)}건` : ""}
+                </span>
+                <small>출금 대조에는 쓰지 않고 달마다 대조 판 '총 입금'에 더해요.</small>
+              </span>
+            </p>
+          )}
           {skippedText(view) && <p className="pri-skip">건너뜀: {skippedText(view)}</p>}
           {invoiceTypeNote(view) && <p className="pri-note" role="note">{invoiceTypeNote(view)}</p>}
           {view.groups.length > 0 && (
@@ -229,8 +267,14 @@ export function ReconcileImportModal({ onClose, onImported }: { onClose: () => v
             {records.map((record) => (
               <li key={record.id} className={record.removedAt ? "is-removed" : ""}>
                 <div className="pri-rec-text">
-                  <b>{RECONCILE_IMPORT_KIND_LABELS[record.kind]} {count(record.rows)}{record.kind === "bank" ? "건" : "장"}{(record.files ?? 1) > 1 ? ` · 파일 ${count(record.files ?? 1)}개` : ""}</b>
-                  <small>{[rangeText(record.from, record.to), won(record.amount), `${stampText(record.at)}${record.by ? ` · ${record.by}` : ""}`].filter(Boolean).join(" · ")}</small>
+                  <b>
+                    {RECONCILE_IMPORT_KIND_LABELS[record.kind]} {count(record.rows)}{record.kind === "bank" ? "건" : "장"}
+                    {record.kind === "bank" && (record.deposits ?? 0) > 0 ? ` · 입금 ${count(record.deposits ?? 0)}건` : ""}
+                    {(record.files ?? 1) > 1 ? ` · 파일 ${count(record.files ?? 1)}개` : ""}
+                    {/* 입금을 함께 넣기 전(2026-12-16 전)에 올린 통장 기록 — 같은 파일을 다시 올리면 입금이 채워짐 */}
+                    {record.kind === "bank" && record.deposits === undefined && !record.removedAt ? <em className="pri-old">출금만</em> : null}
+                  </b>
+                  <small>{[rangeText(record.from, record.to), won(record.amount), record.kind === "bank" && (record.deposits ?? 0) > 0 ? `입금 ${won(record.depositAmount ?? 0)}` : "", `${stampText(record.at)}${record.by ? ` · ${record.by}` : ""}`].filter(Boolean).join(" · ")}</small>
                 </div>
                 {record.removedAt ? (
                   <em className="pri-removed">지움 · {stampText(record.removedAt)}</em>
@@ -243,7 +287,7 @@ export function ReconcileImportModal({ onClose, onImported }: { onClose: () => v
                     <button type="button" className="outline-button" onClick={() => setAsking(null)} disabled={removing !== null}><RotateCcw size={14} aria-hidden="true" /> 그대로</button>
                   </span>
                 ) : (
-                  <button type="button" className="outline-button pri-remove" onClick={() => setAsking(record.id)} disabled={removing !== null || record.rows === 0}>
+                  <button type="button" className="outline-button pri-remove" onClick={() => setAsking(record.id)} disabled={removing !== null || (record.rows === 0 && (record.deposits ?? 0) === 0)}>
                     <Trash2 size={14} aria-hidden="true" /> 지우기
                   </button>
                 )}
