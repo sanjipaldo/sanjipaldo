@@ -1,11 +1,11 @@
 // 출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청 "1월부터 쭉 보이게 — 그래야 정산이 정확"): 바로빌 계좌조회는 계좌를 등록한 날의 약 석 달 전
-// (하나은행 9월 2일)부터만 통장 내역을 주고 기업은행 계좌는 바로빌에 없어서, 그 전 통장 출금과 받은 매입 세금계산서는 엑셀(또는 CSV) 파일을 한 번
-// 올려 대조에 넣어요. 칸 이름으로 찾아서 칸 순서는 상관없어요:
+// (하나은행 9월 2일)부터만 통장 내역을 주고 기업은행 계좌는 바로빌에 없어서, 그 전 통장 출금과 받은 매입 세금계산서는 엑셀(.xlsx · 2026-12-16부터
+// 홈택스가 주는 예전 엑셀 .xls 그대로도) 또는 CSV 파일을 한 번 올려 대조에 넣어요(같은 종류 여러 파일을 한 번에). 칸 이름으로 찾아서 칸 순서는 상관없어요:
 //   · 통장 출금 — 은행 인터넷뱅킹 거래내역(거래일시 · 출금액 · 받는 분/거래내용 · 메모 · 계좌번호) · DB센터 양식
 //   · 매입 세금계산서 — 홈택스 매입 전자(세금)계산서 목록(승인번호 · 작성일자 · 공급자 사업자등록번호 · 상호 · 합계금액) · DB센터 양식
 // 서버(services/reconcile-import.ts)는 엑셀 칸 값을 글자로 바꿔 여기 parseReconcileImport에 넘기고, 이미 있는 줄(바로빌로 가져온 줄 포함)은
 // 건너뛰고 새 줄만 넣어요. 입금 줄·빈 줄·금액 없는 줄은 건너뜀.
-import { approvalKey } from "./purchase-reconcile";
+import { addDays, approvalKey, type ReconcileBankGap } from "./purchase-reconcile";
 
 export type ReconcileImportKind = "bank" | "invoices";
 export const RECONCILE_IMPORT_KIND_LABELS: Record<ReconcileImportKind, string> = { bank: "통장 출금", invoices: "매입 세금계산서" };
@@ -13,6 +13,10 @@ export const RECONCILE_IMPORT_KIND_LABELS: Record<ReconcileImportKind, string> =
 export const RECONCILE_IMPORT_MAX_ROWS = 5000;
 /** 파일 크기(바이트) */
 export const RECONCILE_IMPORT_MAX_BYTES = 5 * 1024 * 1024;
+/** 한 번에 고르는 파일 수(2026-12-16 — 홈택스는 석 달씩 받아서 1년이면 4~5개 · 전자세금계산서와 전자계산서를 따로) */
+export const RECONCILE_IMPORT_MAX_FILES = 12;
+/** 한 번에 올리는 파일 크기 합(서버 요청 한도 4.5MB 안) */
+export const RECONCILE_IMPORT_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 /** 같은 출금으로 볼 시각 차이(초) — 바로빌과 은행 엑셀의 시각이 몇 초 다를 수 있어서 */
 export const RECONCILE_IMPORT_SAME_SECONDS = 120;
 
@@ -56,7 +60,8 @@ export type ImportInvoiceRow = {
 
 /** 건너뛴 줄: deposits 입금 · invalid 날짜·금액을 못 읽음(합계 줄 등) · empty 빈 줄 · sales 우리가 발행한 매출 세금계산서 · early 대조 시작 전(서버가 셈) */
 export type ImportSkipped = { deposits: number; invalid: number; empty: number; sales: number; early: number };
-export type ImportProblem = { line: number; text: string };
+/** 읽지 못한 줄(여러 파일을 함께 올리면 file = 그 파일 이름) */
+export type ImportProblem = { line: number; text: string; file?: string };
 
 export type ReconcileImportParse =
   | { kind: "bank"; headerLine: number; rows: ImportBankRow[]; skipped: ImportSkipped; problems: ImportProblem[] }
@@ -212,8 +217,31 @@ export function parseReconcileImport(grid: string[][], options: { ourCorpNum?: s
   };
 }
 
+/**
+ * 계좌번호 칸이 없는 은행 엑셀(2026-12-16): 칸 이름 줄 위 조회 조건 줄의 "계좌번호 : 123-456789-01234" 글자(같은 칸 또는 오른쪽 세 칸)에서 찾아요.
+ * 계좌마다 빈 기간(bankHistoryGaps)·같은 출금 찾기에 끝 4자리가 필요해서. 가린 번호("****1234")도 끝 4자리는 씀 · 날짜("2026-01-01")는 빼요.
+ */
+export function accountAboveHeader(grid: string[][], headerIndex: number): string {
+  for (let index = 0; index < Math.min(headerIndex, HEADER_SEARCH_ROWS); index += 1) {
+    const row = (grid[index] ?? []).map((value) => String(value ?? ""));
+    for (let col = 0; col < row.length; col += 1) {
+      if (!/계좌/.test(row[col])) continue;
+      for (const candidate of [row[col], ...row.slice(col + 1, col + 4)]) {
+        for (const text of candidate.match(/[\d*][\d*-]{6,}\d/g) ?? []) {
+          // 날짜("2026-01-01" · "20260101")는 계좌번호가 아님
+          if (/^\d{4}[-.]\d{1,2}[-.]\d{1,2}$/.test(text) || /^20\d{6}$/.test(text)) continue;
+          if (digits(text).length >= 4) return text;
+        }
+      }
+    }
+  }
+  return "";
+}
+
 function parseBankRows(grid: string[][], headerIndex: number, columns: ColumnSet<typeof BANK_COLUMNS>, skipped: ImportSkipped, problems: ImportProblem[]) {
   const rows: ImportBankRow[] = [];
+  // 계좌번호 칸이 없으면 칸 이름 줄 위에서(파일 하나 = 계좌 하나)
+  const aboveAccount = columns.account < 0 ? accountAboveHeader(grid, headerIndex) : "";
   const body = grid.slice(headerIndex + 1, headerIndex + 1 + RECONCILE_IMPORT_MAX_ROWS);
   body.forEach((row, offset) => {
     const line = headerIndex + 2 + offset;
@@ -244,15 +272,18 @@ function parseBankRows(grid: string[][], headerIndex: number, columns: ColumnSet
       else skipped.invalid += 1;
       return;
     }
-    const account = digits(cell(row, columns.account));
+    const accountText = columns.account >= 0 ? cell(row, columns.account) : aboveAccount;
+    const account = digits(accountText);
+    // 가린 번호("123-****-1234" · "****1234")는 끝 4자리만(계좌 열쇠는 번호 전체가 보일 때만)
+    const masked = /\*/.test(accountText);
     const time = stamp.time ?? importTime(cell(row, columns.time)) ?? "00:00:00";
     rows.push({
       line,
       date: stamp.date,
       time,
       amount: out,
-      account: account.length >= 8 ? account : "",
-      accountTail: account.slice(-4),
+      account: account.length >= 8 && !masked ? account : "",
+      accountTail: masked ? (accountText.match(/(\d{4})\D*$/)?.[1] ?? "") : account.slice(-4),
       bankName: textOrNull(cell(row, columns.bank), 30),
       counterparty: textOrNull(cell(row, columns.counterparty), 120),
       description: textOrNull(cell(row, columns.description), 120),
@@ -336,6 +367,10 @@ export type ReconcileImportView = {
   groups: Array<{ label: string; count: number; amount: number }>;
   /** 새로 넣을 줄 앞 5개 */
   sample: Array<{ date: string; text: string; amount: number }>;
+  /** 함께 올린 파일 수(2026-12-16 — 여러 파일을 한 번에) */
+  files: number;
+  /** 매입 세금계산서: 파일에 든 전자세금계산서(과세·영세) · 전자계산서(면세) 장 수(대조 기간 안) — 홈택스는 둘을 따로 내려받아서 한쪽이 없으면 알려 줌 */
+  invoiceTypes?: { taxable: number; exempt: number };
 };
 
 /** 올린 기록(최근 10개) */
@@ -350,6 +385,8 @@ export type ReconcileImportRecord = {
   to: string | null;
   /** 지운 때(지웠으면) */
   removedAt: string | null;
+  /** 함께 올린 파일 수(2026-12-16부터 · 예전 기록은 없음 = 1개) */
+  files?: number;
 };
 
 // ── 읽을 때 한 번만 세기(올린 줄 ↔ 바로빌 줄) ──────────────────────────────────────
@@ -391,6 +428,34 @@ export function withoutDuplicateImports<T extends BankMovement>(rows: T[]): T[] 
     }
   }
   return drop.size === 0 ? rows : rows.filter((row) => !drop.has(row.id));
+}
+
+/**
+ * 바로빌 계좌마다 통장 내역이 빈 앞 기간(2026-12-16 관리자 "8월 데이터를 안 가져온다"): 바로빌 계좌조회는 계좌를 등록한 날의 약 석 달 전부터만
+ * 출금을 줘요(하나은행 9월 2일부터). 바로빌이 준 그 계좌의 가장 이른 출금이 대조 시작(start)보다 7일 넘게 늦고, 같은 계좌(끝 4자리)의 그보다
+ * 앞 출금을 올린 적도 없으면 알려 줘요 — 다른 계좌(기업은행) 엑셀을 올려 가장 이른 출금이 1월이 돼도 이 계좌로 보낸 공급사 지급은 빠져 있어서.
+ * 끝 4자리를 모르는 올린 줄(계좌번호 칸이 없는 엑셀)은 어느 계좌인지 몰라 채운 것으로 보지 않아요.
+ */
+export function bankHistoryGaps(rows: Array<{ id: string; bankName: string | null; accountTail: string | null; transDate: string }>, start: string): ReconcileBankGap[] {
+  const firstBarobill = new Map<string, ReconcileBankGap>();
+  const firstImported = new Map<string, string>();
+  for (const row of rows) {
+    const tail = String(row.accountTail ?? "").trim();
+    if (row.id.startsWith(IMPORTED_BANK_PREFIX)) {
+      const before = firstImported.get(tail);
+      if (tail && (!before || row.transDate < before)) firstImported.set(tail, row.transDate);
+      continue;
+    }
+    const before = firstBarobill.get(tail);
+    if (!before || row.transDate < before.from) firstBarobill.set(tail, { bankName: String(row.bankName ?? "").trim(), tail, from: row.transDate });
+  }
+  const late = addDays(start, 7);
+  return [...firstBarobill.values()]
+    .filter((gap) => {
+      const imported = firstImported.get(gap.tail);
+      return gap.from > late && !(imported && imported < gap.from);
+    })
+    .sort((a, b) => a.from.localeCompare(b.from) || a.tail.localeCompare(b.tail));
 }
 
 /** 같은 승인번호('-' 있고 없고 · 영문 대소문자)는 한 장만(앞의 것) */

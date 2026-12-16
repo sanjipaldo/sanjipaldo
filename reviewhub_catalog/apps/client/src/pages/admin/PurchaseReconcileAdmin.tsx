@@ -463,6 +463,7 @@ export function PurchaseReconcileAdmin() {
         period={period}
         thisMonth={thisMonth}
         bankFrom={view?.bankFrom ?? null}
+        gaps={view?.bankGaps ?? []}
         allOwed={period === RECONCILE_ALL_MONTHS && summary ? owedTotal : null}
         onPick={pickPeriod}
       />
@@ -599,8 +600,9 @@ export function PurchaseReconcileAdmin() {
                         <ChevronDown size={16} className="prc-caret" aria-hidden="true" />
                         <b>{row.supplierName}</b>
                         {row.businessNumber ? <small>{row.businessNumber}</small> : <small className="is-warn">사업자등록번호 없음<span className="prc-wide-only"> — 세금계산서를 찾을 수 없어요</span></small>}
-                        {(row.invoices.unmatched.count > 0 || row.payoutsWithoutBank.count > 0) && (
+                        {(row.fromInvoices || row.invoices.unmatched.count > 0 || row.payoutsWithoutBank.count > 0) && (
                           <span className="prc-tags">
+                            {row.fromInvoices && <em className="prc-tag is-issuer" title="공급사 관리에는 없는 곳이에요. 받은 세금계산서의 상호·대표자 이름과 같은 받는 분에게 보낸 출금을 이곳으로 셌어요.">세금계산서 발행처</em>}
                             {row.invoices.unmatched.count > 0 && <em className="prc-tag is-warn">짝 없는 세금계산서 {row.invoices.unmatched.count}장</em>}
                             {row.payoutsWithoutBank.count > 0 && <em className="prc-tag">통장에서 못 찾은 지급 {row.payoutsWithoutBank.count}건</em>}
                           </span>

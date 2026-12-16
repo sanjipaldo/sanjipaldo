@@ -22,7 +22,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, gte, ne, sql } from "drizzle-orm";
 import { formatTaxBusinessNumber, isTaxInvoiceMonth, monthsBetween } from "@repo/shared/tax-invoice-records";
-import { withoutDuplicateImports, withoutDuplicateInvoices } from "@repo/shared/reconcile-import";
+import { bankHistoryGaps, withoutDuplicateImports, withoutDuplicateInvoices } from "@repo/shared/reconcile-import";
 import { seoulDateKey } from "@repo/shared/supplier-portal";
 import {
   addDays,
@@ -41,6 +41,7 @@ import {
   reconcilePieces,
   reconcilePurchases,
   reconcileSupplierRows,
+  invoiceIssuerSuppliers,
   type CounterpartyRule,
   type ObligationResult,
   type PurchaseReconcileView,
@@ -66,6 +67,7 @@ import {
 import { DatabaseError, getDb } from "../_core/db";
 import { bankTransactions, purchaseTaxInvoices, supplierSettlements, suppliers, type BankTransactionRow, type PurchaseTaxInvoiceRow } from "../db/schema";
 import { readSyncStore, writeSyncStore } from "./baljuora-sync";
+import { deletedSupplierKeys } from "./supplier-deleted";
 import { barobillContext, barobillEnv, barobillErrorMessage, readBarobillSettings } from "./barobill";
 import { BarobillHttpError, barobillCodeOf, callBarobill, callBarobillString, xmlBlocks, xmlText } from "./barobill-client";
 import { readSupplierBankAccounts } from "./supplier-invoice";
@@ -600,17 +602,36 @@ type Loaded = {
   result: ReconcileResult;
 };
 
+/** 출금 대조에 쓰는 공급사 목록(공급사 관리 + 발행처) — 정하기에서 고른 이름 확인용(loadAndReconcile과 같은 규칙) */
+async function reconcileSupplierInputs(env: string): Promise<ReconcileSupplierInput[]> {
+  const db = getDb();
+  const [supplierRows, invoiceRows, deletedKeys] = await Promise.all([
+    db.select({ name: suppliers.name, businessNumber: suppliers.businessNumber, representative: suppliers.representative }).from(suppliers),
+    db.select({ invoicerCorpNum: purchaseTaxInvoices.invoicerCorpNum, invoicerName: purchaseTaxInvoices.invoicerName, invoicerCeo: purchaseTaxInvoices.invoicerCeo, writeDate: purchaseTaxInvoices.writeDate })
+      .from(purchaseTaxInvoices).where(and(eq(purchaseTaxInvoices.env, env), gte(purchaseTaxInvoices.writeDate, addDays(RECONCILE_START_DATE, -31)))),
+    deletedSupplierKeys()
+  ]);
+  const registered = supplierRows.map((row) => ({ name: row.name, businessNumber: digitsOnly(row.businessNumber), names: [row.name, row.representative ?? ""].filter((name) => name.trim().length >= 2) }));
+  return invoiceIssuerSuppliers(issuersOf(invoiceRows), registered, { skipNameKeys: deletedKeys });
+}
+
+/** 받은 매입 세금계산서 → 발행처(사업자등록번호 · 상호 · 대표자 · 작성일자) */
+function issuersOf(rows: Array<Pick<PurchaseTaxInvoiceRow, "invoicerCorpNum" | "invoicerName" | "invoicerCeo" | "writeDate">>) {
+  return rows.map((row) => ({ corpNum: row.invoicerCorpNum, corpName: row.invoicerName, ceo: row.invoicerCeo, writeDate: row.writeDate }));
+}
+
 async function loadAndReconcile(env: string): Promise<Loaded> {
   const today = seoulDateKey();
   // 출금·세금계산서는 출금 대조 시작(2026-01-01)부터 · 공급사 정산 기록(지급)은 정산 시작(2026-11-01)부터 — 그 전 기록은 정산 시작 정리 때 지움
   const floor = settlementStartDate();
   const db = getDb();
-  const [allBankRows, allInvoiceRows, supplierRows, banks, rules] = await Promise.all([
+  const [allBankRows, allInvoiceRows, supplierRows, banks, rules, deletedKeys] = await Promise.all([
     db.select().from(bankTransactions).where(and(eq(bankTransactions.env, env), eq(bankTransactions.direction, "out"), gte(bankTransactions.transDate, RECONCILE_START_DATE))),
     db.select().from(purchaseTaxInvoices).where(and(eq(purchaseTaxInvoices.env, env), gte(purchaseTaxInvoices.writeDate, addDays(RECONCILE_START_DATE, -31)))),
     db.select({ id: suppliers.id, name: suppliers.name, businessNumber: suppliers.businessNumber, representative: suppliers.representative }).from(suppliers),
     readSupplierBankAccounts(),
-    readRules()
+    readRules(),
+    deletedSupplierKeys()
   ]);
   // 올린 예전 통장 내역(reconcile-import.ts)이 바로빌로도 들어온 출금이면 한 번만 · 같은 승인번호('-' 있고 없고)도 한 장만
   const bankRows = withoutDuplicateImports(allBankRows);
@@ -646,11 +667,13 @@ async function loadAndReconcile(env: string): Promise<Loaded> {
       goodsInvoice: { status: goods?.status ?? "waiting", approvalNo: goods?.approvalNo ?? null, issuedOn: goods?.issuedOn ?? null, confirmedBy: goods?.confirmedBy ?? null }
     };
   });
-  const supplierInputs: ReconcileSupplierInput[] = supplierRows.map((row) => ({
+  const registered: ReconcileSupplierInput[] = supplierRows.map((row) => ({
     name: row.name,
     businessNumber: digitsOnly(row.businessNumber),
     names: [row.name, banks.get(row.id)?.accountHolder ?? "", row.representative ?? ""].filter((name) => name.trim().length >= 2)
   }));
+  // 2026-12-16: 공급사 관리에 없는 거래처도 받은 세금계산서의 발행처 이름으로 출금 주인을 찾음(공용 invoiceIssuerSuppliers · 영구 삭제한 공급사는 빼고)
+  const supplierInputs = invoiceIssuerSuppliers(issuersOf(invoiceRows), registered, { skipNameKeys: deletedKeys });
   const withdrawals: ReconcileWithdrawalInput[] = bankRows.map((row) => ({
     id: row.id,
     date: row.transDate,
@@ -776,6 +799,7 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
     barobill,
     hasBankData: false,
     bankFrom: null,
+    bankGaps: [],
     hasInvoiceData: false,
     totals: { withdrawals: 0, withdrawalAmount: 0, linked: 0, noRecord: 0, unknown: 0, ignored: 0, refunds: 0, decided: 0, received: 0, partial: 0, waiting: 0, missing: 0, missingAmount: 0 },
     withdrawals: [],
@@ -826,7 +850,8 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
     return [...bySupplier.values()].map((share) => ({ ...share, sent: Math.round(share.sent), received: Math.round(share.received) }));
   };
   const months = reconcileMonthRows(result, pieces, [...allMonths].reverse(), { bankFrom });
-  const bySupplier = reconcileSupplierRows(result, pieces, periodMonths, { bankFrom, noBusinessNumber: (name) => noBusiness(name), businessNumberOf });
+  const issuerNames = new Set(data.suppliers.filter((item) => item.fromInvoices).map((item) => item.name));
+  const bySupplier = reconcileSupplierRows(result, pieces, periodMonths, { bankFrom, noBusinessNumber: (name) => noBusiness(name), businessNumberOf, fromInvoices: (name) => issuerNames.has(name) });
 
   const owedOf = (item: { obligationIds: string[] }) => item.obligationIds.map((id) => obligationById.get(id)).filter((obligation): obligation is ObligationResult => Boolean(obligation));
   // 같은 받는 분 규칙마다 그 규칙으로 정해진 출금 수(가져온 모든 달) — '원래대로' 하면 규칙도 풀려 이만큼 다시 저절로 대조
@@ -926,6 +951,8 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
     withdrawalsTotal: pickedItems.length,
     hasBankData,
     bankFrom,
+    // 바로빌 계좌 중 앞 기간이 빈 계좌(2026-12-16 — 다른 계좌를 올려 bankFrom이 1월이어도 이 계좌 앞 출금은 빠져 있을 수 있음)
+    bankGaps: bankHistoryGaps(data.bankRows, RECONCILE_START_DATE),
     hasInvoiceData: data.invoiceRows.length > 0,
     totals: {
       withdrawals: periodItems.length,
@@ -1001,8 +1028,10 @@ export async function decideWithdrawal(input: ReconcileDecisionInput, by: string
   if (input.decision === "supplier") {
     const name = String(input.supplierName ?? "").trim();
     const found = name ? (await db.select({ name: suppliers.name }).from(suppliers).where(eq(suppliers.name, name)).limit(1))[0] : undefined;
-    if (!found) fail("공급사를 골라 주세요(공급사 관리에 있는 이름).");
-    supplierName = found.name;
+    // 2026-12-16: 공급사 관리에 없어도 받은 세금계산서의 발행처(출금 대조 목록에 보이는 이름)면 그곳으로
+    const issuer = !found && name ? (await reconcileSupplierInputs(row.env)).find((item) => item.fromInvoices && item.name === name) : undefined;
+    if (!found && !issuer) fail("공급사를 골라 주세요(공급사 관리에 있거나 세금계산서를 보낸 곳의 이름).");
+    supplierName = found?.name ?? issuer!.name;
   }
   const now = new Date().toISOString();
   const who = by ? by.slice(0, 120) : null;

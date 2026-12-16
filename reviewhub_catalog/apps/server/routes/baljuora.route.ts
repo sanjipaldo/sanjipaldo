@@ -81,8 +81,8 @@ import { barobillDocUrl, cancelBarobillDoc, checkBarobillDocs, issueBarobillModi
 import { listGoodsInvoiceReceipts } from "../services/goods-invoice-receipts";
 import { decideWithdrawal, getPurchaseReconcile, getReconcileBarobillUrl, syncPurchaseReconcile, undoReconcileDecision } from "../services/purchase-reconcile";
 import { RECONCILE_DECISION_KINDS } from "@repo/shared/purchase-reconcile";
-import { RECONCILE_IMPORT_MAX_BYTES } from "@repo/shared/reconcile-import";
-import { importReconcileFile, listReconcileImports, removeReconcileImport } from "../services/reconcile-import";
+import { RECONCILE_IMPORT_MAX_BYTES, RECONCILE_IMPORT_MAX_FILES } from "@repo/shared/reconcile-import";
+import { importReconcileFiles, listReconcileImports, removeReconcileImport } from "../services/reconcile-import";
 import { getSellerSettlementCheck } from "../services/seller-settlement";
 import { BANK_LOG_MEMO_MAX } from "@repo/shared/bank-account-log";
 import { getBankAccountBarobillUrl, getBankAccountLog, saveBankLogMemo } from "../services/bank-account-log";
@@ -1043,14 +1043,15 @@ baljuoraRouter.post("/admin/tax-invoices/reconcile/barobill-url", adminRoute, as
 // apply 없음 = 미리보기(넣지 않음) · apply=1 = 새 줄만 넣기 · 올린 기록 목록 · 기록마다 지우기(관리자만, 공개 단가표 바뀜 표시 안 올림).
 baljuoraRouter.post("/admin/tax-invoices/reconcile/import", adminRoute, async (c) => {
   const form = await c.req.formData().catch(() => null);
-  const file = form?.get("file");
-  if (!form || !file || typeof file === "string") return c.json(apiFailure("INVALID_FILE", "올릴 엑셀(.xlsx) 또는 CSV 파일을 골라 주세요."), 400);
-  if (file.size > RECONCILE_IMPORT_MAX_BYTES) return c.json(apiFailure("FILE_TOO_LARGE", "파일은 5MB까지 올릴 수 있어요."), 400);
+  // 2026-12-16: 같은 종류 파일 여러 개를 한 번에(file 칸 여러 개) · 홈택스 .xls 그대로
+  const files = (form?.getAll("file") ?? []).flatMap((item) => (typeof item === "string" ? [] : [item]));
+  if (!form || files.length === 0) return c.json(apiFailure("INVALID_FILE", "올릴 엑셀(.xlsx · .xls) 또는 CSV 파일을 골라 주세요."), 400);
+  if (files.length > RECONCILE_IMPORT_MAX_FILES) return c.json(apiFailure("TOO_MANY_FILES", `파일은 한 번에 ${RECONCILE_IMPORT_MAX_FILES}개까지 올릴 수 있어요.`), 400);
+  if (files.some((file) => file.size > RECONCILE_IMPORT_MAX_BYTES)) return c.json(apiFailure("FILE_TOO_LARGE", "파일은 5MB까지 올릴 수 있어요."), 400);
   try {
     const user = c.var.currentUser;
-    return c.json(apiSuccess(await importReconcileFile({
-      bytes: new Uint8Array(await file.arrayBuffer()),
-      fileName: file.name || "",
+    return c.json(apiSuccess(await importReconcileFiles({
+      files: await Promise.all(files.map(async (file) => ({ bytes: new Uint8Array(await file.arrayBuffer()), fileName: file.name || "" }))),
       apply: form.get("apply") === "1",
       by: user?.username || user?.email || null
     })));

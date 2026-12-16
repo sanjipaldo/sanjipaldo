@@ -83,6 +83,11 @@ export type ReconcileSupplierInput = {
   businessNumber: string;
   /** 통장 받는 분 글자와 견줄 이름(공급사 이름·정산 계좌 예금주·대표자) */
   names: string[];
+  /**
+   * 공급사 관리에 없고 받은 매입 세금계산서의 발행처로만 아는 곳(2026-12-16 — `invoiceIssuerSuppliers`). 이름은 더 엄격하게 맞추고
+   * (짧은 이름은 받는 분 글자와 똑같을 때만 · '카카오페이'가 '카카오'로 잡히지 않게), 통장 출금이 하나라도 붙은 발행처만 세금계산서를 짝지어요.
+   */
+  fromInvoices?: boolean;
 };
 
 export type ReconcileInvoiceInput = {
@@ -244,22 +249,102 @@ export function nameCandidates(parts: string[], suppliers: ReconcileSupplierInpu
   const partKeys = parts.map((part) => supplierNameKey(part)).filter(Boolean);
   if (!whole) return [];
   let best = 0;
-  const scored: Array<{ name: string; score: number }> = [];
+  const scored: Array<{ name: string; score: number; issuer: boolean }> = [];
   for (const supplier of suppliers) {
     let score = 0;
+    // 발행처(공급사 관리에 없음)는 4글자 이상만 글자 속에서 찾고, 2~3글자 이름(대표자 이름 · '카카오' 같은 짧은 상호)은 받는 분 칸과 똑같을 때만
+    const strict = supplier.fromInvoices === true;
+    const inside = strict ? 4 : 3;
     for (const name of supplier.names) {
       const key = supplierNameKey(name);
-      if (key.length >= 3 && whole.includes(key)) score = Math.max(score, key.length * 2);
-      else if (key.length === 2 && partKeys.includes(key)) score = Math.max(score, 4);
+      if (key.length >= inside && whole.includes(key)) score = Math.max(score, key.length * 2);
+      else if (key.length >= 2 && key.length < inside && partKeys.includes(key)) score = Math.max(score, key.length * 2);
       // 은행이 받는 분 이름을 잘라 보여 준 경우(예: '농업회사법인봄날농' ⊂ '농업회사법인봄날농원')
-      for (const partKey of partKeys) if (partKey.length >= 3 && key.includes(partKey)) score = Math.max(score, partKey.length);
+      for (const partKey of partKeys) if (partKey.length >= inside && key.includes(partKey)) score = Math.max(score, partKey.length);
     }
     if (score > 0) {
-      scored.push({ name: supplier.name, score });
+      scored.push({ name: supplier.name, score, issuer: strict });
       best = Math.max(best, score);
     }
   }
-  return scored.filter((item) => item.score === best).map((item) => item.name);
+  const top = scored.filter((item) => item.score === best);
+  // 같은 점수면 공급사 관리 공급사 먼저(상호가 같은 다른 사업자 발행처는 뒤로 — 2026-12-16)
+  const registered = top.filter((item) => !item.issuer);
+  return (registered.length > 0 ? registered : top).map((item) => item.name);
+}
+
+/** 바로빌 계좌 하나의 빈 앞 기간 — from = 바로빌이 준 가장 이른 출금 날(그 전 출금은 '예전 내역 올리기'로 채움) */
+export type ReconcileBankGap = { bankName: string; tail: string; from: string };
+
+/** 받은 매입 세금계산서 한 장에서 발행처 정보만 */
+export type ReconcileIssuerInput = { corpNum: string; corpName: string | null; ceo: string | null; writeDate: string };
+
+const issuerLabel = (name: string | null, corpNum: string) => {
+  const clean = String(name ?? "").replace(/\s+/g, " ").trim();
+  return clean.length >= 2 ? clean.slice(0, 60) : `${corpNum.slice(0, 3)}-${corpNum.slice(3, 5)}-${corpNum.slice(5)}`;
+};
+
+/**
+ * 출금 대조에 쓸 공급사 목록(2026-12-16 관리자 "1월부터 6월까지 아직 아무것도 안 들어간다 — 올린 세금계산서 보고 작업"): 예전에는 공급사 관리에
+ * 등록한 공급사로만 출금 주인을 찾아서, 발주오라 도매몰 전(1~10월) 거래처에 보낸 돈은 세금계산서를 올려도 '모르는 출금'으로 남았어요.
+ *  · 공급사 관리의 공급사는 그대로 + 같은 사업자등록번호로 받은 세금계산서의 상호·대표자를 받는 분 이름으로 더함(정식 상호가 통장에 찍힐 때)
+ *  · 공급사 관리에 사업자등록번호가 없는 공급사는 이름이 같은(띄어쓰기·(주) 무시) 발행처의 번호를 씀
+ *  · 그 밖의 발행처는 `fromInvoices`로 더함(이름 = 최근 세금계산서의 상호 · 같은 이름이 이미 있으면 뒤에 사업자등록번호)
+ *  · skipNameKeys(영구 삭제한 공급사 이름 열쇠)와 같은 발행처는 넣지 않음
+ */
+export function invoiceIssuerSuppliers(issuers: ReconcileIssuerInput[], suppliers: ReconcileSupplierInput[], options: { skipNameKeys?: Set<string> } = {}): ReconcileSupplierInput[] {
+  const result = suppliers.map((supplier) => ({ ...supplier, names: [...supplier.names] }));
+  const byNumber = new Map<string, ReconcileSupplierInput>();
+  for (const supplier of result) {
+    const number = digitsOnly(supplier.businessNumber);
+    if (number.length === 10 && !byNumber.has(number)) byNumber.set(number, supplier);
+  }
+  // 발행처마다 최근 세금계산서의 상호·대표자
+  const latest = new Map<string, ReconcileIssuerInput>();
+  for (const issuer of issuers) {
+    const number = digitsOnly(issuer.corpNum);
+    if (number.length !== 10) continue;
+    const before = latest.get(number);
+    if (!before || issuer.writeDate > before.writeDate || (!before.corpName && issuer.corpName)) latest.set(number, { ...issuer, corpNum: number });
+  }
+  const addName = (supplier: ReconcileSupplierInput, name: string | null) => {
+    const clean = String(name ?? "").trim();
+    if (clean.length >= 2 && !supplier.names.some((item) => supplierNameKey(item) === supplierNameKey(clean))) supplier.names.push(clean);
+  };
+  const usedNames = new Set(result.map((supplier) => supplier.name));
+  const numberless = new Map<string, ReconcileSupplierInput[]>();
+  for (const supplier of result) {
+    if (digitsOnly(supplier.businessNumber).length === 10) continue;
+    const key = supplierNameKey(supplier.name);
+    if (key) numberless.set(key, [...(numberless.get(key) ?? []), supplier]);
+  }
+  for (const [number, issuer] of [...latest.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const known = byNumber.get(number);
+    if (known) {
+      addName(known, issuer.corpName);
+      addName(known, issuer.ceo);
+      continue;
+    }
+    const key = supplierNameKey(issuer.corpName);
+    const twins = key ? numberless.get(key) ?? [] : [];
+    if (twins.length === 1) {
+      twins[0].businessNumber = number;
+      byNumber.set(number, twins[0]);
+      numberless.delete(key);
+      addName(twins[0], issuer.ceo);
+      continue;
+    }
+    if (key && options.skipNameKeys?.has(key)) continue;
+    let name = issuerLabel(issuer.corpName, number);
+    if (usedNames.has(name)) name = `${name} (${number.slice(0, 3)}-${number.slice(3, 5)}-${number.slice(5)})`;
+    usedNames.add(name);
+    const supplier: ReconcileSupplierInput = { name, businessNumber: number, names: [], fromInvoices: true };
+    addName(supplier, issuer.corpName);
+    addName(supplier, issuer.ceo);
+    result.push(supplier);
+    byNumber.set(number, supplier);
+  }
+  return result;
 }
 
 function paidDateFits(withdrawalDate: string, payout: ReconcilePayoutInput, days: number) {
@@ -458,8 +543,13 @@ export function reconcilePurchases(input: {
   }
 
   // ── 세금계산서 짝짓기(공급사 사업자번호로) ──
+  // 발행처로만 아는 곳(fromInvoices)은 통장 출금이 하나라도 그곳으로 정해졌을 때만 — 카드로 낸 광고비처럼 통장 출금이 없는 곳의 세금계산서는
+  // 예전처럼 어느 공급사에도 붙이지 않아요(공급사 표·달마다 대조에 '보낸 돈 없음' 줄이 쌓이지 않게)
+  const attributed = new Set<string>();
+  for (const withdrawal of results.values()) if (withdrawal.supplierName) attributed.add(withdrawal.supplierName);
   const supplierOfCorp = new Map<string, string>();
   for (const supplier of input.suppliers) {
+    if (supplier.fromInvoices && !attributed.has(supplier.name)) continue;
     const number = digitsOnly(supplier.businessNumber);
     if (number.length === 10 && !supplierOfCorp.has(number)) supplierOfCorp.set(number, supplier.name);
   }
@@ -828,6 +918,8 @@ export type ReconcileMonthRow = ReconcileTally & {
 
 export type ReconcileSupplierRow = ReconcileTally & {
   supplierName: string;
+  /** 공급사 관리에 없고 받은 세금계산서의 발행처 이름으로 출금을 찾은 곳(2026-12-16) */
+  fromInvoices: boolean;
   /** 사업자등록번호("123-45-67890", 없으면 null — 2026-12-15 한 표 화면의 검색·이름 밑 글자) */
   businessNumber: string | null;
   /** 가장 나쁜 세금계산서 상태(그 기간 보낸 돈이 없으면 null) */
@@ -877,7 +969,7 @@ export function reconcileMonthRows(result: ReconcileResult, pieces: ReconcilePie
 
 /** 그 기간 공급사마다 — 미발행 → 금액 다름 → 기다리는 중 → 받음 → 보낸 돈 없음, 같으면 차이가 큰 것 · 이름 순.
  *  months = 한 달("2026-12") 또는 여러 달(2026-12-15 한 표 화면의 '모든 달' — 정산 시작 달 ~ 이번 달) */
-export function reconcileSupplierRows(result: ReconcileResult, pieces: ReconcilePiece[], months: string | string[], options: { bankFrom: string | null; noBusinessNumber: (supplierName: string) => boolean; businessNumberOf?: (supplierName: string) => string | null }): ReconcileSupplierRow[] {
+export function reconcileSupplierRows(result: ReconcileResult, pieces: ReconcilePiece[], months: string | string[], options: { bankFrom: string | null; noBusinessNumber: (supplierName: string) => boolean; businessNumberOf?: (supplierName: string) => string | null; fromInvoices?: (supplierName: string) => boolean }): ReconcileSupplierRow[] {
   const obligationById = new Map(result.obligations.map((obligation) => [obligation.id, obligation]));
   const period = new Set(Array.isArray(months) ? months : [months]);
   const piecesBy = new Map<string, ReconcilePiece[]>();
@@ -902,6 +994,7 @@ export function reconcileSupplierRows(result: ReconcileResult, pieces: Reconcile
     const status = RECONCILE_STATUS_ORDER.find((item) => tally.statuses[item].count > 0) ?? null;
     return {
       supplierName,
+      fromInvoices: options.fromInvoices?.(supplierName) ?? false,
       businessNumber: options.businessNumberOf?.(supplierName) ?? null,
       ...tally,
       status,
@@ -1040,6 +1133,11 @@ export type PurchaseReconcileView = {
   hasBankData: boolean;
   /** 통장 출금이 있는 첫날(없으면 null) — 이 날 전 지급은 지급 기록으로 셈(2026-12-15) */
   bankFrom: string | null;
+  /**
+   * 바로빌 계좌 중 앞 기간 통장 내역이 빈 계좌(2026-12-16 관리자 "8월 데이터를 안 가져온다" — 하나은행은 바로빌이 9월 2일부터만 줌).
+   * 다른 계좌(기업은행) 엑셀을 올려 bankFrom이 1월이 돼도 이 계좌 앞 출금은 빠져 있을 수 있어 계좌마다 알려 줌(`bankHistoryGaps`)
+   */
+  bankGaps: ReconcileBankGap[];
   /** 받은 세금계산서(홈택스 매입)를 한 장이라도 가져옴 — 없으면 바로빌이 아직 모으기 전일 수 있어 화면이 안내 */
   hasInvoiceData: boolean;
   totals: {

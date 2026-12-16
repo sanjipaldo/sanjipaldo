@@ -319,7 +319,7 @@ export function DecideModal({ row, suppliers, busy, onClose, onSubmit }: {
                   {row.candidates.map((name) => <option key={name} value={name}>{name}</option>)}
                 </optgroup>
               )}
-              <optgroup label="모든 공급사">
+              <optgroup label="모든 공급사(세금계산서를 보낸 곳 포함)">
                 {others.map((name) => <option key={name} value={name}>{name}</option>)}
               </optgroup>
             </select>
@@ -390,6 +390,19 @@ export function SyncNotices({ view, syncing, onOpen, opening, onImport }: {
       lines.push({ key: "bank-new", tone: "info", text: `바로빌 계좌조회에 ${names} 계좌가 등록돼 있어요. 아직 가져온 출금이 없어요 — 바로빌이 모은 출금은 매일 아침 8시(이 화면을 열 때는 30분마다) 가져와요.${recordsNote}`, page: "bank", label: "바로빌 계좌 보기" });
     } else if (!view.hasBankData) {
       lines.push({ key: "bank-empty", tone: "warn", text: `아직 가져온 통장 출금이 없어요. 바로빌 계좌조회에 공급사에 보낼 때 쓰는 하나은행 계좌를 등록해 주세요(하나은행 빠른조회 필요).${recordsNote}`, page: "bank" });
+    } else if ((view.bankGaps ?? []).length > 0) {
+      // 2026-12-16(관리자 "8월 데이터를 안 가져온다"): 바로빌 계좌 중 앞 기간이 빈 계좌 — 다른 계좌(기업은행) 엑셀을 올려 가장 이른 출금이 1월이어도
+      // 이 계좌로 보낸 그 전 공급사 지급은 빠져 있어서 계좌마다 알려 줌
+      view.bankGaps.forEach((gap, index) => {
+        const name = `${gap.bankName || "계좌"}(끝자리 ${gap.tail})`;
+        const until = dayText(addDays(gap.from, -1));
+        lines.push({
+          key: `bank-gap-${gap.tail || index}`,
+          tone: "info",
+          text: `${name} 출금은 ${dayText(gap.from)}부터만 있어요 — 바로빌은 계좌를 등록한 날의 약 석 달 전부터만 내역을 줘요. 그 전에 이 계좌로 보낸 돈(공급사 지급 포함)이 대조에 빠져 있어요.${onImport ? ` 은행에서 ${dayText(RECONCILE_START_DATE)} ~ ${until} 거래내역 엑셀을 받아 '예전 내역 올리기'로 올려 주세요.` : ""}${index === 0 && fromPayouts > 0 ? recordsNote : ""}`,
+          importable: Boolean(onImport)
+        });
+      });
     } else if (view.bankFrom && (fromPayouts > 0 || view.bankFrom > addDays(RECONCILE_START_DATE, 7))) {
       // 출금 대조는 1월 1일부터인데 바로빌이 준 가장 이른 출금이 그보다 늦음(바로빌 계좌조회를 등록하기 전 내역이 없을 때)
       const late = view.bankFrom > addDays(RECONCILE_START_DATE, 7);

@@ -9,17 +9,25 @@
 //  · 휴대폰: 옆으로 밀어 봄(칸 이름은 왼쪽에 붙어 있음) · 처음에는 고른 달(모든 달이면 이번 달)이 보이게
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { CalendarRange, Info } from "lucide-react";
-import { RECONCILE_ALL_MONTHS, RECONCILE_START_DATE, RECONCILE_STATUS_ORDER, type ReconcileMonthRow } from "@repo/shared/purchase-reconcile";
+import { RECONCILE_ALL_MONTHS, RECONCILE_START_DATE, RECONCILE_STATUS_ORDER, type ReconcileBankGap, type ReconcileMonthRow } from "@repo/shared/purchase-reconcile";
 import { monthsBetween } from "@repo/shared/tax-invoice-records";
 import { StatusChip, dayText } from "./purchase-reconcile-parts";
 import { monthLabel, won } from "./sales-admin-shared";
 
 const count = (value: number) => value.toLocaleString("ko-KR");
 
-/** 보낸 돈 칸 아래 글자 — 통장 내역 전 지급은 공급사 정산 입금 기록으로 셈 */
-function sentText(row: ReconcileMonthRow, bankFrom: string | null) {
-  // 휴대폰 칸(116px)에도 한 줄로 — "통장 출금 9.2부터"
-  if (row.sent.count === 0) return bankFrom && row.month < bankFrom.slice(0, 7) ? `통장 출금 ${Number(bankFrom.slice(5, 7))}.${Number(bankFrom.slice(8, 10))}부터` : "";
+const monthDay = (date: string) => `${Number(date.slice(5, 7))}.${Number(date.slice(8, 10))}`;
+/** 은행 이름 짧게(칸이 좁아서) — "하나은행" → "하나" */
+const shortBank = (name: string) => name.replace(/^KEB\s*/i, "").replace(/은행$/, "").trim() || "계좌";
+
+/** 보낸 돈 칸 아래 글자 — 통장 내역 전 지급은 공급사 정산 입금 기록으로 셈 · 앞 기간이 빈 바로빌 계좌(2026-12-16 '8월이 비어 있음') */
+function sentText(row: ReconcileMonthRow, bankFrom: string | null, gaps: ReconcileBankGap[]) {
+  // 휴대폰 칸(116px)에도 한 줄로 — "통장 출금 9.2부터" · "하나 출금 9.2부터"
+  if (row.sent.count === 0) {
+    if (bankFrom && row.month < bankFrom.slice(0, 7)) return `통장 출금 ${monthDay(bankFrom)}부터`;
+    const gap = gaps.find((item) => row.month < item.from.slice(0, 7));
+    return gap ? `${shortBank(gap.bankName)} 출금 ${monthDay(gap.from)}부터` : "";
+  }
   const records = row.fromPayouts.count;
   const bank = row.sent.count - records;
   if (records === 0) return `출금 ${count(bank)}건`;
@@ -32,7 +40,7 @@ function worstOf(row: ReconcileMonthRow) {
   return RECONCILE_STATUS_ORDER.find((status) => row.supplierCounts.statuses[status] > 0) ?? null;
 }
 
-function MonthColumn({ month, row, loading, on, now, bankFrom, unknownRow, onPick }: {
+function MonthColumn({ month, row, loading, on, now, bankFrom, gaps, unknownRow, onPick }: {
   month: string;
   row: ReconcileMonthRow | null;
   /** 아직 읽기 전(칸 자리만) */
@@ -40,6 +48,7 @@ function MonthColumn({ month, row, loading, on, now, bankFrom, unknownRow, onPic
   on: boolean;
   now: boolean;
   bankFrom: string | null;
+  gaps: ReconcileBankGap[];
   /** 어느 달이든 모르는 출금이 있으면 그 줄을 그림 */
   unknownRow: boolean;
   onPick: () => void;
@@ -63,7 +72,7 @@ function MonthColumn({ month, row, loading, on, now, bankFrom, unknownRow, onPic
       <span className="prc-m-cell prc-m-sent">
         <i className="prc-label">보낸 돈</i>
         <b>{!row ? "–" : sent > 0 ? won(sent) : "0원"}</b>
-        <small>{row ? sentText(row, bankFrom) : ""}</small>
+        <small>{row ? sentText(row, bankFrom, gaps) : ""}</small>
       </span>
       <span className="prc-m-cell prc-m-got">
         <i className="prc-label">받은 세금계산서</i>
@@ -95,13 +104,15 @@ function MonthColumn({ month, row, loading, on, now, bankFrom, unknownRow, onPic
   );
 }
 
-export function ReconcileMonthStrip({ months, period, thisMonth, bankFrom, allOwed, onPick }: {
+export function ReconcileMonthStrip({ months, period, thisMonth, bankFrom, gaps = [], allOwed, onPick }: {
   /** 서버 응답 그대로(최근 달 먼저) — 아직 읽기 전이면 빈 목록 */
   months: ReconcileMonthRow[];
   /** 고른 기간("all" 또는 "YYYY-MM") */
   period: string;
   thisMonth: string;
   bankFrom: string | null;
+  /** 앞 기간이 빈 바로빌 계좌(서버 bankGaps) — 그 전 달 '보낸 돈' 아래에 "하나 출금 9.2부터" */
+  gaps?: ReconcileBankGap[];
   /** 모든 달을 골랐을 때 숫자 카드의 '세금계산서 미수취'(달 합과 다르면 안내) — 그 밖에는 null */
   allOwed: number | null;
   onPick: (period: string) => void;
@@ -167,6 +178,7 @@ export function ReconcileMonthStrip({ months, period, thisMonth, bankFrom, allOw
                   on={on}
                   now={month === thisMonth}
                   bankFrom={bankFrom}
+                  gaps={gaps}
                   unknownRow={unknownRow}
                   onPick={() => onPick(on ? RECONCILE_ALL_MONTHS : month)}
                 />

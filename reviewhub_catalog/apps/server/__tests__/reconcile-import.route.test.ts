@@ -11,9 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { approvalKey, counterpartyKeyOf, formatApprovalNo, reconcilePurchases, type PurchaseReconcileView, type ReconcileSupplierInput, type ReconcileWithdrawalInput } from "@repo/shared/purchase-reconcile";
+import { approvalKey, counterpartyKeyOf, formatApprovalNo, invoiceIssuerSuppliers, nameCandidates, reconcilePurchases, type PurchaseReconcileView, type ReconcileSupplierInput, type ReconcileWithdrawalInput } from "@repo/shared/purchase-reconcile";
 import { importDateTime, parseReconcileImport, withoutDuplicateInvoices, type ReconcileImportRecord, type ReconcileImportView } from "@repo/shared/reconcile-import";
 import { cleanApprovalNo } from "@repo/shared/supplier-portal";
+import { buildXls } from "../_test/xls-writer";
 
 process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "reconcile-import-")), "test.db")}`;
 const { default: app } = await import("../_core/create-app");
@@ -76,6 +77,17 @@ async function call<T>(admin: string | null, path: string, method = "GET", body?
 async function upload(admin: string | null, name: string, content: string | Uint8Array, apply = false) {
   const form = new FormData();
   form.set("file", new File([content], name));
+  if (apply) form.set("apply", "1");
+  const headers: Record<string, string> = admin ? { Authorization: `Bearer ${admin}` } : {};
+  const res = await app.fetch(new Request("http://localhost/api/baljuora/admin/tax-invoices/reconcile/import", { method: "POST", headers, body: form }));
+  const parsed = JSON.parse(await res.text()) as { ok: boolean; data: ReconcileImportView; error?: { message?: string } };
+  return { status: res.status, ok: parsed.ok, data: parsed.data, message: parsed.error?.message };
+}
+
+/** 여러 파일 한 번에(2026-12-16) — 같은 이름 칸 "file"을 여러 번 */
+async function uploadMany(admin: string | null, files: Array<{ name: string; content: string | Uint8Array }>, apply = false) {
+  const form = new FormData();
+  for (const file of files) form.append("file", new File([file.content], file.name));
   if (apply) form.set("apply", "1");
   const headers: Record<string, string> = admin ? { Authorization: `Bearer ${admin}` } : {};
   const res = await app.fetch(new Request("http://localhost/api/baljuora/admin/tax-invoices/reconcile/import", { method: "POST", headers, body: form }));
@@ -284,7 +296,7 @@ describe("출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청)"
     expect(detail.data.supplierInvoices).toHaveLength(1);
   });
 
-  it("칸 이름을 못 찾으면 400 · 예전 엑셀(.xls)은 안내 · 빈 파일 · 로그인 없으면 401", async () => {
+  it("칸 이름을 못 찾으면 400 · 끝까지 받지 못한 예전 엑셀(.xls)은 안내 · 빈 파일 · 로그인 없으면 401", async () => {
     const admin = await adminToken();
     await seed(admin);
     const unknown = await upload(admin, "아무거나.csv", "이름,금액\n가,1");
@@ -292,7 +304,8 @@ describe("출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청)"
     expect(unknown.message).toContain("칸 이름을 찾지 못했어요");
     const xls = await upload(admin, "옛날.xls", new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]));
     expect(xls.status).toBe(400);
-    expect(xls.message).toContain(".xlsx");
+    // 2026-12-16부터 .xls도 읽음 — 앞 10바이트만 있는 파일은 '손상·끝까지 받지 못함'
+    expect(xls.message).toContain("손상됐거나 끝까지 받지 못한 파일");
     expect((await upload(admin, "빈.csv", "")).status).toBe(400);
     expect((await upload(null, "출금.csv", BANK_CSV)).status).toBe(401);
     expect((await call(null, "/admin/tax-invoices/reconcile/imports")).status).toBe(401);
@@ -366,5 +379,195 @@ describe("국세청 승인번호에 영문(2026-12-15 — 끝 8자리에 영문 
       rules: {}
     });
     expect(result.obligations[0].invoice).toMatchObject({ status: "received", how: "approval", keys: ["2026120741000061h5qghsch"] });
+  });
+});
+
+// 2026-12-16(관리자 "홈택스에서 바로 받은 매입 세금계산서 — xls로 업로드 가능하게 · 1~6월에 아직 아무것도 안 들어간다" · 같은 날 "8월 데이터를 안 가져온다"):
+//  · 홈택스 예전 엑셀(.xls)을 그대로 · 같은 종류 파일 여러 개를 한 번에(파일끼리 겹친 줄은 한 번만 · 올린 기록 하나)
+//  · 공급사 관리에 없는 거래처도 받은 세금계산서의 발행처 이름으로 출금 주인을 찾음(통장 출금이 붙은 발행처만 세금계산서 짝)
+//  · 바로빌 계좌마다 빈 앞 기간(하나은행은 바로빌이 9월 2일부터만) — 다른 계좌 엑셀을 올려도 남음 · 그 계좌 엑셀(칸 이름 줄 위 계좌번호)을 올리면 없어짐
+describe("홈택스 .xls 그대로 · 여러 파일 한 번에 · 발행처로 출금 주인 · 계좌마다 빈 앞 기간(2026-12-16)", () => {
+  const HEAD = ["작성일자", "승인번호", "발급일자", "전송일자", "공급자사업자등록번호", "종사업장번호", "상호", "대표자명", "공급받는자사업자등록번호", "합계금액", "공급가액", "세액", "전자세금계산서 분류", "전자세금계산서종류", "품목명"];
+  const invoiceLine = (write: string, approval: string, corp: string, name: string, ceo: string, total: number) => {
+    const supply = Math.round(total / 1.1);
+    return [write, approval, write, write, corp, "", name, ceo, "111-22-33333", total, supply, total - supply, "일반", "일반", "농산물"];
+  };
+  /** 홈택스 매입 목록 .xls 모양(우리 사업자 줄 · 합계 줄 · 제목 줄 · 머리 줄 · '품목' 시트) — 가짜 자료 */
+  const hometaxXls = (lines: Array<Array<string | number>>) => buildXls([
+    { name: "세금계산서", rows: [["사업자등록번호", "111-22-33333"], [], ["합계금액", 0], [], ["매입 전자(수정) 세금계산서 목록조회"], HEAD, ...lines] },
+    { name: "품목", rows: [["품목일자", "품목명"], ["2026-01-10", "사과"]] }
+  ]);
+  const FILE_A = hometaxXls([
+    invoiceLine("2026-01-10", "20260110-41000000-0000a001", "220-81-00001", "봄날농원", "김봄", 330_000),
+    invoiceLine("2026-02-05", "20260205-41000000-0000a002", "555-81-00005", "가짜유통", "박가짜", 220_000),
+    invoiceLine("2026-02-06", "잘못된번호", "555-81-00005", "가짜유통", "박가짜", 1_000)
+  ]);
+  // 기간을 겹쳐 받은 둘째 파일: 같은 장('-'·대소문자 다르게) + 새 장
+  const FILE_B = hometaxXls([
+    invoiceLine("2026-02-05", "2026020541000000-0000A002", "555-81-00005", "가짜유통", "박가짜", 220_000),
+    invoiceLine("2026-03-03", "20260303-41000000-0000a003", "333-81-00002", "바다상회", "이바다", 110_000)
+  ]);
+
+  it("홈택스 .xls 두 개 한 번에: 미리보기(파일 2개 · 겹친 승인번호 한 번 · 전자계산서 없음 · 읽지 못한 줄에 파일 이름) → 넣기(올린 기록 하나 · 파일 2개) → 다시 올리면 모두 이미 있음", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    const files = [{ name: "매입전자세금계산서목록(1~3).xls", content: FILE_A }, { name: "매입전자세금계산서목록(1~2).xls", content: FILE_B }];
+    const preview = await uploadMany(admin, files);
+    expect(preview.ok, preview.message).toBe(true);
+    expect(preview.data).toMatchObject({
+      kind: "invoices", applied: false, files: 2, fileRows: 4, newRows: 3, duplicates: 1, newAmount: 660_000,
+      skipped: { invalid: 1, sales: 0, early: 0 }, from: "2026-01-10", to: "2026-03-03", invoiceTypes: { taxable: 3, exempt: 0 }
+    });
+    expect(preview.data.problems).toEqual([{ line: 9, text: "승인번호·작성일자·공급자 사업자등록번호 중 읽지 못한 칸이 있어요", file: "매입전자세금계산서목록(1~3).xls" }]);
+    expect(await rowsOf("SELECT ntsSendKey FROM purchase_tax_invoices")).toEqual([]);
+
+    const applied = await uploadMany(admin, files, true);
+    expect(applied.ok, applied.message).toBe(true);
+    expect(applied.data).toMatchObject({ applied: true, files: 2, newRows: 3, duplicates: 1 });
+    const stored = await rowsOf<{ ntsSendKey: string; invoicerName: string; totalAmount: number }>("SELECT ntsSendKey, invoicerName, totalAmount FROM purchase_tax_invoices ORDER BY writeDate");
+    expect(stored.map((row) => [row.ntsSendKey, row.invoicerName, row.totalAmount])).toEqual([
+      ["20260110410000000000a001", "봄날농원", 330_000],
+      ["20260205410000000000a002", "가짜유통", 220_000],
+      ["20260303410000000000a003", "바다상회", 110_000]
+    ]);
+    const records = await call<ReconcileImportRecord[]>(admin, "/admin/tax-invoices/reconcile/imports");
+    expect(records.data).toEqual([expect.objectContaining({ id: applied.data.importId, kind: "invoices", rows: 3, amount: 660_000, files: 2 })]);
+    expect((await uploadMany(admin, files)).data).toMatchObject({ newRows: 0, duplicates: 4, files: 2 });
+    // 한 파일만 올린 예전 기록은 파일 1개
+    const single = await upload(admin, "출금.csv", `거래일시,출금액,받는 분,계좌번호\n2026-03-10 10:00:00,220000,봄날농원,${ACCOUNT}`, true);
+    expect(single.data.files).toBe(1);
+    expect((await call<ReconcileImportRecord[]>(admin, "/admin/tax-invoices/reconcile/imports")).data[0]).toMatchObject({ kind: "bank", files: 1 });
+  });
+
+  it("여러 파일 막기: 통장·세금계산서가 섞이면 400 · 13개 400 · 합쳐서 4MB 넘으면 400 · 한 파일이 이상하면 그 파일 이름 · 로그인 없으면 401", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    const mixed = await uploadMany(admin, [{ name: "출금.csv", content: BANK_CSV }, { name: "매입.xls", content: FILE_B }]);
+    expect(mixed.status).toBe(400);
+    expect(mixed.message).toBe("통장 출금 파일과 매입 세금계산서 파일은 따로 올려 주세요(한 번에 한 종류).");
+    const many = await uploadMany(admin, Array.from({ length: 13 }, (_, index) => ({ name: `매입${index}.xls`, content: FILE_B })));
+    expect(many.status).toBe(400);
+    expect(many.message).toBe("파일은 한 번에 12개까지 올릴 수 있어요.");
+    const big = `거래일시,출금액,받는 분\n${"2026-03-10 10:00:00,1000,봄날농원\n".repeat(70_000)}`;
+    const heavy = await uploadMany(admin, [{ name: "가.csv", content: big }, { name: "나.csv", content: big }]);
+    expect(heavy.status).toBe(400);
+    expect(heavy.message).toContain("합쳐서 4MB까지");
+    const broken = await uploadMany(admin, [{ name: "매입.xls", content: FILE_B }, { name: "깨진 파일.xls", content: FILE_A.subarray(0, 300) }]);
+    expect(broken.status).toBe(400);
+    expect(broken.message).toBe("깨진 파일.xls: 엑셀 파일(.xls)이 손상됐거나 끝까지 받지 못한 파일이에요. 다시 내려받아 올려 주세요.");
+    expect((await uploadMany(null, [{ name: "매입.xls", content: FILE_B }])).status).toBe(401);
+    expect(await rowsOf("SELECT ntsSendKey FROM purchase_tax_invoices")).toEqual([]);
+    expect(await rowsOf("SELECT id FROM bank_transactions")).toEqual([]);
+  });
+
+  it("공급사 관리에 없는 발행처: 상호와 같은 받는 분 출금 → 그 발행처 줄(세금계산서 발행처) · 짝 · 짧은 상호(카카오)는 '카카오페이'에 붙지 않음 · 번호 없는 공급사는 같은 이름 발행처 번호 · 영구 삭제한 공급사는 빼고 · 정하기에서 발행처 고르기", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    await executeSql("INSERT INTO suppliers (id, name, businessNumber, representative, isActive, createdAt, updatedAt) VALUES ('sup-3', '하늘과수원', '', NULL, 1, '2026-01-01', '2026-01-01')");
+    await executeSql("INSERT INTO baljuora_sync_store (key, value, updatedAt) VALUES ('deleted_suppliers', ?, '2026-12-01')", [JSON.stringify({ items: [{ name: "가짜식당", key: "가짜식당", supplierId: null, deletedAt: "2026-12-01", by: null, counts: {} }] })]);
+    const deleted = await import("../services/supplier-deleted");
+    deleted.invalidateDeletedSuppliers();
+    // 발행처(공급사 관리에 없음) · 짧은 상호 · 번호 없는 공급사와 같은 이름 · 영구 삭제한 공급사
+    await barobillInvoice("20261205-41000061-0000g001", "2026-12-05", "5558100005", "가짜유통", 330_000);
+    await barobillWithdrawal("R-1204", "2026-12-04T10:00:00", 330_000, "가짜유통");
+    await barobillInvoice("20261206-41000061-0000k001", "2026-12-06", "6668100006", "(주)카카오", 50_000);
+    await barobillWithdrawal("R-1207", "2026-12-07T09:00:00", 50_000, "카카오페이결제");
+    await barobillInvoice("20261208-41000061-0000h001", "2026-12-08", "7778100007", "하늘과수원", 88_000);
+    await barobillWithdrawal("R-1208", "2026-12-08T09:00:00", 88_000, "하늘과수원");
+    await barobillInvoice("20261209-41000061-0000d001", "2026-12-09", "8888100008", "가짜식당", 40_000);
+    await barobillWithdrawal("R-1209", "2026-12-09T09:00:00", 40_000, "가짜식당");
+
+    const december = await view(admin, "month=2026-12&list=unknown");
+    expect(december.ok, december.message).toBe(true);
+    const rows = Object.fromEntries(december.data.bySupplier.map((row) => [row.supplierName, row]));
+    expect(Object.keys(rows).sort()).toEqual(["가짜유통", "하늘과수원"]);
+    expect(rows["가짜유통"]).toMatchObject({ fromInvoices: true, businessNumber: "555-81-00005", status: "received", received: 330_000 });
+    expect(rows["하늘과수원"]).toMatchObject({ fromInvoices: false, businessNumber: "777-81-00007", noBusinessNumber: false, status: "received" });
+    // 짧은 상호는 받는 분 글자와 똑같을 때만 · 영구 삭제한 공급사는 발행처로도 넣지 않음 → 모르는 출금
+    expect(december.data.withdrawals.map((row) => row.text.split(" · ")[0]).sort()).toEqual(["가짜식당", "카카오페이결제"]);
+    expect(december.data.otherInvoices).toEqual({ count: 2, amount: 90_000 });
+    expect(december.data.suppliers).toEqual(expect.arrayContaining(["(주)카카오", "가짜유통", "하늘과수원"]));
+    expect(december.data.suppliers).not.toContain("가짜식당");
+
+    // 정하기: 발행처 이름으로 고를 수 있음 → 그 세금계산서와 짝
+    const kakao = december.data.withdrawals.find((row) => row.text.startsWith("카카오페이결제"))!;
+    const decided = await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: kakao.id, decision: "supplier", supplierName: "(주)카카오", remember: false });
+    expect(decided.ok, decided.message).toBe(true);
+    const after = await view(admin, "month=2026-12&list=unknown");
+    expect(after.data.bySupplier.find((row) => row.supplierName === "(주)카카오")).toMatchObject({ fromInvoices: true, status: "received", received: 50_000 });
+    const wrong = await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: kakao.id, decision: "supplier", supplierName: "없는곳", remember: false });
+    expect(wrong.status).toBe(400);
+    expect(wrong.message).toBe("공급사를 골라 주세요(공급사 관리에 있거나 세금계산서를 보낸 곳의 이름).");
+    const gone = await call(admin, "/admin/tax-invoices/reconcile/decide", "POST", { id: kakao.id, decision: "supplier", supplierName: "가짜식당", remember: false });
+    expect(gone.status).toBe(400);
+  });
+
+  it("바로빌 계좌마다 빈 앞 기간: 하나은행 바로빌 9월 2일부터 → 알림 · 기업은행 엑셀(1월부터)을 올려도 남음 · 하나은행 엑셀(칸 이름 줄 위 '계좌번호 :')을 올리면 없어짐", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    await barobillWithdrawal("R-0902", "2026-09-02T10:00:00", 100_000, "봄날농원");
+    const first = await view(admin, "month=all");
+    expect(first.data.bankFrom).toBe("2026-09-02");
+    expect(first.data.bankGaps).toEqual([{ bankName: "하나은행", tail: "1234", from: "2026-09-02" }]);
+
+    const ibk = await upload(admin, "기업은행.csv", "거래일시,출금액,받는 분,계좌번호\n2026-01-05 10:00:00,50000,가짜임대,987-654321-04017", true);
+    expect(ibk.ok, ibk.message).toBe(true);
+    const second = await view(admin, "month=all");
+    expect(second.data.bankFrom).toBe("2026-01-05");
+    expect(second.data.bankGaps).toEqual([{ bankName: "하나은행", tail: "1234", from: "2026-09-02" }]);
+
+    // 하나은행 거래내역: 계좌번호 칸 없이 칸 이름 줄 위 조회 조건 줄에
+    const hanaCsv = [
+      "하나은행 거래내역조회",
+      "계좌번호 : 123-456789-01234,,조회기간,2026-01-01 ~ 2026-09-01",
+      "",
+      "거래일시,적요,의뢰인/수취인,출금액,입금액",
+      "2026-08-18 12:10:27,당행송금,봄날농원,28500,",
+      "2026-08-19 09:00:00,입금,,,100000"
+    ].join("\n");
+    const hana = await upload(admin, "하나은행 거래내역.csv", hanaCsv, true);
+    expect(hana.ok, hana.message).toBe(true);
+    expect(hana.data).toMatchObject({ newRows: 1, groups: [{ label: "계좌 끝 1234", count: 1, amount: 28_500 }] });
+    const stored = await rowsOf<{ accountKey: string; accountTail: string }>("SELECT accountKey, accountTail FROM bank_transactions WHERE id LIKE 'file:%' AND transDate = '2026-08-18'");
+    expect(stored).toEqual([{ accountKey: reconcile.bankAccountKey(ACCOUNT), accountTail: "1234" }]);
+    const third = await view(admin, "month=all");
+    expect(third.data.bankGaps).toEqual([]);
+    expect(monthOf(third.data, "2026-08")).toMatchObject({ withdrawals: { count: 1, amount: 28_500 }, sent: { count: 1, amount: 28_500 } });
+  });
+});
+
+describe("발행처 이름 규칙(공용 invoiceIssuerSuppliers · nameCandidates — 2026-12-16)", () => {
+  it("발행처는 4글자 이상만 받는 분 글자 속에서 · 2~3글자(짧은 상호·대표자)는 똑같을 때만 · 공급사 관리 공급사는 예전 규칙 · 같은 번호는 공급사에 이름만 더함 · 이름이 겹치면 뒤에 사업자등록번호 · 최근 상호", () => {
+    const registered: ReconcileSupplierInput[] = [
+      { name: "봄날농원", businessNumber: "2208100001", names: ["봄날농원"] },
+      { name: "산들", businessNumber: "", names: ["산들"] }
+    ];
+    const suppliers = invoiceIssuerSuppliers([
+      { corpNum: "5558100005", corpName: "가짜팜", ceo: "박가짜", writeDate: "2026-01-01" },
+      { corpNum: "5558100005", corpName: "농업회사법인 가짜팜", ceo: "박가짜", writeDate: "2026-02-01" },
+      { corpNum: "6668100006", corpName: "(주)카카오", ceo: null, writeDate: "2026-03-01" },
+      { corpNum: "9998100009", corpName: "봄날농원", ceo: "다른대표", writeDate: "2026-03-01" },
+      { corpNum: "2208100001", corpName: "농업회사법인 봄날농원", ceo: "김봄", writeDate: "2026-03-02" },
+      { corpNum: "4448100004", corpName: "산들", ceo: "최산들", writeDate: "2026-03-03" },
+      { corpNum: "12345", corpName: "번호 이상", ceo: null, writeDate: "2026-03-03" }
+    ], registered);
+    expect(suppliers.map((item) => [item.name, item.businessNumber, item.names, item.fromInvoices ?? false])).toEqual([
+      ["봄날농원", "2208100001", ["봄날농원", "농업회사법인 봄날농원", "김봄"], false],
+      ["산들", "4448100004", ["산들", "최산들"], false],
+      ["농업회사법인 가짜팜", "5558100005", ["농업회사법인 가짜팜", "박가짜"], true],
+      ["(주)카카오", "6668100006", ["(주)카카오"], true],
+      ["봄날농원 (999-81-00009)", "9998100009", ["봄날농원", "다른대표"], true]
+    ]);
+    // 공급사 관리 공급사는 그대로(입력 목록을 바꾸지 않음)
+    expect(registered[1]).toEqual({ name: "산들", businessNumber: "", names: ["산들"] });
+    expect(nameCandidates(["카카오페이결제"], suppliers)).toEqual([]);
+    expect(nameCandidates(["카카오"], suppliers)).toEqual(["(주)카카오"]);
+    expect(nameCandidates(["박가짜 · 인터넷"], suppliers)).toEqual([]);
+    expect(nameCandidates(["박가짜", "인터넷"], suppliers)).toEqual(["농업회사법인 가짜팜"]);
+    expect(nameCandidates(["농업회사법인가짜팜 대금"], suppliers)).toEqual(["농업회사법인 가짜팜"]);
+    // 공급사 관리 공급사(예전 규칙): 3글자는 글자 속에서도
+    expect(nameCandidates(["봄날농원이체"], suppliers)).toEqual(["봄날농원"]);
+    // 영구 삭제한 공급사 이름은 발행처로 넣지 않음
+    expect(invoiceIssuerSuppliers([{ corpNum: "8888100008", corpName: "가짜 식당", ceo: null, writeDate: "2026-03-01" }], [], { skipNameKeys: new Set(["가짜식당"]) })).toEqual([]);
   });
 });

@@ -970,3 +970,160 @@ describe("출금 대조 — 예전 내역 올리기(2026-12-15 네 번째 요청
     expect(textOf(dialog().querySelector(".pri-nums"))).toContain("이미 있음4건");
   });
 });
+
+// 2026-12-16(관리자 "홈택스에서 바로 받은 매입 세금계산서 — xls로 업로드 가능하게 · 1~6월에 아직 아무것도 안 들어간다"): 홈택스 예전 엑셀(.xls)
+// 그대로 · 같은 종류 파일 여러 개를 한 번에 · 공급사 관리에 없는 세금계산서 발행처도 출금 주인으로(서버 invoiceIssuerSuppliers)
+describe("출금 대조 — 홈택스 .xls · 여러 파일 · 세금계산서 발행처(2026-12-16)", () => {
+  const INVOICE_PREVIEW = {
+    kind: "invoices", applied: false, importId: null as string | null, fileRows: 116, newRows: 115, duplicates: 1,
+    skipped: { deposits: 0, invalid: 1, empty: 0, sales: 0, early: 0 },
+    problems: [{ line: 9, text: "승인번호·작성일자·공급자 사업자등록번호 중 읽지 못한 칸이 있어요", file: "매입전자세금계산서목록(1~29).xls" }],
+    from: "2026-01-02", to: "2026-06-30", newAmount: 14_613_419,
+    groups: [{ label: "로얄캐네디언 (123-45-67890)", count: 3, amount: 2_100_000 }],
+    sample: [{ date: "2026-01-02", text: "봄날농원", amount: 300_000 }],
+    files: 3,
+    invoiceTypes: { taxable: 115, exempt: 0 }
+  };
+  const dialog = () => screen.getByRole("dialog");
+  const input = () => dialog().querySelector("#pri-file") as HTMLInputElement;
+  /** 홈택스 .xls처럼(앞 4바이트 OLE 표시) · size를 주면 그 크기로 보이게 */
+  const xls = (name: string, size?: number) => {
+    const file = new File([new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])], name, { type: "application/vnd.ms-excel" });
+    if (size !== undefined) Object.defineProperty(file, "size", { value: size });
+    return file;
+  };
+  const pickFiles = (files: File[]) => fireEvent.change(input(), { target: { files } });
+  const openModal = async () => {
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    fireEvent.click(screen.getByRole("button", { name: /예전 내역 올리기/ }));
+    await within(dialog()).findByText("아직 올린 파일이 없어요.");
+  };
+
+  it("파일 칸: .xls · 여러 개 → 한 번에 보냄(file 여러 개) · '첫 파일 외 N개' · 미리보기 '파일 N개' · 겹친 줄 · 전자계산서(면세) 없음 안내 · 읽지 못한 줄에 파일 이름 · 넣기 → 올린 기록 '파일 N개'", async () => {
+    let records: unknown[] = [];
+    stubApi((url, method, _body, form) => {
+      if (url.pathname === `${API}/imports` && method === "GET") return json(records);
+      if (url.pathname === `${API}/import` && method === "POST") {
+        if (form?.get("apply") !== "1") return json(INVOICE_PREVIEW);
+        records = [{ id: "0123456789ab", kind: "invoices", at: "2026-12-16T03:00:00.000Z", by: "kim@doogo.test", rows: 115, amount: 14_613_419, from: "2026-01-02", to: "2026-06-30", removedAt: null, files: 3 }];
+        return json({ ...INVOICE_PREVIEW, applied: true, importId: "0123456789ab" });
+      }
+      return routes()(url);
+    });
+    await openModal();
+    expect(input().multiple).toBe(true);
+    expect(input().accept.split(",")).toEqual(expect.arrayContaining([".xlsx", ".xls", ".csv", "application/vnd.ms-excel"]));
+    const intro = textOf(dialog().querySelector(".pri-intro"));
+    expect(intro).toContain(".xls 그대로");
+    expect(intro).toContain("전자계산서(면세)를 따로 내려받으니 둘 다 받아 주세요");
+    expect(intro).toContain("여러 개를 한 번에 골라도 돼요(같은 종류 12개까지");
+
+    const picked = ["매입전자세금계산서목록(1~50).xls", "매입전자세금계산서목록(1~29).xls", "매입전자세금계산서목록(1~36).xls"];
+    pickFiles(picked.map((name) => xls(name)));
+    const result = (await within(dialog()).findByText(/미리보기 · 매입 세금계산서/)).closest("section") as HTMLElement;
+    const sent = callsTo("/import", "POST");
+    expect(sent).toHaveLength(1);
+    expect((sent[0].form?.getAll("file") as File[]).map((file) => file.name)).toEqual(picked);
+    const label = dialog().querySelector(".pri-file") as HTMLElement;
+    expect(label.textContent).toBe("매입전자세금계산서목록(1~50).xls 외 2개");
+    expect(label.getAttribute("title")).toBe(picked.join("\n"));
+    expect(textOf(result.querySelector("header b"))).toBe("미리보기 · 매입 세금계산서 · 파일 3개");
+    expect(Array.from(result.querySelectorAll(".pri-nums > div")).map(textOf)).toEqual(["새로 넣을 것115장14,613,419원", "이미 있음1장바로빌·전에 올린 것·겹친 줄", "파일 줄116장"]);
+    expect(within(result).getByRole("note").textContent).toBe("고른 파일에는 전자계산서(면세)가 없어요. 면세로 받는 곳(농산물·수산물 등)이 있으면 홈택스에서 '전자계산서' 목록도 따로 내려받아 함께 올려 주세요.");
+    expect(within(result).getByText(/^읽지 못한 줄 예:/).textContent).toBe("읽지 못한 줄 예: 매입전자세금계산서목록(1~29).xls 9번째 줄 — 승인번호·작성일자·공급자 사업자등록번호 중 읽지 못한 칸이 있어요");
+
+    fireEvent.click(within(dialog()).getByRole("button", { name: /115장 넣기/ }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("매입 세금계산서 115장을 넣었어요."));
+    const applied = callsTo("/import", "POST")[1];
+    expect(applied.form?.get("apply")).toBe("1");
+    expect((applied.form?.getAll("file") as File[]).map((file) => file.name)).toEqual(picked);
+    expect(await within(dialog()).findByText("매입 세금계산서 115장 · 파일 3개")).toBeTruthy();
+    // 넣은 뒤에는 안내 대신 '넣었어요'(같은 안내가 남아 있어도 됨) · 한 파일 기록은 '파일 N개'를 붙이지 않음(아래 테스트)
+    expect(within(dialog()).getByText(/넣었어요 · 매입 세금계산서 · 파일 3개/)).toBeTruthy();
+  });
+
+  it("보내기 전에 막기(서버에 보내지 않음): 13개 · 5MB 넘는 파일 · 빈 파일 · 여러 파일 합쳐서 4MB 넘음 → 까닭 · 고쳐 고르면 보냄 · 과세·면세가 다 있으면 안내 없음 · 한 파일이면 '파일 N개' 없음", async () => {
+    stubApi((url, method) => {
+      if (url.pathname === `${API}/imports`) return json([]);
+      if (url.pathname === `${API}/import` && method === "POST") return json({ ...INVOICE_PREVIEW, files: 1, problems: [], invoiceTypes: { taxable: 50, exempt: 12 } });
+      return routes()(url);
+    });
+    await openModal();
+    const alertText = async () => (await within(dialog()).findByRole("alert")).textContent;
+    pickFiles(Array.from({ length: 13 }, (_, index) => xls(`목록${index + 1}.xls`)));
+    expect(await alertText()).toBe("파일은 한 번에 12개까지 고를 수 있어요(고른 파일 13개). 나눠서 올려 주세요.");
+    pickFiles([xls("큰 파일.xls", 6 * 1024 * 1024)]);
+    expect(await alertText()).toBe("큰 파일.xls: 파일은 5MB까지 올릴 수 있어요.");
+    pickFiles([xls("빈 파일.xls", 0)]);
+    expect(await alertText()).toBe("빈 파일.xls: 빈 파일이에요.");
+    pickFiles([xls("가.xls", 2.5 * 1024 * 1024), xls("나.xls", 2 * 1024 * 1024)]);
+    expect(await alertText()).toBe("한 번에 고른 파일이 합쳐서 4MB를 넘어요. 두세 번에 나눠서 올려 주세요.");
+    expect(callsTo("/import", "POST")).toHaveLength(0);
+    expect(within(dialog()).queryByRole("button", { name: /넣기/ })).toBeNull();
+
+    pickFiles([xls("가.xls", 2.5 * 1024 * 1024)]);
+    const result = (await within(dialog()).findByText(/미리보기 · 매입 세금계산서/)).closest("section") as HTMLElement;
+    expect(callsTo("/import", "POST")).toHaveLength(1);
+    expect(within(dialog()).queryByRole("alert")).toBeNull();
+    expect(textOf(result.querySelector("header b"))).toBe("미리보기 · 매입 세금계산서");
+    expect(within(result).queryByRole("note")).toBeNull();
+    expect(textOf(result.querySelector(".pri-nums"))).toContain("바로빌·전에 올린 것");
+    expect(textOf(result.querySelector(".pri-nums"))).not.toContain("겹친 줄");
+    expect((dialog().querySelector(".pri-file") as HTMLElement).textContent).toBe("가.xls");
+  });
+
+  it("전자계산서(면세)만 고르면 전자세금계산서(과세)도 받으라고 안내 · 통장 출금 파일에는 안내 없음", async () => {
+    let kind: "exempt" | "bank" = "exempt";
+    stubApi((url, method) => {
+      if (url.pathname === `${API}/imports`) return json([]);
+      if (url.pathname === `${API}/import` && method === "POST") {
+        return kind === "exempt"
+          ? json({ ...INVOICE_PREVIEW, files: 1, problems: [], invoiceTypes: { taxable: 0, exempt: 45 } })
+          : json({ ...INVOICE_PREVIEW, kind: "bank", files: 2, problems: [], invoiceTypes: undefined });
+      }
+      return routes()(url);
+    });
+    await openModal();
+    pickFiles([xls("매입전자계산서목록(1~45).xls")]);
+    const result = (await within(dialog()).findByText(/미리보기 · 매입 세금계산서/)).closest("section") as HTMLElement;
+    expect(within(result).getByRole("note").textContent).toContain("전자세금계산서(과세)가 없어요");
+    kind = "bank";
+    pickFiles([xls("기업은행 1월.xls"), xls("기업은행 2월.xls")]);
+    const bank = (await within(dialog()).findByText(/미리보기 · 통장 출금 · 파일 2개/)).closest("section") as HTMLElement;
+    expect(within(bank).queryByRole("note")).toBeNull();
+  });
+
+  it("공급사 관리에 없는 세금계산서 발행처: 공급사 표 이름 밑 '세금계산서 발행처' 꼬리표(설명은 title) · 출금 정하기 공급사 목록에 발행처도", async () => {
+    const issuer = supplierRow("농업회사법인 해올", "123-45-67890", "missing", 450_000, 0, { fromInvoices: true, deadline: "2026-02-10" });
+    const summary = viewOf({ bySupplier: [issuer, ...BY_SUPPLIER], suppliers: [...viewOf().suppliers, "농업회사법인 해올"] });
+    stubApi((url) => routes({ summary })(url));
+    renderPage();
+    await waitFor(() => expect(names()).toContain("농업회사법인 해올"));
+    const tag = within(lineOf("농업회사법인 해올")).getByText("세금계산서 발행처");
+    expect(tag.getAttribute("title")).toContain("공급사 관리에는 없는 곳이에요");
+    expect(within(lineOf("들녘농원")).queryByText("세금계산서 발행처")).toBeNull();
+
+    fireEvent.click(card(/누구에게 보낸 돈인지 모름/));
+    fireEvent.click(within(screen.getByText("김바다").closest("li") as HTMLElement).getByRole("button", { name: "공급사 정하기" }));
+    const modal = await screen.findByRole("dialog");
+    const group = modal.querySelector('optgroup[label="모든 공급사(세금계산서를 보낸 곳 포함)"]') as HTMLOptGroupElement;
+    expect(Array.from(group.querySelectorAll("option")).map((option) => option.value)).toContain("농업회사법인 해올");
+  });
+  it("바로빌 계좌 중 앞 기간이 빈 계좌(하나은행 9월 2일부터 — 2026-12-16 '8월이 비어 있음'): 알림 줄(계좌 · 날짜 · 올릴 기간 · 예전 내역 올리기) · 보낸 돈이 없는 그 전 달 '하나 출금 9.2부터' · 기업은행을 올려 가장 이른 출금이 1월이어도", async () => {
+    stubApi((url) => {
+      if (url.pathname === `${API}/imports`) return json([]);
+      return routes({ summary: viewOf({ bankFrom: "2026-01-05", bankGaps: [{ bankName: "하나은행", tail: "4321", from: "2026-09-02" }] }) })(url);
+    });
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    const note = document.querySelector('[data-notice="bank-gap-4321"]') as HTMLElement;
+    expect(textOf(note)).toContain("하나은행(끝자리 4321) 출금은 9월 2일부터만 있어요 — 바로빌은 계좌를 등록한 날의 약 석 달 전부터만 내역을 줘요.");
+    expect(textOf(note)).toContain("은행에서 1월 1일 ~ 9월 1일 거래내역 엑셀을 받아 '예전 내역 올리기'로 올려 주세요.");
+    expect(document.querySelector('[data-notice="bank-from"]')).toBeNull();
+    expect(textOf(document.querySelector('.prc-m-col[data-month="2026-08"] .prc-m-sent small'))).toBe("하나 출금 9.2부터");
+    expect(textOf(document.querySelector('.prc-m-col[data-month="2026-12"] .prc-m-sent small'))).toBe("출금 3건");
+    fireEvent.click(within(note).getByRole("button", { name: /예전 내역 올리기/ }));
+    expect(await within(screen.getByRole("dialog")).findByText("아직 올린 파일이 없어요.")).toBeTruthy();
+  });
+});

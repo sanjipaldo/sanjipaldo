@@ -1,6 +1,8 @@
 // 출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청 "1월부터 쭉 보이게 — 그래야 정산이 정확"). 바로빌 계좌조회는 계좌를 등록한 날의 약 석 달 전
 // (하나은행 9월 2일)부터만 통장 내역을 주고 기업은행 계좌는 바로빌에 없어서, 그 전 통장 출금·받은 매입 세금계산서는 엑셀(.xlsx)·CSV를 한 번 올려
 // 대조에 넣어요. 칸 읽기는 공용 규칙(packages/shared/src/reconcile-import.ts parseReconcileImport).
+//  · 2026-12-16(관리자 "홈택스에서 바로 받은 매입 세금계산서 — xls로 업로드 가능하게"): 예전 엑셀(.xls · BIFF8)도 그대로(services/xls-grid.ts) ·
+//    같은 종류 파일 여러 개를 한 번에(홈택스는 석 달씩 받아서 1년이면 4~5개) — 파일끼리 겹친 줄(같은 승인번호 · 같은 출금)은 한 번만
 //  · 미리보기(apply 없음): 새로 넣을 줄 · 이미 있는 줄(바로빌로 가져왔거나 전에 올린 것) · 건너뛴 줄 · 기간 · 계좌·발행처마다 수
 //  · 넣기(apply): 통장 출금은 bank_transactions(id "file:<올린 기록>:<번호>", 입출금내역 키 "file:<올린 기록>", 받는 분 → remark1, 거래 내용 → remark2),
 //    세금계산서는 purchase_tax_invoices(승인번호 영문·숫자 24자리 '-' 없이 — 끝 8자리에 영문이 섞일 수 있음). 계좌번호 전체는 저장하지 않고 열쇠(SHA-256 앞 16자리)·끝 4자리만.
@@ -14,7 +16,9 @@ import { and, eq, gte, inArray, like, lte, sql } from "drizzle-orm";
 import {
   IMPORTED_BANK_PREFIX,
   RECONCILE_IMPORT_MAX_BYTES,
+  RECONCILE_IMPORT_MAX_FILES,
   RECONCILE_IMPORT_MAX_ROWS,
+  RECONCILE_IMPORT_MAX_TOTAL_BYTES,
   parseReconcileImport,
   sameBankMovement,
   type ImportBankRow,
@@ -31,6 +35,7 @@ import { getHometaxSettings } from "./baljuora-sales";
 import { readSyncStore, writeSyncStore } from "./baljuora-sync";
 import { barobillEnv } from "./barobill";
 import { bankAccountKey, purchaseReconcileReady } from "./purchase-reconcile";
+import { XlsReadError, xlsSheets } from "./xls-grid";
 
 export const RECONCILE_IMPORTS_KEY = "purchase_reconcile_imports";
 const IMPORTS_KEEP = 10;
@@ -112,8 +117,20 @@ function decodeText(bytes: Uint8Array) {
 const isZip = (bytes: Uint8Array) => bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
 const isOldExcel = (bytes: Uint8Array) => bytes.length > 8 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
 
+/** 예전 엑셀(.xls) — 칸 이름을 찾을 수 있는 첫 시트(보이는 시트 먼저 · 홈택스 목록은 '세금계산서' 시트 다음에 '품목' 시트) */
+function xlsGrid(bytes: Uint8Array): string[][] {
+  let sheets: ReturnType<typeof xlsSheets>;
+  try {
+    sheets = xlsSheets(bytes, { maxRows: RECONCILE_IMPORT_MAX_ROWS + 30, maxCols: 60 });
+  } catch (error) {
+    fail(error instanceof XlsReadError ? error.message : "엑셀 파일(.xls)을 열지 못했어요. 파일이 손상되지 않았는지 확인해 주세요.");
+  }
+  for (const sheet of sheets) if (parseReconcileImport(sheet.grid).kind) return sheet.grid;
+  return sheets[0]?.grid ?? [];
+}
+
 export async function fileGrid(bytes: Uint8Array, fileName: string): Promise<string[][]> {
-  if (isOldExcel(bytes)) fail("예전 엑셀 파일(.xls)은 읽지 못해요. 엑셀에서 '다른 이름으로 저장' → 'Excel 통합 문서(.xlsx)'로 저장해 다시 올려 주세요.");
+  if (isOldExcel(bytes)) return xlsGrid(bytes);
   if (!isZip(bytes)) {
     if (/\.(xlsx|xlsm)$/i.test(fileName)) fail("엑셀 파일을 열지 못했어요. 파일이 손상되지 않았는지 확인해 주세요.");
     return csvGrid(decodeText(bytes));
@@ -124,7 +141,7 @@ export async function fileGrid(bytes: Uint8Array, fileName: string): Promise<str
   try {
     await workbook.xlsx.load(buffer);
   } catch {
-    fail("엑셀 파일을 열지 못했어요. .xlsx 또는 .csv 파일인지 확인해 주세요.");
+    fail("엑셀 파일을 열지 못했어요. .xlsx · .xls 또는 .csv 파일인지 확인해 주세요.");
   }
   // 칸 이름을 찾을 수 있는 첫 시트(통장·세금계산서 순서 상관없이)
   for (const sheet of workbook.worksheets) {
@@ -159,7 +176,8 @@ const publicRecord = (record: StoredRecord): ReconcileImportRecord => ({
   amount: record.amount,
   from: record.from ?? null,
   to: record.to ?? null,
-  removedAt: record.removedAt ?? null
+  removedAt: record.removedAt ?? null,
+  files: record.files ?? 1
 });
 
 export async function listReconcileImports(): Promise<ReconcileImportRecord[]> {
@@ -188,25 +206,97 @@ function topGroups(items: Array<{ label: string; amount: number }>) {
   return [...groups.values()].sort((a, b) => b.amount - a.amount || b.count - a.count).slice(0, 8);
 }
 
+export type ReconcileImportFile = { bytes: Uint8Array; fileName: string };
+
+/** 파일 이름(알림 글자용 — 길면 앞 40자) */
+const shortName = (name: string) => {
+  const base = name.split(/[\\/]/).pop() || "파일";
+  return base.length > 40 ? `${base.slice(0, 39)}…` : base;
+};
+
+/** 파일끼리 겹친 줄 한 번만: 세금계산서는 같은 승인번호, 통장은 같은 출금(같은 날 · 금액 · 계좌 끝 4자리 · 시각 2분 안) */
+function withoutSameUpload<T extends ImportBankRow | ImportInvoiceRow>(kind: ReconcileImportKind, rows: T[]): { rows: T[]; dropped: number } {
+  if (kind === "invoices") {
+    const seen = new Set<string>();
+    const kept = (rows as ImportInvoiceRow[]).filter((row) => {
+      const key = approvalKey(row.approvalNo) || row.approvalNo;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }) as T[];
+    return { rows: kept, dropped: rows.length - kept.length };
+  }
+  const buckets = new Map<string, ImportBankRow[]>();
+  const kept: T[] = [];
+  for (const row of rows as ImportBankRow[]) {
+    const bucketKey = `${row.date}|${row.amount}`;
+    const bucket = buckets.get(bucketKey) ?? [];
+    const movement = { accountTail: row.accountTail, transAt: `${row.date}T${row.time}`, amount: row.amount };
+    if (bucket.some((other) => sameBankMovement(movement, { accountTail: other.accountTail, transAt: `${other.date}T${other.time}`, amount: other.amount }))) continue;
+    bucket.push(row);
+    buckets.set(bucketKey, bucket);
+    kept.push(row as T);
+  }
+  return { rows: kept, dropped: rows.length - kept.length };
+}
+
+/** 한 파일(예전 API 그대로 — 테스트·다른 곳에서 씀) */
 export async function importReconcileFile(input: { bytes: Uint8Array; fileName: string; apply: boolean; by: string | null }): Promise<ReconcileImportView> {
+  return importReconcileFiles({ files: [{ bytes: input.bytes, fileName: input.fileName }], apply: input.apply, by: input.by });
+}
+
+/** 같은 종류 파일 여러 개를 한 번에 미리보기 · 넣기(올린 기록 하나) */
+export async function importReconcileFiles(input: { files: ReconcileImportFile[]; apply: boolean; by: string | null }): Promise<ReconcileImportView> {
   if (!(await purchaseReconcileReady())) fail("운영 배포 뒤에 쓸 수 있어요(출금 대조 표가 아직 이 DB에 없음).", 409);
-  if (input.bytes.byteLength === 0) fail("빈 파일이에요.");
-  if (input.bytes.byteLength > RECONCILE_IMPORT_MAX_BYTES) fail("파일은 5MB까지 올릴 수 있어요.");
-  const grid = await fileGrid(input.bytes, input.fileName);
+  const files = input.files;
+  if (files.length === 0) fail("올릴 엑셀(.xlsx · .xls) 또는 CSV 파일을 골라 주세요.");
+  if (files.length > RECONCILE_IMPORT_MAX_FILES) fail(`파일은 한 번에 ${RECONCILE_IMPORT_MAX_FILES}개까지 올릴 수 있어요.`);
+  const many = files.length > 1;
+  const named = (file: ReconcileImportFile, message: string) => (many ? `${shortName(file.fileName)}: ${message}` : message);
+  for (const file of files) {
+    if (file.bytes.byteLength === 0) fail(named(file, "빈 파일이에요."));
+    if (file.bytes.byteLength > RECONCILE_IMPORT_MAX_BYTES) fail(named(file, "파일은 5MB까지 올릴 수 있어요."));
+  }
+  if (many && files.reduce((sum, file) => sum + file.bytes.byteLength, 0) > RECONCILE_IMPORT_MAX_TOTAL_BYTES) fail("한 번에 올리는 파일은 합쳐서 4MB까지예요. 나눠서 올려 주세요.");
   let ourCorpNum: string | null = null;
   try {
     ourCorpNum = (await getHometaxSettings()).supplier.businessNumber.replace(/\D/g, "") || null;
   } catch {
     ourCorpNum = null;
   }
-  const parsed = parseReconcileImport(grid, { ourCorpNum });
-  if (parsed.kind === null) fail(parsed.problem);
+  const parsedFiles: Array<{ file: ReconcileImportFile; parsed: Exclude<ReturnType<typeof parseReconcileImport>, { kind: null }> }> = [];
+  for (const file of files) {
+    let grid: string[][];
+    try {
+      grid = await fileGrid(file.bytes, file.fileName);
+    } catch (error) {
+      if (many && error instanceof DatabaseError) fail(named(file, error.message));
+      throw error;
+    }
+    const parsed = parseReconcileImport(grid, { ourCorpNum });
+    if (parsed.kind === null) fail(named(file, parsed.problem));
+    parsedFiles.push({ file, parsed });
+  }
+  const kinds = new Set(parsedFiles.map((item) => item.parsed.kind));
+  if (kinds.size > 1) fail("통장 출금 파일과 매입 세금계산서 파일은 따로 올려 주세요(한 번에 한 종류).");
+  const kind = parsedFiles[0].parsed.kind;
+  const skipped = { deposits: 0, invalid: 0, empty: 0, sales: 0, early: 0 } as ReconcileImportView["skipped"];
+  const problems: ReconcileImportView["problems"] = [];
+  const allRows: Array<ImportBankRow | ImportInvoiceRow> = [];
+  for (const { file, parsed } of parsedFiles) {
+    for (const [key, value] of Object.entries(parsed.skipped) as Array<[keyof ReconcileImportView["skipped"], number]>) skipped[key] = (skipped[key] ?? 0) + value;
+    for (const problem of parsed.problems) problems.push(many ? { ...problem, file: shortName(file.fileName) } : problem);
+    allRows.push(...(parsed.rows as Array<ImportBankRow | ImportInvoiceRow>));
+  }
+  const { rows, dropped } = many ? withoutSameUpload(kind, allRows) : { rows: allRows, dropped: 0 };
   const env = barobillEnv();
   const now = new Date().toISOString();
   const importId = randomUUID().replace(/-/g, "").slice(0, 12);
-  const { view, addedKeys } = parsed.kind === "bank"
-    ? await importBank(parsed.rows, parsed, env, now, importId, input.apply)
-    : await importInvoices(parsed.rows, parsed, env, now, importId, input.apply);
+  const common = { skipped, problems: problems.slice(0, 30), fileRows: allRows.length, sameUpload: dropped };
+  const { view, addedKeys } = kind === "bank"
+    ? await importBank(rows as ImportBankRow[], common, env, now, importId, input.apply)
+    : await importInvoices(rows as ImportInvoiceRow[], common, env, now, importId, input.apply);
+  view.files = files.length;
   if (input.apply) {
     const records = await readRecords();
     const record: StoredRecord = {
@@ -220,17 +310,20 @@ export async function importReconcileFile(input: { bytes: Uint8Array; fileName: 
       from: view.from,
       to: view.to,
       removedAt: null,
+      files: files.length,
       ...(view.kind === "invoices" ? { keys: addedKeys } : {})
     };
     await writeSyncStore(RECONCILE_IMPORTS_KEY, [record, ...records].slice(0, IMPORTS_KEEP));
   }
-  console.info(`[purchase-reconcile] import ${JSON.stringify({ kind: view.kind, env, apply: input.apply, fileRows: view.fileRows, added: view.newRows, duplicates: view.duplicates, skipped: view.skipped, from: view.from, to: view.to })}`);
+  console.info(`[purchase-reconcile] import ${JSON.stringify({ kind: view.kind, env, apply: input.apply, files: files.length, fileRows: view.fileRows, added: view.newRows, duplicates: view.duplicates, skipped: view.skipped, from: view.from, to: view.to })}`);
   return view;
 }
 
 type Imported = { view: ReconcileImportView; addedKeys: string[] };
 
-async function importBank(rows: ImportBankRow[], parsed: { skipped: ReconcileImportView["skipped"]; problems: ReconcileImportView["problems"] }, env: string, now: string, importId: string, apply: boolean): Promise<Imported> {
+type ImportCommon = { skipped: ReconcileImportView["skipped"]; problems: ReconcileImportView["problems"]; fileRows: number; sameUpload: number };
+
+async function importBank(rows: ImportBankRow[], parsed: ImportCommon, env: string, now: string, importId: string, apply: boolean): Promise<Imported> {
   const skipped = { ...parsed.skipped };
   const inRange = rows.filter((row) => {
     if (row.date >= RECONCILE_START_DATE) return true;
@@ -285,21 +378,22 @@ async function importBank(rows: ImportBankRow[], parsed: { skipped: ReconcileImp
     kind: "bank",
     applied: apply,
     importId: apply ? importId : null,
-    fileRows: rows.length,
+    fileRows: parsed.fileRows,
     newRows: fresh.length,
-    duplicates,
+    duplicates: duplicates + parsed.sameUpload,
     skipped,
     problems: parsed.problems,
     from: freshRange.from ?? range.from,
     to: freshRange.to ?? range.to,
     newAmount: fresh.reduce((sum, row) => sum + row.amount, 0),
     groups: topGroups(fresh.map((row) => ({ label: accountLabel(row.bankName, row.accountTail), amount: row.amount }))),
-    sample: fresh.slice(0, 5).map((row) => ({ date: row.date, text: [row.counterparty, row.description].filter(Boolean).join(" · ") || "(받는 분 없음)", amount: row.amount }))
+    sample: fresh.slice(0, 5).map((row) => ({ date: row.date, text: [row.counterparty, row.description].filter(Boolean).join(" · ") || "(받는 분 없음)", amount: row.amount })),
+    files: 1
   };
   return { view, addedKeys: [] };
 }
 
-async function importInvoices(rows: ImportInvoiceRow[], parsed: { skipped: ReconcileImportView["skipped"]; problems: ReconcileImportView["problems"] }, env: string, now: string, importId: string, apply: boolean): Promise<Imported> {
+async function importInvoices(rows: ImportInvoiceRow[], parsed: ImportCommon, env: string, now: string, importId: string, apply: boolean): Promise<Imported> {
   const skipped = { ...parsed.skipped };
   const floor = addDays(RECONCILE_START_DATE, -31);
   const inRange = rows.filter((row) => {
@@ -345,16 +439,18 @@ async function importInvoices(rows: ImportInvoiceRow[], parsed: { skipped: Recon
     kind: "invoices",
     applied: apply,
     importId: apply ? importId : null,
-    fileRows: rows.length,
+    fileRows: parsed.fileRows,
     newRows: fresh.length,
-    duplicates: inRange.length - fresh.length,
+    duplicates: inRange.length - fresh.length + parsed.sameUpload,
     skipped,
     problems: parsed.problems,
     from: freshRange.from ?? range.from,
     to: freshRange.to ?? range.to,
     newAmount: fresh.reduce((sum, row) => sum + row.total, 0),
     groups: topGroups(fresh.map((row) => ({ label: row.corpName ? `${row.corpName} (${formatTaxBusinessNumber(row.corpNum)})` : formatTaxBusinessNumber(row.corpNum), amount: row.total }))),
-    sample: fresh.slice(0, 5).map((row) => ({ date: row.writeDate, text: `${row.corpName ?? formatTaxBusinessNumber(row.corpNum)}${row.taxType === 3 ? " · 계산서" : ""}`, amount: row.total }))
+    sample: fresh.slice(0, 5).map((row) => ({ date: row.writeDate, text: `${row.corpName ?? formatTaxBusinessNumber(row.corpNum)}${row.taxType === 3 ? " · 계산서" : ""}`, amount: row.total })),
+    files: 1,
+    invoiceTypes: { taxable: inRange.filter((row) => row.taxType !== 3).length, exempt: inRange.filter((row) => row.taxType === 3).length }
   };
   return { view, addedKeys: fresh.map((row) => row.approvalNo).slice(0, RECONCILE_IMPORT_MAX_ROWS) };
 }
