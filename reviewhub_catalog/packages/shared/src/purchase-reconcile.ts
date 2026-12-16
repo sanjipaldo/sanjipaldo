@@ -220,7 +220,7 @@ export function digitsOnly(value: string | null | undefined) {
 
 /**
  * 국세청 승인번호 비교 열쇠: 영문·숫자만(소문자로). 승인번호는 24자리 = 작성일자 8 + 8 + 끝 8자리인데 끝 8자리에 영문 소문자가
- * 섞일 수 있어요(예: 20251222-41000061-h5qghsch — 2026-12-15 클로브 매입 298장 중 149장). 숫자만 남기면 다른 장과 겹치거나 못 맞춤.
+ * 섞일 수 있어요(예: 20251222-41000061-a7kxbqzd — 2026-12-15 클로브 매입 298장 중 149장). 숫자만 남기면 다른 장과 겹치거나 못 맞춤.
  */
 export function approvalKey(value: string | null | undefined) {
   return String(value ?? "").toLowerCase().replace(/[^0-9a-z]/g, "");
@@ -243,10 +243,19 @@ function payoutId(payout: Pick<ReconcilePayoutInput, "supplierName" | "recordKey
   return `${payout.supplierName}|${payout.recordKey}`;
 }
 
+/**
+ * 이름 맞추기용 열쇠(2026-12-16 다섯 번째 — 관리자 "4~6월이 왜 안 뜨지"): 기업은행 거래내역은 '（주）가나'·'주식회사가나다（Ａ'처럼
+ * 전각 글자를 써서 '(주)'가 지워지지 않고 '주가나'가 되어 발행처 '주식회사 가나'(2글자 '가나' — 받는 분 칸과 똑같아야 맞음)와 안 맞았어요.
+ * 전각·호환 글자를 보통 글자로(NFKC) 바꾼 뒤 다듬어요. 같은 받는 분 규칙 열쇠(counterpartyKeyOf)는 이미 저장한 규칙이 그대로 맞게 바꾸지 않아요.
+ */
+function nameMatchKey(value: string | null | undefined) {
+  return supplierNameKey(String(value ?? "").normalize("NFKC"));
+}
+
 /** 받는 분 글자에 이름이 보이는 공급사(가장 길게 맞은 것들) */
 export function nameCandidates(parts: string[], suppliers: ReconcileSupplierInput[]): string[] {
-  const whole = supplierNameKey(parts.join(" "));
-  const partKeys = parts.map((part) => supplierNameKey(part)).filter(Boolean);
+  const whole = nameMatchKey(parts.join(" "));
+  const partKeys = parts.map((part) => nameMatchKey(part)).filter(Boolean);
   if (!whole) return [];
   let best = 0;
   const scored: Array<{ name: string; score: number; issuer: boolean }> = [];
@@ -256,7 +265,7 @@ export function nameCandidates(parts: string[], suppliers: ReconcileSupplierInpu
     const strict = supplier.fromInvoices === true;
     const inside = strict ? 4 : 3;
     for (const name of supplier.names) {
-      const key = supplierNameKey(name);
+      const key = nameMatchKey(name);
       if (key.length >= inside && whole.includes(key)) score = Math.max(score, key.length * 2);
       else if (key.length >= 2 && key.length < inside && partKeys.includes(key)) score = Math.max(score, key.length * 2);
       // 은행이 받는 분 이름을 잘라 보여 준 경우(예: '농업회사법인봄날농' ⊂ '농업회사법인봄날농원')
@@ -279,6 +288,18 @@ export type ReconcileBankGap = { bankName: string; tail: string; from: string };
 /** 받은 매입 세금계산서 한 장에서 발행처 정보만 */
 export type ReconcileIssuerInput = { corpNum: string; corpName: string | null; ceo: string | null; writeDate: string };
 
+/**
+ * 법인 사업자등록번호인지(가운데 두 자리 81~88 — 영리법인 본점·지점·비영리법인·국가·외국법인). 2026-12-16 다섯 번째: 법인 발행처의 대표자 이름은
+ * 출금 주인을 찾는 이름에 넣지 않아요 — 법인에 보내는 돈은 통장에 법인 이름으로 찍히고, 대표자 이름으로 나간 돈은 가수금 반환 같은
+ * 개인 거래였어요(예: 관계사 대표에게 보낸 '○○○가수금리턴'). 개인 사업자(01~80·89~99)는 통장에 대표자 이름이 찍히는 일이 많아 그대로 넣어요.
+ */
+export function isCorporateBusinessNumber(value: string | null | undefined) {
+  const number = digitsOnly(value);
+  if (number.length !== 10) return false;
+  const kind = Number(number.slice(3, 5));
+  return kind >= 81 && kind <= 88;
+}
+
 const issuerLabel = (name: string | null, corpNum: string) => {
   const clean = String(name ?? "").replace(/\s+/g, " ").trim();
   return clean.length >= 2 ? clean.slice(0, 60) : `${corpNum.slice(0, 3)}-${corpNum.slice(3, 5)}-${corpNum.slice(5)}`;
@@ -287,7 +308,7 @@ const issuerLabel = (name: string | null, corpNum: string) => {
 /**
  * 출금 대조에 쓸 공급사 목록(2026-12-16 관리자 "1월부터 6월까지 아직 아무것도 안 들어간다 — 올린 세금계산서 보고 작업"): 예전에는 공급사 관리에
  * 등록한 공급사로만 출금 주인을 찾아서, 발주오라 도매몰 전(1~10월) 거래처에 보낸 돈은 세금계산서를 올려도 '모르는 출금'으로 남았어요.
- *  · 공급사 관리의 공급사는 그대로 + 같은 사업자등록번호로 받은 세금계산서의 상호·대표자를 받는 분 이름으로 더함(정식 상호가 통장에 찍힐 때)
+ *  · 공급사 관리의 공급사는 그대로 + 같은 사업자등록번호로 받은 세금계산서의 상호·대표자를 받는 분 이름으로 더함(정식 상호가 통장에 찍힐 때 · 대표자는 개인 사업자만)
  *  · 공급사 관리에 사업자등록번호가 없는 공급사는 이름이 같은(띄어쓰기·(주) 무시) 발행처의 번호를 씀
  *  · 그 밖의 발행처는 `fromInvoices`로 더함(이름 = 최근 세금계산서의 상호 · 같은 이름이 이미 있으면 뒤에 사업자등록번호)
  *  · skipNameKeys(영구 삭제한 공급사 이름 열쇠)와 같은 발행처는 넣지 않음
@@ -311,6 +332,10 @@ export function invoiceIssuerSuppliers(issuers: ReconcileIssuerInput[], supplier
     const clean = String(name ?? "").trim();
     if (clean.length >= 2 && !supplier.names.some((item) => supplierNameKey(item) === supplierNameKey(clean))) supplier.names.push(clean);
   };
+  // 개인 사업자만 대표자 이름을 받는 분 이름으로(위 isCorporateBusinessNumber)
+  const addCeo = (supplier: ReconcileSupplierInput, issuer: ReconcileIssuerInput) => {
+    if (!isCorporateBusinessNumber(issuer.corpNum)) addName(supplier, issuer.ceo);
+  };
   const usedNames = new Set(result.map((supplier) => supplier.name));
   const numberless = new Map<string, ReconcileSupplierInput[]>();
   for (const supplier of result) {
@@ -322,7 +347,7 @@ export function invoiceIssuerSuppliers(issuers: ReconcileIssuerInput[], supplier
     const known = byNumber.get(number);
     if (known) {
       addName(known, issuer.corpName);
-      addName(known, issuer.ceo);
+      addCeo(known, issuer);
       continue;
     }
     const key = supplierNameKey(issuer.corpName);
@@ -331,7 +356,7 @@ export function invoiceIssuerSuppliers(issuers: ReconcileIssuerInput[], supplier
       twins[0].businessNumber = number;
       byNumber.set(number, twins[0]);
       numberless.delete(key);
-      addName(twins[0], issuer.ceo);
+      addCeo(twins[0], issuer);
       continue;
     }
     if (key && options.skipNameKeys?.has(key)) continue;
@@ -340,7 +365,7 @@ export function invoiceIssuerSuppliers(issuers: ReconcileIssuerInput[], supplier
     usedNames.add(name);
     const supplier: ReconcileSupplierInput = { name, businessNumber: number, names: [], fromInvoices: true };
     addName(supplier, issuer.corpName);
-    addName(supplier, issuer.ceo);
+    addCeo(supplier, issuer);
     result.push(supplier);
     byNumber.set(number, supplier);
   }

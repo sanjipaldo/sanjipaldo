@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { approvalKey, counterpartyKeyOf, formatApprovalNo, invoiceIssuerSuppliers, nameCandidates, reconcilePurchases, type PurchaseReconcileView, type ReconcileSupplierInput, type ReconcileWithdrawalInput } from "@repo/shared/purchase-reconcile";
+import { approvalKey, counterpartyKeyOf, formatApprovalNo, invoiceIssuerSuppliers, isCorporateBusinessNumber, nameCandidates, reconcilePurchases, type PurchaseReconcileView, type ReconcileSupplierInput, type ReconcileWithdrawalInput } from "@repo/shared/purchase-reconcile";
 import { importDateTime, parseReconcileImport, withoutDuplicateInvoices, type ReconcileImportRecord, type ReconcileImportView } from "@repo/shared/reconcile-import";
 import { cleanApprovalNo } from "@repo/shared/supplier-portal";
 import { buildXls } from "../_test/xls-writer";
@@ -248,7 +248,7 @@ describe("출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청)"
     sheet.addRow(line("2026-02-01", "20260201-41000000-00000201", "111-22-33333", "(주)두고홀딩스", "999-81-00009", 10_000, 9_091, 909, "세금계산서", "일반", "매출"));
     sheet.addRow(line("2025-11-20", "20251120-41000000-00000001", "220-81-00001", "봄날농원", "111-22-33333", 5_000, 5_000, 0, "계산서", "일반", "옛날"));
     // 홈택스 승인번호 끝 8자리에 영문 소문자(2026-12-15 클로브 매입 298장 중 149장) — 새 장 · 바로빌에 대문자로 있는 장
-    sheet.addRow(line("2025-12-22", "20251222-41000061-h5qghsch", "220-81-00001", "봄날농원", "111-22-33333", 33_000, 30_000, 3_000, "세금계산서", "일반", "포장재"));
+    sheet.addRow(line("2025-12-22", "20251222-41000061-a7kxbqzd", "220-81-00001", "봄날농원", "111-22-33333", 33_000, 30_000, 3_000, "세금계산서", "일반", "포장재"));
     sheet.addRow(line("2025-12-23", "20251223-41000061-abcd1234", "220-81-00001", "봄날농원", "111-22-33333", 10_000, 10_000, 0, "계산서", "일반", "쌀"));
     const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
 
@@ -260,7 +260,7 @@ describe("출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청)"
     expect(applied.ok, applied.message).toBe(true);
     const stored = await rowsOf<Record<string, unknown>>("SELECT ntsSendKey, taxType, modifyCode, invoicerCorpNum, invoicerName, totalAmount, writeDate FROM purchase_tax_invoices ORDER BY writeDate");
     expect(stored.map((row) => [row.ntsSendKey, row.taxType, row.modifyCode, row.invoicerCorpNum, row.invoicerName, row.totalAmount, row.writeDate])).toEqual([
-      ["2025122241000061h5qghsch", 1, "0", "2208100001", "봄날농원", 33_000, "2025-12-22"],
+      ["2025122241000061a7kxbqzd", 1, "0", "2208100001", "봄날농원", 33_000, "2025-12-22"],
       ["20251223-41000061-ABCD1234", 3, "0", "2208100001", "봄날농원", 10_000, "2025-12-23"],
       ["202601204100000000000101", 1, "1", "3338100002", "바다상회", 77_000, "2026-01-20"],
       ["202603104100000000000301", 1, "0", "2208100001", "봄날농원", 220_000, "2026-03-10"],
@@ -315,9 +315,9 @@ describe("출금 대조 '예전 내역 올리기'(2026-12-15 네 번째 요청)"
 });
 
 describe("여러 번·여러 장 합계(2026-12-15 네 번째 요청 — 1월부터 대조하니 몇 달 치 월세를 한 장으로 받은 경우)", () => {
-  const suppliers: ReconcileSupplierInput[] = [{ name: "임대인", businessNumber: "5612301556", names: ["조성훈"] }];
-  const out = (id: string, date: string, amount: number): ReconcileWithdrawalInput => ({ id, date, time: "10:00", amount, parts: ["조성훈"], counterpartyKey: counterpartyKeyOf(["조성훈"]), decision: null });
-  const inv = (key: string, writeDate: string, total: number) => ({ ntsSendKey: key, corpNum: "5612301556", corpName: "", writeDate, issueDate: writeDate, taxType: 1, supplyAmount: total, taxAmount: 0, totalAmount: total, modifyCode: "0", itemName: "임대료" });
+  const suppliers: ReconcileSupplierInput[] = [{ name: "임대인", businessNumber: "1232312345", names: ["가짜임대인"] }];
+  const out = (id: string, date: string, amount: number): ReconcileWithdrawalInput => ({ id, date, time: "10:00", amount, parts: ["가짜임대인"], counterpartyKey: counterpartyKeyOf(["가짜임대인"]), decision: null });
+  const inv = (key: string, writeDate: string, total: number) => ({ ntsSendKey: key, corpNum: "1232312345", corpName: "", writeDate, issueDate: writeDate, taxType: 1, supplyAmount: total, taxAmount: 0, totalAmount: total, modifyCode: "0", itemName: "임대료" });
 
   it("1~4월 월세 4번 = 5월 세금계산서 한 장 · 5·6월 = 7월 한 장 · 7월은 미발행 · 한 번 보낸 돈 = 밀린 세 장", () => {
     const result = reconcilePurchases({
@@ -360,25 +360,25 @@ describe("여러 번·여러 장 합계(2026-12-15 네 번째 요청 — 1월부
 
 describe("국세청 승인번호에 영문(2026-12-15 — 끝 8자리에 영문 소문자가 섞일 수 있음)", () => {
   it("열쇠는 영문·숫자만(소문자) · 보기 8-8-8 · 읽을 때 한 장만 · 공급사가 알려 준 승인번호(대문자로 적어도)로 맞춤 · 공급사 입력 검사", () => {
-    expect(approvalKey("20251222-41000061-H5QGHSCH ")).toBe("2025122241000061h5qghsch");
-    expect(formatApprovalNo("2025122241000061h5qghsch")).toBe("20251222-41000061-h5qghsch");
+    expect(approvalKey("20251222-41000061-A7KXBQZD ")).toBe("2025122241000061a7kxbqzd");
+    expect(formatApprovalNo("2025122241000061a7kxbqzd")).toBe("20251222-41000061-a7kxbqzd");
     expect(formatApprovalNo("202612064100000000000011")).toBe("20261206-41000000-00000011");
     // 숫자만 남기면 두 장이 같아 보이던 경우(끝 8자리 숫자만 같음)
-    expect(withoutDuplicateInvoices([{ ntsSendKey: "20251231-41000061-m7pinfqf" }, { ntsSendKey: "20251231-41000061-m7pinfqg" }, { ntsSendKey: "2025123141000061M7PINFQF" }]).map((row) => row.ntsSendKey)).toEqual(["20251231-41000061-m7pinfqf", "20251231-41000061-m7pinfqg"]);
-    expect(cleanApprovalNo("20251222-41000061-h5qghsch")).toEqual({ value: "20251222-41000061-h5qghsch" });
+    expect(withoutDuplicateInvoices([{ ntsSendKey: "20251231-41000061-q2wnvbtc" }, { ntsSendKey: "20251231-41000061-q2wnvbtd" }, { ntsSendKey: "2025123141000061Q2WNVBTC" }]).map((row) => row.ntsSendKey)).toEqual(["20251231-41000061-q2wnvbtc", "20251231-41000061-q2wnvbtd"]);
+    expect(cleanApprovalNo("20251222-41000061-a7kxbqzd")).toEqual({ value: "20251222-41000061-a7kxbqzd" });
     expect(cleanApprovalNo("abcdefgh").error).toBeTruthy();
     expect(cleanApprovalNo("2025-12-22 #1").error).toBeTruthy();
 
     const result = reconcilePurchases({
       today: "2026-12-14",
       withdrawals: [],
-      payouts: [{ supplierName: "임대인", recordKey: "w:2026-11-30", kind: "weekly", period: "2026-11-30", start: "2026-11-30", end: "2026-12-06", paidOn: "2026-12-08", amount: 500_000, amounts: [500_000], goodsInvoice: { status: "reported", approvalNo: "20261207-41000061-H5QGHSCH", issuedOn: "2026-12-07", confirmedBy: null } }],
-      suppliers: [{ name: "임대인", businessNumber: "5612301556", names: ["임대인"] }],
+      payouts: [{ supplierName: "임대인", recordKey: "w:2026-11-30", kind: "weekly", period: "2026-11-30", start: "2026-11-30", end: "2026-12-06", paidOn: "2026-12-08", amount: 500_000, amounts: [500_000], goodsInvoice: { status: "reported", approvalNo: "20261207-41000061-A7KXBQZD", issuedOn: "2026-12-07", confirmedBy: null } }],
+      suppliers: [{ name: "임대인", businessNumber: "1232312345", names: ["임대인"] }],
       // 금액이 달라(480,000원) 승인번호로만 맞출 수 있음
-      invoices: [{ ntsSendKey: "2026120741000061h5qghsch", corpNum: "5612301556", corpName: "", writeDate: "2026-12-07", issueDate: "2026-12-07", taxType: 1, supplyAmount: 480_000, taxAmount: 0, totalAmount: 480_000, modifyCode: "0", itemName: "임대료" }],
+      invoices: [{ ntsSendKey: "2026120741000061a7kxbqzd", corpNum: "1232312345", corpName: "", writeDate: "2026-12-07", issueDate: "2026-12-07", taxType: 1, supplyAmount: 480_000, taxAmount: 0, totalAmount: 480_000, modifyCode: "0", itemName: "임대료" }],
       rules: {}
     });
-    expect(result.obligations[0].invoice).toMatchObject({ status: "received", how: "approval", keys: ["2026120741000061h5qghsch"] });
+    expect(result.obligations[0].invoice).toMatchObject({ status: "received", how: "approval", keys: ["2026120741000061a7kxbqzd"] });
   });
 });
 
@@ -551,23 +551,76 @@ describe("발행처 이름 규칙(공용 invoiceIssuerSuppliers · nameCandidate
       { corpNum: "4448100004", corpName: "산들", ceo: "최산들", writeDate: "2026-03-03" },
       { corpNum: "12345", corpName: "번호 이상", ceo: null, writeDate: "2026-03-03" }
     ], registered);
+    // 여기 발행처는 모두 법인 번호(가운데 81)라 대표자 이름은 넣지 않음(2026-12-16 다섯 번째 — 아래 개인 사업자 시험)
     expect(suppliers.map((item) => [item.name, item.businessNumber, item.names, item.fromInvoices ?? false])).toEqual([
-      ["봄날농원", "2208100001", ["봄날농원", "농업회사법인 봄날농원", "김봄"], false],
-      ["산들", "4448100004", ["산들", "최산들"], false],
-      ["농업회사법인 가짜팜", "5558100005", ["농업회사법인 가짜팜", "박가짜"], true],
+      ["봄날농원", "2208100001", ["봄날농원", "농업회사법인 봄날농원"], false],
+      ["산들", "4448100004", ["산들"], false],
+      ["농업회사법인 가짜팜", "5558100005", ["농업회사법인 가짜팜"], true],
       ["(주)카카오", "6668100006", ["(주)카카오"], true],
-      ["봄날농원 (999-81-00009)", "9998100009", ["봄날농원", "다른대표"], true]
+      ["봄날농원 (999-81-00009)", "9998100009", ["봄날농원"], true]
     ]);
     // 공급사 관리 공급사는 그대로(입력 목록을 바꾸지 않음)
     expect(registered[1]).toEqual({ name: "산들", businessNumber: "", names: ["산들"] });
     expect(nameCandidates(["카카오페이결제"], suppliers)).toEqual([]);
     expect(nameCandidates(["카카오"], suppliers)).toEqual(["(주)카카오"]);
     expect(nameCandidates(["박가짜 · 인터넷"], suppliers)).toEqual([]);
-    expect(nameCandidates(["박가짜", "인터넷"], suppliers)).toEqual(["농업회사법인 가짜팜"]);
+    expect(nameCandidates(["박가짜", "인터넷"], suppliers)).toEqual([]);
     expect(nameCandidates(["농업회사법인가짜팜 대금"], suppliers)).toEqual(["농업회사법인 가짜팜"]);
     // 공급사 관리 공급사(예전 규칙): 3글자는 글자 속에서도
     expect(nameCandidates(["봄날농원이체"], suppliers)).toEqual(["봄날농원"]);
     // 영구 삭제한 공급사 이름은 발행처로 넣지 않음
     expect(invoiceIssuerSuppliers([{ corpNum: "8888100008", corpName: "가짜 식당", ceo: null, writeDate: "2026-03-01" }], [], { skipNameKeys: new Set(["가짜식당"]) })).toEqual([]);
+  });
+
+  it("법인(가운데 두 자리 81~88) 발행처의 대표자 이름은 넣지 않고 개인 사업자는 넣음 · 기업은행 전각 '（주）'·전각 영문도 이름이 맞음 · 같은 받는 분 규칙 열쇠는 그대로(2026-12-16 다섯 번째)", () => {
+    expect(["777-81-00007", "7778800007", "7778200007"].map(isCorporateBusinessNumber)).toEqual([true, true, true]);
+    expect(["7778000007", "7778900007", "3332300003", "4449000004", "12345", null].map(isCorporateBusinessNumber)).toEqual([false, false, false, false, false, false]);
+    const registered: ReconcileSupplierInput[] = [
+      { name: "해솔상회", businessNumber: "3332300003", names: ["해솔상회"] },
+      { name: "솔빛", businessNumber: "7778100007", names: ["솔빛"] },
+      { name: "다온", businessNumber: "", names: ["다온"] }
+    ];
+    const suppliers = invoiceIssuerSuppliers([
+      { corpNum: "3332300003", corpName: "해솔상회", ceo: "윤해솔", writeDate: "2026-04-01" },
+      { corpNum: "7778100007", corpName: "주식회사 솔빛", ceo: "한대표", writeDate: "2026-04-01" },
+      { corpNum: "1110100001", corpName: "다온", ceo: "서다온", writeDate: "2026-04-02" },
+      { corpNum: "2228600002", corpName: "주식회사 누리", ceo: "문대표", writeDate: "2026-04-03" },
+      { corpNum: "4449000004", corpName: "푸른들", ceo: "강푸름", writeDate: "2026-04-03" },
+      { corpNum: "5558200005", corpName: "ABC마켓", ceo: "오대표", writeDate: "2026-04-03" }
+    ], registered);
+    expect(suppliers.map((item) => [item.name, item.businessNumber, item.names])).toEqual([
+      ["해솔상회", "3332300003", ["해솔상회", "윤해솔"]],
+      ["솔빛", "7778100007", ["솔빛"]],
+      ["다온", "1110100001", ["다온", "서다온"]],
+      ["주식회사 누리", "2228600002", ["주식회사 누리"]],
+      ["푸른들", "4449000004", ["푸른들", "강푸름"]],
+      ["ABC마켓", "5558200005", ["ABC마켓"]]
+    ]);
+    // 개인 사업자 대표자 이름으로는 맞음 · 법인 대표자 이름(가수금 반환 같은 개인 거래)으로는 안 맞음
+    expect(nameCandidates(["윤해솔"], suppliers)).toEqual(["해솔상회"]);
+    expect(nameCandidates(["서다온"], suppliers)).toEqual(["다온"]);
+    expect(nameCandidates(["강푸름", "타행이체"], suppliers)).toEqual(["푸른들"]);
+    expect(nameCandidates(["한대표"], suppliers)).toEqual([]);
+    expect(nameCandidates(["문대표", "인터넷"], suppliers)).toEqual([]);
+    // 기업은행은 받는 분을 전각 글자로 보여 줌: '（주）누리'가 '주누리'가 되어 2글자 상호와 안 맞던 것 · 전각 영문
+    expect(nameCandidates(["（주）누리", "타행이체"], suppliers)).toEqual(["주식회사 누리"]);
+    expect(nameCandidates(["(주)누리", "타행이체"], suppliers)).toEqual(["주식회사 누리"]);
+    expect(nameCandidates(["（주）솔빛"], suppliers)).toEqual(["솔빛"]);
+    expect(nameCandidates(["ＡＢＣ마켓（주）"], suppliers)).toEqual(["ABC마켓"]);
+    // 이미 저장한 '같은 받는 분' 규칙이 그대로 맞게 규칙 열쇠는 바꾸지 않음
+    expect(counterpartyKeyOf(["（주）누리", "타행이체"])).toBe("주누리|타행이체");
+
+    // 대조 전체: 전각 받는 분 출금은 발행처 세금계산서와 짝 · 법인 대표자 이름 출금은 모르는 출금으로 남음
+    const out = (id: string, date: string, amount: number, parts: string[]): ReconcileWithdrawalInput => ({ id, date, time: "10:00", amount, parts, counterpartyKey: counterpartyKeyOf(parts), decision: null });
+    const result = reconcilePurchases({
+      today: "2026-12-16",
+      withdrawals: [out("w-full", "2026-04-07", 220_000, ["（주）누리", "타행이체"]), out("w-ceo", "2026-04-08", 500_000, ["문대표", "인터넷"])],
+      payouts: [],
+      suppliers,
+      invoices: [{ ntsSendKey: "2026040741000099q2wnvbte", corpNum: "2228600002", corpName: "주식회사 누리", writeDate: "2026-04-07", issueDate: "2026-04-07", taxType: 1, supplyAmount: 200_000, taxAmount: 20_000, totalAmount: 220_000, modifyCode: "0", itemName: "물품" }],
+      rules: {}
+    });
+    expect(result.obligations.map((item) => [item.id, item.supplierName, item.invoice.status])).toEqual([["tx:w-full", "주식회사 누리", "received"]]);
+    expect(result.withdrawals.map((item) => [item.id, item.status, item.supplierName])).toEqual([["w-full", "no_record", "주식회사 누리"], ["w-ceo", "unknown", null]]);
   });
 });
