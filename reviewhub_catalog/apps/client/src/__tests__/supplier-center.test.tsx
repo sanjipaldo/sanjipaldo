@@ -145,6 +145,35 @@ describe("공급사 내 상품 · 변경 요청", () => {
     expect(post?.body).toEqual({ kind: "update", productId: "p-melon", changes: { costPrice: 17000 }, note: null });
   });
 
+  it("'품절 요청'·'재입고 요청'은 한 번 더 눌러야 보내고, 보낸 뒤에는 '승인 대기'(2026-12-17)", async () => {
+    let requests: unknown[] = [];
+    const calls = stubApi((url, method, body) => {
+      if (url.includes("/supplier/products") && method === "GET") return json({ products });
+      if (url.includes("/supplier/requests") && method === "GET") return json({ requests });
+      if (url.includes("/supplier/requests") && method === "POST") {
+        const input = body as { productId: string; changes: Record<string, unknown>; note: string };
+        requests = [{ id: "r-stock", kind: "update", status: "pending", productId: input.productId, productName: "당도선별 머스크메론 3.2kg 2수", changes: input.changes, note: input.note, createdAt: "2026-12-17T01:00:00.000Z", updatedAt: "2026-12-17T01:00:00.000Z", reviewedAt: null, reviewNote: null }];
+        return json({ request: { id: "r-stock" }, replaced: false }, 201);
+      }
+      return undefined;
+    });
+    const onChanged = vi.fn();
+    render(<MemoryRouter><SupplierProducts reloadKey={0} onCreate={vi.fn()} onChanged={onChanged} /></MemoryRouter>);
+    const melonRow = (await screen.findByText("당도선별 머스크메론 3.2kg 2수")).closest("tr") as HTMLElement;
+    const potatoRow = screen.getByText("해남 호박고구마 2kg").closest("tr") as HTMLElement;
+    // 품절인 상품은 '재입고 요청'
+    expect(within(potatoRow).getByRole("button", { name: "재입고 요청" })).toBeTruthy();
+    fireEvent.click(within(melonRow).getByRole("button", { name: "품절 요청" }));
+    // 한 번 눌러서는 보내지 않음
+    expect(within(melonRow).getByRole("button", { name: "품절로 요청할까요? 한 번 더" })).toBeTruthy();
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+    fireEvent.click(within(melonRow).getByRole("button", { name: "품절로 요청할까요? 한 번 더" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(calls.find((call) => call.method === "POST")?.body).toEqual({ kind: "update", productId: "p-melon", changes: { isSoldOut: true }, note: "품절 요청(내 상품 버튼)" });
+    expect(toastMock.success.mock.calls.at(-1)?.[0]).toContain("두고푸드가 확인하고 바로 품절 처리해요");
+    expect(await within(melonRow).findByText("품절 요청 보냄 · 승인 대기")).toBeTruthy();
+  });
+
   it("지정 판매가를 고르고 금액을 비우면 보내지 않고 안내합니다", async () => {
     stubApi((url, method) => {
       if (url.includes("/supplier/products") && method === "GET") return json({ products });

@@ -12,6 +12,7 @@ import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSyncStore, partnerDeals, sourcingRequests, supplierAccounts, suppliers } from "../db/schema";
 import { loadSettlementDirectory, saveSupplierSettlementSettings } from "./supplier-settlement";
 import { forgetDeletedSupplier } from "./supplier-deleted";
+import { inviteView, readInvites } from "./supplier-invite-store";
 
 export const PARTNER_SUPPLIER_LINKS_KEY = "partner_supplier_links";
 
@@ -78,6 +79,9 @@ export async function partnerSupplierLinksFor(requests: Array<{ id: string; comp
   const byId = new Map(supplierRows.map((row) => [row.id, row]));
   const byName = new Map(supplierRows.map((row) => [row.name.trim(), row]));
   const accountBySupplier = new Map(accounts.map((row) => [row.supplierId, row]));
+  // 입점 축하 메일 상태(2026-12-17) — 이은 공급사만
+  const linkedIds = requests.map((request) => links[request.id]?.supplierId).filter((id): id is string => Boolean(id));
+  const invites = await readInvites(linkedIds).catch(() => new Map());
   for (const request of requests) {
     const stored = links[request.id];
     const supplier = (stored ? byId.get(stored.supplierId) : undefined) ?? byName.get(request.companyName?.trim() ?? "");
@@ -94,7 +98,8 @@ export async function partnerSupplierLinksFor(requests: Array<{ id: string; comp
       hasAccount: Boolean(account),
       username: account?.username ?? null,
       settlement: settlement ? { type: settlement.type, commissionRate: settlement.commissionRate, cycle: settlement.cycle, weekStart: settlement.weekStart ?? "mon", explicit: settlement.explicit } : null,
-      taxProblems: hometaxBuyerProblems({ businessNumber: supplier.businessNumber ?? "", companyName: supplier.name, ceoName: supplier.representative ?? "" })
+      taxProblems: hometaxBuyerProblems({ businessNumber: supplier.businessNumber ?? "", companyName: supplier.name, ceoName: supplier.representative ?? "" }),
+      invite: linked ? inviteView(invites.get(supplier.id) ?? null, account ? { username: account.username } : null) : null
     });
   }
   return result;

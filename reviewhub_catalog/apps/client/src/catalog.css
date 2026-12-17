@@ -2035,3 +2035,15 @@ a { color: inherit; text-decoration: none; }
   .category-name-edit input, .category-sub-add.is-open input { width: 100%; }
   .category-name-edit, .category-sub-add.is-open { width: 100%; }
 }
+
+/* 공급사 관리 계정 칸 — 입점 정보 · 입점 축하 메일 상태(2026-12-17) */
+.supplier-account-cell + .supplier-onboarding-badge, .supplier-account-none + .supplier-onboarding-badge { display: flex; width: fit-content; }
+.supplier-onboarding-badge { display: inline-flex; align-items: center; margin-top: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 800; white-space: nowrap; }
+.supplier-onboarding-badge.is-done { color: var(--w-positive-deep, #0d6e3c); background: #e9f6df; }
+.supplier-onboarding-badge.is-wait { color: #1d4ed8; background: #eef4fd; }
+.supplier-onboarding-badge.is-warn { color: #8a4b00; background: #fff4e5; }
+/* 공급사 센터 계정 칸 아래 '입점 정보'(2026-12-17) — 관리 칸을 넓히지 않게 계정 칸에 둠 · 관리 버튼은 자리가 모자라면 두 줄로(표가 화면보다 넓어지지 않게) */
+.supplier-table td[data-label="관리"] .row-actions { flex-wrap: wrap; }
+.supplier-onboarding-button { display: flex; align-items: center; gap: 4px; width: fit-content; height: 26px; margin-top: 6px; padding: 0 9px; border: 1px solid var(--w-line, #dbe4ef); border-radius: 999px; background: #fff; color: var(--w-ink, #26322a); font-size: 11.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.supplier-onboarding-button:hover { border-color: var(--w-ink, #26322a); }
+html[data-theme="dark"] .supplier-onboarding-button { background: #151c18; color: #eef4ef; border-color: #33413a; }

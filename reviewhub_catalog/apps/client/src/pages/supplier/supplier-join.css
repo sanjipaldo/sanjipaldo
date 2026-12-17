@@ -1,0 +1,89 @@
+/* 공급사 아이디·비밀번호 만들기(/supplier/join, 2026-12-17) — PC·휴대폰 한 장 카드 */
+.sjn-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 28px 16px calc(28px + env(safe-area-inset-bottom));
+  background: radial-gradient(1200px 520px at 50% -120px, #dff5e3 0%, #f4f7f2 55%, #f4f6f8 100%);
+}
+.sjn-card {
+  width: min(460px, 100%);
+  background: #fff;
+  border: 1px solid #e3e8e1;
+  border-radius: 22px;
+  box-shadow: 0 18px 48px rgba(17, 60, 30, .10);
+  padding: 26px 26px 24px;
+}
+.sjn-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.sjn-brand img { height: 30px; width: auto; }
+.sjn-brand span { font-size: 12.5px; font-weight: 800; letter-spacing: .08em; color: #5d6b62; padding: 3px 9px; border-radius: 999px; background: #eef5ee; }
+.sjn-loading { display: flex; align-items: center; gap: 10px; color: #5d6b62; padding: 30px 0; }
+
+.sjn-hero { text-align: left; }
+.sjn-hero-icon, .sjn-done-icon {
+  display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: 16px;
+  background: linear-gradient(145deg, #e6f7e7, #c9edd0); color: #0f8f4e; margin-bottom: 10px;
+}
+.sjn-kicker { margin: 0; font-size: 13.5px; font-weight: 800; color: #0f8f4e; }
+.sjn-hero h1, .sjn-stop h1, .sjn-done h1 { margin: 4px 0 0; font-size: 25px; line-height: 1.3; letter-spacing: -.03em; color: #16211a; word-break: keep-all; }
+.sjn-hero p, .sjn-stop p, .sjn-done p { margin: 10px 0 0; font-size: 15px; line-height: 1.65; color: #46524a; word-break: keep-all; }
+
+.sjn-steps { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 18px 0 4px; padding: 0; }
+.sjn-steps li { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 8px; border-radius: 12px; background: #f3f5f3; color: #7a857d; font-size: 12.5px; font-weight: 700; line-height: 1.3; word-break: keep-all; }
+.sjn-steps li b { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; background: #dfe4df; color: #5d6b62; font-size: 11.5px; }
+.sjn-steps li.is-current { background: #e6f7e7; color: #0d6e3c; }
+.sjn-steps li.is-current b { background: #0f8f4e; color: #fff; }
+.sjn-steps li.is-done { color: #0d6e3c; }
+.sjn-steps li.is-done b { background: transparent; color: #0f8f4e; }
+
+.sjn-form { display: grid; gap: 14px; margin-top: 16px; }
+.sjn-field { display: grid; gap: 6px; }
+.sjn-field > label { font-size: 14px; font-weight: 800; color: #26322a; }
+.sjn-field input {
+  width: 100%; min-height: 48px; padding: 0 14px; border: 1.5px solid #d7ded8; border-radius: 13px;
+  font-size: 16px; background: #fff; color: #16211a; box-sizing: border-box;
+}
+.sjn-field input:focus { outline: none; border-color: #0f8f4e; box-shadow: 0 0 0 3px rgba(15, 143, 78, .16); }
+.sjn-field small { font-size: 12.5px; color: #6b766e; line-height: 1.5; }
+.sjn-password { position: relative; display: block; }
+.sjn-password input { padding-right: 48px; }
+.sjn-password button { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border: 0; border-radius: 10px; background: transparent; color: #5d6b62; display: grid; place-items: center; cursor: pointer; }
+.sjn-password button:hover { background: #f0f3f0; }
+
+.sjn-rules { list-style: none; margin: 0; padding: 12px 14px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; border-radius: 13px; background: #f6f8f6; }
+.sjn-rules li { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #7a857d; line-height: 1.35; word-break: keep-all; }
+.sjn-rules li svg { flex: none; }
+.sjn-rules li.is-ok { color: #0d6e3c; font-weight: 700; }
+
+.sjn-error { margin: 0; padding: 10px 12px; border-radius: 12px; background: #fff1f1; color: #c92a2a; font-size: 14px; font-weight: 700; line-height: 1.5; word-break: keep-all; }
+.sjn-primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px; border: 0; border-radius: 14px;
+  background: #0f8f4e; color: #fff; font-size: 16.5px; font-weight: 800; text-decoration: none; cursor: pointer; margin-top: 4px;
+}
+.sjn-primary:hover { background: #0c7a42; }
+.sjn-primary:disabled { opacity: .65; cursor: wait; }
+.sjn-secondary { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; font-weight: 700; color: #0f8f4e; text-decoration: none; }
+.sjn-foot { margin: 0; text-align: center; font-size: 12.5px; color: #7a857d; line-height: 1.5; word-break: keep-all; }
+.sjn-note { font-size: 14px !important; color: #5d6b62 !important; }
+.sjn-username { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 7px; border-radius: 7px; background: #eef5ee; color: #0d6e3c; }
+.sjn-done, .sjn-stop { text-align: center; }
+.sjn-done .sjn-steps { text-align: left; }
+.sjn-done .sjn-primary, .sjn-stop .sjn-primary { margin-top: 18px; }
+
+@media (max-width: 420px) {
+  .sjn-page { place-items: start center; padding-top: 16px; }
+  .sjn-card { padding: 22px 18px 20px; border-radius: 18px; }
+  .sjn-hero h1, .sjn-stop h1, .sjn-done h1 { font-size: 22px; }
+  .sjn-steps li { flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px 7px; font-size: 12px; }
+  .sjn-rules { grid-template-columns: 1fr; }
+}
+
+html[data-theme="dark"] .sjn-page { background: radial-gradient(1200px 520px at 50% -120px, #12301d 0%, #0f1612 55%, #0d1110 100%); }
+html[data-theme="dark"] .sjn-card { background: #151c18; border-color: #26322a; box-shadow: none; }
+html[data-theme="dark"] .sjn-hero h1, html[data-theme="dark"] .sjn-stop h1, html[data-theme="dark"] .sjn-done h1, html[data-theme="dark"] .sjn-field > label { color: #eef4ef; }
+html[data-theme="dark"] .sjn-hero p, html[data-theme="dark"] .sjn-stop p, html[data-theme="dark"] .sjn-done p { color: #c3ccc5; }
+html[data-theme="dark"] .sjn-field input { background: #0f1512; border-color: #33413a; color: #eef4ef; }
+html[data-theme="dark"] .sjn-steps li, html[data-theme="dark"] .sjn-rules { background: #1c2520; }
+html[data-theme="dark"] .sjn-steps li.is-current { background: #173f27; color: #a7e8bd; }
+html[data-theme="dark"] .sjn-brand span, html[data-theme="dark"] .sjn-username { background: #1c2a21; color: #a7e8bd; }

@@ -1,9 +1,13 @@
 // 입점 성공 → 공급사 등록·정산 방식·공급사 센터 계정(2026-11-25 관리자 요청: 입점 신청 → 상담으로 정산 방식 결정 → ID를 만들고 계약대로 세팅).
 // 입점 신청 상세의 진행 단계 아래에 보입니다. 저장한 진행 단계가 "입점 성공"이고 계약 형태가 있을 때만 보입니다.
-// ① 공급사로 등록(이름이 같은 공급사가 있으면 연결) ② 계약대로 정산 방식 저장 ③ 공급사 관리에서 공급사 센터 계정(ID) 만들기
+// ① 공급사로 등록(이름이 같은 공급사가 있으면 연결) ② 계약대로 정산 방식 저장 ③ 공급사 센터 계정(ID)
+// 2026-12-17 관리자 요청 "승인 버튼을 누르면 공급사 메일로 입점 축하 + 아이디·비밀번호를 직접 정하게": '입점 승인'이 ①②와 함께
+// 입점 축하 메일(아이디·비밀번호 만들기 링크, 14일)을 보냅니다. 공급사가 만든 아이디가 곧 공급사 센터 계정 — ③이 저절로 채워짐.
+// 메일을 못 보냈거나 카카오톡으로 보내고 싶으면 '링크 복사'. 관리자가 직접 만들기(공급사 관리)도 그대로 남겨 둡니다.
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, KeyRound, Link2, Store } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Copy, KeyRound, Link2, Mail, PartyPopper, Store } from "lucide-react";
+import { SUPPLIER_INVITE_STATUS_LABELS, type SupplierInviteView } from "@repo/shared/supplier-onboarding";
 import { toast } from "sonner";
 import { parsePartnerProfile, partnerContractSummary, settlementMatchesContract, type PartnerSupplierSettlement } from "@repo/shared/partner-deal";
 import { SUPPLIER_CYCLE_LABELS, settlementCycleOf, settlementSettingsLabel, type SupplierSettlementCycle } from "@repo/shared/supplier-portal";
@@ -12,6 +16,75 @@ import type { SourcingRequest } from "../catalog/types";
 import "./partner-supplier.css";
 
 type RegisterResult = { created: boolean; reactivated: boolean; filled: string[]; settlementApplied: boolean; supplierId: string; supplierName: string; request: SourcingRequest };
+type ApproveResult = RegisterResult & { invite: SupplierInviteView | null; link: string | null; mail: "sent" | "failed" | "skipped" | null };
+type InviteResult = { invite: SupplierInviteView; link: string; mail: "sent" | "failed" | "skipped" };
+
+function shortTime(iso: string | null | undefined) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success("링크를 복사했어요. 카카오톡 등으로 공급사에게 보내 주세요.");
+  } catch {
+    window.prompt("아래 링크를 길게 눌러 복사해 주세요.", text);
+  }
+}
+
+/** 입점 축하 메일 상태 줄 + 보내기·다시 보내기·링크 복사 */
+function InviteBox({ supplierId, invite, defaultEmail, lastLink, onSent }: {
+  supplierId: string;
+  invite: SupplierInviteView | null | undefined;
+  defaultEmail: string;
+  lastLink: string | null;
+  onSent: (result: InviteResult) => Promise<void>;
+}) {
+  const [email, setEmail] = useState(invite?.email ?? defaultEmail);
+  const [busy, setBusy] = useState(false);
+  const status = invite?.status ?? "none";
+  const send = async () => {
+    setBusy(true);
+    try {
+      const result = await readData<InviteResult>(await apiFetch(`/catalog/admin/suppliers/${encodeURIComponent(supplierId)}/invite`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim() || null })
+      }));
+      if (result.mail === "sent") toast.success(`입점 축하 메일을 보냈어요(${result.invite.email}).`);
+      else toast.warning("메일을 보내지 못했어요. 아래 '링크 복사'로 카카오톡에 보내 주세요.");
+      await onSent(result);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "입점 축하 메일을 보내지 못했어요.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={`partner-invite is-${status}`}>
+      <p className="partner-invite-state">
+        <Mail size={14} aria-hidden="true" />
+        <b>입점 축하 메일</b>
+        <span>{SUPPLIER_INVITE_STATUS_LABELS[status]}</span>
+        {invite?.sentAt && <small>{shortTime(invite.sentAt)} · {invite.email}{invite.sendCount > 1 ? ` · ${invite.sendCount}번째` : ""}{invite.expiresAt && status !== "used" ? ` · ${shortTime(invite.expiresAt).replace(/ \d\d:\d\d$/, "")}까지` : ""}</small>}
+      </p>
+      {status !== "used" && (
+        <div className="partner-invite-form">
+          <label className="partner-memo-field">받을 이메일
+            <input type="email" value={email} maxLength={160} onChange={(event) => setEmail(event.target.value)} placeholder="supplier@company.co.kr" />
+          </label>
+          <button type="button" className={status === "none" ? "primary-action" : "secondary-action"} onClick={() => void send()} disabled={busy}>
+            <PartyPopper size={15} aria-hidden="true" /> {busy ? "보내는 중…" : status === "none" ? "입점 축하 메일 보내기" : "다시 보내기(새 링크)"}
+          </button>
+          {lastLink && <button type="button" className="secondary-action" onClick={() => void copyText(lastLink)}><Copy size={14} aria-hidden="true" /> 링크 복사</button>}
+        </div>
+      )}
+      {status !== "used" && <small className="partner-invite-help">공급사가 메일의 버튼으로 아이디·비밀번호를 직접 만들면 바로 공급사 센터 계정이 돼요(링크 14일 · 다시 보내면 예전 링크는 막혀요).</small>}
+    </div>
+  );
+}
 
 async function readData<T>(response: Response): Promise<T> {
   const payload = (await response.json().catch(() => ({ ok: false }))) as { ok: boolean; data: T; error?: { message?: string } };
@@ -31,6 +104,8 @@ export function PartnerSupplierPanel({ request, onSaved }: { request: SourcingRe
   const [name, setName] = useState(link?.supplierName ?? request.companyName ?? "");
   const [cycle, setCycle] = useState<SupplierSettlementCycle>(link?.settlement?.explicit ? link.settlement.cycle : "weekly");
   const [busy, setBusy] = useState(false);
+  const [email, setEmail] = useState(request.email ?? "");
+  const [lastLink, setLastLink] = useState<string | null>(null);
   if (!deal || deal.stage !== "contracted" || !deal.contractType) return null;
 
   const linked = Boolean(link?.linked);
@@ -65,6 +140,32 @@ export function PartnerSupplierPanel({ request, onSaved }: { request: SourcingRe
     }
   };
 
+  // 입점 승인 = 공급사 등록(정산 방식) + 입점 축하 메일(아이디·비밀번호 만들기 링크)
+  const approve = async () => {
+    if (!linked && !name.trim()) {
+      toast.error("매입처명(공급사 이름)을 입력해 주세요.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await readData<ApproveResult>(await apiFetch(`/catalog/admin/partner/${request.id}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim() || null, cycle, email: email.trim() || null })
+      }));
+      setLastLink(result.link);
+      const registered = result.created ? `'${result.supplierName}' 공급사를 등록했어요` : `'${result.supplierName}' 공급사와 연결했어요`;
+      if (!result.invite) toast.success(`${registered}. 이미 공급사 센터 계정이 있어 메일은 보내지 않았어요.`);
+      else if (result.mail === "sent") toast.success(`${registered} · 입점 축하 메일을 보냈어요(${result.invite.email}).`);
+      else toast.warning(`${registered}. 메일은 보내지 못했어요 — '링크 복사'로 카카오톡에 보내 주세요.`);
+      await onSaved(result.request);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "입점 승인을 하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const step = (done: boolean, current: boolean) => (done ? "is-done" : current ? "is-current" : "");
   return (
     <section className="partner-supplier-panel" aria-label="공급사 등록·정산 방식·계정">
@@ -75,7 +176,7 @@ export function PartnerSupplierPanel({ request, onSaved }: { request: SourcingRe
       <ol className="partner-supplier-steps">
         <li className={step(linked, !linked)}><b>{linked ? <CheckCircle2 size={14} aria-hidden="true" /> : "1"}</b>공급사 등록{linked && link ? <small>{link.supplierName}</small> : null}</li>
         <li className={step(linked && (matches || !autoSettlement), linked && !matches && autoSettlement)}><b>{linked && (matches || !autoSettlement) ? <CheckCircle2 size={14} aria-hidden="true" /> : "2"}</b>정산 방식<small>{autoSettlement ? (linked && link ? settlementText(link.settlement) : contract) : "기타 계약 · 공급사 관리에서 고르기"}</small></li>
-        <li className={step(Boolean(link?.hasAccount), linked && !link?.hasAccount)}><b>{link?.hasAccount ? <CheckCircle2 size={14} aria-hidden="true" /> : "3"}</b>공급사 센터 계정{link?.hasAccount ? <small>아이디 {link.username}</small> : null}</li>
+        <li className={step(Boolean(link?.hasAccount), linked && !link?.hasAccount)}><b>{link?.hasAccount ? <CheckCircle2 size={14} aria-hidden="true" /> : "3"}</b>공급사 센터 계정{link?.hasAccount ? <small>아이디 {link.username}</small> : linked && link?.invite && link.invite.status !== "none" ? <small>{SUPPLIER_INVITE_STATUS_LABELS[link.invite.status]}</small> : null}</li>
       </ol>
 
       {!linked ? (
@@ -97,9 +198,18 @@ export function PartnerSupplierPanel({ request, onSaved }: { request: SourcingRe
             <span>이미 공급사에 적힌 칸은 덮어쓰지 않아요.</span>
           </p>
           {sameName && link && <p className="partner-supplier-note"><Link2 size={14} aria-hidden="true" /> 이름이 같은 공급사 '{link.supplierName}'가 이미 있어요 — 새로 만들지 않고 이 공급사와 연결해요{link.isActive ? "" : "(사용 중지 상태 → 사용 중으로 바꿈)"}.</p>}
+          <label className="partner-memo-field">입점 축하 메일 받을 이메일
+            <input type="email" value={email} maxLength={160} onChange={(event) => setEmail(event.target.value)} placeholder="supplier@company.co.kr" />
+          </label>
+          <p className="partner-supplier-fill partner-approve-note">
+            <b>입점 승인</b>을 누르면 공급사로 등록{autoSettlement ? "하고 계약대로 정산 방식을 맞춘 뒤" : "한 뒤"} 이 이메일로 <b>입점 축하 메일</b>을 보내요. 공급사가 메일의 버튼으로 <b>아이디·비밀번호를 직접 만들면</b> 그대로 공급사 센터 계정이 되고, 처음 로그인할 때 사업자등록증·통장 사본 등 입점 정보를 받아요.
+          </p>
           <div className="partner-supplier-actions">
-            <button type="button" className="primary-action" onClick={() => void register()} disabled={busy}>
-              <Store size={16} aria-hidden="true" /> {busy ? "등록 중…" : sameName ? "공급사와 연결하고 정산 방식 맞추기" : autoSettlement ? "공급사로 등록하고 정산 방식 맞추기" : "공급사로 등록하기"}
+            <button type="button" className="primary-action" onClick={() => void approve()} disabled={busy}>
+              <PartyPopper size={16} aria-hidden="true" /> {busy ? "승인하는 중…" : "입점 승인 · 축하 메일 보내기"}
+            </button>
+            <button type="button" className="secondary-action" onClick={() => void register()} disabled={busy}>
+              <Store size={15} aria-hidden="true" /> {sameName ? "연결만 하기(메일 없이)" : "공급사 등록만 하기(메일 없이)"}
             </button>
           </div>
         </div>
@@ -114,9 +224,21 @@ export function PartnerSupplierPanel({ request, onSaved }: { request: SourcingRe
             )}
             <Link className="secondary-action" to={`/admin/suppliers?supplier=${encodeURIComponent(link.supplierId)}`}>공급사 관리에서 보기</Link>
             {link.hasAccount
-              ? <span className="partner-supplier-account"><KeyRound size={14} aria-hidden="true" /> 계정 있음 · {link.username}</span>
-              : <Link className="primary-action" to={`/admin/suppliers?account=${encodeURIComponent(link.supplierId)}`}><KeyRound size={16} aria-hidden="true" /> 공급사 센터 계정(ID) 만들기</Link>}
+              ? <span className="partner-supplier-account"><KeyRound size={14} aria-hidden="true" /> 계정 있음 · {link.username}{link.invite?.status === "used" && link.invite.usedAt ? " · 공급사가 직접 만듦" : ""}</span>
+              : <Link className="secondary-action" to={`/admin/suppliers?account=${encodeURIComponent(link.supplierId)}`}><KeyRound size={15} aria-hidden="true" /> 계정 직접 만들기</Link>}
           </div>
+          {!link.hasAccount && (
+            <InviteBox
+              supplierId={link.supplierId}
+              invite={link.invite}
+              defaultEmail={request.email ?? ""}
+              lastLink={lastLink}
+              onSent={async (result) => {
+                setLastLink(result.link);
+                await onSaved({ ...request, supplierLink: { ...link, invite: result.invite } });
+              }}
+            />
+          )}
         </div>
       ) : null}
     </section>

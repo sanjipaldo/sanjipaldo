@@ -86,6 +86,7 @@ import { getAdminHomeLayout, getMemberStats, resetAdminHomeLayout, saveAdminHome
 import { AdminAccountError, changeOwnAdminPassword, createAdminAccount, deleteAdminAccount, listAdminAccounts, resetAdminPassword } from "../services/admin-accounts";
 import { loadSettlementDirectory, saveSupplierSettlementSettings } from "../services/supplier-settlement";
 import { registerPartnerSupplier } from "../services/partner-supplier";
+import { getSupplierOnboardingAdmin, sendSupplierInvite, supplierDocumentUrl, supplierInviteStates, supplierOnboardingSummaries } from "../services/supplier-onboarding";
 import { SHIPPING_RATE_TYPES, SHIPPING_UNIT_LABELS, validateRateTiers } from "../services/shipping-rates";
 import { getBaljuoraHomeSummary } from "../services/baljuora-sync";
 import { StorageError, storagePut } from "../services/s3_storage";
@@ -786,7 +787,48 @@ catalogRouter.get("/admin/suppliers", adminRoute, async (c) => {
   const settlements = Object.fromEntries([...directory.byId.entries()].map(([id, item]) => [id, { type: item.type, commissionRate: item.commissionRate, cycle: item.cycle, weekStart: item.weekStart ?? "mon", explicit: item.explicit, updatedAt: item.updatedAt, updatedBy: item.updatedBy }]));
   // 영구 삭제한 공급사(2026-12-08): 이름·지운 때만(주문 동기화가 다시 등록하지 않는 이름)
   const deletedSuppliers = deleted.map((item) => ({ name: item.name, deletedAt: item.deletedAt }));
-  return c.json(apiSuccess({ ...base, ...extras, settlements, deletedSuppliers }));
+  // 입점 정보·축하 메일 상태(2026-12-17): 공급사 줄 배지('입점 정보 냄' · '서류 N/2' · '아이디 만들기 기다림')
+  const supplierIds = (base.suppliers as Array<{ id: string }>).map((item) => item.id);
+  const [onboardingRows, inviteRows] = await Promise.all([
+    supplierOnboardingSummaries(supplierIds).catch(() => new Map()),
+    supplierInviteStates(supplierIds).catch(() => new Map())
+  ]);
+  const onboarding = Object.fromEntries([...onboardingRows.entries()]);
+  const invites = Object.fromEntries([...inviteRows.entries()].filter(([, invite]) => invite.status !== "none" && invite.status !== "used"));
+  return c.json(apiSuccess({ ...base, ...extras, settlements, deletedSuppliers, onboarding, invites }));
+});
+
+// 공급사 입점 정보(2026-12-17): 공급사가 첫 로그인 때 낸 정보 · 서류(사업자등록증·통장 사본) · 입점 축하 메일 상태
+catalogRouter.get("/admin/suppliers/:id/onboarding", adminRoute, async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(apiSuccess(await getSupplierOnboardingAdmin(c.req.param("id"))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 서류 사진 보기: 10분짜리 서명 주소(공개 주소로 내보내지 않음)
+catalogRouter.get("/admin/suppliers/:id/documents/:kind", adminRoute, async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(apiSuccess({ document: await supplierDocumentUrl(c.req.param("id"), c.req.param("kind")) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 입점 축하 메일(아이디·비밀번호 만들기 링크) 보내기 · 다시 보내기 — 응답의 link는 관리자만(카카오톡으로 보낼 때)
+const SupplierInviteSchema = z.object({ email: z.string().trim().max(160).nullable().optional() });
+catalogRouter.post("/admin/suppliers/:id/invite", adminRoute, async (c) => {
+  const parsed = SupplierInviteSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "이메일 주소를 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await sendSupplierInvite(c.req.param("id"), { email: parsed.data.email }, user.username || user.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
 });
 
 // 공급사 정산 방식 저장(2026-11-25): 판매수수료(수수료율) · 일반 도매(매입), 지급 주기(주 정산 · 월 정산 · 2026-11-26 매일 정산),
@@ -1575,6 +1617,28 @@ catalogRouter.post("/admin/partner/:id/register-supplier", adminRoute, async (c)
     const user = c.var.currentUser;
     const result = await registerPartnerSupplier(c.req.param("id"), parsed.data, user.username || user.email || null);
     return c.json(apiSuccess({ ...result, request: await getPartnerRequestView(c.req.param("id")) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 입점 승인(2026-12-17 관리자 요청 "승인 버튼을 누르면 공급사 메일로 입점 축하 + 아이디·비밀번호를 직접 정하게"):
+// 공급사로 등록(이름이 같으면 연결 · 계약대로 정산 방식) → 입점 축하 메일. 이미 계정이 있으면 메일은 건너뜀.
+const PartnerApproveSchema = PartnerSupplierSchema.extend({ email: z.string().trim().max(160).nullable().optional() });
+catalogRouter.post("/admin/partner/:id/approve", adminRoute, async (c) => {
+  const parsed = PartnerApproveSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "매입처명·지급 주기·이메일을 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    const by = user.username || user.email || null;
+    const requestId = c.req.param("id");
+    const register = await registerPartnerSupplier(requestId, { name: parsed.data.name, cycle: parsed.data.cycle }, by);
+    const before = await getPartnerRequestView(requestId);
+    let invite: Awaited<ReturnType<typeof sendSupplierInvite>> | null = null;
+    if (!before.supplierLink?.hasAccount) {
+      invite = await sendSupplierInvite(register.supplierId, { email: parsed.data.email, requestId, fallbackEmail: before.email }, by);
+    }
+    return c.json(apiSuccess({ ...register, invite: invite?.invite ?? null, link: invite?.link ?? null, mail: invite?.mail ?? null, request: await getPartnerRequestView(requestId) }));
   } catch (error) {
     return errorResponse(c, error);
   }

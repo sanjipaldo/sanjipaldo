@@ -6,6 +6,7 @@ import { z } from "zod";
 import { BALJUORA_RUNNER_HELLO_STATES, BALJUORA_SYNC_FIELDS } from "@repo/shared/baljuora-sync";
 import { apiFailure, apiSuccess } from "@repo/shared/http";
 import { DatabaseError } from "../_core/db";
+import { getSellerRefunds, markRefundsSent, markRefundsSkipped, refundBulkWorkbook, saveSellerRefundAccount, undoRefundTransfer } from "../services/seller-refunds";
 import { adminRoute, publicRoute } from "../_core/route-helpers";
 import {
   cancelBaljuoraJob,
@@ -1079,6 +1080,72 @@ baljuoraRouter.post("/admin/tax-invoices/reconcile/imports/:id/remove", adminRou
 
 // 입/출금 계좌 조회(2026-12-15 — services/bank-account-log.ts, 관리자 메뉴 '입/출금 계좌 조회'). 바로빌 계좌조회에서 그 기간 입금·출금을 바로 읽음
 // (DB에 저장 안 함 · 같은 기간 1분 안이면 같은 결과, fresh=1이면 10초 뒤부터 다시) · 거래마다 바로빌 메모 · 바로빌 화면(입출금내역 · 계좌 관리, 60초 안에 열기).
+// 매출처(위탁셀러) 환불 송금(2026-12-17): 발주오라 취소·반품 요청 → 매출처별 환불 · 환불 계좌 · 송금했어요 · 통장 확인 · 대량이체 엑셀(관리자만)
+baljuoraRouter.get("/admin/refunds", adminRoute, async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(apiSuccess(await getSellerRefunds({ from: c.req.query("from"), to: c.req.query("to"), tab: c.req.query("tab") })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.put("/admin/refunds/account", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return c.json(apiFailure("INVALID_INPUT", "환불 계좌를 확인해 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await saveSellerRefundAccount(body, user.username || user.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/refunds/sent", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return c.json(apiFailure("INVALID_INPUT", "송금한 환불 건을 골라 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await markRefundsSent(body, user.username || user.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/refunds/skip", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return c.json(apiFailure("INVALID_INPUT", "환불 건을 골라 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await markRefundsSkipped(body, user.username || user.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/refunds/undo", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null) as { transferId?: unknown } | null;
+  try {
+    return c.json(apiSuccess(await undoRefundTransfer(body?.transferId)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+baljuoraRouter.post("/admin/refunds/bulk-file", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null) as { keys?: unknown } | null;
+  try {
+    const file = await refundBulkWorkbook({ keys: body?.keys });
+    return c.body(file.bytes as unknown as ArrayBuffer, 200, {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename="refund-bulk.xlsx"; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+      "Cache-Control": "no-store"
+    });
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
 baljuoraRouter.get("/admin/bank-account", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await getBankAccountLog({ from: c.req.query("from"), to: c.req.query("to"), fresh: c.req.query("fresh") })));

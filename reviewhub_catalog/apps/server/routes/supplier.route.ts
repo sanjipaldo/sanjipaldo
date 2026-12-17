@@ -30,6 +30,7 @@ import {
 import { listSupplierOrders, parseSalesOrderQuery, supplierRecentOrders } from "../services/sales-orders";
 import { StorageError, storagePut } from "../services/s3_storage";
 import { saveSupplierPayoutProfile, supplierPayoutProfile } from "../services/supplier-profile";
+import { getSupplierOnboarding, markSupplierTourDone, saveSupplierOnboarding, supplierDocumentUrl, uploadSupplierDocument } from "../services/supplier-onboarding";
 import { livePopups } from "../services/site-popups";
 
 declare module "hono" {
@@ -83,7 +84,16 @@ supplierRouter.get("/me", supplierAuth, async (c) => {
   // 정산 방식(판매수수료 · 일반 도매)과 지급 주기: 두고푸드 관리자가 공급사 관리에서 정합니다.
   // payout = 사업자등록번호 · 정산 계좌 · 빠진 칸(2026-11-27): 빠진 칸이 있으면 화면이 닫을 수 없는 입력 팝업을 띄웁니다.
   try {
-    return c.json(apiSuccess({ ...supplierProfile(context), settlement: await supplierSettlementSettings(context), payout: await supplierPayoutProfile(context) }));
+    // onboarding = 입점 정보(2026-12-17): 빠진 칸이 있으면 입점 정보 창(축하 메일로 아이디를 만든 공급사는 닫을 수 없음) · 사용법 둘러보기 끝낸 때
+    const [settlement, payout, onboarding] = await Promise.all([
+      supplierSettlementSettings(context),
+      supplierPayoutProfile(context),
+      getSupplierOnboarding(context).catch((error) => {
+        console.warn("[supplier] onboarding read failed", error instanceof Error ? error.message : String(error));
+        return null;
+      })
+    ]);
+    return c.json(apiSuccess({ ...supplierProfile(context), settlement, payout, onboarding }));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -102,6 +112,69 @@ supplierRouter.put("/payout", supplierAuth, async (c) => {
   if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "사업자등록번호와 정산 계좌(은행·계좌번호·예금주)를 확인해 주세요."), 400);
   try {
     return c.json(apiSuccess({ payout: await saveSupplierPayoutProfile(c.var.supplierContext, parsed.data) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 입점 정보(2026-12-17): 글자 칸 + 사업자등록번호 + 정산 계좌를 한 번에 저장(서류 사진 두 장이 먼저 올라가 있어야 함)
+const OnboardingSchema = z.object({
+  representative: z.string().max(200),
+  bizType: z.string().max(200),
+  bizItem: z.string().max(300),
+  address: z.string().max(400),
+  csPhone: z.string().max(60),
+  mobile: z.string().max(60),
+  taxEmail: z.string().max(200),
+  homepage: z.string().max(400).optional().default(""),
+  businessNumber: z.string().max(40),
+  bankName: z.string().max(60),
+  accountNumber: z.string().max(60),
+  accountHolder: z.string().max(80)
+});
+
+supplierRouter.get("/onboarding", supplierAuth, async (c) => {
+  try {
+    return c.json(apiSuccess({ onboarding: await getSupplierOnboarding(c.var.supplierContext) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+supplierRouter.put("/onboarding", supplierAuth, async (c) => {
+  const parsed = OnboardingSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "입점 정보를 다시 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess(await saveSupplierOnboarding(c.var.supplierContext, parsed.data)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 서류 사진(사업자등록증 · 통장 사본): JPG·PNG, 5MB 미만, PDF 안 됨 — 공개 주소 없이 저장
+supplierRouter.post("/onboarding/documents/:kind", supplierAuth, async (c) => {
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  try {
+    return c.json(apiSuccess({ document: await uploadSupplierDocument(c.var.supplierContext, c.req.param("kind"), file instanceof File ? file : null) }), 201);
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 올린 서류 다시 보기(10분짜리 주소, 자기 서류만)
+supplierRouter.get("/onboarding/documents/:kind", supplierAuth, async (c) => {
+  try {
+    return c.json(apiSuccess({ document: await supplierDocumentUrl(c.var.supplierContext.supplier.id, c.req.param("kind")) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 사용법 둘러보기를 끝냄(다른 기기에서 다시 뜨지 않게)
+supplierRouter.post("/onboarding/tour", supplierAuth, async (c) => {
+  try {
+    return c.json(apiSuccess(await markSupplierTourDone(c.var.supplierContext)));
   } catch (error) {
     return errorResponse(c, error);
   }

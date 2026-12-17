@@ -1,4 +1,5 @@
 // 공급사 센터 화면 공용: 서버 응답 모양 · API 호출 도우미 · 숫자/날짜 표시
+import type { SupplierDocKind, SupplierDocView, SupplierOnboardingView } from "@repo/shared/supplier-onboarding";
 import { apiFetch } from "@/lib/api";
 import { supplyStatus, type SupplyStatus } from "@/lib/supply-status";
 import {
@@ -42,6 +43,8 @@ export type SupplierProfile = {
   settlement?: SupplierSettlementSettings;
   // 사업자등록번호 · 정산 계좌(2026-11-27). 예전 서버면 없음(팝업 없음).
   payout?: SupplierPayout;
+  // 입점 정보(2026-12-17): 사업자등록증·통장 사본·대표자·업태·종목·주소·고객센터·휴대폰·세금계산서 이메일·홈페이지 + 사용법 둘러보기. 예전 서버·읽기 실패면 없음.
+  onboarding?: SupplierOnboardingView | null;
 };
 
 export type SupplierProduct = {
@@ -290,6 +293,19 @@ export async function supplierPut<T>(path: string, body: unknown) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body)
   }));
+}
+
+/** 입점 서류 사진 올리기(사업자등록증 · 통장 사본, 2026-12-17) — JPG·PNG 5MB 미만 */
+export async function uploadSupplierDocument(kind: SupplierDocKind, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  const data = await supplierRead<{ document: SupplierDocView }>(await apiFetch(`/supplier/onboarding/documents/${kind}`, { method: "POST", body: form, silent: true }));
+  return data.document;
+}
+
+/** 올린 서류 보기 주소(10분짜리) */
+export async function supplierDocumentUrl(kind: SupplierDocKind) {
+  return (await supplierGet<{ document: { url: string; name: string } }>(`/onboarding/documents/${kind}`)).document;
 }
 
 export async function uploadSupplierImage(file: File) {

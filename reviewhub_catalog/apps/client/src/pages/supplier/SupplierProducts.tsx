@@ -2,7 +2,7 @@
 // 변경 요청(수정) · 신규 상품 등록 요청 창. 상품 값은 바로 바뀌지 않고 두고푸드 승인 후 반영됩니다.
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Boxes, CircleAlert, Clock3, ImagePlus, PackagePlus, Pencil, Search, Send, X } from "lucide-react";
+import { Ban, Boxes, CircleAlert, Clock3, ImagePlus, PackagePlus, Pencil, RotateCcw, Search, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { SUPPLIER_UPDATE_FIELDS, supplierChangeRows, type SupplierProductChanges } from "@repo/shared/supplier-portal";
 import { SUPPLY_STATUS_LABELS, type SupplyStatus } from "@/lib/supply-status";
@@ -266,6 +266,51 @@ function ProductFields({ draft, update, kind, originalImage, extra }: {
       )}
       {extra}
     </>
+  );
+}
+
+// ── 품절 요청 · 재입고 요청 바로 보내기(2026-12-17 관리자 요청 "상품은 두고푸드가 올리고, 품절이 나면 공급사가 품절 표시 →
+// 두고푸드가 보고 바로 품절") — 한 번 더 눌러 확인하면 변경 요청(판매 상태)으로 보냄. 승인 대기 중인 다른 변경은 그대로 함께 보냄.
+function QuickStockButton({ product, pending, onSent }: { product: SupplierProduct; pending?: SupplierRequestItem; onSent: () => void }) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const soldOut = Boolean(product.isSoldOut);
+  const pendingStock = pending?.changes && "isSoldOut" in pending.changes ? Boolean(pending.changes.isSoldOut) : null;
+  useEffect(() => {
+    if (!armed) return;
+    const timer = window.setTimeout(() => setArmed(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [armed]);
+  if (pendingStock !== null && pendingStock !== soldOut) {
+    return <span className="sup-stock-pending">{pendingStock ? "품절 요청 보냄" : "재입고 요청 보냄"} · 승인 대기</span>;
+  }
+  const send = async () => {
+    if (!armed) {
+      setArmed(true);
+      return;
+    }
+    setBusy(true);
+    try {
+      await supplierPost("/requests", {
+        kind: "update",
+        productId: product.id,
+        changes: { ...(pending?.changes ?? {}), isSoldOut: !soldOut },
+        note: pending?.note ?? (soldOut ? "재입고 요청(내 상품 버튼)" : "품절 요청(내 상품 버튼)")
+      });
+      toast.success(soldOut ? "재입고 요청을 보냈어요. 두고푸드가 확인하고 판매중으로 바꿔요." : "품절 요청을 보냈어요. 두고푸드가 확인하고 바로 품절 처리해요.");
+      onSent();
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "요청을 보내지 못했어요.");
+    } finally {
+      setBusy(false);
+      setArmed(false);
+    }
+  };
+  return (
+    <button type="button" className={`sup-stock-btn${soldOut ? " is-restock" : ""}${armed ? " is-armed" : ""}`} onClick={() => void send()} disabled={busy}>
+      {soldOut ? <RotateCcw size={14} aria-hidden="true" /> : <Ban size={14} aria-hidden="true" />}
+      {busy ? "보내는 중…" : armed ? (soldOut ? "재입고로 요청할까요? 한 번 더" : "품절로 요청할까요? 한 번 더") : soldOut ? "재입고 요청" : "품절 요청"}
+    </button>
   );
 }
 
@@ -562,7 +607,7 @@ export function SupplierProducts({ reloadKey, onCreate, onChanged }: { reloadKey
                 <SupplierPageSize paging={paging} label="페이지당 상품 수" />
               </div>
             </div>
-            <p className="sup-card-note">공급가·권장 판매가·판매 상태를 바꾸려면 <b>변경 요청</b>을 눌러 주세요. 두고푸드가 승인하기 전까지는 지금 값이 그대로 보여요.</p>
+            <p className="sup-card-note">상품은 <b>두고푸드가 먼저 올려요.</b> 품절이 나면 <b>품절 요청</b>을 눌러 주세요 — 두고푸드가 확인하고 바로 품절 처리해요. 공급가·권장 판매가·정보를 바꾸려면 <b>변경 요청</b>을 눌러 주세요. 승인하기 전까지는 지금 값이 그대로 보여요.</p>
             {rows.length === 0 ? (
               <div className="empty-state"><Boxes size={28} /><strong>아직 연결된 내 상품이 없어요.</strong><span>두고푸드가 상품에 공급사를 지정하면 여기에 보여요. 새 상품은 "상품 등록 요청"으로 보내 주세요.</span><button type="button" className="primary-action" onClick={onCreate}><PackagePlus size={16} /> 상품 등록 요청</button></div>
             ) : filtered.length === 0 ? (
@@ -598,7 +643,10 @@ export function SupplierProducts({ reloadKey, onCreate, onChanged }: { reloadKey
                             </div>
                           </td>
                           <td data-label="관리" className="stack-wide">
-                            <div className="row-actions"><button type="button" onClick={() => setEditing(product)}><Pencil size={14} /> {pending ? "요청 고치기" : "변경 요청"}</button></div>
+                            <div className="row-actions">
+                              <QuickStockButton product={product} pending={pending} onSent={() => { void load(); onChanged(); }} />
+                              <button type="button" onClick={() => setEditing(product)}><Pencil size={14} /> {pending ? "요청 고치기" : "변경 요청"}</button>
+                            </div>
                           </td>
                         </tr>
                       );

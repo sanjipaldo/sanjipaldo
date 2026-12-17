@@ -1,0 +1,84 @@
+/* 공급사 센터 사용법 둘러보기 · 즐겨찾기 · 꼭 알아 두세요(2026-12-17) */
+.stour { position: fixed; inset: 0; z-index: 120; }
+.stour-dim { position: absolute; inset: 0; background: rgba(10, 20, 14, .6); }
+.stour-spot { position: fixed; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(10, 20, 14, .6), 0 0 0 3px #7ee2a0; transition: top .2s ease, left .2s ease, width .2s ease, height .2s ease; pointer-events: none; }
+.stour-card {
+  position: fixed; display: grid; gap: 8px; padding: 18px 18px 16px; border-radius: 20px; background: #fff; color: #16211a;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .28); max-width: 420px;
+}
+.stour.is-center .stour-card { top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(400px, calc(100vw - 32px)); }
+.stour.is-above .stour-card, .stour.is-below .stour-card { margin: 0 auto; max-width: 420px; }
+.stour-head { display: flex; align-items: center; gap: 10px; }
+.stour-icon { display: inline-grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 13px; color: #0f8f4e; background: linear-gradient(145deg, #e6f7e7, #c9edd0); }
+.stour-count { margin-left: auto; font-size: 12.5px; font-weight: 800; color: #6b766e; }
+.stour-close { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 10px; background: transparent; color: #5d6b62; cursor: pointer; }
+.stour-close:hover { background: #f0f3f0; }
+.stour-card h2 { margin: 4px 0 0; font-size: 19px; letter-spacing: -.02em; line-height: 1.35; word-break: keep-all; }
+.stour-card p { margin: 0; font-size: 14.5px; line-height: 1.65; color: #3a463e; word-break: keep-all; }
+.stour-hint { padding: 8px 10px; border-radius: 10px; background: #f1f6ff; color: #1d4f91 !important; font-size: 13px !important; font-weight: 700; }
+.stour-dots { display: flex; gap: 5px; margin-top: 4px; }
+.stour-dots i { width: 7px; height: 7px; border-radius: 999px; background: #dfe4df; }
+.stour-dots i.is-done { background: #9fd9b1; }
+.stour-dots i.is-on { width: 20px; background: #0f8f4e; }
+.stour-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.stour-skip, .stour-prev { height: 42px; padding: 0 16px; border: 1px solid #d7ded8; border-radius: 999px; background: #fff; color: #26322a; font-weight: 700; cursor: pointer; }
+.stour-next { min-width: 110px; height: 42px; padding: 0 18px; border: 0; border-radius: 999px; background: #0f8f4e; color: #fff; font-weight: 800; cursor: pointer; }
+.stour-next:hover { background: #0c7a42; }
+
+/* 즐겨찾기 버튼 · 안내 창 */
+.stour-bookmark { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: #ffd43b; color: #3d2f00; font-size: 14px; font-weight: 800; cursor: pointer; box-shadow: 0 2px 0 #e0b100; white-space: nowrap; }
+.stour-bookmark:hover { background: #ffcc1a; }
+.stour-bm-overlay { position: fixed; inset: 0; z-index: 130; display: grid; place-items: center; padding: 16px; background: rgba(10, 20, 14, .55); }
+.stour-bm { position: relative; display: grid; gap: 12px; width: min(440px, 100%); padding: 22px 20px 18px; border-radius: 22px; background: #fff; color: #16211a; box-shadow: 0 24px 60px rgba(0, 0, 0, .25); }
+.stour-bm .stour-close { position: absolute; top: 12px; right: 12px; }
+.stour-bm h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+.stour-bm p { margin: 0; font-size: 14.5px; line-height: 1.6; color: #3a463e; word-break: keep-all; }
+.stour-keys { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 14px; border-radius: 16px; background: #f6f8f6; font-size: 20px; font-weight: 800; }
+.stour-keys kbd, .stour-bm-tip kbd { display: inline-block; min-width: 46px; padding: 8px 12px; border: 1px solid #cfd6d0; border-bottom-width: 3px; border-radius: 10px; background: #fff; font: inherit; text-align: center; }
+.stour-bm-tip { font-size: 13px !important; color: #6b766e !important; }
+.stour-bm-tip kbd { min-width: 0; padding: 1px 6px; border-bottom-width: 2px; border-radius: 6px; font-size: 12px; }
+.stour-bm-steps { display: grid; gap: 6px; margin: 0; padding: 12px 14px 12px 34px; border-radius: 14px; background: #f6f8f6; font-size: 14px; line-height: 1.55; word-break: keep-all; list-style: decimal; }
+.stour-bm-steps li { display: list-item; padding-left: 2px; }
+.stour-bm-steps li::marker { font-weight: 800; color: #0f8f4e; }
+.stour-bm-more { font-size: 13.5px; font-weight: 700; color: #0f8f4e; }
+.stour-bm-url { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 12px; border: 1px dashed #cfd6d0; border-radius: 12px; font-size: 13.5px; font-weight: 700; color: #3a463e; }
+.stour-bm-url span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stour-bm-url button { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 34px; padding: 0 10px; border: 1px solid #d7ded8; border-radius: 999px; background: #fff; font-size: 12.5px; font-weight: 800; cursor: pointer; }
+
+/* 대시보드 '꼭 알아 두세요' */
+.stour-start { display: grid; gap: 12px; border: 1.5px solid #ffe08a; background: linear-gradient(180deg, #fffcef, #fff 70%); }
+.stour-start-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.stour-start-head > div:not(.stour-start-actions) { flex: 1 1 260px; min-width: 0; }
+.stour-start-head h2 { margin: 0; font-size: 18px; }
+.stour-start-head p { margin: 4px 0 0; font-size: 13.5px; line-height: 1.55; color: #46524a; word-break: keep-all; }
+.stour-start .stour-icon { background: linear-gradient(145deg, #fff3c4, #ffe08a); color: #8a5a00; }
+.stour-start-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.stour-replay { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border: 1px solid #d7ded8; border-radius: 999px; background: #fff; color: #26322a; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.stour-marked { display: inline-flex; align-items: center; gap: 5px; height: 40px; padding: 0 12px; border-radius: 999px; background: #fff7d6; color: #6b4e00; font-size: 13px; font-weight: 800; }
+.stour-start-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.stour-start-list li { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 14px; background: #f6f8f6; font-size: 13.5px; line-height: 1.6; color: #3a463e; word-break: keep-all; }
+.stour-start-list li svg { flex: none; margin-top: 2px; color: #0f8f4e; }
+.stour-start-list li b { display: block; color: #16211a; font-size: 14px; }
+.stour-start-list li.is-kakao { background: #fff4c2; }
+.stour-start-list li.is-kakao svg { color: #3d2f00; }
+.stour-start-list a { color: #0f8f4e; font-weight: 800; }
+
+@media (max-width: 960px) {
+  .stour-start-list { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .stour-card { padding: 16px 14px 14px; }
+  .stour-start-actions { width: 100%; }
+  .stour-start-actions > * { flex: 1 1 140px; justify-content: center; }
+  .stour-bm-overlay { place-items: end center; padding: 0; }
+  .stour-bm { border-radius: 22px 22px 0 0; padding-bottom: max(18px, env(safe-area-inset-bottom)); }
+}
+
+html[data-theme="dark"] .stour-card, html[data-theme="dark"] .stour-bm { background: #151c18; color: #eef4ef; }
+html[data-theme="dark"] .stour-card p, html[data-theme="dark"] .stour-bm p { color: #c3ccc5; }
+html[data-theme="dark"] .stour-skip, html[data-theme="dark"] .stour-prev, html[data-theme="dark"] .stour-replay, html[data-theme="dark"] .stour-bm-url button { background: #151c18; color: #eef4ef; border-color: #33413a; }
+html[data-theme="dark"] .stour-keys, html[data-theme="dark"] .stour-bm-steps, html[data-theme="dark"] .stour-start-list li { background: #1c2520; color: #c3ccc5; }
+html[data-theme="dark"] .stour-keys kbd { background: #0f1512; border-color: #33413a; }
+html[data-theme="dark"] .stour-start { background: linear-gradient(180deg, #2a2510, #151c18 70%); border-color: #5a4a12; }
+html[data-theme="dark"] .stour-start-list li b, html[data-theme="dark"] .stour-start-head h2 { color: #eef4ef; }
+html[data-theme="dark"] .stour-start-list li.is-kakao { background: #3a3210; }

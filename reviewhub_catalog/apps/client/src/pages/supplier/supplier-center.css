@@ -660,3 +660,12 @@
 .sup-status-note { margin: 0; }
 .sup-status-note a { display: inline-flex; align-items: center; gap: 2px; color: var(--w-positive-deep); font-weight: 700; text-decoration: none; }
 .sup-status-note a:hover { text-decoration: underline; }
+
+/* 내 상품 '품절 요청' · '재입고 요청' 바로 보내기(2026-12-17) — 한 번 더 누르면 보냄 */
+.row-actions .sup-stock-btn { border-color: #f1b3b3; color: #c92a2a; background: #fff; }
+.row-actions .sup-stock-btn.is-restock { border-color: #a9dcb9; color: #0d6e3c; }
+.row-actions .sup-stock-btn.is-armed { border-color: #c92a2a; color: #fff; background: #e03131; }
+.row-actions .sup-stock-btn.is-restock.is-armed { border-color: #0f8f4e; background: #0f8f4e; }
+.sup-stock-pending { display: inline-flex; align-items: center; min-height: 34px; padding: 0 10px; border-radius: 999px; background: #fff4e5; color: #8a4b00; font-size: 12.5px; font-weight: 800; white-space: nowrap; }
+html[data-theme="dark"] .row-actions .sup-stock-btn { background: transparent; }
+html[data-theme="dark"] .sup-stock-pending { background: #2b2213; color: #f5c97a; }

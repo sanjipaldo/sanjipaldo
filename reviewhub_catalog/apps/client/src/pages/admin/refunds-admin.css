@@ -1,0 +1,98 @@
+/* 환불 송금(2026-12-17) — 숫자 카드 · 탭 · 매출처 카드(표) · 고른 환불 막대 · 송금 기록 */
+.rfd-page { display: grid; gap: 14px; }
+.rfd-notice, .rfd-warn, .rfd-error { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 11px 14px; border-radius: 12px; font-size: 13.5px; line-height: 1.6; word-break: keep-all; }
+.rfd-notice { background: #f1f6ff; color: #1d4f91; }
+.rfd-notice svg { flex: none; margin-top: 3px; }
+.rfd-warn { background: #fff7e8; color: #8a4b00; font-weight: 700; }
+.rfd-error { background: #fff1f1; color: #c92a2a; font-weight: 700; }
+.rfd-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.rfd-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--w-line); border-radius: 16px; background: #fff; }
+.rfd-card > div { display: grid; gap: 2px; min-width: 0; }
+.rfd-card span { font-size: 13px; font-weight: 800; color: var(--w-body); }
+.rfd-card b { font-size: 21px; letter-spacing: -.02em; color: var(--w-ink); }
+.rfd-card small { font-size: 12px; color: var(--w-mute); word-break: keep-all; }
+.rfd-card.is-todo { border-color: #f3c9cb; background: #fff8f8; }
+.rfd-card.is-todo b { color: #d03238; }
+.rfd-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.rfd-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.rfd-tabs button { height: 38px; padding: 0 14px; border: 1px solid var(--w-line); border-radius: 999px; background: #fff; color: var(--w-body); font-size: 13.5px; font-weight: 800; cursor: pointer; }
+.rfd-tabs button.is-on { border-color: var(--w-ink); background: var(--w-ink); color: #fff; }
+.rfd-range { display: flex; align-items: center; gap: 6px; }
+.rfd-range input { height: 38px; padding: 0 10px; border: 1px solid var(--w-line); border-radius: 10px; font: inherit; font-size: 13.5px; }
+.rfd-pickbar { position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; background: #0f2a1a; color: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+.rfd-pickbar > span { flex: 1 1 220px; font-size: 14px; }
+.rfd-pickbar .secondary-action { border: 1px solid rgba(255, 255, 255, .4); background: transparent; color: #fff; }
+.rfd-pickbar .primary-action, .rfd-pickbar .secondary-action { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: 999px; font-weight: 800; cursor: pointer; }
+.rfd-seller { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--w-line); border-radius: 16px; background: #fff; }
+.rfd-seller.has-todo { border-color: #f3c9cb; }
+.rfd-seller-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.rfd-seller-name { display: grid; gap: 2px; min-width: 0; }
+.rfd-seller-name b { font-size: 16px; color: var(--w-ink); }
+.rfd-seller-name small { font-size: 12.5px; color: var(--w-mute); }
+.rfd-seller.has-todo .rfd-seller-name small { color: #d03238; font-weight: 800; }
+.rfd-seller-account { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rfd-account { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; color: var(--w-body); overflow-wrap: anywhere; }
+.rfd-mini { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px; border: 1px solid var(--w-line); border-radius: 999px; background: #fff; color: var(--w-ink); font-size: 12.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.rfd-mini.is-warn { border-color: #f3d19c; background: #fffaf0; color: #8a4b00; }
+.rfd-account-editor { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px; border-radius: 12px; background: var(--w-soft, #f6f8f6); }
+.rfd-account-editor label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 800; color: var(--w-ink); }
+.rfd-account-editor input { height: 40px; padding: 0 10px; border: 1px solid var(--w-line); border-radius: 10px; font: inherit; font-size: 14px; font-weight: 500; background: #fff; }
+.rfd-account-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+.rfd-account-actions .secondary-action, .rfd-account-actions .primary-action { height: 40px; padding: 0 14px; border-radius: 999px; font-weight: 800; cursor: pointer; }
+.rfd-account-actions .secondary-action { border: 1px solid var(--w-line); background: #fff; }
+.rfd-table-wrap { overflow-x: auto; }
+.rfd-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.rfd-table th { padding: 8px 8px; border-bottom: 1px solid var(--w-line); color: var(--w-mute); font-size: 12px; font-weight: 800; text-align: left; white-space: nowrap; }
+.rfd-table td { padding: 9px 8px; border-bottom: 1px solid var(--w-line); vertical-align: middle; }
+.rfd-table td small { display: block; color: var(--w-mute); font-size: 12px; }
+.rfd-table tr.is-sent td, .rfd-table tr.is-confirmed td, .rfd-table tr.is-skipped td { opacity: .72; }
+.rfd-check { width: 34px; }
+.rfd-check input { width: 18px; height: 18px; }
+.rfd-product b { display: block; font-weight: 700; color: var(--w-ink); overflow-wrap: anywhere; }
+.rfd-money b { font-size: 14.5px; color: var(--w-ink); white-space: nowrap; }
+.rfd-type { display: inline-flex; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 800; }
+.rfd-type.is-cancel { background: #fff1f1; color: #c92a2a; }
+.rfd-type.is-return { background: #fff4e5; color: #8a4b00; }
+.rfd-status { display: inline-flex; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.rfd-status.is-todo { background: #fff1f1; color: #c92a2a; }
+.rfd-status.is-waiting { background: #fff7e8; color: #8a4b00; }
+.rfd-status.is-sent { background: #eef4fd; color: #1d4ed8; }
+.rfd-status.is-confirmed { background: #e9f6df; color: #0d6e3c; }
+.rfd-status.is-skipped { background: #f0f2f0; color: #5d6b62; }
+.rfd-row-actions { text-align: right; }
+.rfd-seller-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.rfd-seller-foot > span { margin-right: auto; font-size: 14px; color: var(--w-body); }
+.rfd-seller-foot .primary-action { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px; border-radius: 999px; font-weight: 800; }
+.rfd-transfers ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.rfd-transfers li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border: 1px solid var(--w-line); border-radius: 12px; font-size: 13.5px; }
+.rfd-transfers li b { color: var(--w-ink); }
+.rfd-transfers li small { flex: 1 1 100%; color: var(--w-mute); font-size: 12px; }
+.rfd-transfers li .rfd-mini { margin-left: auto; }
+.rfd-empty { padding: 32px 16px; }
+.rfd-pick-all { display: none; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: #f6f8f6; font-size: 14px; font-weight: 800; color: var(--w-ink); }
+.rfd-pick-all input { width: 18px; height: 18px; accent-color: #0f8f4e; }
+.rfd-pick-all small { margin-left: auto; font-size: 12.5px; font-weight: 700; color: var(--w-mute); }
+@media (max-width: 960px) { .rfd-cards { grid-template-columns: 1fr; } }
+@media (max-width: 720px) {
+  .rfd-pick-all { display: flex; }
+  .rfd-cards { gap: 6px; }
+  .rfd-card { padding: 10px 12px; gap: 10px; border-radius: 14px; }
+  .rfd-card b { font-size: 18px; }
+  .rfd-account-editor { grid-template-columns: 1fr; }
+  .rfd-table thead { display: none; }
+  .rfd-table, .rfd-table tbody, .rfd-table tr, .rfd-table td { display: block; width: 100%; }
+  .rfd-table tr { position: relative; padding: 10px 0 10px 34px; border-bottom: 1px solid var(--w-line); }
+  .rfd-table td { padding: 2px 0; border: 0; }
+  .rfd-table td.rfd-check { position: absolute; left: 0; top: 12px; width: 30px; }
+  .rfd-table td[data-label="수량"], .rfd-table td[data-label="상태"] { display: inline-flex; width: auto; margin-right: 8px; }
+  .rfd-row-actions { text-align: left; }
+  .rfd-seller-foot > span { flex: 1 1 100%; }
+  .rfd-seller-foot .primary-action { flex: 1 1 auto; justify-content: center; }
+  .rfd-range { width: 100%; }
+  .rfd-range input { flex: 1 1 0; min-width: 0; }
+}
+html[data-theme="dark"] .rfd-card, html[data-theme="dark"] .rfd-seller, html[data-theme="dark"] .rfd-mini, html[data-theme="dark"] .rfd-tabs button { background: #151c18; }
+html[data-theme="dark"] .rfd-card.is-todo { background: #2a1517; border-color: #5a2a2e; }
+html[data-theme="dark"] .rfd-account-editor, html[data-theme="dark"] .rfd-pick-all { background: #1c2520; }
+html[data-theme="dark"] .rfd-account-editor input, html[data-theme="dark"] .rfd-range input { background: #0f1512; color: #eef4ef; border-color: #33413a; }
+html[data-theme="dark"] .rfd-tabs button.is-on { background: #eef4ef; color: #0f1512; }

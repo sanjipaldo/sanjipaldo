@@ -1,6 +1,7 @@
 // 입점 신청(공급사) 진행 단계·계약 조건: 관리자 > 입점·소싱 요청 > 입점 신청에서 단계별로 관리합니다(partner_deals 표).
 // 접수 → 연락 완료 → 상담·협의 중 → 입점 성공(계약, 저장 값 "contracted") 또는 거래 실패(저장 값 "declined").
 // 입점 성공·거래 실패로 끝난 신청이 공급사 DB(관리자 화면 요약 카드·탭·엑셀)로 쌓입니다.
+import type { SupplierInviteView } from "./supplier-onboarding";
 export const PARTNER_STAGES = ["received", "contacted", "negotiating", "contracted", "declined"] as const;
 export type PartnerStage = (typeof PARTNER_STAGES)[number];
 
@@ -100,6 +101,8 @@ export type PartnerSupplierLink = {
   settlement: PartnerSupplierSettlement | null;
   /** 판매 수수료 세금계산서(공급받는자)에 필요한데 비어 있는 칸 */
   taxProblems: string[];
+  /** 입점 축하 메일(아이디·비밀번호 만들기 링크) 상태(2026-12-17, 이은 공급사만) */
+  invite?: SupplierInviteView | null;
 };
 
 /** 계약(수수료 위탁·일반 도소매)과 공급사 정산 방식이 같은지. 계약 형태 "기타"는 비교하지 않습니다(true). */

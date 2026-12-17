@@ -82,7 +82,8 @@ export async function saveSupplierPayoutProfile(context: SupplierContext, input:
   };
 }
 
-async function recordProfileChange(entry: { supplierId: string; supplierName: string; changedBy: string | null; fields: SupplierProfileField[]; summary: SupplierProfileChange["summary"] }) {
+/** 공급사가 바꾼 정보 알림 기록 1행(입점 정보 supplier-onboarding.ts도 씀). 038 전 DB면 false */
+export async function recordProfileChange(entry: { supplierId: string; supplierName: string; changedBy: string | null; fields: SupplierProfileField[]; summary: SupplierProfileChange["summary"] }) {
   try {
     await getDb().insert(supplierProfileChanges).values({
       id: crypto.randomUUID(),

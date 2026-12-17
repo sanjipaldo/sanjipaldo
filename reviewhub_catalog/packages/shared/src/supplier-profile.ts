@@ -6,9 +6,29 @@
 // - 공급사가 등록·변경하면 supplier_profile_changes(migration 038)에 남겨 관리자 화면에 알림을 띄웁니다. 계좌번호는 끝 4자리만 남깁니다.
 import { parseBankAccount, type SupplierBankAccount } from "./supplier-invoice";
 
-export type SupplierProfileField = "businessNumber" | "bank";
-export const SUPPLIER_PROFILE_FIELDS: readonly SupplierProfileField[] = ["businessNumber", "bank"];
-export const SUPPLIER_PROFILE_FIELD_LABELS: Record<SupplierProfileField, string> = { businessNumber: "사업자등록번호", bank: "정산 계좌" };
+// 2026-12-17 입점 정보(supplier-onboarding.ts)도 같은 알림 기록에 남깁니다: 대표자·업태·종목·사업장 주소·고객센터 번호·휴대폰 번호·
+// 세금계산서 받을 이메일·홈페이지·사업자등록증·통장 사본(서류는 "파일 등록/변경"만 남기고 파일 내용·주소는 남기지 않음).
+export type SupplierProfileField =
+  | "businessNumber" | "bank"
+  | "representative" | "bizType" | "bizItem" | "address" | "csPhone" | "mobile" | "taxEmail" | "homepage"
+  | "businessLicense" | "bankbook";
+export const SUPPLIER_PROFILE_FIELDS: readonly SupplierProfileField[] = [
+  "businessNumber", "bank", "representative", "bizType", "bizItem", "address", "csPhone", "mobile", "taxEmail", "homepage", "businessLicense", "bankbook"
+];
+export const SUPPLIER_PROFILE_FIELD_LABELS: Record<SupplierProfileField, string> = {
+  businessNumber: "사업자등록번호",
+  bank: "정산 계좌",
+  representative: "대표자",
+  bizType: "업태",
+  bizItem: "종목",
+  address: "사업장 주소",
+  csPhone: "고객센터 번호",
+  mobile: "휴대폰 번호",
+  taxEmail: "세금계산서 받을 이메일",
+  homepage: "회사 홈페이지",
+  businessLicense: "사업자등록증",
+  bankbook: "통장 사본"
+};
 
 const BUSINESS_NUMBER_WEIGHTS = [1, 3, 7, 1, 3, 7, 1, 3, 5];
 

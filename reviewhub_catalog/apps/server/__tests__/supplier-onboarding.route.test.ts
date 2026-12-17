@@ -1,0 +1,282 @@
+// 공급사 입점 시스템화(2026-12-17): 입점 승인 → 입점 축하 메일(아이디·비밀번호 만들기 링크) → 공급사가 직접 아이디 만들기 →
+// 첫 로그인 입점 정보(서류 사진 JPG·PNG 5MB 미만, PDF 안 됨) → 관리자 보기 · 다시 보내기 · 사용법 둘러보기 기록.
+// 로컬 테스트 DB · 가짜 SMTP · 가짜 서류 저장소만 씁니다(운영 DB·실제 메일·실제 파일 저장소를 건드리지 않음).
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  checkOnboardingField,
+  cleanOnboardingInfo,
+  formatPhoneNumber,
+  joinPasswordProblem,
+  maskEmail,
+  normalizeHomepageUrl,
+  onboardingMissing,
+  sniffImageType,
+  supplierDocProblem
+} from "@repo/shared/supplier-onboarding";
+
+process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "supplier-onboarding-")), "test.db")}`;
+for (const key of ["RESEND_API_KEY", "SMTP_USER", "SMTP_PASS", "SMTP_HOST", "SMTP_PORT", "MAIL_NOTIFY_TO", "MAIL_FROM"]) delete process.env[key];
+const { default: app } = await import("../_core/create-app");
+const { executeSql } = await import("../_core/db");
+const { applyMigrations, fetchWithAuth, resetDatabase, signUpAndGetToken } = await import("../_test/helpers");
+const { startFakeSmtp, decodeMailSubject } = await import("../_test/fake-smtp");
+const onboarding = await import("../services/supplier-onboarding");
+
+let smtp: Awaited<ReturnType<typeof startFakeSmtp>>;
+const stored: Array<{ key: string; type: string; size: number }> = [];
+
+beforeAll(async () => {
+  await applyMigrations();
+  smtp = await startFakeSmtp();
+  process.env.SMTP_HOST = "127.0.0.1";
+  process.env.SMTP_PORT = String(smtp.port);
+  process.env.SMTP_USER = "cs.doogo@gmail.com";
+  process.env.SMTP_PASS = "abcd efgh ijkl mnop";
+  onboarding.setSupplierDocStorageForTest({
+    put: async (key, bytes, type) => {
+      stored.push({ key, type, size: bytes.length });
+      return { id: `file-${stored.length}` };
+    },
+    url: async (fileId, seconds) => `https://files.test/${fileId}?expires=${seconds}`
+  });
+});
+
+afterAll(async () => {
+  onboarding.setSupplierDocStorageForTest(null);
+  for (const key of ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS"]) delete process.env[key];
+  await smtp.close();
+});
+
+beforeEach(async () => {
+  await resetDatabase();
+  await executeSql("DELETE FROM partner_deals");
+  await executeSql("DELETE FROM sourcing_requests");
+  await executeSql("DELETE FROM supplier_accounts");
+  await executeSql("DELETE FROM supplier_profile_changes");
+  await executeSql("DELETE FROM baljuora_sync_store WHERE key LIKE 'supplier_%' OR key LIKE 'partner_%'");
+  await executeSql("DELETE FROM suppliers WHERE name IN ('햇살농원')");
+  smtp.messages.length = 0;
+  smtp.rcpt.length = 0;
+  stored.length = 0;
+});
+
+/** 검증 숫자까지 맞는 사업자등록번호(시험용 — 실제 업체 번호 아님) */
+function validBusinessNumber(nine = "220811234") {
+  const weights = [1, 3, 7, 1, 3, 7, 1, 3, 5];
+  let sum = 0;
+  for (let index = 0; index < 9; index += 1) sum += Number(nine[index]) * weights[index];
+  sum += Math.floor((Number(nine[8]) * 5) / 10);
+  const check = (10 - (sum % 10)) % 10;
+  const digits = `${nine}${check}`;
+  return `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`;
+}
+
+async function adminToken() {
+  const user = await signUpAndGetToken(app);
+  await executeSql("UPDATE user SET role = ?, emailVerified = 1 WHERE id = ?", ["admin", user.userId!]);
+  return user.token;
+}
+
+async function call<T>(token: string | null, path: string, method = "GET", body?: unknown) {
+  const init: RequestInit = body === undefined ? { method } : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const res = token ? await fetchWithAuth(app, token, path, init) : await app.fetch(new Request(`http://localhost${path}`, init));
+  return { status: res.status, body: (await res.json()) as { ok: boolean; data: T; error?: { message?: string } } };
+}
+
+async function applyPartner(email: string) {
+  const res = await app.fetch(new Request("http://localhost/api/catalog/partner", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+    body: JSON.stringify({
+      companyName: "햇살농원", businessType: "농가", productName: "사과", representative: "김대표", businessNumber: validBusinessNumber(),
+      shipFrom: "충북", requesterName: "박담당", contact: "010-1234-5678", email, details: "부사", agreePrivacy: true, hp_extra: ""
+    })
+  }));
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { data: { request: { id: string } } }).data.request.id;
+}
+
+async function signIn(username: string, password: string) {
+  const res = await app.fetch(new Request("http://localhost/api/auth/sign-in/username", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+    body: JSON.stringify({ username, password })
+  }));
+  const token = res.headers.get("set-auth-token");
+  expect(token).toBeTruthy();
+  return token!;
+}
+
+function tokenFrom(link: string) {
+  const token = new URL(link).hash.replace(/^#t=/, "");
+  expect(token.length).toBeGreaterThan(20);
+  return token;
+}
+
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]);
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+
+async function upload(token: string, kind: string, bytes: Uint8Array, name: string, type: string) {
+  const form = new FormData();
+  form.append("file", new File([bytes], name, { type }));
+  // fetchWithAuth는 본문이 있으면 JSON 머리를 붙여서, 사진 올리기는 직접 보냄(multipart)
+  const res = await app.fetch(new Request(`http://localhost/api/supplier/onboarding/documents/${kind}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form }));
+  return { status: res.status, body: (await res.json()) as { ok: boolean; data: { document: { kind: string; name: string; size: number } }; error?: { message?: string } } };
+}
+
+const INFO = {
+  representative: "김대표",
+  bizType: "도소매",
+  bizItem: "농산물",
+  address: "충북 괴산군 괴산읍 시험로 1",
+  csPhone: "15881234",
+  mobile: "01098765432",
+  taxEmail: "TAX@Haetsal.co.kr",
+  homepage: "www.haetsal.co.kr",
+  businessNumber: validBusinessNumber(),
+  bankName: "농협은행",
+  accountNumber: "301-1234-5678-91",
+  accountHolder: "햇살농원"
+};
+
+describe("입점 정보 공용 규칙", () => {
+  it("서류: JPG·PNG만, 5MB 미만, PDF는 따로 안내 · 파일 머리로 진짜 사진인지", () => {
+    expect(supplierDocProblem({ name: "사업자등록증.pdf", type: "application/pdf", size: 1000 })).toContain("PDF는 올릴 수 없어요");
+    expect(supplierDocProblem({ name: "scan.heic", type: "image/heic", size: 1000 })).toBe("JPG·PNG 파일만 올릴 수 있어요.");
+    expect(supplierDocProblem({ name: "big.jpg", type: "image/jpeg", size: 5 * 1024 * 1024 })).toContain("5MB보다 작은 파일만");
+    expect(supplierDocProblem({ name: "ok.png", type: "image/png", size: 5 * 1024 * 1024 - 1 })).toBeNull();
+    expect(supplierDocProblem({ name: "ok.JPEG", type: "", size: 100 })).toBeNull();
+    expect(sniffImageType(JPEG)).toBe("image/jpeg");
+    expect(sniffImageType(PNG)).toBe("image/png");
+    expect(sniffImageType(new TextEncoder().encode("%PDF-1.7"))).toBeNull();
+  });
+
+  it("칸 검사: 전화·휴대폰·이메일·홈페이지(선택) 모양", () => {
+    expect(formatPhoneNumber("01012345678")).toBe("010-1234-5678");
+    expect(formatPhoneNumber("15881234")).toBe("1588-1234");
+    expect(formatPhoneNumber("0212345678")).toBe("02-1234-5678");
+    expect(checkOnboardingField("mobile", "031-123-4567").error).toContain("010");
+    expect(checkOnboardingField("taxEmail", "tax@").error).toContain("이메일");
+    expect(checkOnboardingField("homepage", "").error).toBeNull();
+    expect(normalizeHomepageUrl("smartstore.naver.com/haetsal")).toBe("https://smartstore.naver.com/haetsal");
+    expect(normalizeHomepageUrl("없음")).toBeNull();
+    const cleaned = cleanOnboardingInfo({ ...INFO, representative: " ", taxEmail: " TAX@A.CO.KR " });
+    expect(cleaned.errors.representative).toBeTruthy();
+    expect(cleaned.value.taxEmail).toBe("tax@a.co.kr");
+    expect(onboardingMissing({ info: cleaned.value, businessNumberOk: true, bankOk: false, docs: { bankbook: {} } })).toEqual(["representative", "bank", "businessLicense"]);
+    expect(joinPasswordProblem("abc12345")).toBeNull();
+    expect(joinPasswordProblem("abcdefgh")).toContain("영문과 숫자");
+    expect(joinPasswordProblem("haetsal12", "haetsal")).toContain("아이디");
+    expect(maskEmail("doogofood@gmail.com")).toBe("do••••••@gmail.com");
+  });
+});
+
+describe("입점 승인 → 축하 메일 → 아이디 만들기 → 입점 정보", () => {
+  it("승인하면 공급사 등록 + 축하 메일(링크) · 공급사가 아이디를 만들면 곧 로그인 계정 · 첫 로그인에 입점 정보를 모두 받음", async () => {
+    const admin = await adminToken();
+    const requestId = await applyPartner("haetsal@example.com");
+    expect((await call(admin, `/api/catalog/admin/partner/${requestId}/deal`, "PUT", { stage: "contracted", contractType: "commission", commissionRate: 12 })).status).toBe(200);
+
+    // 입점 승인 = 공급사 등록 + 정산 방식 + 축하 메일
+    const approved = await call<any>(admin, `/api/catalog/admin/partner/${requestId}/approve`, "POST", { cycle: "weekly" });
+    expect(approved.status).toBe(200);
+    expect(approved.body.data).toMatchObject({ created: true, supplierName: "햇살농원", mail: "sent", invite: { status: "sent", email: "haetsal@example.com", sendCount: 1 } });
+    expect(approved.body.data.request.supplierLink).toMatchObject({ linked: true, hasAccount: false, invite: { status: "sent" } });
+    const supplierId = approved.body.data.supplierId as string;
+    const welcome = smtp.messages.find((raw) => decodeMailSubject(raw).includes("입점을 축하드려요"));
+    expect(welcome).toBeTruthy();
+    expect(smtp.rcpt).toContain("<haetsal@example.com>");
+    const firstToken = tokenFrom(approved.body.data.link);
+
+    // 다시 보내면 예전 링크는 막힘
+    const resent = await call<any>(admin, `/api/catalog/admin/suppliers/${supplierId}/invite`, "POST", {});
+    expect(resent.body.data.invite).toMatchObject({ status: "sent", sendCount: 2 });
+    const token = tokenFrom(resent.body.data.link);
+    expect((await call<any>(null, "/api/supplier-join/info", "POST", { token: firstToken })).body.data.join.status).toBe("replaced");
+    expect((await call<any>(null, "/api/supplier-join/info", "POST", { token: `${token}x` })).body.data.join.status).toBe("invalid");
+    const info = await call<any>(null, "/api/supplier-join/info", "POST", { token });
+    expect(info.body.data.join).toMatchObject({ status: "ok", supplierName: "햇살농원", emailHint: "ha•••••@example.com", suggestion: "haetsal" });
+
+    // 약한 비밀번호·이미 있는 아이디는 막음
+    expect((await call<any>(null, "/api/supplier-join", "POST", { token, username: "haetsal", password: "abcdefgh" })).body.error?.message).toContain("영문과 숫자");
+    const created = await call<any>(null, "/api/supplier-join", "POST", { token, username: "Haetsal", password: "sunny-farm-2026" });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toEqual({ username: "haetsal", supplierName: "햇살농원" });
+    expect((await call<any>(null, "/api/supplier-join", "POST", { token, username: "haetsal2", password: "sunny-farm-2026" })).status).toBe(409);
+    expect((await call<any>(null, "/api/supplier-join/info", "POST", { token })).body.data.join).toMatchObject({ status: "used", username: "haetsal" });
+    // 계정이 생기면 축하 메일은 더 보내지 않음(비밀번호는 공급사 관리에서)
+    expect((await call<any>(admin, `/api/catalog/admin/suppliers/${supplierId}/invite`, "POST", {})).status).toBe(409);
+    // 정산 방식은 계약대로(계정을 만들어도 그대로)
+    const suppliers = await call<any>(admin, "/api/catalog/admin/suppliers");
+    expect(suppliers.body.data.settlements[supplierId]).toMatchObject({ type: "commission", commissionRate: 12, cycle: "weekly" });
+
+    // 공급사 로그인 → 입점 정보 창(닫을 수 없음)
+    const supplier = await signIn("haetsal", "sunny-farm-2026");
+    const me = await call<any>(supplier, "/api/supplier/me");
+    expect(me.body.data.onboarding).toMatchObject({ supplierName: "햇살농원", required: true, tourDoneAt: null, docs: {} });
+    expect(me.body.data.onboarding.missing).toEqual(expect.arrayContaining(["bizType", "bizItem", "csPhone", "mobile", "taxEmail", "bank", "businessLicense", "bankbook"]));
+    expect(me.body.data.onboarding.missing).not.toContain("homepage");
+
+    // 서류: PDF·이름만 바꾼 PDF·큰 파일은 막고, JPG·PNG만 저장(공개 주소 없이)
+    expect((await upload(supplier, "businessLicense", new TextEncoder().encode("%PDF-1.7 test"), "사업자등록증.pdf", "application/pdf")).body.error?.message).toContain("PDF는 올릴 수 없어요");
+    expect((await upload(supplier, "businessLicense", new TextEncoder().encode("%PDF-1.7 test"), "license.jpg", "image/jpeg")).body.error?.message).toContain("JPG·PNG 사진 파일이 아니에요");
+    expect((await upload(supplier, "businessLicense", new Uint8Array(5 * 1024 * 1024), "big.jpg", "image/jpeg")).body.error?.message).toContain("5MB보다 작은 파일만");
+    expect((await upload(supplier, "passport", JPEG, "a.jpg", "image/jpeg")).status).toBe(404);
+    const license = await upload(supplier, "businessLicense", JPEG, "사업자등록증.jpg", "image/jpeg");
+    expect(license.status).toBe(201);
+    expect(license.body.data.document).toMatchObject({ kind: "businessLicense", name: "사업자등록증.jpg", size: JPEG.length });
+    expect(stored[0]).toMatchObject({ type: "image/jpeg" });
+    expect(stored[0].key).toMatch(new RegExp(`^catalog/supplier-private/${supplierId}/businessLicense-[0-9a-f]{20}\\.jpg$`));
+
+    // 통장 사본 없이 저장하면 막음
+    const early = await call<any>(supplier, "/api/supplier/onboarding", "PUT", INFO);
+    expect(early.status).toBe(400);
+    expect(early.body.error?.message).toContain("통장 사본");
+    expect((await upload(supplier, "bankbook", PNG, "통장.png", "image/png")).status).toBe(201);
+    const bad = await call<any>(supplier, "/api/supplier/onboarding", "PUT", { ...INFO, mobile: "02-123-4567" });
+    expect(bad.body.error?.message).toContain("010");
+    const saved = await call<any>(supplier, "/api/supplier/onboarding", "PUT", INFO);
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.onboarding).toMatchObject({
+      missing: [],
+      businessNumber: INFO.businessNumber,
+      bank: { bankName: "농협은행", accountHolder: "햇살농원" },
+      info: { csPhone: "1588-1234", mobile: "010-9876-5432", taxEmail: "tax@haetsal.co.kr", homepage: "https://www.haetsal.co.kr", address: INFO.address }
+    });
+    // 공급사 관리 칸(대표자·주소·사업자등록번호)·거래명세서 계좌에도 그대로
+    const row = (await executeSql("SELECT businessNumber, representative, address FROM suppliers WHERE id = ?", [supplierId])).rows[0];
+    expect(row).toMatchObject({ businessNumber: INFO.businessNumber, representative: "김대표", address: INFO.address });
+    expect((await call<any>(supplier, "/api/supplier/me")).body.data.payout).toMatchObject({ missing: [], bank: { accountNumber: INFO.accountNumber } });
+
+    // 관리자: 입점 정보 · 서류 보기(10분 주소) · 알림 기록
+    const view = await call<any>(admin, `/api/catalog/admin/suppliers/${supplierId}/onboarding`);
+    expect(view.body.data).toMatchObject({ username: "haetsal", invite: { status: "used" }, onboarding: { missing: [], docs: { businessLicense: { name: "사업자등록증.jpg" }, bankbook: { name: "통장.png" } } } });
+    const doc = await call<any>(admin, `/api/catalog/admin/suppliers/${supplierId}/documents/bankbook`);
+    expect(doc.body.data.document).toMatchObject({ url: "https://files.test/file-2?expires=600", name: "통장.png" });
+    expect((await call<any>(supplier, "/api/supplier/onboarding/documents/businessLicense")).body.data.document.url).toBe("https://files.test/file-1?expires=600");
+    const changes = await call<any>(admin, "/api/catalog/admin/supplier-profile-changes?scope=all");
+    const fields = (changes.body.data.changes as Array<{ fields: string[] }>).flatMap((change) => change.fields);
+    expect(fields).toEqual(expect.arrayContaining(["businessLicense", "bankbook", "bank", "csPhone", "taxEmail"]));
+    const list = await call<any>(admin, "/api/catalog/admin/suppliers");
+    expect(list.body.data.onboarding[supplierId]).toMatchObject({ docs: 2, required: true });
+    expect(list.body.data.onboarding[supplierId].submittedAt).toBeTruthy();
+
+    // 사용법 둘러보기 끝냄 → 다른 기기에서도 다시 안 뜸
+    expect((await call<any>(supplier, "/api/supplier/onboarding/tour", "POST", {})).status).toBe(200);
+    expect((await call<any>(supplier, "/api/supplier/me")).body.data.onboarding.tourDoneAt).toBeTruthy();
+  });
+
+  it("로그인·권한: 공개 링크 API는 토큰만, 입점 정보·서류는 그 공급사와 관리자만", async () => {
+    const admin = await adminToken();
+    const user = await signUpAndGetToken(app);
+    expect((await call(null, "/api/supplier/onboarding")).status).toBe(401);
+    expect((await call(user.token, "/api/supplier/onboarding")).status).toBe(403);
+    expect((await call(user.token, "/api/catalog/admin/suppliers/x/onboarding")).status).toBe(403);
+    expect((await call(null, "/api/catalog/admin/suppliers/x/documents/bankbook")).status).toBe(401);
+    expect((await call<any>(null, "/api/supplier-join/info", "POST", {})).body.data.join.status).toBe("invalid");
+    expect((await call<any>(admin, "/api/catalog/admin/suppliers/nope/invite", "POST", { email: "a@b.co" })).status).toBe(404);
+  });
+});

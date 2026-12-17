@@ -31,6 +31,8 @@ const GuideDemoRender = lazy(() => import("./pages/catalog/GuideDemo").then((mod
 // 공급사 센터(/supplier/:section)는 공급사만 쓰므로 들어갈 때 따로 불러옵니다. 로그인 화면(/supplier)은 2026-12-14부터 마스터와 같은
 // 통합 로그인(pages/login/CenterLoginPage.tsx — 위 탭: 공급사 · 마스터)이라 공급사 센터 파일을 받지 않고 바로 그립니다.
 const SupplierCenterRoute = lazy(() => import("./pages/supplier/SupplierCenter").then((module) => ({ default: module.SupplierCenterRoute })));
+// 입점 축하 메일의 아이디·비밀번호 만들기(2026-12-17, 로그인 없이 — 공급사 센터 코드와 따로 받음)
+const SupplierJoinPage = lazy(() => import("./pages/supplier/SupplierJoinPage").then((module) => ({ default: module.SupplierJoinPage })));
 
 function LazyPage({ children }: { children: ReactNode }) {
   return (
@@ -102,6 +104,7 @@ const App = () => (
           <Route path="/admin/taxInvoices" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="taxInvoices" /></AdminGuard>} />
           <Route path="/admin/purchaseReconcile" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="purchaseReconcile" /></AdminGuard>} />
           <Route path="/admin/bankAccount" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="bankAccount" /></AdminGuard>} />
+          <Route path="/admin/refunds" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="refunds" /></AdminGuard>} />
           <Route path="/admin/settlements" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="settlements" /></AdminGuard>} />
           <Route path="/admin/settlementMails" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="settlementMails" /></AdminGuard>} />
           <Route path="/admin/admins" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="admins" /></AdminGuard>} />
@@ -116,6 +119,7 @@ const App = () => (
           {/* 마이페이지 · 설정(2026-11-26): 앱으로 설치(홈 화면에 추가) */}
           <Route path="/admin/settings" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="settings" /></AdminGuard>} />
           <Route path="/supplier" element={<CenterLoginPage entry="supplier" />} />
+          <Route path="/supplier/join" element={<LazySupplierPage><SupplierJoinPage /></LazySupplierPage>} />
           <Route path="/supplier/:section" element={<LazySupplierPage><SupplierCenterRoute /></LazySupplierPage>} />
           {/* 개발 서버 전용: 사용법 안내 영상을 mp4로 뽑을 때 쓰는 화면(scripts/render-guide-videos.mjs) */}
           {import.meta.env.DEV && <Route path="/dev/guide-demo/:id" element={<LazyPage><GuideDemoRender /></LazyPage>} />}

@@ -6,7 +6,7 @@
 // 2026-11-30: 두고푸드가 지급 완료 때 적은 실제 입금액·입금일(paidAmount·paidOn)이 있으면 그 금액을 '입금 완료'로 보여 줘요(계산과 다르면 차이도).
 // 2026-11-30: 다음 정산 띠 아래 '세금계산서 발행할 것'(supplier-goods-invoice.tsx) — 입금 완료 기간의 물품 대금 세금계산서 발행 대기·확인 중.
 // 2026-12-08: 맨 위 '최근 7일간 주문 현황'(supplier-orders.tsx — 내 상품 주문만, 상태 칸을 누르면 아래로 목록).
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BadgePercent, BookOpen, Boxes, CalendarDays, CircleAlert, ClipboardList, PackagePlus, ShieldAlert } from "lucide-react";
 import {
@@ -244,7 +244,7 @@ export function TopProducts({ items, amountLabel }: { items: SalesRankItem[]; am
   );
 }
 
-export function SupplierHome({ profile, reloadKey, onCreate }: { profile: SupplierProfile; reloadKey: number; onCreate: () => void }) {
+export function SupplierHome({ profile, reloadKey, onCreate, notice }: { profile: SupplierProfile; reloadKey: number; onCreate: () => void; notice?: ReactNode }) {
   const [data, setData] = useState<SupplierDashboard | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -287,6 +287,8 @@ export function SupplierHome({ profile, reloadKey, onCreate }: { profile: Suppli
         <div><span>SUPPLIER DASHBOARD</span><h1>대시보드</h1><p>{dayLabel(data.today)} 기준 · 이번 달 판매와 정산 금액을 자동으로 계산해 보여 드려요.</p></div>
         <button className="primary-action" type="button" onClick={onCreate}><PackagePlus size={16} /> 상품 등록 요청</button>
       </div>
+      {/* 꼭 알아 두세요(2026-12-17): 카카오톡 단톡방 · 품절 요청 · 정산 계좌 · 즐겨찾기 · 사용법 다시 보기 */}
+      {notice}
       {/* 맨 위: 최근 7일간 주문 현황(2026-12-08 관리자 요청 "그들의 주문건이 들어오면 상단에 보여지게") — 칸을 누르면 아래로 내 상품 주문 목록 */}
       <SupplierRecentOrders showMore />
       {/* 두고푸드와 계약한 정산 방식 · 수수료 · 지급 주기(2026-11-26). 아래 다음 정산 띠의 작은 글씨에서 옮겨 크게 보여 줘요. */}

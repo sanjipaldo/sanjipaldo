@@ -22,6 +22,8 @@ export const ADMIN_SECTION_ICONS = {
   // 매출 분석(2026-12-07): 판매 현황 다음, 막대 그래프
   salesAnalysis: { name: "bar-chart", tone: "blue" },
   buyers: { name: "convenience-store", tone: "blue" },
+  // 환불 송금(2026-12-17): 매출처에 돈을 돌려주는 메뉴라 되돌아가는 화살표
+  refunds: { name: "return-arrow", tone: "blue" },
   suppliers: { name: "farmer", tone: "violet" },
   settlements: { name: "money-bag", tone: "violet" },
   settlementMails: { name: "e-mail", tone: "violet" },
