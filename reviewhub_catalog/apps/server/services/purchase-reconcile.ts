@@ -41,6 +41,7 @@ import {
   RECONCILE_ALL_MONTHS,
   RECONCILE_LIST_KINDS,
   RECONCILE_LIST_LIMIT,
+  RECONCILE_MONTHS_LIMIT,
   RECONCILE_START_DATE,
   reconcileMonthRows,
   reconcilePieces,
@@ -869,7 +870,7 @@ export async function getPurchaseReconcile(monthInput: unknown, options: { suppl
   // 기간: 한 달 또는 출금 대조 시작 달(2026-01) ~ 이번 달
   const firstMonth = RECONCILE_START_DATE.slice(0, 7);
   const lastMonth = data.today.slice(0, 7);
-  const allMonths = monthsBetween(firstMonth, lastMonth >= firstMonth ? lastMonth : firstMonth);
+  const allMonths = monthsBetween(firstMonth, lastMonth >= firstMonth ? lastMonth : firstMonth, RECONCILE_MONTHS_LIMIT);
   const periodMonths = all ? allMonths : [month];
   const period = new Set(periodMonths);
   const inPeriod = (date: string | null) => Boolean(date && period.has(date.slice(0, 7)));

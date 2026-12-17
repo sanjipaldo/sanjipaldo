@@ -1254,3 +1254,122 @@ describe("출금 대조 — 달마다 총 입금 · 총 출금(2026-12-16)", () 
     expect(await within(dialog()).findByRole("button", { name: "출금 2건 · 입금 3건 넣기" })).toBeTruthy();
   });
 });
+
+// 2026-12-17(관리자 "이제는 년도 별로 보여야 — 내년이면 2027년 · 지금 보는 페이지는 2026년 페이지인데 2026년 총 출금금액 / 총 입금금액을 같이"):
+// 머리 오른쪽 연도 칩(대조 시작 해 → 올해) · 고른 해의 달 칸만 · 판 맨 아래(숫자 카드 바로 위) 'N년 합계' 총 입금 · 총 출금 = 그 해 달 칸 두 줄의 합
+describe("출금 대조 — 연도 보기 · 연도 합계(2026-12-17)", () => {
+  const strip = () => screen.getByRole("group", { name: "달 고르기" });
+  const shownMonths = () => Array.from(strip().querySelectorAll(".prc-m-col")).map((item) => item.getAttribute("data-month"));
+  const yearChips = () => within(screen.getByRole("group", { name: "연도 고르기" })).getAllByRole("button");
+  const yearChip = (label: string) => yearChips().find((item) => textOf(item) === label) as HTMLButtonElement;
+  const pressedYear = () => yearChips().filter((item) => item.getAttribute("aria-pressed") === "true").map((item) => textOf(item));
+  const yearBar = () => document.querySelector(".prc-months-year") as HTMLElement;
+  const allButton = () => within(strip()).getByRole("button", { name: /^모든 달/ });
+  const column = (month: string) => strip().querySelector<HTMLButtonElement>(`.prc-m-col[data-month="${month}"]`)!;
+  const ALL_2026 = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"].map((month) => `2026-${month}`);
+
+  /** 2027년 1월(오늘 2027-01-14): 새해 첫 달 + 2026년 12달(서버 응답처럼 최근 달 먼저) */
+  const JANUARY = { ...MONTHS[MONTHS.length - 1], month: "2027-01", withdrawals: amount(3, 900_000), deposits: amount(5, 2_000_000) };
+  const MONTHS_2027 = [JANUARY, ...MONTHS];
+  /** 기간마다 그 기간 응답(month가 맞아야 아래 숫자 카드가 그려짐) */
+  const routes2027 = (months = MONTHS_2027) => (url: URL) => (url.pathname === API ? json(viewOf({ month: url.searchParams.get("month") ?? "all", months })) : undefined);
+
+  it("2026년 한 해: 머리 연도 칩 '2026년'(골라짐) · 판 맨 아래 '2026년 합계' — 총 입금·총 출금 = 달 칸 맨 아래 두 줄의 합 · 숫자 카드 바로 위 · '모든 달' 아래 '1월부터'", async () => {
+    stubApi(routes());
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    expect(yearChips().map((item) => textOf(item))).toEqual(["2026년"]);
+    expect(pressedYear()).toEqual(["2026년"]);
+    expect(shownMonths()).toEqual(ALL_2026);
+    // 12월 9,800,000원(12건) + 11월 3,200,000원(8건) · 출금 7,140,000원(7건) + 800,000원(1건)
+    expect(textOf(yearBar())).toBe("2026년 합계1월~12월 · 진행 중총 입금13,000,000원20건총 출금7,940,000원8건");
+    expect(yearBar().getAttribute("aria-label")).toBe("2026년 통장 합계");
+    // 자리: 달 칸 판 아래 · 숫자 카드 바로 위
+    expect(strip().compareDocumentPosition(yearBar()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(yearBar().compareDocumentPosition(document.querySelector(".prc-cards")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(textOf(allButton())).toBe("모든 달1월부터");
+    expect(strip().querySelector(".prc-months-grid")!.className).toBe("prc-months-grid");
+    // 연도 칩을 눌러도(한 해) 그대로 · 서버를 다시 부르지 않음
+    const before = calls.length;
+    fireEvent.click(yearChip("2026년"));
+    expect(shownMonths()).toEqual(ALL_2026);
+    expect(calls.length).toBe(before);
+  });
+
+  it("2027년이 되면: 연도 칩 2026년 · 2027년 — 처음은 올해(1월 칸만, 칸을 늘이지 않음) · 2026년을 누르면 1월~12월 칸과 2026년 합계 · 아래 숫자 카드 기간(모든 달)은 그대로 · '모든 달' 아래 '2026년부터'", async () => {
+    vi.setSystemTime(new Date("2027-01-14T03:00:00.000Z"));
+    stubApi(routes2027());
+    renderPage();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    expect(yearChips().map((item) => textOf(item))).toEqual(["2026년", "2027년"]);
+    expect(pressedYear()).toEqual(["2027년"]);
+    expect(shownMonths()).toEqual(["2027-01"]);
+    expect(textOf(column("2027-01").querySelector(".prc-m-head"))).toBe("1월2027년 · 진행 중");
+    expect(strip().querySelector(".prc-months-grid")!.className).toBe("prc-months-grid is-few");
+    expect(textOf(yearBar())).toBe("2027년 합계1월 · 진행 중총 입금2,000,000원5건총 출금900,000원3건");
+    expect(textOf(allButton())).toBe("모든 달2026년부터");
+    expect(allButton().getAttribute("aria-pressed")).toBe("true");
+
+    const reads = callsTo("").length;
+    fireEvent.click(yearChip("2026년"));
+    expect(pressedYear()).toEqual(["2026년"]);
+    expect(shownMonths()).toEqual(ALL_2026);
+    // 지난해는 '진행 중' 없음 · 12월 칸도
+    expect(textOf(yearBar())).toBe("2026년 합계1월~12월총 입금13,000,000원20건총 출금7,940,000원8건");
+    expect(textOf(column("2026-12").querySelector(".prc-m-head"))).toBe("12월2026년");
+    expect(strip().querySelector(".prc-months-grid")!.className).toBe("prc-months-grid");
+    // 연도는 달 칸 판만 — 기간(모든 달)·주소·숫자 카드는 그대로, 서버도 다시 부르지 않음
+    expect(search()).toBe("");
+    expect(select("기간").value).toBe("all");
+    expect(allButton().getAttribute("aria-pressed")).toBe("true");
+    expect(callsTo("").length).toBe(reads);
+    fireEvent.click(yearChip("2027년"));
+    expect(shownMonths()).toEqual(["2027-01"]);
+  });
+
+  it("다른 해의 달을 고르면(주소 ?month= · 기간 고르기) 그 해로 · 그 달을 다시 눌러 모든 달이 돼도 그 해 그대로 · 입금이 빈 달은 합계에 '입금 자료 없는 …월 빠짐'(해가 둘이면 연도를 붙임)", async () => {
+    vi.setSystemTime(new Date("2027-01-14T03:00:00.000Z"));
+    // 2026년 11월: 출금은 있는데 입금이 빔(입금을 넣기 전에 올린 통장 파일)
+    const months = MONTHS_2027.map((row) => (row.month === "2026-11" ? { ...row, deposits: amount(0, 0) } : row));
+    stubApi(routes2027(months));
+    renderPage("/admin/purchaseReconcile?month=2026-11");
+    await waitFor(() => expect(column("2026-11")?.getAttribute("aria-pressed")).toBe("true"));
+    expect(pressedYear()).toEqual(["2026년"]);
+    expect(shownMonths()).toEqual(ALL_2026);
+    expect(textOf(yearBar())).toBe("2026년 합계1월~12월총 입금9,800,000원12건 · 입금 자료 없는 2026년 11월 빠짐총 출금7,940,000원8건");
+    expect(textOf(document.querySelector(".prc-months-note.is-deposits span"))).toMatch(/^2026년 11월은 출금은 있는데 총 입금이 비어 있어요\./);
+
+    // 고른 달을 다시 누르면 모든 달 — 연도는 그대로 2026년
+    fireEvent.click(column("2026-11"));
+    await waitFor(() => expect(search()).toBe(""));
+    await waitFor(() => expect(allButton().getAttribute("aria-pressed")).toBe("true"));
+    expect(pressedYear()).toEqual(["2026년"]);
+    expect(shownMonths()).toEqual(ALL_2026);
+
+    // 기간 고르기로 2027년 1월 → 판도 2027년
+    fireEvent.change(select("기간"), { target: { value: "2027-01" } });
+    await waitFor(() => expect(column("2027-01")?.getAttribute("aria-pressed")).toBe("true"));
+    expect(pressedYear()).toEqual(["2027년"]);
+    expect(shownMonths()).toEqual(["2027-01"]);
+    expect(textOf(yearBar())).toBe("2027년 합계1월 · 진행 중총 입금2,000,000원5건총 출금900,000원3건");
+  });
+
+  it("읽기 전에는 합계 '–' · 입금 칸이 없는 응답(예전 서버)은 총 입금 '–'", async () => {
+    // 첫 응답을 잡아 두었다가 보냄 · 달 줄에서 입금 칸(deposits)을 뺀 예전 서버 응답
+    const held: { send?: () => void } = {};
+    const oldMonths = MONTHS.map((row) => {
+      const copy: Record<string, unknown> = { ...row };
+      delete copy.deposits;
+      return copy;
+    });
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => {
+      held.send = () => resolve(json(viewOf({ months: oldMonths })));
+    })));
+    renderPage();
+    expect(textOf(yearBar())).toBe("2026년 합계1월~12월 · 진행 중총 입금–총 출금–");
+    await waitFor(() => expect(held.send).toBeTypeOf("function"));
+    held.send!();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    expect(textOf(yearBar())).toBe("2026년 합계1월~12월 · 진행 중총 입금–총 출금7,940,000원8건");
+  });
+});

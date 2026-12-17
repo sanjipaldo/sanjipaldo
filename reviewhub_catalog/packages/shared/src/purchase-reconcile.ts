@@ -1063,6 +1063,8 @@ export type ReconcileListKind = "all" | "unknown" | "ignored" | "refund" | "deci
 export const RECONCILE_LIST_KINDS: ReconcileListKind[] = ["all", "unknown", "ignored", "refund", "decided"];
 /** 출금 목록 최대 줄 수(서버 응답이 너무 커지지 않게) */
 export const RECONCILE_LIST_LIMIT = 500;
+/** 달 목록(대조 시작 달 → 이번 달) 최대 달 수 — 공용 monthsBetween 기본 36개월이면 2029년부터 2026년이 빠져 연도 보기(2026-12-17)에서 지난해가 사라짐 → 10년 */
+export const RECONCILE_MONTHS_LIMIT = 120;
 
 export type ReconcileSyncPart = { ok: boolean; error: string | null; rows: number; from: string | null; to: string | null; partial: boolean };
 

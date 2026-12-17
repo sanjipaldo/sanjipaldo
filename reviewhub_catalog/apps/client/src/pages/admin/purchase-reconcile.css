@@ -385,6 +385,29 @@
 .prc-months-note-action { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 34px; margin-left: auto; padding: 0 12px; border: 1px solid #d8b26a; border-radius: 999px; color: #8a4b05; background: #fff; font: inherit; font-size: 12.5px; font-weight: 850; white-space: nowrap; cursor: pointer; }
 .prc-months-note-action:hover { background: #fff3db; }
 .prc-months-note-action:focus-visible { outline: 2px solid #b45309; outline-offset: 2px; }
+/* 2026-12-17 연도 칩(머리 오른쪽 — 대조 시작 해 → 올해, 고른 해 = '모든 달'과 같은 초록) · 달이 적은 해(새해 1월 등)는 칸을 늘이지 않음 */
+.prc-years { display: inline-flex; flex-wrap: wrap; align-self: center; gap: 4px; margin-left: auto; }
+.prc-year { min-height: 32px; padding: 0 13px; border: 1px solid rgba(14, 15, 12, .16); border-radius: 999px; color: var(--w-body, #454745); background: #fff; font: inherit; font-size: 13px; font-weight: 850; font-variant-numeric: tabular-nums; cursor: pointer; }
+.prc-year:hover { border-color: rgba(14, 15, 12, .3); }
+.prc-year:focus-visible { outline: 2px solid #159565; outline-offset: 2px; }
+.prc-year.is-on { border-color: #159565; color: #0d6a30; background: #f3faf6; box-shadow: inset 0 0 0 1px #159565; }
+.prc-months-grid.is-few { grid-template-columns: repeat(var(--prc-month-count, 1), minmax(136px, 176px)); }
+/* 2026-12-17 판 맨 아래 'N년 합계'(숫자 카드 바로 위) — 총 입금(파랑) · 총 출금(빨강) = 그 해 달 칸 맨 아래 두 줄의 합, 같은 색 */
+.prc-months-year { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 8px; }
+.prc-y-head { display: grid; align-content: center; gap: 1px; min-width: 104px; padding: 0 8px 0 4px; }
+.prc-y-head b { color: var(--w-ink, #0e0f0c); font-size: 14.5px; font-weight: 850; white-space: nowrap; }
+.prc-y-head small { color: var(--w-mute, #868685); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.prc-y-total { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 2px 12px; min-width: 0; padding: 10px 16px; border: 1px solid; border-radius: 14px; }
+.prc-y-total > span { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 850; white-space: nowrap; }
+.prc-y-total > span::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.prc-y-total > strong { justify-self: end; font-size: 20px; font-weight: 900; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.prc-y-total > small { grid-column: 1 / -1; justify-self: end; min-width: 0; color: var(--w-mute, #868685); font-size: 11.5px; font-weight: 700; line-height: 1.4; text-align: right; word-break: keep-all; overflow-wrap: anywhere; }
+.prc-y-total > small:empty { display: none; }
+.prc-y-total > small em { color: #b45309; font-style: normal; font-weight: 800; }
+.prc-y-total.is-in { border-color: #c9d8fb; background: #f4f7ff; }
+.prc-y-total.is-in > span, .prc-y-total.is-in > strong { color: #1d4ed8; }
+.prc-y-total.is-out { border-color: #f3c9cb; background: #fff6f6; }
+.prc-y-total.is-out > span, .prc-y-total.is-out > strong { color: #d03238; }
 
 @media (max-width: 720px) {
   .prc-months { gap: 8px; padding: 12px 10px 10px; border-radius: 16px; }
@@ -407,6 +430,26 @@
   .prc-m-labels > span.is-bank::before { width: 6px; height: 6px; }
   .prc-m-bank b { font-size: 12.5px; }
   .prc-months-note-action { width: 100%; justify-content: center; min-height: 40px; margin-left: 0; }
+  /* 연도 칩은 제목 줄 오른쪽 · 설명 글은 그 아래 한 줄 전체 */
+  .prc-years { order: 1; }
+  .prc-months-head p { order: 2; flex-basis: 100%; }
+  .prc-year { min-height: 34px; padding: 0 12px; font-size: 12.5px; }
+  /* 해가 둘 이상이면 '모든 달' 아래 "2026년부터" — 좁은 칸에 한 줄로 */
+  .prc-m-all.is-years small { font-size: 10.5px; letter-spacing: -.02em; white-space: nowrap; }
+  .prc-months-grid.is-few { grid-template-columns: repeat(var(--prc-month-count, 1), minmax(116px, 150px)); }
+  .prc-months-year { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .prc-y-head { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; padding: 0 2px; }
+  .prc-y-head b { font-size: 14px; }
+  .prc-y-head small { font-size: 11.5px; }
+  .prc-y-total { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 9px 11px; border-radius: 12px; }
+  .prc-y-total > span { font-size: 12px; }
+  .prc-y-total > span::before { width: 6px; height: 6px; }
+  .prc-y-total > strong { justify-self: start; font-size: 17px; }
+  .prc-y-total > small { justify-self: start; font-size: 11px; text-align: left; }
+}
+
+@media (max-width: 400px) {
+  .prc-y-total > strong { font-size: 15.5px; }
 }
 
 /* ── 예전 내역 올리기(2026-12-15 네 번째 요청 — purchase-reconcile-import.tsx) ── */

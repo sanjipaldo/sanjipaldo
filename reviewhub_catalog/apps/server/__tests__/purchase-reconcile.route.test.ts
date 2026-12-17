@@ -966,3 +966,22 @@ describe("바로빌 입금도 가져오기(2026-12-17)", () => {
     expect(await rowsOf<{ n: number }>("SELECT count(*) AS n FROM bank_transactions WHERE direction = 'in'")).toEqual([{ n: 4 }]);
   });
 });
+
+// 2026-12-17 달마다 대조 연도 보기: 달 목록(대조 시작 달 → 이번 달)이 공용 monthsBetween 기본 36개월에서 잘리면 2029년부터 2026년이 빠져
+// 화면 연도 칩에서 지난해가 사라짐 → RECONCILE_MONTHS_LIMIT(10년)
+describe("달 목록은 10년까지(연도 보기 · 2026-12-17)", () => {
+  it("2029년 3월에도 2026년 1월부터 모든 달(39개월 — 예전 36개월에서는 2026년 1~3월이 빠졌음)", async () => {
+    vi.setSystemTime(new Date("2029-03-10T03:00:00.000Z"));
+    const admin = await adminToken();
+    const all = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=all");
+    expect(all.ok, all.message).toBe(true);
+    const months = all.data.months.map((row) => row.month);
+    expect(months).toHaveLength(39);
+    expect(months[0]).toBe("2029-03");
+    expect(months.slice(-3)).toEqual(["2026-03", "2026-02", "2026-01"]);
+    // 2026년 달도 그 달로 고를 수 있음
+    const january = await call<PurchaseReconcileView>(admin, "/admin/tax-invoices/reconcile?month=2026-01");
+    expect(january.ok, january.message).toBe(true);
+    expect(january.data.month).toBe("2026-01");
+  });
+});
