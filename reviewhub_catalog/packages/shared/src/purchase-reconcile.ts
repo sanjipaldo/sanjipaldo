@@ -1070,8 +1070,8 @@ export type ReconcileSyncState = {
   at: string | null;
   env: "test" | "live" | null;
   trigger: string | null;
-  /** 바로빌 계좌조회(출금) — 계좌는 은행 이름·끝 4자리만 */
-  bank: (ReconcileSyncPart & { accounts: Array<{ bankName: string; tail: string; alias: string }> }) | null;
+  /** 바로빌 계좌조회(rows = 출금 줄 수 · deposits = 입금 줄 수 — 2026-12-17부터 입금도 함께 가져옴) — 계좌는 은행 이름·끝 4자리만 */
+  bank: (ReconcileSyncPart & { accounts: Array<{ bankName: string; tail: string; alias: string }>; deposits?: number }) | null;
   /** 바로빌 홈택스 매입 세금계산서·계산서 */
   invoices: ReconcileSyncPart | null;
   /** 이번에 홈택스 자료로 '발행 확인'을 저절로 한 정산 수(운영 서버만) */

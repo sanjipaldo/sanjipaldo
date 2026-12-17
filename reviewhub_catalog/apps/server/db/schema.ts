@@ -976,7 +976,8 @@ export const baljuoraSupplierLedger = sqliteTable(
 export type BaljuoraSupplierLedgerRow = typeof baljuoraSupplierLedger.$inferSelect;
 
 // 통장 출금 ↔ 공급사 지급 ↔ 받은 세금계산서 대조(migration 045, 2026-12-14 — services/purchase-reconcile.ts).
-// bank_transactions: 바로빌 계좌조회로 가져온 통장 출금(지금은 출금만). decision* = 관리자가 정한 것(동기화가 덮어쓰지 않음).
+// bank_transactions: 통장 입출금(direction out · in — 바로빌 계좌조회는 2026-12-17부터 입금도, 올린 통장 파일(id "file:")은 2026-12-16부터 입금도).
+// 출금 대조는 출금만 읽고 입금은 달마다 '총 입금'에만. decision* = 관리자가 정한 것(동기화가 덮어쓰지 않음).
 export const bankTransactions = sqliteTable(
   "bank_transactions",
   {

@@ -649,8 +649,9 @@ describe("발행처 이름 규칙(공용 invoiceIssuerSuppliers · nameCandidate
   });
 });
 
-// 2026-12-16(관리자 "달마다 대조 판 아래 그 달 총 입금금액 · 총 출금금액 두 줄 — 더 깔끔하게 처리"): 바로빌은 처음부터 입금도 저장했고 올린 통장 파일은
-// 출금만 넣었음 → 화면 응답에 달마다 총 입금(months[].deposits) · 통장 파일의 입금 줄도 넣기 · 입금을 넣기 전에 올린 기록 수(같은 파일을 다시 올리면 채워짐)
+// 2026-12-16(관리자 "달마다 대조 판 아래 그 달 총 입금금액 · 총 출금금액 두 줄 — 더 깔끔하게 처리"): 올린 통장 파일은 출금만 넣었음 → 화면 응답에
+// 달마다 총 입금(months[].deposits) · 통장 파일의 입금 줄도 넣기 · 입금을 넣기 전에 올린 기록 수(같은 파일을 다시 올리면 채워짐). 바로빌 입금은
+// 2026-12-17부터 가져옴(그 전 가져오기는 출금만 — 여기서는 바로빌 입금 줄을 DB에 바로 넣어 시험)
 describe("달마다 총 입금 · 총 출금(2026-12-16)", () => {
   it("바로빌 입금 + 올린 입금 · 같은 입금은 한 번 · 입금을 넣기 전 기록 수 · 다시 올리면 출금은 이미 있음·입금만 새로 · 입금 줄은 정하기 404", async () => {
     const admin = await adminToken();
@@ -699,7 +700,8 @@ describe("달마다 총 입금 · 총 출금(2026-12-16)", () => {
     const second = await view(admin, "month=all&list=unknown");
     expect(monthOf(second.data, "2026-10")).toMatchObject({ deposits: { count: 1, amount: 330_000 }, withdrawals: { count: 1, amount: 50_000 } });
     expect(monthOf(second.data, "2026-11")).toMatchObject({ deposits: { count: 2, amount: 1_250_000 } });
-    expect(second.data.bankImportsWithoutDeposits).toBe(1);
+    // 원본을 다시 올려 입금이 함께 들어간 기록이 생기면 0(2026-12-17) — 그 뒤에도 입금이 빈 달은 '그 달 거래내역을 올리면' 안내
+    expect(second.data.bankImportsWithoutDeposits).toBe(0);
 
     // 올린 입금과 같은 입금을 바로빌이 나중에 가져와도 한 번만(읽을 때)
     await barobillDeposit("D-1015", "2026-10-15T11:00:40", 330_000, "봄날마켓");

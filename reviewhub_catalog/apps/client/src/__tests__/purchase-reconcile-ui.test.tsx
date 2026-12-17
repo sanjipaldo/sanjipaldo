@@ -495,8 +495,9 @@ describe("출금 대조 — 한 표", () => {
   it("지금 가져오기 · 마지막 가져온 때 · 통장 출금을 못 가져오면 맨 위 안내와 '바로빌에서 계좌 등록'(바로빌 화면 새 창)", async () => {
     const bankError = { ok: false, error: "바로빌에 등록된 계좌가 없어요.", rows: 0, from: "2026-11-01", to: "2026-12-14", partial: false, accounts: [] };
     let failing = false;
+    let withDeposits = false;
     stubApi((url, method) => {
-      if (url.pathname === `${API}/sync` && method === "POST") return json(failing ? { ...SYNC, bank: bankError } : SYNC);
+      if (url.pathname === `${API}/sync` && method === "POST") return json(failing ? { ...SYNC, bank: bankError } : withDeposits ? { ...SYNC, bank: { ...SYNC.bank, deposits: 3 } } : SYNC);
       if (url.pathname === `${API}/barobill-url` && method === "POST") return json({ page: "bank", url: "https://www.barobill.co.kr/bank?token=abc", env: "live" });
       return routes({ summary: viewOf(failing ? { sync: { ...SYNC, bank: bankError } } : {}) })(url);
     });
@@ -507,6 +508,11 @@ describe("출금 대조 — 한 표", () => {
     fireEvent.click(screen.getByRole("button", { name: "지금 가져오기" }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("통장 출금 8건 · 세금계산서 6장을 가져와 대조했어요."));
     expect(callsTo("/sync", "POST")[0].body).toEqual({ trigger: "admin" });
+    // 2026-12-17부터 바로빌 입금도 가져옴 — 알림에 입금 수(예전 서버 응답에는 없어 위처럼)
+    withDeposits = true;
+    fireEvent.click(screen.getByRole("button", { name: "지금 가져오기" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("통장 출금 8건 · 입금 3건 · 세금계산서 6장을 가져와 대조했어요."));
+    withDeposits = false;
 
     failing = true;
     fireEvent.click(screen.getByRole("button", { name: "지금 가져오기" }));

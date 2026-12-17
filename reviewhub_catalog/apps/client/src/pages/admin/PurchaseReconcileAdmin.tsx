@@ -229,7 +229,11 @@ export function PurchaseReconcileAdmin() {
         const invoicesBad = Boolean(state.invoices && !state.invoices.ok);
         const what = bankBad && invoicesBad ? "통장 출금·홈택스 매입 세금계산서를" : bankBad ? "통장 출금을" : invoicesBad ? "홈택스 매입 세금계산서를" : "";
         if (what) toast.error(`${what} 가져오지 못했어요. 맨 위 안내를 확인해 주세요.`);
-        else toast.success(`통장 출금 ${(state.bank?.rows ?? 0).toLocaleString("ko-KR")}건 · 세금계산서 ${(state.invoices?.rows ?? 0).toLocaleString("ko-KR")}장을 가져와 대조했어요.`);
+        else {
+          // 입금 수는 2026-12-17부터(바로빌 입금도 가져옴) — 예전 서버 응답에는 없음
+          const deposits = typeof state.bank?.deposits === "number" ? ` · 입금 ${state.bank.deposits.toLocaleString("ko-KR")}건` : "";
+          toast.success(`통장 출금 ${(state.bank?.rows ?? 0).toLocaleString("ko-KR")}건${deposits} · 세금계산서 ${(state.invoices?.rows ?? 0).toLocaleString("ko-KR")}장을 가져와 대조했어요.`);
+        }
       }
       await load(true);
     } catch (failure) {
