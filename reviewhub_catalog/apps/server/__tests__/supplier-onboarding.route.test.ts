@@ -27,6 +27,7 @@ const onboarding = await import("../services/supplier-onboarding");
 
 let smtp: Awaited<ReturnType<typeof startFakeSmtp>>;
 const stored: Array<{ key: string; type: string; size: number }> = [];
+const storedFiles = new Map<string, { bytes: Uint8Array; contentType: string }>();
 
 beforeAll(async () => {
   await applyMigrations();
@@ -38,9 +39,15 @@ beforeAll(async () => {
   onboarding.setSupplierDocStorageForTest({
     put: async (key, bytes, type) => {
       stored.push({ key, type, size: bytes.length });
-      return { id: `file-${stored.length}` };
+      const id = `file-${stored.length}`;
+      storedFiles.set(id, { bytes: new Uint8Array(bytes), contentType: type });
+      return { id };
     },
-    url: async (fileId, seconds) => `https://files.test/${fileId}?expires=${seconds}`
+    read: async (fileId) => {
+      const file = storedFiles.get(fileId);
+      if (!file) throw new Error(`없는 파일 ${fileId}`);
+      return file;
+    }
   });
 });
 
@@ -220,6 +227,10 @@ describe("입점 승인 → 축하 메일 → 아이디 만들기 → 입점 정
     expect(me.body.data.onboarding.missing).toEqual(expect.arrayContaining(["bizType", "bizItem", "csPhone", "mobile", "taxEmail", "bank", "businessLicense", "bankbook"]));
     expect(me.body.data.onboarding.missing).not.toContain("homepage");
 
+    // 아직 안 올린 서류·모르는 서류는 404
+    expect((await call<any>(supplier, "/api/supplier/onboarding/documents/bankbook")).status).toBe(404);
+    expect((await call<any>(supplier, "/api/supplier/onboarding/documents/passport")).status).toBe(404);
+
     // 서류: PDF·이름만 바꾼 PDF·큰 파일은 막고, JPG·PNG만 저장(공개 주소 없이)
     expect((await upload(supplier, "businessLicense", new TextEncoder().encode("%PDF-1.7 test"), "사업자등록증.pdf", "application/pdf")).body.error?.message).toContain("PDF는 올릴 수 없어요");
     expect((await upload(supplier, "businessLicense", new TextEncoder().encode("%PDF-1.7 test"), "license.jpg", "image/jpeg")).body.error?.message).toContain("JPG·PNG 사진 파일이 아니에요");
@@ -251,12 +262,21 @@ describe("입점 승인 → 축하 메일 → 아이디 만들기 → 입점 정
     expect(row).toMatchObject({ businessNumber: INFO.businessNumber, representative: "김대표", address: INFO.address });
     expect((await call<any>(supplier, "/api/supplier/me")).body.data.payout).toMatchObject({ missing: [], bank: { accountNumber: INFO.accountNumber } });
 
-    // 관리자: 입점 정보 · 서류 보기(10분 주소) · 알림 기록
+    // 관리자: 입점 정보 · 서류 사진(서버가 내용을 직접 보냄 — 공개 주소·캐시 없음) · 알림 기록
     const view = await call<any>(admin, `/api/catalog/admin/suppliers/${supplierId}/onboarding`);
     expect(view.body.data).toMatchObject({ username: "haetsal", invite: { status: "used" }, onboarding: { missing: [], docs: { businessLicense: { name: "사업자등록증.jpg" }, bankbook: { name: "통장.png" } } } });
-    const doc = await call<any>(admin, `/api/catalog/admin/suppliers/${supplierId}/documents/bankbook`);
-    expect(doc.body.data.document).toMatchObject({ url: "https://files.test/file-2?expires=600", name: "통장.png" });
-    expect((await call<any>(supplier, "/api/supplier/onboarding/documents/businessLicense")).body.data.document.url).toBe("https://files.test/file-1?expires=600");
+    expect(JSON.stringify(view.body.data)).not.toContain("file-");
+    const doc = await fetchWithAuth(app, admin, `/api/catalog/admin/suppliers/${supplierId}/documents/bankbook`, { method: "GET" });
+    expect(doc.status).toBe(200);
+    expect(doc.headers.get("content-type")).toBe("image/png");
+    expect(doc.headers.get("cache-control")).toBe("private, no-store");
+    expect(doc.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(doc.headers.get("content-disposition")).toContain(`filename*=UTF-8''${encodeURIComponent("통장.png")}`);
+    expect(new Uint8Array(await doc.arrayBuffer())).toEqual(PNG);
+    const own = await fetchWithAuth(app, supplier, "/api/supplier/onboarding/documents/businessLicense", { method: "GET" });
+    expect(own.status).toBe(200);
+    expect(own.headers.get("content-type")).toBe("image/jpeg");
+    expect(new Uint8Array(await own.arrayBuffer())).toEqual(JPEG);
     const changes = await call<any>(admin, "/api/catalog/admin/supplier-profile-changes?scope=all");
     const fields = (changes.body.data.changes as Array<{ fields: string[] }>).flatMap((change) => change.fields);
     expect(fields).toEqual(expect.arrayContaining(["businessLicense", "bankbook", "bank", "csPhone", "taxEmail"]));
@@ -276,6 +296,9 @@ describe("입점 승인 → 축하 메일 → 아이디 만들기 → 입점 정
     expect((await call(user.token, "/api/supplier/onboarding")).status).toBe(403);
     expect((await call(user.token, "/api/catalog/admin/suppliers/x/onboarding")).status).toBe(403);
     expect((await call(null, "/api/catalog/admin/suppliers/x/documents/bankbook")).status).toBe(401);
+    expect((await call(user.token, "/api/catalog/admin/suppliers/x/documents/bankbook")).status).toBe(403);
+    expect((await call(null, "/api/supplier/onboarding/documents/bankbook")).status).toBe(401);
+    expect((await call(user.token, "/api/supplier/onboarding/documents/bankbook")).status).toBe(403);
     expect((await call<any>(null, "/api/supplier-join/info", "POST", {})).body.data.join.status).toBe("invalid");
     expect((await call<any>(admin, "/api/catalog/admin/suppliers/nope/invite", "POST", { email: "a@b.co" })).status).toBe(404);
   });

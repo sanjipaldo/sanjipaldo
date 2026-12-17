@@ -86,7 +86,7 @@ import { getAdminHomeLayout, getMemberStats, resetAdminHomeLayout, saveAdminHome
 import { AdminAccountError, changeOwnAdminPassword, createAdminAccount, deleteAdminAccount, listAdminAccounts, resetAdminPassword } from "../services/admin-accounts";
 import { loadSettlementDirectory, saveSupplierSettlementSettings } from "../services/supplier-settlement";
 import { registerPartnerSupplier } from "../services/partner-supplier";
-import { getSupplierOnboardingAdmin, sendSupplierInvite, supplierDocumentUrl, supplierInviteStates, supplierOnboardingSummaries } from "../services/supplier-onboarding";
+import { getSupplierOnboardingAdmin, readSupplierDocument, sendSupplierInvite, supplierDocumentHeaders, supplierInviteStates, supplierOnboardingSummaries } from "../services/supplier-onboarding";
 import { SHIPPING_RATE_TYPES, SHIPPING_UNIT_LABELS, validateRateTiers } from "../services/shipping-rates";
 import { getBaljuoraHomeSummary } from "../services/baljuora-sync";
 import { StorageError, storagePut } from "../services/s3_storage";
@@ -808,11 +808,11 @@ catalogRouter.get("/admin/suppliers/:id/onboarding", adminRoute, async (c) => {
   }
 });
 
-// 서류 사진 보기: 10분짜리 서명 주소(공개 주소로 내보내지 않음)
+// 서류 사진 보기: 로그인한 관리자에게만 사진 내용을 직접 보냄(공개 주소 없음 · 캐시 안 함)
 catalogRouter.get("/admin/suppliers/:id/documents/:kind", adminRoute, async (c) => {
-  c.header("Cache-Control", "no-store");
   try {
-    return c.json(apiSuccess({ document: await supplierDocumentUrl(c.req.param("id"), c.req.param("kind")) }));
+    const file = await readSupplierDocument(c.req.param("id"), c.req.param("kind"), "admin");
+    return c.body(file.bytes, 200, supplierDocumentHeaders(file));
   } catch (error) {
     return errorResponse(c, error);
   }

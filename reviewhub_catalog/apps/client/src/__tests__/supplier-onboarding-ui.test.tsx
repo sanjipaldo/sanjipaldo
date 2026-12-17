@@ -26,13 +26,17 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import { SupplierJoinPage, takeJoinToken } from "@/pages/supplier/SupplierJoinPage";
-import { OnboardingForm, SupplierOnboardingGate, onboardingSnoozed } from "@/pages/supplier/supplier-onboarding";
+import { OnboardingForm, SupplierOnboardingCard, SupplierOnboardingGate, onboardingSnoozed } from "@/pages/supplier/supplier-onboarding";
 import { BookmarkButton, SUPPLIER_TOUR_STEPS, SupplierStartCard, SupplierTour, tourDoneHere } from "@/pages/supplier/supplier-tour";
 import { SupplierOnboardingAdminModal } from "@/pages/admin/supplier-onboarding-admin";
 
 type Call = { url: string; method: string; body: unknown };
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(status < 400 ? { ok: true, data } : { ok: false, error: { message: data } }), { status, headers: { "Content-Type": "application/json" } });
+}
+/** 서류 사진 응답: 서버가 사진 내용을 직접 보냄(공개 주소 없음) */
+function image(type = "image/jpeg") {
+  return new Response(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], { type }), { status: 200, headers: { "Content-Type": type } });
 }
 function stubApi(handler: (url: string, method: string, body: unknown) => Response | undefined) {
   const calls: Call[] = [];
@@ -272,7 +276,7 @@ describe("입점 정보(처음 로그인)", () => {
   it("다 쓰고 서류가 있으면 PUT /supplier/onboarding 으로 한 번에 저장", async () => {
     const saved = view({ missing: [], submittedAt: "2026-12-17T02:00:00.000Z" });
     const calls = stubApi((url, method) => {
-      if (url.includes("/api/supplier/onboarding/documents/")) return json({ document: { url: "https://files.example/doc.jpg", name: "doc.jpg" } });
+      if (url.includes("/api/supplier/onboarding/documents/")) return image();
       if (url.endsWith("/api/supplier/onboarding") && method === "PUT") return json({ onboarding: saved, changed: ["businessNumber"] });
       return undefined;
     });
@@ -284,8 +288,32 @@ describe("입점 정보(처음 로그인)", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved, ["businessNumber"]));
     const put = calls.find((call) => call.method === "PUT");
     expect(put?.body).toMatchObject({ businessNumber: "123-45-67891", representative: "김대표", mobile: "010-1234-5678", taxEmail: "tax@example.com", bankName: "농협은행", accountNumber: "301-0000-0000-01", accountHolder: "봄빛농장", homepage: "" });
-    // 이미 올린 서류는 짧은 보기 주소로 작은 그림
+    // 이미 올린 서류는 서버에서 사진 내용을 받아 작은 그림(이 화면 안 그림 주소)
     await waitFor(() => expect(document.querySelectorAll(".sob-doc-thumb img")).toHaveLength(2));
+    expect(calls.filter((call) => call.method === "GET" && call.url.includes("/api/supplier/onboarding/documents/")).map((call) => call.url.split("/").at(-1)).sort()).toEqual(["bankbook", "businessLicense"]);
+  });
+
+  it("내 정보 '통장 사본 보기': 누르자마자 새 창 → 서버가 보낸 사진을 그 창에, 못 받으면 창을 닫고 알림", async () => {
+    const win = { location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockImplementation(() => win as unknown as Window);
+    let fail = false;
+    stubApi((url) => {
+      if (url.endsWith("/api/supplier/onboarding/documents/bankbook")) return fail ? json("통장 사본을(를) 불러오지 못했어요. 잠시 후 다시 열어 주세요.", 502) : image("image/png");
+      return undefined;
+    });
+    try {
+      render(<SupplierOnboardingCard view={view({ docs: { bankbook: { ...DOC, kind: "bankbook", name: "bank.png", type: "image/png" } } })} onSaved={vi.fn()} />);
+      expect(screen.getByText("사업자등록증 미등록")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "통장 사본 보기" }));
+      expect(open).toHaveBeenCalledWith("about:blank", "_blank");
+      await waitFor(() => expect(win.location.href).toBe("blob:preview"));
+      fail = true;
+      fireEvent.click(screen.getByRole("button", { name: "통장 사본 보기" }));
+      await waitFor(() => expect(win.close).toHaveBeenCalled());
+      expect(toastMock.error).toHaveBeenCalledWith("통장 사본을(를) 불러오지 못했어요. 잠시 후 다시 열어 주세요.");
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it("입점 축하 메일로 만든 계정은 닫을 수 없고(로그아웃만), 예전 공급사는 '나중에 할게요' → 하루 동안 다시 안 뜸", () => {
@@ -396,21 +424,32 @@ describe("관리자 공급사 관리 → '입점 정보' 창", () => {
     updatedAt: "2026-12-17T02:00:00.000Z"
   });
 
-  it("공급사가 낸 정보·계좌·서류 사진(짧은 보기 주소)과 아이디를 보여 줘요", async () => {
+  it("공급사가 낸 정보·계좌·서류 사진(서버가 보낸 사진 내용)과 아이디를 보여 주고, 닫으면 그림 주소를 풀어 줘요", async () => {
+    const made: string[] = [];
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, {
+      createObjectURL: vi.fn((file: Blob) => { made.push(`blob:doc-${made.length + 1}-${file.type}`); return made.at(-1) as string; }),
+      revokeObjectURL: revoke
+    }));
     const calls = stubApi((url) => {
       if (url.endsWith("/api/catalog/admin/suppliers/sup-1/onboarding")) return json({ supplierId: "sup-1", onboarding: FILLED, invite: { status: "used", email: "boss@example.com", sentAt: "2026-12-16T01:00:00.000Z", sentBy: "관리자", expiresAt: "2026-12-30T01:00:00.000Z", usedAt: "2026-12-17T01:00:00.000Z", username: "bomfarm", sendCount: 1 }, username: "bomfarm", joinEnabled: true });
-      if (url.includes("/api/catalog/admin/suppliers/sup-1/documents/")) return json({ document: { url: `https://files.example/${url.split("/").at(-1)}.jpg` } });
+      if (url.endsWith("/api/catalog/admin/suppliers/sup-1/documents/businessLicense")) return image("image/jpeg");
+      if (url.endsWith("/api/catalog/admin/suppliers/sup-1/documents/bankbook")) return image("image/png");
       return undefined;
     });
-    render(<SupplierOnboardingAdminModal supplier={{ id: "sup-1", name: "봄빛농장" }} onClose={vi.fn()} />);
+    const { unmount } = render(<SupplierOnboardingAdminModal supplier={{ id: "sup-1", name: "봄빛농장" }} onClose={vi.fn()} />);
     expect(await screen.findByText("공급사 센터 아이디 bomfarm")).toBeTruthy();
     expect(screen.getByText("123-45-67891")).toBeTruthy();
     expect(screen.getByText("tax@example.com")).toBeTruthy();
     expect(screen.getByText("농협은행 301-0000-0000-01 · 예금주 봄빛농장")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /입점 축하 메일/ })).toBeNull();
-    await waitFor(() => expect((screen.getByAltText("사업자등록증") as HTMLImageElement).src).toBe("https://files.example/businessLicense.jpg"));
-    expect((screen.getByAltText("통장 사본") as HTMLImageElement).src).toBe("https://files.example/bankbook.jpg");
+    await waitFor(() => expect((screen.getByAltText("사업자등록증") as HTMLImageElement).getAttribute("src")).toMatch(/^blob:doc-\d-image\/jpeg$/));
+    await waitFor(() => expect((screen.getByAltText("통장 사본") as HTMLImageElement).getAttribute("src")).toMatch(/^blob:doc-\d-image\/png$/));
     expect(calls.filter((call) => call.url.includes("/documents/"))).toHaveLength(2);
+    // 크게 보기도 같은 그림 주소(공개 주소 없음)
+    expect(screen.getByRole("link", { name: "통장 사본 크게 보기" }).getAttribute("href")).toMatch(/^blob:doc-/);
+    unmount();
+    expect(revoke.mock.calls.map(([url]) => url).sort()).toEqual([...made].sort());
   });
 
   it("아직 아이디가 없으면 축하 메일 보내기 → 링크 복사, 비어 있는 칸은 '빠진 칸'", async () => {

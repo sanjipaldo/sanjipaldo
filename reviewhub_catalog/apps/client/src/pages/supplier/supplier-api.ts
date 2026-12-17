@@ -303,9 +303,11 @@ export async function uploadSupplierDocument(kind: SupplierDocKind, file: File) 
   return data.document;
 }
 
-/** 올린 서류 보기 주소(10분짜리) */
-export async function supplierDocumentUrl(kind: SupplierDocKind) {
-  return (await supplierGet<{ document: { url: string; name: string } }>(`/onboarding/documents/${kind}`)).document;
+/** 올린 서류 사진(자기 서류만) — 서버가 로그인을 확인하고 사진 내용을 직접 보냄(공개 주소 없음) */
+export async function supplierDocumentImage(kind: SupplierDocKind) {
+  const response = await apiFetch(`/supplier/onboarding/documents/${kind}`, { silent: true });
+  if (!response.ok) await supplierRead<never>(response); // 서버가 보낸 문구로 오류
+  return response.blob();
 }
 
 export async function uploadSupplierImage(file: File) {

@@ -30,7 +30,7 @@ import {
 import { listSupplierOrders, parseSalesOrderQuery, supplierRecentOrders } from "../services/sales-orders";
 import { StorageError, storagePut } from "../services/s3_storage";
 import { saveSupplierPayoutProfile, supplierPayoutProfile } from "../services/supplier-profile";
-import { getSupplierOnboarding, markSupplierTourDone, saveSupplierOnboarding, supplierDocumentUrl, uploadSupplierDocument } from "../services/supplier-onboarding";
+import { getSupplierOnboarding, markSupplierTourDone, readSupplierDocument, saveSupplierOnboarding, supplierDocumentHeaders, uploadSupplierDocument } from "../services/supplier-onboarding";
 import { livePopups } from "../services/site-popups";
 
 declare module "hono" {
@@ -162,10 +162,11 @@ supplierRouter.post("/onboarding/documents/:kind", supplierAuth, async (c) => {
   }
 });
 
-// 올린 서류 다시 보기(10분짜리 주소, 자기 서류만)
+// 올린 서류 다시 보기(자기 서류만) — 사진 내용을 직접 보냄(공개 주소 없음 · 캐시 안 함)
 supplierRouter.get("/onboarding/documents/:kind", supplierAuth, async (c) => {
   try {
-    return c.json(apiSuccess({ document: await supplierDocumentUrl(c.var.supplierContext.supplier.id, c.req.param("kind")) }));
+    const file = await readSupplierDocument(c.var.supplierContext.supplier.id, c.req.param("kind"), "supplier");
+    return c.body(file.bytes, 200, supplierDocumentHeaders(file));
   } catch (error) {
     return errorResponse(c, error);
   }

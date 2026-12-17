@@ -1,5 +1,5 @@
 // 관리자 공급사 관리 → '입점 정보'(2026-12-17 관리자 요청 "공급사가 다 쓰면 그 데이터도 마스터 관리자 페이지에 들어오게"):
-// 공급사가 첫 로그인 때 낸 사업자 정보·연락처·세금계산서 이메일·정산 계좌와 사업자등록증·통장 사본 사진(볼 때마다 10분짜리 주소)을 보고,
+// 공급사가 첫 로그인 때 낸 사업자 정보·연락처·세금계산서 이메일·정산 계좌와 사업자등록증·통장 사본 사진(공개 주소 없이 서버가 관리자에게만 사진 내용을 보냄)을 보고,
 // 아직 아이디가 없으면 입점 축하 메일(아이디·비밀번호 만들기 링크)을 보내거나 다시 보냅니다.
 import { useCallback, useEffect, useState } from "react";
 import { Copy, ExternalLink, FileImage, Mail, PartyPopper, ShieldCheck } from "lucide-react";
@@ -35,14 +35,26 @@ function timeText(iso: string | null | undefined) {
 function DocPreview({ supplierId, kind, has }: { supplierId: string; kind: SupplierDocKind; has: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  // 서버가 로그인한 관리자에게만 사진 내용을 보냄(공개 주소 없음) → 이 화면 안 그림 주소(blob:)로 보여 주고 닫으면 풀어 줌
   useEffect(() => {
     if (!has) return;
     let active = true;
+    let made: string | null = null;
     void apiFetch(`/catalog/admin/suppliers/${encodeURIComponent(supplierId)}/documents/${kind}`, { silent: true })
-      .then((response) => readData<{ document: { url: string } }>(response))
-      .then((data) => { if (active) setUrl(data.document.url); })
+      .then(async (response) => {
+        if (!response.ok) await readData<never>(response); // 서버가 보낸 문구로 오류
+        return response.blob();
+      })
+      .then((image) => {
+        if (!active) return;
+        made = URL.createObjectURL(image);
+        setUrl(made);
+      })
       .catch(() => { if (active) setFailed(true); });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      if (made) URL.revokeObjectURL(made);
+    };
   }, [supplierId, kind, has]);
   if (!has) return <div className="soa-doc is-missing"><FileImage size={26} aria-hidden="true" /><span>{SUPPLIER_DOC_LABELS[kind]}<br />아직 안 올림</span></div>;
   return (

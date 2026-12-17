@@ -10,6 +10,7 @@ const honoNodeVercel = serverRequire.resolve("@hono/node-server/vercel").replace
 
 const blobStorage = path.join(__dirname, "blob-storage.ts");
 const backupStorage = path.join(__dirname, "backup-storage.ts");
+const privateStorage = path.join(__dirname, "private-storage.ts");
 
 export default defineConfig({
   root: path.join(root, "apps/server"),
@@ -22,6 +23,8 @@ export default defineConfig({
         if (/(^|\/)s3_storage(\.ts)?$/.test(source)) return blobStorage;
         // DB 백업 저장소도 비공개 Vercel Blob 모듈로 바꿔 끼웁니다.
         if (/(^|\/)backup_storage(\.ts)?$/.test(source)) return backupStorage;
+        // 공급사 입점 서류(사업자등록증·통장 사본)는 공개 주소 없는 비공개 Blob 모듈로 바꿔 끼웁니다.
+        if (/(^|\/)private_file_storage(\.ts)?$/.test(source)) return privateStorage;
         return null;
       }
     }

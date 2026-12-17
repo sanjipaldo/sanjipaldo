@@ -5,7 +5,8 @@
 // ② 공급사가 만든 아이디·비밀번호 = 공급사 센터 로그인 계정(createSupplierAccount 그대로 — 관리자 공급사 관리에도 바로 보임)
 // ③ 처음 로그인하면 입점 정보를 모두 받음(글자 칸 + 사업자등록증·통장 사본 사진). 사업자등록번호·정산 계좌는 원래 자리
 //    (suppliers.businessNumber · 거래명세서 입금 계좌)에, 대표자·사업장 주소는 공급사 관리 칸에, 나머지는 키-값 저장소에 둡니다.
-//    서류 사진은 공개 주소로 내보내지 않고, 볼 때마다 서버가 짧은(10분) 서명 주소를 만들어 관리자·그 공급사에게만 줍니다.
+//    서류 사진은 비공개 저장소(private_file_storage — Vercel은 비공개 Blob)에 두고 공개 주소를 만들지 않습니다.
+//    볼 때마다 서버가 로그인(관리자 또는 그 공급사)을 확인하고 사진 내용을 직접 보냅니다(캐시 안 함).
 // ④ 사용법 둘러보기를 끝낸 때(tourDoneAt) — 다른 기기에서 다시 뜨지 않게
 // 저장 자리(마이그레이션 없음): baljuora_sync_store "supplier_invite:<공급사 id>" · "supplier_onboarding:<공급사 id>"
 // 로그(console)에는 이메일·토큰·계좌·사업자등록번호를 남기지 않습니다.
@@ -38,7 +39,7 @@ import { env } from "../_core/env";
 import { baljuoraSyncStore, supplierAccounts, suppliers } from "../db/schema";
 import { mailButton, mailCard, mailDocument, SITE_URL } from "./mail-design";
 import { sendServiceMail } from "./partner-mail";
-import { StorageError, storageGet, storagePut, storageSignDownloadUrl } from "./s3_storage";
+import { privateFilePut, privateFileRead, StorageError } from "./private_file_storage";
 import { createSupplierAccount, type SupplierContext } from "./supplier-portal";
 import { getSupplierBankAccount, saveSupplierBankAccount } from "./supplier-invoice";
 import { inviteView, readInvite, readInvites, writeInvite, type InviteRecord } from "./supplier-invite-store";
@@ -46,7 +47,6 @@ import { recordProfileChange } from "./supplier-profile";
 import { loadSettlementDirectory } from "./supplier-settlement";
 
 const ONBOARDING_PREFIX = "supplier_onboarding:";
-const DOC_URL_SECONDS = 600;
 
 function fail(message: string, status = 400): never {
   throw new DatabaseError("DATABASE_QUERY_FAILED", message, status);
@@ -330,23 +330,10 @@ export async function completeSupplierJoin(input: { token: unknown; username: un
 // ── 서류 저장소(시험에서 바꿔 끼움) ─────────────────────────────────────
 export type SupplierDocStorage = {
   put: (key: string, bytes: Uint8Array, contentType: string, userId: string | null) => Promise<{ id: string }>;
-  url: (fileId: string, seconds: number) => Promise<string>;
+  read: (fileId: string) => Promise<{ bytes: Uint8Array; contentType: string }>;
 };
 
-const realStorage: SupplierDocStorage = {
-  put: async (key, bytes, contentType, userId) => storagePut(key, bytes, contentType, { userId }),
-  url: async (fileId, seconds) => {
-    const file = await storageGet(fileId);
-    if (file.status !== "uploaded") fail("파일을 아직 받지 못했어요. 다시 올려 주세요.", 404);
-    try {
-      return (await storageSignDownloadUrl(file.downloadUrl, seconds)).expiredUrl;
-    } catch (error) {
-      // 서명 주소를 못 만들면 원래 주소(추측할 수 없는 경로)를 관리자·그 공급사에게만 줍니다.
-      console.warn("[supplier-docs] sign failed", error instanceof Error ? error.message : String(error));
-      return file.downloadUrl;
-    }
-  }
-};
+const realStorage: SupplierDocStorage = { put: privateFilePut, read: privateFileRead };
 let docStorage: SupplierDocStorage = realStorage;
 
 export function setSupplierDocStorageForTest(storage: SupplierDocStorage | null) {
@@ -409,14 +396,41 @@ export async function uploadSupplierDocument(context: SupplierContext, kind: unk
   return docView(docKind, record.docs[docKind]) as SupplierDocView;
 }
 
-/** 서류 사진 보기 주소(10분) — 관리자 또는 그 공급사만 부름 */
-export async function supplierDocumentUrl(supplierId: string, kind: unknown) {
+export type SupplierDocumentFile = { kind: SupplierDocKind; name: string; type: string; bytes: Uint8Array<ArrayBuffer> };
+
+/** 서류 사진 내용 — 관리자 또는 그 공급사만 부름(라우트가 로그인 확인). 공개 주소는 만들지 않음 */
+export async function readSupplierDocument(supplierId: string, kind: unknown, viewer: "admin" | "supplier"): Promise<SupplierDocumentFile> {
   if (!(SUPPLIER_DOC_KINDS as readonly unknown[]).includes(kind)) fail("서류 종류를 확인해 주세요.", 404);
   const docKind = kind as SupplierDocKind;
   const record = (await readOnboarding(supplierId)).docs?.[docKind];
   if (!record?.fileId) fail(`${SUPPLIER_DOC_LABELS[docKind]}을(를) 아직 올리지 않았어요.`, 404);
-  const url = await docStorage.url(record.fileId, DOC_URL_SECONDS);
-  return { kind: docKind, url, name: record.name, type: record.type, size: record.size, uploadedAt: record.uploadedAt, expiresAt: new Date(Date.now() + DOC_URL_SECONDS * 1000).toISOString() };
+  let file: { bytes: Uint8Array; contentType: string };
+  try {
+    file = await docStorage.read(record.fileId);
+  } catch (error) {
+    if (error instanceof StorageError) fail(`${SUPPLIER_DOC_LABELS[docKind]}을(를) 불러오지 못했어요. 잠시 후 다시 열어 주세요.`, error.status === 404 ? 404 : 502);
+    throw error;
+  }
+  // 올릴 때 확인한 사진 종류(JPG·PNG)로만 보냄 — 내용이 사진이 아니면 보내지 않음
+  const type = sniffImageType(file.bytes);
+  if (!type) fail(`${SUPPLIER_DOC_LABELS[docKind]} 파일이 사진이 아니에요. 다시 올려 주세요.`, 404);
+  console.info(`[supplier-docs] ${docKind} viewed by ${viewer} for supplier ${supplierId.slice(0, 8)}`);
+  return { kind: docKind, name: record.name, type, bytes: new Uint8Array(file.bytes) };
+}
+
+/** 서류 사진 응답 머리 — 저장·캐시하지 않고, 사진으로만 열림 */
+export function supplierDocumentHeaders(file: SupplierDocumentFile): Record<string, string> {
+  const fallback = `${file.kind}.${file.type === "image/png" ? "png" : "jpg"}`;
+  // RFC 5987: encodeURIComponent가 남기는 ' ( ) * 도 바꿔 적음(' 는 filename* 구분 기호)
+  const encodedName = encodeURIComponent(file.name || fallback).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return {
+    "Content-Type": file.type,
+    "Content-Length": String(file.bytes.byteLength),
+    "Content-Disposition": `inline; filename="${fallback}"; filename*=UTF-8''${encodedName}`,
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
+  };
 }
 
 // ── 입점 정보 보기 · 저장 ─────────────────────────────────────────────

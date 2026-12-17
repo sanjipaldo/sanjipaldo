@@ -24,7 +24,7 @@ import {
   type SupplierInfoField,
   type SupplierOnboardingView
 } from "@repo/shared/supplier-onboarding";
-import { supplierDocumentUrl, supplierPut, uploadSupplierDocument } from "./supplier-api";
+import { supplierDocumentImage, supplierPut, uploadSupplierDocument } from "./supplier-api";
 import "./supplier-onboarding.css";
 
 type TextKey = SupplierInfoField | "businessNumber" | "bankName" | "accountNumber" | "accountHolder";
@@ -102,13 +102,15 @@ function DocField({ kind, doc, onUploaded, error }: { kind: SupplierDocKind; doc
   const [preview, setPreview] = useState<string | null>(null);
   const label = SUPPLIER_DOC_LABELS[kind];
 
-  // 이미 올린 사진은 짧은 보기 주소를 받아 작은 그림으로(올린 직후에는 고른 파일 그대로)
+  // 이미 올린 사진은 서버에서 내용을 받아 작은 그림으로(올린 직후에는 고른 파일 그대로) — 공개 주소 없음
   useEffect(() => {
     if (!doc || preview) return;
     let active = true;
-    void supplierDocumentUrl(kind).then((result) => { if (active) setPreview(result.url); }).catch(() => undefined);
+    void supplierDocumentImage(kind).then((image) => { if (active) setPreview(URL.createObjectURL(image)); }).catch(() => undefined);
     return () => { active = false; };
   }, [doc, kind, preview]);
+  // 바꾸거나 화면을 닫으면 예전 그림 주소(blob:)를 풀어 줌
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
   const pick = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -358,13 +360,15 @@ function InfoRow({ label, value, wide }: { label: string; value: ReactNode; wide
 function DocChip({ kind, doc }: { kind: SupplierDocKind; doc: SupplierDocView | undefined }) {
   const [busy, setBusy] = useState(false);
   const open = async () => {
-    // 새 창은 누른 바로 그때 열어야 막히지 않아요(주소는 받은 뒤 채움)
+    // 새 창은 누른 바로 그때 열어야 막히지 않아요(사진은 받은 뒤 채움)
     const win = window.open("about:blank", "_blank");
     setBusy(true);
     try {
-      const result = await supplierDocumentUrl(kind);
-      if (win) win.location.href = result.url;
-      else window.location.href = result.url;
+      const url = URL.createObjectURL(await supplierDocumentImage(kind));
+      if (win) win.location.href = url;
+      else window.location.href = url;
+      // 새 창이 사진을 다 읽은 뒤 그림 주소를 풀어 줌
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (failure) {
       win?.close();
       toast.error(failure instanceof Error ? failure.message : "서류를 열지 못했어요.");
