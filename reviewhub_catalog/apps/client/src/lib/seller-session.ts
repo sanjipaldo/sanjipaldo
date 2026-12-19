@@ -6,7 +6,8 @@ import { apiFetch } from "@/lib/api";
 import { apiUrl } from "@/lib/api-base";
 import type { SellerMeView, SellerStatusView } from "@repo/shared/keyword-analysis";
 
-export type SellerLoginReason = "price" | "keyword" | "menu";
+// 로그인 창을 연 까닭(창 첫 줄 글·혜택 줄이 바뀜). 2026-12-19 네 번째 요청: 백과사전·입점 신청도 카카오 회원만.
+export type SellerLoginReason = "price" | "keyword" | "menu" | "encyclopedia" | "partner";
 export const SELLER_LOGIN_EVENT = "doogo:seller-login";
 export const SELLER_ACCOUNT_EVENT = "doogo:seller-account";
 
@@ -45,6 +46,28 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+/** 지금 알고 있는 셀러 상태(이벤트 처리처럼 화면을 다시 그리기 전에 읽을 때) */
+export function sellerStatusNow(): SellerStatusView | null {
+  return store.status;
+}
+
+// 상태를 받을 때까지 기다리는 약속(한 번만 만듦) — 백과사전 잠금(seller-lock.tsx)이 React use()로 화면을 잠깐 멈춰 둘 때 씁니다.
+let statusWait: Promise<void> | null = null;
+export function waitForSellerStatus(): Promise<void> {
+  if (statusWait) return statusWait;
+  statusWait = new Promise<void>((resolve) => {
+    const check = () => {
+      if (!store.status && !store.failed) return;
+      listeners.delete(check);
+      resolve();
+    };
+    listeners.add(check);
+    if (!store.loading) void refreshSellerStatus();
+    check();
+  });
+  return statusWait;
+}
+
 // 화면이 처음 쓸 때 한 번 받습니다.
 export function useSellerStatus() {
   const snapshot = useSyncExternalStore(subscribe, () => store, () => store);
@@ -80,6 +103,26 @@ export function sellerKakaoLoginUrl(returnPath?: string) {
 
 export function startKakaoLogin(returnPath?: string) {
   window.location.assign(sellerKakaoLoginUrl(returnPath));
+}
+
+// 입점 신청(2026-12-19 네 번째 요청 "입점하는 것조차 회원가입을 하고 신청"): 로그인하고 돌아오면 신청서가 바로 열리게
+// 돌아올 주소에 ?open=partner를 붙입니다. 공개 화면 틀(PublicCatalog PageFrame)이 회원이면 신청서를 열고 이 표시를 지웁니다.
+export const PARTNER_OPEN_PARAM = "open";
+export const PARTNER_OPEN_VALUE = "partner";
+
+export function partnerReturnPath() {
+  const params = new URLSearchParams(window.location.search);
+  params.set(PARTNER_OPEN_PARAM, PARTNER_OPEN_VALUE);
+  return `${window.location.pathname}?${params.toString()}`;
+}
+
+/** 주소에 입점 신청 표시(?open=partner)가 있으면 그 표시를 뺀 나머지 쿼리(…?a=1 또는 "")를, 없으면 null */
+export function searchWithoutPartnerOpen(search: string): string | null {
+  const params = new URLSearchParams(search);
+  if (params.get(PARTNER_OPEN_PARAM) !== PARTNER_OPEN_VALUE) return null;
+  params.delete(PARTNER_OPEN_PARAM);
+  const rest = params.toString();
+  return rest ? `?${rest}` : "";
 }
 
 export type SellerLoginResult = "welcome" | "ok" | "cancel" | "blocked" | "expired" | "error" | "unready";

@@ -1,0 +1,95 @@
+/* 백과사전 회원 잠금 화면(2026-12-19 네 번째 요청 — 카카오 회원만 백과사전, seller-lock.tsx).
+   가운데 카드 하나: 3D 책 + 자물쇠 · 둘레에 품목 그림 · 제목 · 세 가지 볼 수 있는 것 · 카카오 버튼 · 다른 화면 링크.
+   농축수산은 연두, 건강식품은 보라 톤. 그림 효과(그림자 필터)는 넣지 않습니다(휴대폰 그리기 속도). */
+.enc-lock-page { display: flex; justify-content: center; padding-top: 28px; padding-bottom: 56px; }
+.enc-lock {
+  --lock-tone: #2f6f1f;
+  --lock-pale: #eaf7df;
+  --lock-glow: rgba(159, 232, 112, .55);
+  --lock-tile: #f4f8ef;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: min(660px, 100%);
+  padding: 30px 32px 26px;
+  overflow: hidden;
+  border: 1px solid #e3e8de;
+  border-radius: 28px;
+  background: #ffffff;
+  box-shadow: 0 22px 50px rgba(14, 15, 12, .08);
+  text-align: center;
+}
+.enc-lock-page.is-health .enc-lock { --lock-tone: #5b34a6; --lock-pale: #f2ebfd; --lock-glow: rgba(190, 160, 250, .5); --lock-tile: #f7f3fd; }
+.enc-lock::before { content: ""; position: absolute; inset: 0 0 auto; height: 230px; background: linear-gradient(180deg, var(--lock-pale), rgba(255, 255, 255, 0)); pointer-events: none; }
+.enc-lock > * { position: relative; }
+
+/* 위 그림: 가운데 책 + 오른쪽 아래 자물쇠 받침 · 둘레 품목 4개 */
+.enc-lock-art { width: 280px; height: 168px; flex: 0 0 auto; }
+.enc-lock-glow { position: absolute; top: 50%; left: 50%; width: 176px; height: 176px; border-radius: 50%; background: radial-gradient(circle, var(--lock-glow) 0%, rgba(255, 255, 255, 0) 68%); transform: translate(-50%, -50%); }
+.enc-lock-main { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -54%); }
+.enc-lock-badge { position: absolute; top: calc(50% + 10px); left: calc(50% + 22px); display: grid; place-items: center; width: 56px; height: 56px; border: 1px solid #eef0ec; border-radius: 18px; background: #ffffff; box-shadow: 0 10px 22px rgba(14, 15, 12, .14); }
+.enc-lock-float { position: absolute; }
+.enc-lock-float.is-1 { top: 10px; left: 8px; transform: rotate(-12deg); }
+.enc-lock-float.is-2 { top: 2px; right: 12px; transform: rotate(10deg); }
+.enc-lock-float.is-3 { bottom: 2px; left: 30px; width: 44px; height: 44px; transform: rotate(9deg); }
+.enc-lock-float.is-4 { right: 26px; bottom: 6px; width: 46px; height: 46px; transform: rotate(-8deg); }
+
+.enc-lock-eyebrow { display: inline-flex; align-items: center; min-height: 28px; padding: 4px 12px; border-radius: 999px; color: var(--lock-tone); background: var(--lock-pale); font-size: 12.5px; font-weight: 800; }
+.enc-lock h1 { margin: 0; color: #0e0f0c; font-size: 28px; font-weight: 800; line-height: 1.32; letter-spacing: -.03em; word-break: keep-all; }
+.enc-lock-lead { max-width: 500px; margin: -2px 0 0; color: #454745; font-size: 15px; line-height: 1.65; word-break: keep-all; }
+.enc-lock-lead b { color: #0e0f0c; }
+
+.enc-lock-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: 100%; margin: 4px 0 2px; padding: 0; list-style: none; }
+.enc-lock-features li { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; padding: 16px 10px 14px; border-radius: 18px; background: var(--lock-tile); }
+.enc-lock-features li > span { display: grid; gap: 3px; min-width: 0; }
+.enc-lock-features b { color: #0e0f0c; font-size: 15px; font-weight: 800; }
+.enc-lock-features small { color: #5d605a; font-size: 12.5px; line-height: 1.45; word-break: keep-all; }
+
+.enc-lock-button { max-width: 380px; margin-top: 4px; }
+.enc-lock-button.is-pending { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 54px; padding: 12px 18px; border: 0; border-radius: 12px; color: #2a2412; background: #ffd75e; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; }
+.enc-lock-note { margin: -4px 0 0; color: #868685; font-size: 12.5px; line-height: 1.55; word-break: keep-all; }
+.enc-lock-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 6px; width: 100%; margin-top: 4px; padding-top: 14px; border-top: 1px dashed #e3e8de; }
+.enc-lock-links a { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 12px; border-radius: 10px; color: #454745; font-size: 13.5px; font-weight: 700; text-decoration: none; }
+.enc-lock-links a:hover { color: #0e0f0c; background: #f2f4f1; }
+
+@media (max-width: 720px) {
+  .enc-lock-page { padding-top: 14px; padding-bottom: 32px; }
+  .enc-lock { gap: 12px; padding: 22px 16px 18px; border-radius: 22px; }
+  .enc-lock-art { width: 240px; height: 144px; }
+  .enc-lock-main { width: 92px; height: 92px; }
+  .enc-lock-badge { top: calc(50% + 6px); left: calc(50% + 18px); width: 48px; height: 48px; border-radius: 15px; }
+  .enc-lock-badge .p3d { width: 34px; height: 34px; }
+  .enc-lock-float { width: 44px; height: 44px; }
+  .enc-lock-float.is-3, .enc-lock-float.is-4 { width: 38px; height: 38px; }
+  .enc-lock h1 { font-size: 22px; }
+  .enc-lock-lead { font-size: 14px; }
+  /* 휴대폰은 세 가지를 줄로(그림 왼쪽 · 글 오른쪽) */
+  .enc-lock-features { grid-template-columns: 1fr; gap: 8px; }
+  .enc-lock-features li { flex-direction: row; gap: 12px; padding: 10px 14px; border-radius: 14px; text-align: left; }
+  .enc-lock-features li .p3d { width: 34px; height: 34px; flex: 0 0 auto; }
+  .enc-lock-features b { font-size: 14px; }
+}
+
+@media (max-width: 360px) {
+  .enc-lock { padding: 20px 12px 16px; }
+  .enc-lock h1 { font-size: 20px; }
+  .enc-lock-art { width: 220px; }
+}
+
+/* 다크 모드: 카드·띠·받침을 남색 면으로 */
+html[data-theme="dark"] .enc-lock { --lock-pale: rgba(159, 232, 112, .12); --lock-glow: rgba(159, 232, 112, .22); --lock-tile: #1a2331; border-color: #2a3446; background: #131b28; box-shadow: 0 22px 50px rgba(0, 0, 0, .4); }
+html[data-theme="dark"] .enc-lock-page.is-health .enc-lock { --lock-pale: rgba(190, 160, 250, .14); --lock-glow: rgba(190, 160, 250, .24); }
+html[data-theme="dark"] .enc-lock::before { background: linear-gradient(180deg, var(--lock-pale), rgba(19, 27, 40, 0)); }
+html[data-theme="dark"] .enc-lock-glow { background: radial-gradient(circle, var(--lock-glow) 0%, rgba(19, 27, 40, 0) 68%); }
+html[data-theme="dark"] .enc-lock-badge { border-color: #2a3446; background: #1a2331; box-shadow: 0 10px 22px rgba(0, 0, 0, .45); }
+html[data-theme="dark"] .enc-lock-eyebrow { color: #c6f6a3; }
+html[data-theme="dark"] .enc-lock-page.is-health .enc-lock-eyebrow { color: #d9c8ff; }
+html[data-theme="dark"] .enc-lock h1, html[data-theme="dark"] .enc-lock-lead b, html[data-theme="dark"] .enc-lock-features b { color: #f1f4f8; }
+html[data-theme="dark"] .enc-lock-lead { color: #c3cbd6; }
+html[data-theme="dark"] .enc-lock-features small, html[data-theme="dark"] .enc-lock-note { color: #a9b4c3; }
+html[data-theme="dark"] .enc-lock-links { border-top-color: #2a3446; }
+html[data-theme="dark"] .enc-lock-links a { color: #c3cbd6; }
+html[data-theme="dark"] .enc-lock-links a:hover { color: #f1f4f8; background: #1a2331; }
+html[data-theme="dark"] .enc-lock-button.is-pending { color: #2a2412; background: #ffd75e; }

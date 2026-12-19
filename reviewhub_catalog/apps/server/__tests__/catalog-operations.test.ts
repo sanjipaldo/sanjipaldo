@@ -12,11 +12,16 @@ const IDS = ["op-1", "op-2", "op-3"];
 // 2026-11-16(월) 낮 12시(한국 시각): 일요일·공휴일이 아니라 선과장 "정상운영"입니다.
 const NOW = Date.parse("2026-11-16T03:00:00Z");
 
+// 해마다 돌려줄 공휴일(nager.at 흉내) — 쉬는 날 시험에서 채웁니다.
+let holidaysByYear: Record<number, Array<{ date: string; localName: string }>> = {};
+let holidaysDown = false;
+
 const fakeFetch = vi.fn(async (input: string | URL | Request) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   if (url.startsWith("https://ipwho.is/")) return Response.json({ success: true, city: "Seoul", country_code: "KR", latitude: 37.56, longitude: 126.97 });
   if (url.startsWith("https://api.open-meteo.com/")) return Response.json({ current: { time: "2026-11-16T12:00", temperature_2m: 3.4, weather_code: 1 } });
-  if (url.startsWith("https://date.nager.at/")) return Response.json([]);
+  if (url.startsWith("https://date.nager.at/") && holidaysDown) throw new Error("offline");
+  if (url.startsWith("https://date.nager.at/")) return Response.json(holidaysByYear[Number(url.match(/PublicHolidays\/(\d{4})/)?.[1])] ?? []);
   throw new Error(`unexpected fetch ${url}`);
 });
 
@@ -39,6 +44,8 @@ beforeEach(async () => {
   await resetDatabase();
   await executeSql(`DELETE FROM products WHERE id IN (${IDS.map(() => "?").join(",")})`, IDS);
   resetCatalogOperationsCache();
+  holidaysByYear = {};
+  holidaysDown = false;
   fakeFetch.mockClear();
   vi.stubGlobal("fetch", fakeFetch);
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -108,5 +115,52 @@ describe("운영 현황 서버 재사용", () => {
     await addProduct("op-3");
     const second = await getCatalogOperationsOverview();
     expect(second.monthlyStats.newProducts).toBe(first.monthlyStats.newProducts + 1);
+  });
+});
+
+describe("두고푸드 쉬는 날(토·일·공휴일) · 다음 운영일 · 다음 쉬는 날(2026-12-19 네 번째 요청)", () => {
+  const at = async (iso: string) => {
+    resetCatalogOperationsCache();
+    vi.setSystemTime(Date.parse(iso));
+    return (await getCatalogOperationsOverview()).operation;
+  };
+
+  it("토요일·일요일은 쉬는 날(주말) · 다음 운영일은 월요일 · 쉬는 날에는 '다음 쉬는 날'을 주지 않음", async () => {
+    expect(await at("2026-12-19T03:00:00Z")).toMatchObject({ isClosed: true, status: "선과장 휴무", reason: "토요일", closedKind: "weekend", today: "2026-12-19", nextOpenDate: "2026-12-21", nextClosed: null });
+    // 일요일 밤 11시(한국) = UTC 14시
+    expect(await at("2026-12-20T14:00:00Z")).toMatchObject({ isClosed: true, reason: "일요일", closedKind: "weekend", today: "2026-12-20", nextOpenDate: "2026-12-21" });
+  });
+
+  it("운영일이면 다음 쉬는 날 묶음(공휴일 + 이어지는 주말) · 공휴일 당일은 그 이름 · 12월에는 다음 해 공휴일도 봄", async () => {
+    holidaysByYear = {
+      2026: [{ date: "2026-12-25", localName: "기독탄신일" }, { date: "2026-05-01", localName: "노동절" }],
+      2027: [{ date: "2027-01-01", localName: "새해" }]
+    };
+    expect(await at("2026-12-24T03:00:00Z")).toMatchObject({
+      isClosed: false,
+      status: "정상운영",
+      today: "2026-12-24",
+      closedKind: null,
+      nextOpenDate: "2026-12-28",
+      nextClosed: { from: "2026-12-25", to: "2026-12-27", reasons: ["기독탄신일", "주말"] }
+    });
+    expect(await at("2026-12-25T03:00:00Z")).toMatchObject({ isClosed: true, reason: "기독탄신일", closedKind: "holiday", nextOpenDate: "2026-12-28" });
+    expect(await at("2026-12-31T03:00:00Z")).toMatchObject({
+      isClosed: false,
+      nextOpenDate: "2027-01-04",
+      nextClosed: { from: "2027-01-01", to: "2027-01-03", reasons: ["새해", "주말"] }
+    });
+    // 노동절은 쉬지 않음(목요일 정상 운영)
+    expect(await at("2026-05-01T03:00:00Z")).toMatchObject({ isClosed: false, status: "정상운영" });
+  });
+
+  it("공휴일을 못 받으면 주말은 그대로 쉬고, 평일은 '공휴일 확인 지연'", async () => {
+    holidaysDown = true;
+    const weekday = await at("2026-12-22T03:00:00Z");
+    expect(weekday.status).toBe("공휴일 확인 지연");
+    expect(weekday.isClosed).toBe(false);
+    expect(weekday.sourceAvailable).toBe(false);
+    const saturday = await at("2026-12-26T03:00:00Z");
+    expect(saturday).toMatchObject({ isClosed: true, status: "선과장 휴무", reason: "토요일", nextOpenDate: "2026-12-28" });
   });
 });

@@ -149,3 +149,8 @@ html[data-theme="dark"] .smb-avatar { color: #3a2f00; background: #fee500; }
 html[data-theme="dark"] .smb-switch input:checked + .smb-switch-track { background: #3fc46a; }
 html[data-theme="dark"] .smb-ok { color: #6fd79a; }
 html[data-theme="dark"] .smb-link, html[data-theme="dark"] .smb-popular a:hover { color: #8cc2ff; }
+
+/* 카카오 키가 없을 때 잠금 안내(2026-12-19 네 번째 요청 — 가격·백과사전·입점 신청 잠금은 키가 있을 때만 실제로 걸림) */
+.smb-gate-wait { margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; color: #6b4a00; background: #fff4d6; font-size: 13px; line-height: 1.55; }
+.smb-gate-wait b { font-weight: 800; }
+html[data-theme="dark"] .smb-gate-wait { color: #f3d58a; background: #2b2412; }

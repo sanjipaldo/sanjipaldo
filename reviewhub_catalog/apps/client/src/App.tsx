@@ -9,6 +9,7 @@ import { CenterLoginPage } from "./pages/login/CenterLoginPage";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { appAreaOf, applyAppHead, registerAppServiceWorker } from "./lib/app-install";
 import { CatalogHome, GuidePage, NewProductsPage, NoticesPage, PageFrame, SoldOutIssuesPage, SourcingPage } from "./pages/catalog/PublicCatalog";
+import { EncyclopediaGate } from "./pages/catalog/seller-lock";
 
 const queryClient = new QueryClient();
 
@@ -43,6 +44,11 @@ function LazyPage({ children }: { children: ReactNode }) {
   );
 }
 
+// 백과사전(2026-12-19 네 번째 요청): 카카오 키가 있으면 카카오 회원만 — 로그인 전이면 백과사전 파일을 받지 않고 잠금 화면(seller-lock.tsx)
+function EncyclopediaPage({ children }: { children: ReactNode }) {
+  return <LazyPage><EncyclopediaGate>{children}</EncyclopediaGate></LazyPage>;
+}
+
 function LazySupplierPage({ children }: { children: ReactNode }) {
   return <Suspense fallback={<div className="admin-loading"><div className="spinner" /><span>공급사 센터를 여는 중…</span></div>}>{children}</Suspense>;
 }
@@ -70,16 +76,16 @@ const App = () => (
           <Route path="/new-products" element={<NewProductsPage />} />
           <Route path="/notices" element={<NoticesPage />} />
           <Route path="/sold-out" element={<SoldOutIssuesPage />} />
-          <Route path="/encyclopedia" element={<LazyPage><EncyclopediaHomePage /></LazyPage>} />
-          <Route path="/encyclopedia/calendar" element={<LazyPage><EncyclopediaCalendarPage /></LazyPage>} />
-          <Route path="/encyclopedia/finder" element={<LazyPage><EncyclopediaFinderPage /></LazyPage>} />
-          <Route path="/encyclopedia/favorites" element={<LazyPage><EncyclopediaFavoritesPage /></LazyPage>} />
-          <Route path="/encyclopedia/health" element={<LazyPage><HealthHomePage /></LazyPage>} />
-          <Route path="/encyclopedia/health/ingredients" element={<LazyPage><HealthIngredientsPage /></LazyPage>} />
-          <Route path="/encyclopedia/health/guide" element={<LazyPage><HealthGuidePage /></LazyPage>} />
-          <Route path="/encyclopedia/health/concern/:id" element={<LazyPage><HealthConcernPage /></LazyPage>} />
-          <Route path="/encyclopedia/health/ingredient/:id" element={<LazyPage><HealthIngredientPage /></LazyPage>} />
-          <Route path="/encyclopedia/:id" element={<LazyPage><EncyclopediaDetailPage /></LazyPage>} />
+          <Route path="/encyclopedia" element={<EncyclopediaPage><EncyclopediaHomePage /></EncyclopediaPage>} />
+          <Route path="/encyclopedia/calendar" element={<EncyclopediaPage><EncyclopediaCalendarPage /></EncyclopediaPage>} />
+          <Route path="/encyclopedia/finder" element={<EncyclopediaPage><EncyclopediaFinderPage /></EncyclopediaPage>} />
+          <Route path="/encyclopedia/favorites" element={<EncyclopediaPage><EncyclopediaFavoritesPage /></EncyclopediaPage>} />
+          <Route path="/encyclopedia/health" element={<EncyclopediaPage><HealthHomePage /></EncyclopediaPage>} />
+          <Route path="/encyclopedia/health/ingredients" element={<EncyclopediaPage><HealthIngredientsPage /></EncyclopediaPage>} />
+          <Route path="/encyclopedia/health/guide" element={<EncyclopediaPage><HealthGuidePage /></EncyclopediaPage>} />
+          <Route path="/encyclopedia/health/concern/:id" element={<EncyclopediaPage><HealthConcernPage /></EncyclopediaPage>} />
+          <Route path="/encyclopedia/health/ingredient/:id" element={<EncyclopediaPage><HealthIngredientPage /></EncyclopediaPage>} />
+          <Route path="/encyclopedia/:id" element={<EncyclopediaPage><EncyclopediaDetailPage /></EncyclopediaPage>} />
           <Route path="/how-to" element={<Navigate to="/how-to/supplier" replace />} />
           <Route path="/how-to/supplier" element={<LazyPage><SupplierGuidePage /></LazyPage>} />
           <Route path="/how-to/seller" element={<LazyPage><SellerGuidePage /></LazyPage>} />

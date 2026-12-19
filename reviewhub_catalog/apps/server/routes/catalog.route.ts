@@ -472,7 +472,7 @@ function errorResponse(c: Context, error: unknown) {
 const publicCatalogHandler = async (c: Context) => {
   const body = await publicCatalogBody();
   const access = await sellerAccess(c);
-  if (access.gate.prices) c.header("Cache-Control", "private, no-store");
+  if (access.pricesGated) c.header("Cache-Control", "private, no-store");
   return c.body(access.canSeePrices ? body : lockedCatalogBody(body), 200, { "Content-Type": "application/json; charset=UTF-8" });
 };
 const PRICE_LOGIN_MESSAGE = "가격은 카카오로 1초 회원가입·로그인한 셀러만 볼 수 있어요.";
@@ -494,13 +494,13 @@ catalogRouter.get("/monthly-activity", publicRoute, async (c) => {
 catalogRouter.get("/price-history", publicRoute, async (c) => {
   const data = await getPublicPriceHistory();
   const access = await sellerAccess(c);
-  if (access.gate.prices) c.header("Cache-Control", "private, no-store");
+  if (access.pricesGated) c.header("Cache-Control", "private, no-store");
   return c.json(apiSuccess(access.canSeePrices ? data : { ...data, priceHistory: lockPriceHistoryRows(data.priceHistory), pricesLocked: true }));
 });
 catalogRouter.get("/initial", publicRoute, async (c) => {
   const data = await getPublicCatalogInitial();
   const access = await sellerAccess(c);
-  if (access.gate.prices) c.header("Cache-Control", "private, no-store");
+  if (access.pricesGated) c.header("Cache-Control", "private, no-store");
   return c.json(apiSuccess(access.canSeePrices ? data : lockCatalogData(data)));
 });
 catalogRouter.get("/guide", publicRoute, async (c) => c.json(apiSuccess(await getPublicGuideSettings())));
@@ -674,7 +674,12 @@ catalogRouter.post("/sourcing", publicRoute, async (c) => {
   return c.json(apiSuccess({ request: await createSourcingRequest(parsed.data) }), 201);
 });
 
+// 입점 신청(2026-12-19 네 번째 요청 "입점도 회원가입을 하고 신청하는 방법으로"): 관리자 > 셀러 회원 '입점 신청은 회원만'이 켜져 있고
+// 카카오 로그인을 할 수 있으면 카카오 회원(가입 마무리까지)만 — 신청서 상세에 어느 회원이 냈는지 한 줄 남깁니다(카카오 번호·연락처는 남기지 않음).
+const PARTNER_LOGIN_MESSAGE = "입점 신청은 카카오로 1초 회원가입·로그인한 뒤에 할 수 있어요.";
 catalogRouter.post("/partner", publicRoute, async (c) => {
+  const access = await sellerAccess(c);
+  if (!access.canApplyPartner) return c.json(apiFailure("SELLER_LOGIN_REQUIRED", PARTNER_LOGIN_MESSAGE), 401);
   const parsed = PartnerSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
     const field = String(parsed.error.issues[0]?.path[0] ?? "");
@@ -686,7 +691,9 @@ catalogRouter.post("/partner", publicRoute, async (c) => {
   }
   const { agreePrivacy: _agree, website, hp_extra: hiddenExtra, referenceUrl: rawHomepage, details, ...input } = parsed.data;
   const homepage = normalizeHomepage(rawHomepage);
-  const keptDetails = rawHomepage?.trim() && !homepage ? [details?.trim(), `홈페이지·스토어(입력값): ${rawHomepage.trim()}`].filter(Boolean).join("\n\n") : details;
+  const homepageNote = rawHomepage?.trim() && !homepage ? `홈페이지·스토어(입력값): ${rawHomepage.trim()}` : null;
+  const memberNote = access.loggedIn && access.member ? `카카오 회원으로 신청: ${access.member.nickname || "닉네임 없음"} (셀러 회원 ${access.member.id.slice(0, 8)})` : null;
+  const keptDetails = homepageNote || memberNote ? [details?.trim(), homepageNote, memberNote].filter(Boolean).join("\n\n") : details;
   const request = await createPartnerRequest(
     { ...input, details: keptDetails, referenceUrl: homepage },
     { hiddenFieldFilled: Boolean(website?.trim() || hiddenExtra?.trim()) }

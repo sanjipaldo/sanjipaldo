@@ -8,10 +8,6 @@ import {
   Bell,
   CalendarRange,
   Check,
-  Cloud,
-  CloudLightning,
-  CloudRain,
-  CloudSnow,
   ChevronDown,
   ChevronLeft,
   ChevronsLeft,
@@ -19,11 +15,9 @@ import {
   ChevronRight,
   ChevronUp,
   CircleHelp,
-  CloudSun,
   Clock3,
   Download,
   ExternalLink,
-  Factory,
   ImageOff,
   Info,
   PackageCheck,
@@ -34,14 +28,10 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
-  Sun,
-  Sunrise,
-  ThermometerSun,
   TrendingUp,
   Truck,
   WalletCards,
   X,
-  MoonStar,
   Handshake,
   Megaphone,
   Mail
@@ -62,8 +52,9 @@ import { SupplierReturnBar } from "../supplier/supplier-return";
 import { SitePopupHost } from "@/components/site-popup/SitePopupHost";
 import { PriceLockedBlock, SellerAuthHost } from "@/components/seller/SellerAuth";
 import { PublicHeader } from "@/components/public-nav/PublicNav";
+import { TodayOperationCard, WeatherClockCard } from "./home-operations";
 import { notePricesLocked, usePricesLocked } from "@/lib/price-lock";
-import { openSellerLogin } from "@/lib/seller-session";
+import { openSellerLogin, refreshSellerStatus, searchWithoutPartnerOpen, sellerStatusNow, useSellerStatus } from "@/lib/seller-session";
 
 // 마진계산기 팝업은 처음 열 때 따로 불러옵니다(단가표 첫 화면 용량을 늘리지 않음).
 const loadMarginCalculator = () => import("./MarginCalculator");
@@ -445,20 +436,6 @@ function priceFieldLabel(field: PriceHistory["field"]) {
   return "지정 판매가";
 }
 
-function seoulClock(value: Date) {
-  return new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false
-  }).format(value);
-}
-
 export function seoulMonth(value: Date) {
   return Number(new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Seoul",
@@ -489,10 +466,32 @@ export function PageFrame({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("doogo:sourcing-open", open);
   }, []);
   const [partnerOpen, setPartnerOpen] = useState(false);
+  // 입점 신청(2026-12-19 네 번째 요청 "입점하는 것조차 회원가입을 하고 신청"): 카카오 키가 있으면 카카오 회원만 —
+  // 로그인 전이면 신청서 대신 로그인 창(가입·로그인하고 돌아오면 주소의 ?open=partner로 신청서가 바로 열림). 서버도 POST /catalog/partner에서 한 번 더 막습니다.
+  const { status: sellerStatus } = useSellerStatus();
+  const openPartner = useCallback(() => {
+    if (sellerStatusNow()?.canApplyPartner === false) openSellerLogin("partner");
+    else setPartnerOpen(true);
+  }, []);
   useEffect(() => {
-    const open = () => setPartnerOpen(true);
-    window.addEventListener("doogo:partner-open", open);
-    return () => window.removeEventListener("doogo:partner-open", open);
+    window.addEventListener("doogo:partner-open", openPartner);
+    return () => window.removeEventListener("doogo:partner-open", openPartner);
+  }, [openPartner]);
+  const navigate = useNavigate();
+  const location = useLocation();
+  useEffect(() => {
+    if (!sellerStatus) return;
+    const rest = searchWithoutPartnerOpen(location.search);
+    if (rest === null) return;
+    // 카카오에서 처음 가입하고 돌아왔으면 가입 마무리(동의)가 먼저 — 마치면 화면을 새로 열어 다시 여기로 옵니다.
+    if (sellerStatus.member && !sellerStatus.member.consented) return;
+    if (sellerStatus.canApplyPartner !== false) setPartnerOpen(true);
+    // 표시만 지웁니다. # 뒤는 지금 주소창 값(카카오 결과 #seller-login=…은 SellerAuthHost가 이미 지웠음 — 라우터가 기억한 옛 값을 되살리지 않게)
+    navigate({ pathname: location.pathname, search: rest, hash: window.location.hash }, { replace: true });
+  }, [sellerStatus, location.pathname, location.search, navigate]);
+  const partnerNeedsLogin = useCallback(() => {
+    setPartnerOpen(false);
+    void refreshSellerStatus().then(() => openSellerLogin("partner"));
   }, []);
   // 마진계산기 팝업: 오른쪽 아래 버튼(빈 계산기 = 지난번 입력 그대로) · 단가표 "계산"(그 상품 공급가·배송비를 채움)
   const [marginOpen, setMarginOpen] = useState<{ prefill: MarginPrefill | null } | null>(null);
@@ -540,7 +539,7 @@ export function PageFrame({ children }: { children: ReactNode }) {
             <h3>고객 지원</h3>
             <a href={KAKAO_CHANNEL_URL} target="_blank" rel="noreferrer">1:1 상담 <ExternalLink size={13} /></a>
             <button type="button" onClick={() => setSourcingOpen(true)}>소싱 요청</button>
-            <button type="button" onClick={() => setPartnerOpen(true)}>입점 신청</button>
+            <button type="button" onClick={openPartner}>입점 신청</button>
             <Link to="/admin">관리자센터</Link>
           </div>
         </nav>
@@ -555,7 +554,7 @@ export function PageFrame({ children }: { children: ReactNode }) {
       </footer>
       <FloatingActions onSourcing={() => setSourcingOpen(true)} onMargin={() => openMarginCalculator()} onPrefetchMargin={() => void loadMarginCalculator()} />
       {sourcingOpen && <SourcingModal onClose={() => setSourcingOpen(false)} />}
-      {partnerOpen && <PartnerModal onClose={() => setPartnerOpen(false)} />}
+      {partnerOpen && <PartnerModal onClose={() => setPartnerOpen(false)} onLoginRequired={partnerNeedsLogin} />}
       {marginOpen && (
         <Suspense fallback={null}>
           <MarginCalculatorModal prefill={marginOpen.prefill} onClose={closeMargin} />
@@ -783,7 +782,7 @@ function PartnerBanner() {
 const PARTNER_TYPES = ["농가", "수산", "축산", "가공식품", "건강식품", "브랜드사", "기타"] as const;
 
 // 입점 신청서(소싱 요청과 같은 관리자 게시판에 "입점"으로 쌓이고, 입력한 이메일로 접수 안내 + 공급사 입점 제안서 PDF가 발송됩니다).
-function PartnerModal({ onClose }: { onClose: () => void }) {
+function PartnerModal({ onClose, onLoginRequired }: { onClose: () => void; onLoginRequired: () => void }) {
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState<{ email: string; mailed: boolean } | null>(null);
   useEffect(() => {
@@ -816,7 +815,13 @@ function PartnerModal({ onClose }: { onClose: () => void }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
-      const payload = (await response.json().catch(() => null)) as { ok?: boolean; data?: { request?: { emailStatus?: string | null } }; error?: { message?: string } } | null;
+      const payload = (await response.json().catch(() => null)) as { ok?: boolean; data?: { request?: { emailStatus?: string | null } }; error?: { code?: string; message?: string } } | null;
+      // 카카오 회원만 신청할 수 있는데 로그인이 풀렸으면(서버 401) 신청서 대신 로그인 창
+      if (response.status === 401 && payload?.error?.code === "SELLER_LOGIN_REQUIRED") {
+        toast(payload.error.message || "입점 신청은 카카오로 1초 회원가입·로그인한 뒤에 할 수 있어요.");
+        onLoginRequired();
+        return;
+      }
       if (!response.ok || !payload?.ok) throw new Error(payload?.error?.message || "입점 신청을 저장하지 못했습니다.");
       setSubmitted({ email: String(form.get("email") || ""), mailed: payload.data?.request?.emailStatus === "sent" });
       toast.success("입점 신청이 접수되었습니다.");
@@ -1391,121 +1396,11 @@ function OperationsBoard({
   onPickProduct?: (name: string) => void;
 }) {
   const [activityType, setActivityType] = useState<MonthlyActivityType | null>(null);
-  // 사용자가 고른 지역을 기억합니다(우선순위: 직접 고른 지역 > 접속 IP 위치 > 서울).
-  const [selectedRegion, setSelectedRegionState] = useState<string | null>(null);
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem("doogo-weather-region");
-      if (saved) setSelectedRegionState(saved);
-    } catch {
-      // 저장소를 쓸 수 없는 환경에서는 기본 위치를 사용합니다.
-    }
-  }, []);
-  const setSelectedRegion = (region: string) => {
-    setSelectedRegionState(region);
-    try {
-      window.localStorage.setItem("doogo-weather-region", region);
-    } catch {
-      // 저장 실패는 무시합니다.
-    }
-  };
-  const selectedWeather = selectedRegion && operations?.weather.some((item) => item.region === selectedRegion)
-    ? operations?.weather.find((item) => item.region === selectedRegion)
-    : operations?.currentWeather ?? operations?.weather.find((item) => item.region === "서울") ?? operations?.weather[0];
-  const selectableWeather = operations?.weather ?? [];
-  const hourFormatter = new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    hour: "2-digit",
-    hourCycle: "h23"
-  });
-  const hour = clock
-    ? Number(hourFormatter.formatToParts(clock).find((part) => part.type === "hour")?.value ?? 12)
-    : 12;
-  const timePeriod = hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 18 ? "day" : "night";
-  const timePeriodLabel = timePeriod === "morning" ? "오전" : timePeriod === "day" ? "낮" : "밤";
-  const weatherCode = selectedWeather?.weatherCode;
-  const condition = selectedWeather?.condition ?? "";
-  const weatherTheme =
-    weatherCode !== null && weatherCode !== undefined
-      ? weatherCode >= 95
-        ? "thunder"
-        : (weatherCode >= 71 && weatherCode <= 77) || (weatherCode >= 85 && weatherCode <= 86)
-          ? "snow"
-          : (weatherCode >= 51 && weatherCode <= 67) || (weatherCode >= 80 && weatherCode <= 82)
-            ? "rain"
-            : weatherCode >= 1 && weatherCode <= 48
-              ? "cloud"
-              : "clear"
-      : /천둥|번개/.test(condition)
-        ? "thunder"
-        : /눈/.test(condition)
-          ? "snow"
-          : /비|소나기|이슬비/.test(condition)
-            ? "rain"
-            : /흐림|구름|안개/.test(condition)
-              ? "cloud"
-              : "clear";
-  const WeatherIcon =
-    weatherTheme === "thunder"
-      ? CloudLightning
-      : weatherTheme === "snow"
-        ? CloudSnow
-        : weatherTheme === "rain"
-          ? CloudRain
-          : weatherTheme === "cloud"
-            ? Cloud
-            : timePeriod === "night"
-              ? MoonStar
-              : timePeriod === "morning"
-                ? Sunrise
-                : Sun;
   return (
     <section className="operations-overview" aria-label="오늘의 운영 현황">
-      <article className="operations-card weather-card">
-        <div className="operations-card-heading"><CloudSun size={18} /><div><span>오늘의 날씨 · {selectedWeather?.region ?? "서울"} 기준</span><strong>{clock ? seoulClock(clock) : "한국시간 확인 중"}</strong></div></div>
-        <div className={`weather-primary weather-theme-${weatherTheme} time-${timePeriod}`}>
-          <div className="weather-primary-icon"><WeatherIcon size={34} /></div>
-          <div className="weather-primary-copy"><strong>{selectedWeather?.temperature === null || selectedWeather?.temperature === undefined ? "--" : `${Math.round(selectedWeather.temperature)}°`}</strong><span>{selectedWeather?.condition ?? "날씨 확인 중"}</span><small>{selectedWeather?.city ?? "서울"} · {selectedRegion ? "선택한 대표도시" : operations?.currentWeather ? "접속 위치 기준" : "서울 기본 위치"}</small></div>
-          <div className="weather-scene" aria-hidden="true">
-            <span className="weather-time-label">{timePeriodLabel}</span>
-            <span className="weather-orb" />
-            <span className="weather-cloud weather-cloud-one" />
-            <span className="weather-cloud weather-cloud-two" />
-            <span className="weather-precipitation weather-precipitation-one" />
-            <span className="weather-precipitation weather-precipitation-two" />
-            <span className="weather-precipitation weather-precipitation-three" />
-            <span className="weather-stars" />
-          </div>
-        </div>
-        <div className="weather-region-list">
-          {selectableWeather.map((weather) => (
-            <button
-              type="button"
-              className={`${weather.available ? "" : "unavailable"} ${selectedWeather?.region === weather.region ? "active" : ""}`.trim()}
-              key={weather.region}
-              onClick={() => setSelectedRegion(weather.region)}
-              aria-pressed={selectedWeather?.region === weather.region}
-              aria-label={`${weather.region} ${weather.city} 날씨 보기`}
-            >
-              <span>{weather.region}</span>
-              <strong>{weather.temperature === null ? "--" : `${Math.round(weather.temperature)}°`}</strong>
-              <small>{weather.condition}</small>
-            </button>
-          ))}
-          {!operations && <div className="weather-loading"><ThermometerSun size={18} /><span>지역 날씨를 불러오는 중입니다.</span></div>}
-        </div>
-        <small className="weather-source">대표도시 기준 · Open-Meteo · 10분 단위 갱신</small>
-      </article>
-      <article className={`operations-card facility-card ${operations?.operation.isClosed ? "closed" : "open"}`}>
-        <div className="operations-card-heading"><Factory size={18} /><div><span>두고푸드 선과장</span><strong>{operations?.operation.status ?? "운영정보 확인 중"}</strong></div></div>
-        <div className="facility-status">
-          <span className="live-dot" />
-          <div>
-            <strong>{!operations ? "오늘의 운영 상태를 확인하고 있습니다." : operations.operation.isClosed ? "오늘은 선과장 휴무입니다." : !operations.operation.sourceAvailable ? "공휴일 정보를 다시 확인하고 있습니다." : "오늘도 정상적으로 운영 중입니다."}</strong>
-            <small>{operations?.operation.reason ?? "대한민국 공휴일 여부를 확인하고 있습니다."}</small>
-          </div>
-        </div>
-      </article>
+      {/* 날씨 · 날짜 · 시간(3D 날씨) · 오늘 두고푸드 운영 — home-operations.tsx(2026-12-19 네 번째 요청) */}
+      <WeatherClockCard operations={operations} clock={clock} />
+      <TodayOperationCard operations={operations} />
       <article className="operations-card monthly-card">
         <div className="operations-card-heading"><CalendarRange size={18} /><div><span>이번 달 상품 현황</span><strong>{clock ? `${seoulMonth(clock)}월 실시간 집계` : "월간 현황 확인 중"}</strong></div></div>
         <div className="monthly-stat-list">

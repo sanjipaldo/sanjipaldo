@@ -252,20 +252,35 @@ export function seoulDayStart(now: Date) {
 
 // 셀러 회원(카카오 1초 회원가입)
 
+// 잠금 설정(관리자 > 셀러 회원 · content_settings seller_gate)
+// 2026-12-19 네 번째 요청("로그인 전에는 가격이 안 보이고, 키워드 분석·백과사전도 못 보게. 입점도 회원가입하고 신청")부터
+// 네 가지 모두 기본 켬. 가격·백과사전·입점 신청 잠금은 카카오 로그인 키가 서버에 있을 때만 실제로 걸립니다(키가 없으면 아무도
+// 로그인할 수 없어 단가표·백과사전이 모두에게 막히므로 — sellerAccess). 키워드 분석은 예전처럼 키가 없으면 관리자·공급사 계정만.
 export type SellerGateSettings = {
-  // 가격을 로그인한 회원(+ 관리자·공급사 계정)에게만 보여 줄지 — 처음에는 꺼 둠(카카오 로그인을 확인한 뒤 켬)
+  // 가격(공급가)을 로그인한 회원(+ 관리자·공급사 계정)에게만
   prices: boolean;
-  // 키워드 분석을 로그인한 회원에게만 — 처음에는 켜 둠
+  // 키워드 분석을 로그인한 회원에게만
   keyword: boolean;
+  // 백과사전(농축수산·건강식품)을 로그인한 회원에게만
+  encyclopedia: boolean;
+  // 입점 신청을 카카오 회원가입 뒤에만
+  partner: boolean;
 };
-export const DEFAULT_SELLER_GATE: SellerGateSettings = { prices: false, keyword: true };
+export const DEFAULT_SELLER_GATE: SellerGateSettings = { prices: true, keyword: true, encyclopedia: true, partner: true };
+/** 저장된 잠금 설정의 판(v). 2026-12-19 네 번째 요청 전에 저장한 설정(v 없음 — 가격 잠금 기본 꺼짐 때)은 새 기본으로 봅니다. */
+export const SELLER_GATE_VERSION = 2;
 
+/** 화면·관리자 입력을 네 칸으로(모르는 칸은 기본값) */
 export function cleanSellerGate(input: unknown): SellerGateSettings {
   const value = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  return {
-    prices: typeof value.prices === "boolean" ? value.prices : DEFAULT_SELLER_GATE.prices,
-    keyword: typeof value.keyword === "boolean" ? value.keyword : DEFAULT_SELLER_GATE.keyword
-  };
+  const flag = (key: keyof SellerGateSettings) => (typeof value[key] === "boolean" ? (value[key] as boolean) : DEFAULT_SELLER_GATE[key]);
+  return { prices: flag("prices"), keyword: flag("keyword"), encyclopedia: flag("encyclopedia"), partner: flag("partner") };
+}
+
+/** DB에 저장된 값 → 잠금 설정(예전 판이면 새 기본) */
+export function storedSellerGate(input: unknown): SellerGateSettings {
+  const value = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  return value.v === SELLER_GATE_VERSION ? cleanSellerGate(value) : { ...DEFAULT_SELLER_GATE };
 }
 
 export type SellerMeView = {
@@ -289,9 +304,11 @@ export type SellerStatusView = {
   staff: "admin" | "supplier" | null;
   // 두고푸드 카카오톡 채널 친구 추가 주소(있을 때만)
   channelUrl: string | null;
-  // 이 화면 사람이 가격을 볼 수 있는지 · 키워드 분석을 쓸 수 있는지
+  // 이 화면 사람이 가격을 볼 수 있는지 · 키워드 분석을 쓸 수 있는지 · 백과사전을 볼 수 있는지 · 입점 신청을 할 수 있는지
   canSeePrices: boolean;
   canUseKeyword: boolean;
+  canReadEncyclopedia: boolean;
+  canApplyPartner: boolean;
 };
 
 export const SELLER_MEMBER_STATUSES = ["active", "blocked", "withdrawn"] as const;

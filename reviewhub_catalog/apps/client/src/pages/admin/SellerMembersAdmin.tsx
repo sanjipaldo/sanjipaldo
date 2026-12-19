@@ -188,8 +188,9 @@ export function SellerMembersAdmin() {
 
   const saveGate = async (patch: Partial<SellerGateSettings>) => {
     if (!view) return;
-    if (patch.prices && !view.kakao.ready && !window.confirm("카카오 로그인이 아직 준비되지 않았어요(키 없음). 지금 켜면 아무도 가입·로그인할 수 없어 관리자·공급사 말고는 가격을 볼 수 없어요. 그래도 켤까요?")) return;
+    // 가격·백과사전·입점 신청 잠금은 카카오 키가 있을 때만 실제로 걸려요(서버 sellerAccess) — 키가 없으면 켜 두기만 하고 묻지 않음
     if (patch.prices && view.kakao.ready && !window.confirm("가격을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 공급가·가격변동·엑셀 받기가 '로그인 후'로 바뀌어요.")) return;
+    if (patch.encyclopedia && view.kakao.ready && !window.confirm("백과사전을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 백과사전 대신 '카카오로 1초 가입' 안내가 보여요.")) return;
     setGateBusy(true);
     try {
       const data = await readData<{ gate: SellerGateSettings }>(await apiFetch("/seller-auth/admin/settings", {
@@ -198,9 +199,14 @@ export function SellerMembersAdmin() {
         body: JSON.stringify(patch)
       }));
       setView((current) => (current ? { ...current, gate: data.gate } : current));
+      const waiting = !view.kakao.ready ? " 카카오 키를 넣으면 바로 잠겨요(지금은 모두에게 열려 있음)." : "";
       toast.success(patch.prices !== undefined
-        ? (data.gate.prices ? "이제 로그인한 셀러만 가격을 봐요." : "가격을 누구나 볼 수 있게 열었어요.")
-        : (data.gate.keyword ? "이제 로그인한 셀러만 키워드 분석을 써요." : "키워드 분석을 누구나 쓸 수 있게 열었어요(로그인 없이 하루 10개)."));
+        ? (data.gate.prices ? `가격은 로그인한 셀러만 보게 했어요.${waiting}` : "가격을 누구나 볼 수 있게 열었어요.")
+        : patch.encyclopedia !== undefined
+          ? (data.gate.encyclopedia ? `백과사전은 로그인한 셀러만 보게 했어요.${waiting}` : "백과사전을 누구나 볼 수 있게 열었어요.")
+          : patch.partner !== undefined
+            ? (data.gate.partner ? `입점 신청은 카카오 회원가입 뒤에 하게 했어요.${waiting}` : "입점 신청을 로그인 없이 할 수 있게 열었어요.")
+            : (data.gate.keyword ? "이제 로그인한 셀러만 키워드 분석을 써요." : "키워드 분석을 누구나 쓸 수 있게 열었어요(로그인 없이 하루 10개)."));
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : "설정을 저장하지 못했습니다.");
     } finally {
@@ -241,7 +247,7 @@ export function SellerMembersAdmin() {
         <div>
           <span>SELLER MEMBERS</span>
           <h1>셀러 회원</h1>
-          <p>카카오 1초 회원가입으로 들어온 위탁셀러예요. 가격·키워드 분석 잠금과 마케팅 수신 동의 회원 엑셀을 여기서 관리해요.</p>
+          <p>카카오 1초 회원가입으로 들어온 위탁셀러예요. 가격·키워드 분석·백과사전·입점 신청 잠금과 마케팅 수신 동의 회원 엑셀을 여기서 관리해요.</p>
         </div>
         <div className="smb-head-actions">
           <button type="button" className="outline-button" onClick={() => void load()} disabled={loading}><RefreshCw size={15} aria-hidden="true" /> {loading ? "불러오는 중…" : "새로 고침"}</button>
@@ -265,12 +271,29 @@ export function SellerMembersAdmin() {
         <div className="smb-grid">
           <section className="admin-card smb-gate" aria-labelledby="smb-gate-title">
             <div className="card-heading"><div><h2 id="smb-gate-title"><Lock size={16} aria-hidden="true" /> 공개 화면 잠금</h2><p>관리자·공급사 계정으로 들어온 사람은 늘 그대로 봐요.</p></div></div>
+            {!view.kakao.ready && (
+              <p className="smb-gate-wait" role="note">카카오 키가 아직 없어 <b>가격·백과사전·입점 신청은 지금 모두에게 열려 있어요.</b> 키를 넣으면 켜 둔 잠금이 바로 걸려요(키워드 분석은 지금도 관리자·공급사 계정만 써요).</p>
+            )}
             <GateSwitch
               checked={view.gate.prices}
               busy={gateBusy}
               title="가격은 로그인한 셀러만"
-              description="켜면 로그인하지 않은 사람에게는 공급가·가격변동·옵션 가격·엑셀 받기가 '로그인 후'로 바뀌어요. 카카오 로그인이 잘 되는 걸 확인한 뒤 켜 주세요."
+              description="켜면 로그인하지 않은 사람에게는 공급가·가격변동·옵션 가격·엑셀 받기가 '로그인 후'로 바뀌어요."
               onChange={(value) => void saveGate({ prices: value })}
+            />
+            <GateSwitch
+              checked={view.gate.encyclopedia}
+              busy={gateBusy}
+              title="백과사전은 로그인한 셀러만"
+              description="농축수산·건강식품 백과사전 전체예요. 켜면 로그인하지 않은 사람에게는 '카카오로 1초 가입' 안내가 보여요(검색엔진도 백과사전 글을 볼 수 없어요)."
+              onChange={(value) => void saveGate({ encyclopedia: value })}
+            />
+            <GateSwitch
+              checked={view.gate.partner}
+              busy={gateBusy}
+              title="입점 신청은 카카오 회원가입 뒤에"
+              description="켜면 '입점 신청'을 누를 때 카카오 로그인부터 하고, 가입을 마치면 신청서가 바로 열려요. 신청서에 어느 회원이 냈는지 남아요."
+              onChange={(value) => void saveGate({ partner: value })}
             />
             <GateSwitch
               checked={view.gate.keyword}

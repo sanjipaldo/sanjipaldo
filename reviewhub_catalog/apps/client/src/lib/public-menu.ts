@@ -8,6 +8,7 @@
 //   휴대폰: 아래 줄 5칸(단가표 · 신규상품 · 가격·품절 · 키워드 분석 · 더보기) — 더보기 = 판매 도구 · 안내 · 공급사
 // 화면 주소·화면 내용은 그대로입니다(메뉴 자리만 바뀜). 화면 부품은 components/public-nav/PublicNav.tsx.
 
+/** 메뉴 그림(뜻 이름) — 3D 그림 파일은 components/public-nav/PublicNav.tsx MENU_3D(2026-12-19 네 번째 요청: 3D 아이콘) */
 export type PublicMenuIcon =
   | "table"
   | "sparkles"
@@ -23,9 +24,11 @@ export type PublicMenuIcon =
   | "login"
   | "handshake"
   | "supplier-guide"
+  | "tools"
+  | "store"
   | "more";
 
-/** 펼침 메뉴 칸 색(옅은 네모 + 진한 선 아이콘) */
+/** 펼침 메뉴 칸 색(옅은 네모 + 3D 그림) */
 export type PublicMenuTone = "green" | "blue" | "amber" | "violet" | "teal" | "rose" | "slate" | "kakao";
 
 export type PublicMenuItem = {

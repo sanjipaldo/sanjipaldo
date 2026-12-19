@@ -205,10 +205,19 @@ export type OperationsOverview = {
     available: boolean;
   } | null;
   operation: {
+    // 쉬는 날 = 토요일 · 일요일 · 대한민국 공휴일(2026-12-19부터 토요일도 — 관리자 "토·일은 일을 안 한다")
     isClosed: boolean;
     status: "정상운영" | "선과장 휴무" | "공휴일 확인 지연";
+    // 쉬는 까닭(공휴일 이름 · "토요일" · "일요일") 또는 운영일 안내
     reason: string;
     sourceAvailable: boolean;
+    // 아래는 2026-12-19 '오늘 두고푸드 운영' 칸 — 예전 서버 응답에는 없을 수 있음
+    today?: string;
+    closedKind?: "weekend" | "holiday" | null;
+    /** 다음 운영일(YYYY-MM-DD, 오늘 다음 날부터) */
+    nextOpenDate?: string | null;
+    /** 운영일일 때 다음 쉬는 날 묶음(이어지는 날) */
+    nextClosed?: { from: string; to: string; reasons: string[] } | null;
   };
   monthlyStats: {
     newProducts: number;

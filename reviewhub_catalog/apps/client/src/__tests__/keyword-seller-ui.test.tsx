@@ -11,18 +11,22 @@ let calls: Call[] = [];
 let status: SellerStatusView;
 let analyze: (keyword: string) => Response;
 let adminList: SellerAdminListView;
+let meFails = false;
+let partnerAnswer: () => Response;
 
 const ok = (data: unknown, code = 200) => new Response(JSON.stringify({ ok: true, data }), { status: code, headers: { "Content-Type": "application/json" } });
 const fail = (code: number, errorCode: string, message: string) => new Response(JSON.stringify({ ok: false, error: { code: errorCode, message } }), { status: code, headers: { "Content-Type": "application/json" } });
 
 const baseStatus = (patch: Partial<SellerStatusView> = {}): SellerStatusView => ({
   kakaoReady: true,
-  gate: { prices: false, keyword: true },
+  gate: { prices: false, keyword: true, encyclopedia: true, partner: true },
   member: null,
   staff: null,
   channelUrl: null,
   canSeePrices: true,
   canUseKeyword: false,
+  canReadEncyclopedia: true,
+  canApplyPartner: true,
   ...patch
 });
 const memberOf = (patch: Partial<NonNullable<SellerStatusView["member"]>> = {}) => ({
@@ -81,7 +85,7 @@ const listView = (patch: Partial<SellerAdminListView> = {}): SellerAdminListView
   page: 1,
   size: 20,
   counts: { all: 3, active: 2, blocked: 1, withdrawn: 0, marketing: 1, today: 1, pending: 1 },
-  gate: { prices: false, keyword: true },
+  gate: { prices: false, keyword: true, encyclopedia: true, partner: true },
   kakao: { ready: true, missing: [], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, adminKey: false },
   popular: [{ keyword: "고구마", count: 9 }, { keyword: "샤인머스캣", count: 4 }],
   ...patch
@@ -94,6 +98,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-19T03:00:00.000Z"));
   calls = [];
+  meFails = false;
+  partnerAnswer = () => ok({ request: { id: "r1", emailStatus: "sent" } });
   status = baseStatus();
   analyze = (keyword) => ok(analysis(keyword));
   adminList = listView();
@@ -102,7 +108,8 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ method, url, body });
-    if (url.includes("/seller-auth/me")) return ok(status);
+    if (url.includes("/seller-auth/me")) return meFails ? new Response("{}", { status: 502 }) : ok(status);
+    if (url.includes("/catalog/partner") && method === "POST") return partnerAnswer();
     if (url.includes("/keyword/analyze")) return analyze(decodeURIComponent(new URL(url, "http://local").searchParams.get("q") ?? ""));
     if (url.includes("/keyword/popular")) return ok({ keywords: [{ keyword: "고구마", count: 9 }, { keyword: "귤", count: 7 }, { keyword: "딸기", count: 5 }], days: 7 });
     if (url.includes("/seller-auth/consent")) return ok({ ok: true });
@@ -281,7 +288,7 @@ describe("카카오 1초 회원가입(공개 화면)", () => {
     return { auth, ...render(<MemoryRouter><auth.SellerAuthHost />{element}</MemoryRouter>) };
   }
 
-  it("위 줄 칩: 로그인 전 '로그인' · 카카오 키가 없으면 숨김 · 관리자 계정이면 숨김", async () => {
+  it("위 줄 칩: 로그인 전 '로그인'(카카오 키가 없어도 늘 보임) · 관리자 계정이면 숨김", async () => {
     const auth = await import("@/components/seller/SellerAuth");
     const { unmount } = render(<MemoryRouter><auth.SellerHeaderChip /></MemoryRouter>);
     expect(await screen.findByRole("button", { name: /로그인/ })).toBeTruthy();
@@ -289,7 +296,7 @@ describe("카카오 1초 회원가입(공개 화면)", () => {
     const session = await import("@/lib/seller-session");
     act(() => session.setSellerStatusForTest(baseStatus({ kakaoReady: false })));
     const second = render(<MemoryRouter><auth.SellerHeaderChip /></MemoryRouter>);
-    expect(second.container.textContent).toBe("");
+    expect(within(second.container).getByRole("button", { name: "카카오로 로그인" }).textContent).toContain("로그인");
     act(() => session.setSellerStatusForTest(baseStatus({ staff: "admin", canUseKeyword: true })));
     expect(second.container.textContent).toBe("");
   });
@@ -395,7 +402,7 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
     await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ keyword: false }));
   });
 
-  it("카카오 키가 없으면: 넣을 환경 변수 이름 · 가격 잠금을 켤 때 경고(취소하면 안 보냄)", async () => {
+  it("카카오 키가 없으면: 넣을 환경 변수 이름 · '키를 넣으면 바로 잠겨요' 안내 · 잠금은 묻지 않고 켜 둠", async () => {
     adminList = listView({ kakao: { ready: false, missing: ["KAKAO_REST_API_KEY", "KAKAO_CLIENT_SECRET"], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, adminKey: false } });
     const confirm = vi.fn<(message?: string) => boolean>(() => false);
     vi.stubGlobal("confirm", confirm);
@@ -403,9 +410,30 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
     await screen.findByText("해남농부");
     expect(document.querySelector(".smb-missing")?.textContent).toContain("KAKAO_REST_API_KEY");
     expect(document.querySelector(".smb-state")?.textContent).toContain("키가 없어요");
+    expect(document.querySelector(".smb-gate-wait")?.textContent).toContain("카카오 키");
     fireEvent.click(screen.getByRole("switch", { name: /가격은 로그인한 셀러만/ }));
-    expect(confirm.mock.calls[0]?.[0]).toContain("카카오 로그인이 아직 준비되지 않았어요");
-    expect(calls.some((call) => call.url.includes("/admin/settings"))).toBe(false);
+    await waitFor(() => expect(calls.find((call) => call.url.includes("/admin/settings"))?.body).toEqual({ prices: true }));
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("백과사전·입점 신청 잠금 스위치(기본 켜짐) → 끄면 {encyclopedia:false}·{partner:false} · 켤 때 백과사전은 확인", async () => {
+    const confirm = vi.fn<(message?: string) => boolean>(() => true);
+    vi.stubGlobal("confirm", confirm);
+    await renderAdmin();
+    await screen.findByText("해남농부");
+    const encyclopedia = screen.getByRole("switch", { name: /백과사전은 로그인한 셀러만/ }) as HTMLInputElement;
+    const partner = screen.getByRole("switch", { name: /입점 신청은 카카오 회원가입 뒤에/ }) as HTMLInputElement;
+    expect(encyclopedia.checked).toBe(true);
+    expect(partner.checked).toBe(true);
+    fireEvent.click(encyclopedia);
+    await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ encyclopedia: false }));
+    expect(confirm).not.toHaveBeenCalled();
+    await waitFor(() => expect((screen.getByRole("switch", { name: /백과사전은 로그인한 셀러만/ }) as HTMLInputElement).checked).toBe(false));
+    fireEvent.click(screen.getByRole("switch", { name: /백과사전은 로그인한 셀러만/ }));
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain("백과사전을 로그인한 셀러에게만");
+    await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ encyclopedia: true }));
+    fireEvent.click(screen.getByRole("switch", { name: /입점 신청은 카카오 회원가입 뒤에/ }));
+    await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ partner: false }));
   });
 
   it("탭·찾기 → filter·q로 다시 부름 · 마케팅 동의 엑셀은 서버 파일 이름으로 받음", async () => {

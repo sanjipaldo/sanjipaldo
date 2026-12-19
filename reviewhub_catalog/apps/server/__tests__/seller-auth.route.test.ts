@@ -97,7 +97,7 @@ async function kakaoLogin(user: KakaoUser, returnPath = "/keyword?q=고구마", 
 
 async function me(cookie: string | null, token?: string) {
   const response = await app.request("/api/seller-auth/me", { headers: { host: HOST, ...(cookie ? { cookie } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
-  return ((await response.json()) as { data: { member: { consented: boolean; marketingAgreed: boolean; nickname: string | null; channelRelation: string | null } | null; canSeePrices: boolean; canUseKeyword: boolean; kakaoReady: boolean; staff: string | null; channelUrl: string | null } }).data;
+  return ((await response.json()) as { data: { member: { consented: boolean; marketingAgreed: boolean; nickname: string | null; channelRelation: string | null } | null; gate: Record<string, boolean>; canSeePrices: boolean; canUseKeyword: boolean; canReadEncyclopedia: boolean; canApplyPartner: boolean; kakaoReady: boolean; staff: string | null; channelUrl: string | null } }).data;
 }
 
 async function consent(cookie: string, marketing = true) {
@@ -279,13 +279,21 @@ describe("가격 잠금", () => {
   type CatalogBody = { data: { products: Array<{ id: string; generalPrice: number; aPrice: number; salePrice: number | null; costPrice?: number }>; priceHistory: Array<{ oldPrice: number; newPrice: number }>; pricesLocked?: boolean } };
   const catalogOf = async (headers: Record<string, string> = {}) => (await (await app.request("/api/catalog", { headers: { host: HOST, ...headers } })).json()) as CatalogBody;
 
-  it("꺼져 있으면 예전과 같고, 켜면 로그인한 셀러·관리자만 가격 · 나머지는 0 · 엑셀·옵션 가격 흐름 막힘", async () => {
+  it("기본은 켜짐(카카오 키가 있을 때) · 끄면 예전과 같고, 켜면 로그인한 셀러·관리자만 가격 · 나머지는 0 · 엑셀·옵션 가격 흐름 막힘", async () => {
     await seedProduct();
+    // 2026-12-19 네 번째 요청부터 저장한 설정이 없으면 가격 잠금 켜짐
     let catalog = await catalogOf();
+    expect(catalog.data.pricesLocked).toBe(true);
+    expect(catalog.data.products[0].generalPrice).toBe(0);
+
+    const token = await adminToken();
+    const gateOff = await app.request("/api/seller-auth/admin/settings", { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ prices: false }) });
+    expect(gateOff.status).toBe(200);
+    resetSellerMembersForTest();
+    catalog = await catalogOf();
     expect(catalog.data.pricesLocked).toBeUndefined();
     expect(catalog.data.products[0]).toMatchObject({ generalPrice: 16500, aPrice: 15000, salePrice: 25000 });
 
-    const token = await adminToken();
     const gateOn = await app.request("/api/seller-auth/admin/settings", { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ prices: true }) });
     expect(gateOn.status).toBe(200);
     resetSellerMembersForTest();
@@ -322,5 +330,85 @@ describe("가격 잠금", () => {
     catalog = await catalogOf({ Authorization: `Bearer ${token}` });
     expect(catalog.data.products[0].generalPrice).toBe(16500);
     expect((await me(null, token))).toMatchObject({ staff: "admin", canSeePrices: true, canUseKeyword: true });
+  });
+});
+
+describe("회원 잠금 기본값 · 카카오 키 · 백과사전 · 입점 신청(2026-12-19 네 번째 요청)", () => {
+  const partnerBody = (email: string) => ({
+    companyName: "[테스트] 햇살농원",
+    businessType: "농가",
+    productName: "곶감 반건시",
+    requesterName: "김담당",
+    contact: "010-1234-5678",
+    email,
+    agreePrivacy: true,
+    hp_extra: ""
+  });
+  async function applyPartner(cookie?: string) {
+    const response = await app.request("/api/catalog/partner", {
+      method: "POST",
+      headers: { host: HOST, origin: `https://${HOST}`, "Content-Type": "application/json", ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(partnerBody(`apply-${Date.now()}@example.com`))
+    });
+    const payload = (await response.json()) as { ok?: boolean; data?: { request?: { id: string } }; error?: { code?: string; message?: string } };
+    return { status: response.status, payload };
+  }
+
+  it("저장한 설정이 없으면 네 잠금 모두 켜짐 · 카카오 키가 있으면 로그인 전엔 모두 잠김 · 가입 마무리한 회원은 모두 열림", async () => {
+    const guest = await me(null);
+    expect(guest.gate).toEqual({ prices: true, keyword: true, encyclopedia: true, partner: true });
+    expect(guest).toMatchObject({ kakaoReady: true, canSeePrices: false, canUseKeyword: false, canReadEncyclopedia: false, canApplyPartner: false });
+    const login = await kakaoLogin({ id: 4001, nickname: "잠금확인" });
+    expect(await me(login.session)).toMatchObject({ canSeePrices: false, canReadEncyclopedia: false, canApplyPartner: false });
+    await consent(login.session!, false);
+    expect(await me(login.session)).toMatchObject({ canSeePrices: true, canUseKeyword: true, canReadEncyclopedia: true, canApplyPartner: true });
+  });
+
+  it("카카오 키가 없으면 가격·백과사전·입점 신청은 열어 둠(키워드 분석만 잠김) · 단가표는 예전처럼 캐시", async () => {
+    delete process.env.KAKAO_REST_API_KEY;
+    resetSellerMembersForTest();
+    const guest = await me(null);
+    expect(guest).toMatchObject({ kakaoReady: false, canSeePrices: true, canUseKeyword: false, canReadEncyclopedia: true, canApplyPartner: true });
+    const catalog = await app.request("/api/catalog", { headers: { host: HOST } });
+    expect(catalog.headers.get("cache-control") ?? "").not.toContain("private");
+    expect(((await catalog.json()) as { data: { pricesLocked?: boolean } }).data.pricesLocked).toBeUndefined();
+    expect((await applyPartner()).status).toBe(201);
+  });
+
+  it("예전에 저장한 설정(v 없음)은 새 기본값으로 · 관리자가 바꾸면 v2로 저장 · 백과사전 잠금 끄기", async () => {
+    await executeSql("INSERT INTO content_settings (key, value) VALUES ('seller_gate', ?)", [JSON.stringify({ prices: false, keyword: true })]);
+    resetSellerMembersForTest();
+    expect((await me(null)).gate).toEqual({ prices: true, keyword: true, encyclopedia: true, partner: true });
+    const token = await adminToken();
+    const saved = await app.request("/api/seller-auth/admin/settings", { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ encyclopedia: false }) });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { data: { gate: Record<string, boolean> } }).data.gate).toEqual({ prices: true, keyword: true, encyclopedia: false, partner: true });
+    const row = (await executeSql("SELECT value FROM content_settings WHERE key = 'seller_gate'")).rows[0];
+    expect(JSON.parse(String(row.value))).toEqual({ prices: true, keyword: true, encyclopedia: false, partner: true, v: 2 });
+    resetSellerMembersForTest();
+    expect(await me(null)).toMatchObject({ canReadEncyclopedia: true, canSeePrices: false, canApplyPartner: false });
+    const bad = await app.request("/api/seller-auth/admin/settings", { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ encyclopedia: "yes" }) });
+    expect(bad.status).toBe(400);
+  });
+
+  it("입점 신청: 로그인 전·가입 마무리 전은 401 · 회원이면 접수(신청 내용에 카카오 회원 한 줄) · 잠금을 끄면 누구나", async () => {
+    await executeSql("DELETE FROM sourcing_requests");
+    const blocked = await applyPartner();
+    expect(blocked.status).toBe(401);
+    expect(blocked.payload.error).toMatchObject({ code: "SELLER_LOGIN_REQUIRED", message: "입점 신청은 카카오로 1초 회원가입·로그인한 뒤에 할 수 있어요." });
+    expect((await executeSql("SELECT count(*) AS count FROM sourcing_requests")).rows[0].count).toBe(0);
+    const login = await kakaoLogin({ id: 4002, nickname: "햇살농원" });
+    expect((await applyPartner(login.session!)).status).toBe(401);
+    await consent(login.session!, false);
+    const accepted = await applyPartner(login.session!);
+    expect(accepted.status).toBe(201);
+    const details = String((await executeSql("SELECT details FROM sourcing_requests WHERE id = ?", [accepted.payload.data!.request!.id])).rows[0].details);
+    expect(details).toMatch(/카카오 회원으로 신청: 햇살농원 \(셀러 회원 [0-9a-f-]{8}\)/);
+    expect(details).not.toContain("4002");
+
+    const token = await adminToken();
+    await app.request("/api/seller-auth/admin/settings", { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ partner: false }) });
+    resetSellerMembersForTest();
+    expect((await applyPartner()).status).toBe(201);
   });
 });

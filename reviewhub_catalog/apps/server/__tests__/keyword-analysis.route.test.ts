@@ -21,7 +21,7 @@ import {
 import { resetKeywordAnalysisForTest } from "../services/keyword-analysis";
 import { resetSellerMembersForTest } from "../services/seller-members";
 
-const ENV_NAMES = ["NAVER_SEARCHAD_API_KEY", "NAVER_SEARCHAD_SECRET_KEY", "NAVER_SEARCHAD_CUSTOMER_ID", "NAVER_DATALAB_CLIENT_ID", "NAVER_DATALAB_CLIENT_SECRET", "NAVER_SEARCH_CLIENT_ID", "NAVER_SEARCH_CLIENT_SECRET"] as const;
+const ENV_NAMES = ["NAVER_SEARCHAD_API_KEY", "NAVER_SEARCHAD_SECRET_KEY", "NAVER_SEARCHAD_CUSTOMER_ID", "NAVER_DATALAB_CLIENT_ID", "NAVER_DATALAB_CLIENT_SECRET", "NAVER_SEARCH_CLIENT_ID", "NAVER_SEARCH_CLIENT_SECRET", "KAKAO_REST_API_KEY"] as const;
 let savedEnv: Record<string, string | undefined> = {};
 
 beforeAll(async () => {
@@ -262,7 +262,9 @@ describe("키워드 분석 API", () => {
     fakeNaver();
     await executeSql("INSERT INTO categories (id, name, shippingType, sortOrder, isActive) VALUES ('cat-farm', '🥕 농산', 'domestic', 20, 1) ON CONFLICT(id) DO NOTHING");
     await executeSql("INSERT INTO products (id, productCode, name, imageUrl, supplierName, costPrice, aPrice, generalPrice, salePrice, salePriceMode, shippingType, categoryId, isVisible, isSoldOut, isAlwaysOnSale, displayOrder) VALUES ('p-1', 'PD-1', '해남 꿀 고구마 5kg', NULL, '해남농원', 9000, 15000, 16500, NULL, 'autonomous', 'domestic', 'cat-farm', 1, 0, 1, 1), ('p-2', 'PD-2', '감자 3kg', NULL, '강원농원', 5000, 7000, 8000, NULL, 'autonomous', 'domestic', 'cat-farm', 1, 0, 1, 2)");
-    await executeSql("INSERT INTO content_settings (key, value, updatedAt) VALUES ('seller_gate', ?, ?)", [JSON.stringify({ prices: true, keyword: false }), new Date().toISOString()]);
+    // 2026-12-19 네 번째 요청부터: 잠금 설정은 v2로 저장(v가 없는 예전 설정은 새 기본값 = 모두 잠금) · 가격 잠금은 카카오 키가 있을 때만 걸림
+    process.env.KAKAO_REST_API_KEY = "test-rest-key";
+    await executeSql("INSERT INTO content_settings (key, value, updatedAt) VALUES ('seller_gate', ?, ?)", [JSON.stringify({ prices: true, keyword: false, encyclopedia: true, partner: true, v: 2 }), new Date().toISOString()]);
     resetSellerMembersForTest();
     const { response, body } = await analyze("꿀고구마");
     expect(response.status).toBe(200);

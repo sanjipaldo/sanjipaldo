@@ -33,6 +33,7 @@
 .seller-benefit-icon.is-keyword { color: #0b5cad; background: #dcebfb; }
 .seller-benefit-icon.is-price { color: #054d28; background: #d9f2dc; }
 .seller-benefit-icon.is-news { color: #8a4b00; background: #ffecc7; }
+.seller-benefit-icon.is-book { color: #5b34a6; background: #ece4fb; }
 
 /* 카카오 버튼(카카오 디자인 가이드: 노란 바탕 #FEE500 · 검은 말풍선 · 85% 검은 글자) */
 .kakao-login-button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 54px; padding: 12px 18px; border: 0; border-radius: 12px; color: rgba(0, 0, 0, .85); background: #fee500; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; transition: filter .15s ease; }
@@ -107,9 +108,9 @@ html[data-theme="dark"] .price-locked-button { color: rgba(0, 0, 0, .85); backgr
   .seller-chip { min-height: 34px; padding: 5px 10px; font-size: 12px; }
   .seller-chip.is-member { padding: 3px 10px 3px 3px; }
   .seller-chip-name { max-width: 5.5em; }
-  /* 휴대폰 위 줄은 로고·공식홈페이지·도매몰·다크 모드와 한 줄이라 칩은 동그란 아이콘만(카카오 로그인 · 내 얼굴) — 로고가 눌리지 않게 */
-  .public-header .seller-chip.is-login { justify-content: center; width: 34px; padding: 0; }
-  .public-header .seller-chip.is-login span { display: none; }
+  /* 휴대폰 위 줄(로고 · 공급사 · 도매몰 · 로그인): 2026-12-19 네 번째 요청부터 로그인은 카카오 말풍선 + '로그인' 글자(다크 모드 버튼은 더보기 칸으로) —
+     얼굴·가입 마무리는 동그란 칸만. 아주 좁은 화면(~340px)은 로그인도 말풍선만 */
+  .public-header .seller-chip.is-login { gap: 4px; height: 34px; min-height: 34px; padding: 0 10px 0 9px; }
   .public-header .seller-chip.is-member { padding: 2px; }
   .public-header .seller-chip.is-member .seller-chip-name { display: none; }
   .public-header .seller-chip.is-pending { justify-content: center; width: 34px; padding: 0; }
@@ -117,15 +118,46 @@ html[data-theme="dark"] .price-locked-button { color: rgba(0, 0, 0, .85); backgr
   .seller-sheet-backdrop { align-items: flex-end; padding: 0; }
   .seller-sheet { width: 100%; max-height: calc(100dvh - 24px); padding: 26px 18px calc(20px + env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; }
   .seller-sheet h2 { font-size: 21px; }
+  /* 혜택 네 줄(공급가·키워드·백과사전·소식)도 휴대폰 한 화면에 */
+  .seller-login-sheet { gap: 12px; }
+  .seller-login-sheet .seller-benefits { gap: 8px; padding: 12px; }
+  .seller-login-sheet .seller-benefit-icon { width: 34px; height: 34px; border-radius: 11px; }
+  .seller-login-sheet .seller-benefits b { font-size: 14px; }
   .price-locked { padding: 10px; }
   .price-locked-text small { display: none; }
 }
 
 @media (max-width: 380px) {
-  .seller-chip.is-login span { display: none; }
-  .seller-chip.is-login { padding: 5px 8px; }
   .price-locked-button { padding: 6px 10px; }
 }
+@media (max-width: 340px) {
+  .public-header .seller-chip.is-login { justify-content: center; width: 34px; padding: 0; }
+  .public-header .seller-chip.is-login > span { display: none; }
+}
+/* 상태를 받기 전 빈칸(같은 크기 — 위 줄이 흔들리지 않게) */
+.seller-chip.is-placeholder { visibility: hidden; pointer-events: none; }
+
+/* 휴대폰 더보기 칸 맨 위 회원 칸(SellerMenuCard) */
+.seller-menu-card { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 16px; color: #0e0f0c; background: #f2f4f1; }
+.seller-menu-card.is-guest { flex-wrap: wrap; border: 1px solid #f3dc3a; background: #fff8c9; }
+.seller-menu-card.is-pending { border: 1px solid #f0c64a; background: #fff4c2; }
+.seller-menu-text { display: grid; flex: 1 1 180px; gap: 2px; min-width: 0; }
+.seller-menu-text b { font-size: 14.5px; font-weight: 800; letter-spacing: -.02em; }
+.seller-menu-text small { color: #5c5f58; font-size: 12px; font-weight: 500; line-height: 1.4; }
+.seller-menu-icon { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; color: #4a3b1c; background: #ffe9a3; }
+.seller-menu-button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 8px 14px; border: 0; border-radius: 12px; font: inherit; font-size: 13.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.seller-menu-button.is-kakao { width: 100%; min-height: 46px; color: rgba(0, 0, 0, .85); background: #fee500; font-size: 15px; }
+.seller-menu-button.is-kakao .kakao-symbol { color: #000000; }
+.seller-menu-button.is-pending { color: #4a3b1c; background: #ffd75e; }
+.seller-menu-button.is-outline { border: 1px solid #d8dcd5; color: #0e0f0c; background: #ffffff; }
+html[data-theme="dark"] .seller-menu-card { color: #e7ecf3; background: #172131; }
+html[data-theme="dark"] .seller-menu-card.is-guest { border-color: #6b5f12; background: #2a2710; }
+html[data-theme="dark"] .seller-menu-card.is-pending { border-color: #6b5a1c; background: #2a2412; }
+html[data-theme="dark"] .seller-menu-text small { color: #a9b4c3; }
+html[data-theme="dark"] .seller-menu-button.is-kakao { color: rgba(0, 0, 0, .85); background: #fee500; }
+html[data-theme="dark"] .seller-menu-button.is-kakao .kakao-symbol { color: #000000; }
+html[data-theme="dark"] .seller-menu-button.is-pending { color: #2a2412; background: #ffd75e; }
+html[data-theme="dark"] .seller-menu-button.is-outline { border-color: #33415a; color: #e7ecf3; background: #1a2331; }
 
 /* 옵션 팝업 표 · 상품 카드 안 잠금 */
 .price-locked-cell { color: #868685; font-size: 12px; font-weight: 700; white-space: nowrap; }

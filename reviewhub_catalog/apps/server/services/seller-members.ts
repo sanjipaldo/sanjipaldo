@@ -2,7 +2,9 @@
 // - 로그인: 카카오가 넘겨 준 회원 번호로 회원을 찾거나 만들고, 브라우저에 무작위 쿠키(doogo_seller, HttpOnly)를 줍니다.
 //   DB에는 쿠키 값의 SHA-256만 저장합니다(쿠키 값 자체는 저장하지 않음).
 // - 가입 마무리: 처음 가입한 회원은 [필수] 이용약관·개인정보 수집·이용과 [선택] 마케팅 수신에 답해야 '로그인한 회원'이 됩니다.
-// - 잠금(seller_gate, content_settings): 가격 · 키워드 분석을 로그인한 회원(+ 관리자·공급사 계정)에게만.
+// - 잠금(seller_gate, content_settings): 가격 · 키워드 분석 · 백과사전 · 입점 신청을 로그인한 회원(+ 관리자·공급사 계정)에게만
+//   (2026-12-19 네 번째 요청부터 백과사전·입점 신청도, 기본 모두 켬). 가격·백과사전·입점 신청은 카카오 로그인 키가 있을 때만 실제로 잠급니다
+//   — 키가 없으면 아무도 로그인할 수 없어 운영 화면이 모두에게 막히므로(sellerAccess).
 // - 046 전 DB(운영 DB를 함께 쓰는 미리보기)에서는 표가 없어 회원 기능을 쓰지 않고(로그인 안 됨 안내), 공개 화면은 예전처럼 둡니다.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Context } from "hono";
@@ -11,8 +13,10 @@ import { and, desc, eq, gte, like, or, sql } from "drizzle-orm";
 import ExcelJS from "exceljs";
 import {
   DEFAULT_SELLER_GATE,
+  SELLER_GATE_VERSION,
   cleanSellerGate,
   seoulDayStart,
+  storedSellerGate,
   type SellerAdminListView,
   type SellerAdminMember,
   type SellerGateSettings,
@@ -23,7 +27,7 @@ import { getDb } from "../_core/db";
 import type { AuthUser } from "../_core/auth";
 import { contentSettings, keywordSearchLogs, sellerMembers, sellerSessions, type SellerMemberRow } from "../db/schema";
 import { getSupplierContext } from "./supplier-portal";
-import type { KakaoProfile } from "./kakao-login";
+import { kakaoConfig, type KakaoProfile } from "./kakao-login";
 
 export const SELLER_COOKIE = "doogo_seller";
 export const SELLER_SESSION_DAYS = 60;
@@ -73,7 +77,7 @@ export async function readSellerGate(): Promise<SellerGateSettings> {
   let value = DEFAULT_SELLER_GATE;
   try {
     const rows = await getDb().select({ value: contentSettings.value }).from(contentSettings).where(eq(contentSettings.key, SELLER_GATE_KEY)).limit(1);
-    value = rows[0]?.value ? cleanSellerGate(JSON.parse(rows[0].value)) : DEFAULT_SELLER_GATE;
+    value = rows[0]?.value ? storedSellerGate(JSON.parse(rows[0].value)) : DEFAULT_SELLER_GATE;
   } catch {
     value = DEFAULT_SELLER_GATE;
   }
@@ -83,7 +87,7 @@ export async function readSellerGate(): Promise<SellerGateSettings> {
 
 export async function saveSellerGate(input: Partial<SellerGateSettings>, by: string) {
   const next = cleanSellerGate({ ...(await readSellerGate()), ...input });
-  const value = JSON.stringify(next);
+  const value = JSON.stringify({ ...next, v: SELLER_GATE_VERSION });
   const now = new Date().toISOString();
   await getDb().insert(contentSettings).values({ key: SELLER_GATE_KEY, value, updatedAt: now })
     .onConflictDoUpdate({ target: contentSettings.key, set: { value, updatedAt: now } });
@@ -179,8 +183,14 @@ export type SellerAccess = {
   staff: "admin" | "supplier" | null;
   member: SellerMemberRow | null;
   loggedIn: boolean;
+  // 카카오 로그인 키가 서버에 있고 회원 표(046)가 있는지 — 없으면 가격·백과사전·입점 신청은 잠그지 않음
+  kakaoReady: boolean;
+  // 가격 잠금이 실제로 걸렸는지(공개 단가표 응답을 사람마다 다르게 → 앞단 재사용 끔)
+  pricesGated: boolean;
   canSeePrices: boolean;
   canUseKeyword: boolean;
+  canReadEncyclopedia: boolean;
+  canApplyPartner: boolean;
 };
 
 const ACCESS_KEY = "doogoSellerAccess";
@@ -199,13 +209,22 @@ export async function sellerAccess(c: Context): Promise<SellerAccess> {
     member = null;
   }
   const loggedIn = memberConsented(member);
+  const kakaoReady = kakaoConfig().ready && (await sellerTablesReady().catch(() => false));
+  const open = loggedIn || Boolean(staff);
+  // 가격·백과사전·입점 신청: 카카오 로그인을 할 수 있을 때만 잠금(키가 없을 때 잠그면 아무도 볼 수 없음)
+  const enforced = (on: boolean) => on && kakaoReady;
   const access: SellerAccess = {
     gate,
     staff,
     member,
     loggedIn,
-    canSeePrices: !gate.prices || loggedIn || Boolean(staff),
-    canUseKeyword: !gate.keyword || loggedIn || Boolean(staff)
+    kakaoReady,
+    pricesGated: enforced(gate.prices),
+    canSeePrices: !enforced(gate.prices) || open,
+    // 키워드 분석은 예전처럼 설정만 보고 잠금(키가 없으면 관리자·공급사 계정만 — 네이버 API 하루 한도를 지키려고)
+    canUseKeyword: !gate.keyword || open,
+    canReadEncyclopedia: !enforced(gate.encyclopedia) || open,
+    canApplyPartner: !enforced(gate.partner) || open
   };
   (c as unknown as { set: (key: string, value: unknown) => void }).set(ACCESS_KEY, access);
   return access;

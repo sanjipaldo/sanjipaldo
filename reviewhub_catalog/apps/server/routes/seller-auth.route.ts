@@ -5,7 +5,7 @@
 //   POST /consent {terms, privacy, marketing}  처음 가입 마무리(필수 2개 + 선택 마케팅)
 //   PUT  /marketing {agreed}             마케팅 수신 켜고 끄기(내 정보)
 //   POST /logout · POST /withdraw        로그아웃 · 회원 탈퇴
-//   관리자: GET /admin/members · PUT /admin/members/:id {status, memo} · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword}
+//   관리자: GET /admin/members · PUT /admin/members/:id {status, memo} · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword, encyclopedia, partner}
 // 관리자 로그인(Better Auth, _core)은 그대로 두고 셀러는 이 경로의 쿠키(doogo_seller, HttpOnly · SameSite=Lax)로만 로그인합니다.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
@@ -177,7 +177,9 @@ sellerAuthRouter.get("/me", async (c) => {
     staff: access.staff,
     channelUrl: kakaoChannelUrl(config),
     canSeePrices: access.canSeePrices,
-    canUseKeyword: access.canUseKeyword
+    canUseKeyword: access.canUseKeyword,
+    canReadEncyclopedia: access.canReadEncyclopedia,
+    canApplyPartner: access.canApplyPartner
   };
   return c.json(apiSuccess(view));
 });
@@ -274,7 +276,7 @@ sellerAuthRouter.get("/admin/export", adminRoute, async (c) => {
   });
 });
 
-const GateSchema = z.object({ prices: z.boolean().optional(), keyword: z.boolean().optional() });
+const GateSchema = z.object({ prices: z.boolean().optional(), keyword: z.boolean().optional(), encyclopedia: z.boolean().optional(), partner: z.boolean().optional() });
 
 sellerAuthRouter.get("/admin/settings", adminRoute, async (c) => {
   c.header("Cache-Control", "no-store");

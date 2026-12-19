@@ -70,7 +70,7 @@ const IP_LOCATION_CACHE_MAX = 500;
 let weatherCache: { expiresAt: number; values: WeatherValue[] } | null = null;
 let sharedOverviewCache: { expiresAt: number; value: Promise<SharedOverview> } | null = null;
 
-const holidayCache = new Map<number, { expiresAt: number; values: HolidayItem[] }>();
+const holidayCache = new Map<number, { expiresAt: number; values: HolidayItem[]; ok: boolean }>();
 const locationWeatherCache = new Map<string, { expiresAt: number; value: WeatherValue }>();
 const ipLocationCache = new Map<string, { expiresAt: number; value: IpLocation | null }>();
 
@@ -247,34 +247,88 @@ function seoulDateParts(now: Date) {
   };
 }
 
+// 대한민국 공휴일(nager.at, 노동절 빼고) — 해마다 24시간 기억, 못 받으면 5분 뒤 다시 묻습니다.
+async function holidaysOf(year: number): Promise<{ values: HolidayItem[]; ok: boolean }> {
+  const cached = holidayCache.get(year);
+  if (cached && cached.expiresAt > Date.now()) return { values: cached.values, ok: cached.ok };
+  try {
+    const values = await fetchJson<HolidayItem[]>(`https://date.nager.at/api/v3/PublicHolidays/${year}/KR`, 5000);
+    const entry = { expiresAt: Date.now() + (24 * 60 * 60 * 1000), values: values.filter((item) => item.localName !== "노동절"), ok: true };
+    holidayCache.set(year, entry);
+    return { values: entry.values, ok: true };
+  } catch {
+    // 못 받으면 예전에 받은 목록(있으면)으로 판단하고 5분 뒤 다시 묻습니다.
+    const fallback = { expiresAt: Date.now() + (5 * 60 * 1000), values: cached?.values ?? [], ok: false };
+    holidayCache.set(year, fallback);
+    return { values: fallback.values, ok: false };
+  }
+}
+
+function addDays(date: string, days: number) {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+// 두고푸드 쉬는 날(2026-12-19 관리자 요청 "토요일·일요일은 일을 안 한다 — 선과장 휴무만 보여 주면 '그래서 어쩌라고' 같다.
+// 카카오톡·전화 상담도 쉬는 날이라는 뜻이 보이게"): 토요일 · 일요일 · 대한민국 공휴일(노동절 빼고).
+// 쉬는 날이면 다음 운영일을, 운영일이면 다음 쉬는 날(이어지는 날 묶음)을 같이 돌려줍니다 — 화면 '오늘 두고푸드 운영' 칸.
+export const OPERATION_LOOKAHEAD_DAYS = 21;
+type NextClosed = { from: string; to: string; reasons: string[] };
+
 async function getHolidayStatus(now: Date) {
   const seoul = seoulDateParts(now);
-  let holidays = holidayCache.get(seoul.year);
-  let sourceAvailable = true;
-  if (!holidays || holidays.expiresAt <= Date.now()) {
-    try {
-      const values = await fetchJson<HolidayItem[]>(
-        `https://date.nager.at/api/v3/PublicHolidays/${seoul.year}/KR`,
-        5000
-      );
-      holidays = {
-        expiresAt: Date.now() + (24 * 60 * 60 * 1000),
-        values: values.filter((item) => item.localName !== "노동절")
-      };
-      holidayCache.set(seoul.year, holidays);
-    } catch {
-      sourceAvailable = false;
-      holidays = holidays ?? { expiresAt: Date.now() + (5 * 60 * 1000), values: [] };
+  const thisYear = await holidaysOf(seoul.year);
+  const sourceAvailable = thisYear.ok;
+  // 12월에는 다음 운영일·다음 쉬는 날이 해를 넘을 수 있어 다음 해 공휴일도 봅니다(못 받아도 오늘 판단은 그대로).
+  const nextYear = seoul.date.slice(5, 7) === "12" ? await holidaysOf(seoul.year + 1) : { values: [], ok: true };
+  const holidayNames = new Map<string, string>();
+  for (const item of [...thisYear.values, ...nextYear.values]) {
+    const before = holidayNames.get(item.date);
+    holidayNames.set(item.date, before && before !== item.localName ? `${before} · ${item.localName}` : item.localName);
+  }
+  const closedReason = (date: string) => {
+    const holiday = holidayNames.get(date);
+    if (holiday) return holiday;
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    return weekday === 6 ? "토요일" : weekday === 0 ? "일요일" : null;
+  };
+  const todayReason = closedReason(seoul.date);
+  const holidayToday = holidayNames.get(seoul.date) ?? null;
+  const closed = Boolean(todayReason);
+
+  let nextOpenDate: string | null = null;
+  for (let day = 1; day <= OPERATION_LOOKAHEAD_DAYS; day += 1) {
+    const date = addDays(seoul.date, day);
+    if (!closedReason(date)) {
+      nextOpenDate = date;
+      break;
     }
   }
-  const holiday = holidays.values.find((item) => item.date === seoul.date);
-  const sunday = seoul.weekday === "Sun";
-  const closed = sunday || Boolean(holiday);
+  let nextClosed: NextClosed | null = null;
+  if (!closed) {
+    for (let day = 1; day <= OPERATION_LOOKAHEAD_DAYS && !nextClosed; day += 1) {
+      const from = addDays(seoul.date, day);
+      if (!closedReason(from)) continue;
+      const reasons: string[] = [];
+      let to = from;
+      for (let date = from; closedReason(date); date = addDays(date, 1)) {
+        const reason = holidayNames.has(date) ? (holidayNames.get(date) as string) : "주말";
+        if (!reasons.includes(reason)) reasons.push(reason);
+        to = date;
+      }
+      nextClosed = { from, to, reasons };
+    }
+  }
   return {
     isClosed: closed,
     status: closed ? "선과장 휴무" : sourceAvailable ? "정상운영" : "공휴일 확인 지연",
-    reason: holiday?.localName ?? (sunday ? "일요일" : sourceAvailable ? "대한민국 공휴일 아님" : "공휴일 데이터 확인이 지연되고 있습니다."),
-    sourceAvailable
+    reason: todayReason ?? (sourceAvailable ? "대한민국 공휴일 아님" : "공휴일 데이터 확인이 지연되고 있습니다."),
+    sourceAvailable,
+    today: seoul.date,
+    closedKind: !closed ? null : holidayToday ? ("holiday" as const) : ("weekend" as const),
+    nextOpenDate,
+    nextClosed
   };
 }
 
