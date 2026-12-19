@@ -281,6 +281,8 @@ export type CatalogData = {
   isPartial?: boolean;
   // 공개 단가표 버전(서버 /api/catalog 응답, 2026-11-24): 화면이 1분마다 /api/catalog/version과 비교해 바뀌었을 때만 다시 받습니다.
   catalogVersion?: string | null;
+  // 가격 잠금(2026-12-19): 관리자가 '가격은 로그인한 회원만'을 켰고 이 사람이 로그인 전이면 true(가격 칸은 0으로 옴)
+  pricesLocked?: boolean;
   catalogTotals?: {
     productCount: number;
     visibleProductCount: number;

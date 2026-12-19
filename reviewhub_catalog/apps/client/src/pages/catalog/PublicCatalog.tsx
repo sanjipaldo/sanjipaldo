@@ -45,7 +45,8 @@ import {
   Handshake,
   Megaphone,
   Mail,
-  Calculator
+  Calculator,
+  LineChart
 } from "lucide-react";
 import { toast } from "sonner";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
@@ -62,6 +63,9 @@ import { MARGIN_OPEN_EVENT, type MarginPrefill, openMarginCalculator } from "@/l
 import { FloatingActions, KAKAO_CHANNEL_URL } from "./FloatingActions";
 import { SupplierReturnBar } from "../supplier/supplier-return";
 import { SitePopupHost } from "@/components/site-popup/SitePopupHost";
+import { PriceLockedBlock, SellerAuthHost, SellerHeaderChip } from "@/components/seller/SellerAuth";
+import { notePricesLocked, usePricesLocked } from "@/lib/price-lock";
+import { openSellerLogin } from "@/lib/seller-session";
 
 // 마진계산기 팝업은 처음 열 때 따로 불러옵니다(단가표 첫 화면 용량을 늘리지 않음).
 const loadMarginCalculator = () => import("./MarginCalculator");
@@ -362,10 +366,12 @@ function normalizeCatalogData(data: CatalogData) {
 
 export async function loadCatalog() {
   try {
-    const response = await apiFetch("/catalog", { auth: false, silent: true });
+    // 가격 잠금(2026-12-19): 관리자·공급사 계정은 로그인 표를, 셀러 회원은 쿠키를 함께 보내 가격을 받습니다.
+    const response = await apiFetch("/catalog", { silent: true });
     if (!response.ok) return null;
     const payload = (await response.json()) as { ok?: boolean; data?: CatalogData };
     if (!payload.ok || !payload.data) return null;
+    notePricesLocked(payload.data.pricesLocked);
     return normalizeCatalogData(payload.data);
   } catch {
     return null;
@@ -375,10 +381,11 @@ export async function loadCatalog() {
 // 가격변동 화면용 최근 4일 가격변동(단가표 응답과 분리해 단가표가 무거워지지 않게 합니다).
 async function loadPriceHistory() {
   try {
-    const response = await apiFetch("/catalog/price-history", { auth: false, silent: true });
+    const response = await apiFetch("/catalog/price-history", { silent: true });
     if (!response.ok) return null;
-    const payload = (await response.json()) as { ok?: boolean; data?: { priceHistory: PriceHistory[] } };
+    const payload = (await response.json()) as { ok?: boolean; data?: { priceHistory: PriceHistory[]; pricesLocked?: boolean } };
     if (!payload.ok || !payload.data) return null;
+    notePricesLocked(payload.data.pricesLocked);
     return payload.data.priceHistory.map((history) => ({ ...history, productImageUrl: history.productImageUrl ?? null }));
   } catch {
     return null;
@@ -386,10 +393,11 @@ async function loadPriceHistory() {
 }
 
 async function loadCatalogInitial() {
-  const response = await apiFetch("/catalog/initial", { auth: false, silent: true });
+  const response = await apiFetch("/catalog/initial", { silent: true });
   if (!response.ok) return null;
   const payload = (await response.json()) as { ok?: boolean; data?: CatalogData };
   if (!payload.ok || !payload.data) return null;
+  notePricesLocked(payload.data.pricesLocked);
   return normalizeCatalogData(payload.data);
 }
 
@@ -475,18 +483,20 @@ function BrandHeader() {
         <NavLink to="/" end>단가표</NavLink>
         <NavLink to="/new-products">신규상품</NavLink>
         <NavLink to="/notices" className={() => (priceAlertActive ? "active" : "")} aria-current={priceAlertActive ? "page" : undefined}>가격·품절</NavLink>
+        <NavLink to="/keyword" className={({ isActive }) => `keyword-nav-link${isActive ? " active" : ""}`}><LineChart size={14} aria-hidden="true" /> 키워드 분석<span className="keyword-nav-new" aria-hidden="true">N</span></NavLink>
         <NavLink to="/encyclopedia">백과사전</NavLink>
         <NavLink to="/margin" className={({ isActive }) => `margin-nav-link${isActive ? " active" : ""}`}><Calculator size={14} aria-hidden="true" /> 마진계산기</NavLink>
         <NavLink to="/how-to">사용방법</NavLink>
         <NavLink to="/guide">공지사항</NavLink>
       </nav>
       <div className="public-external-links" aria-label="두고푸드 외부 사이트">
-        <a className="company-profile-link" href="https://www.doogofood.com/" target="_blank" rel="noreferrer">
-          공식홈페이지 <ExternalLink size={14} />
+        <a className="company-profile-link" href="https://www.doogofood.com/" target="_blank" rel="noreferrer" aria-label="공식홈페이지">
+          <span className="company-profile-text"><span className="company-profile-prefix">공식</span>홈페이지</span> <ExternalLink size={14} />
         </a>
         <a className="wholesale-mall-link" href="https://shop.baljuora.com/doogofood" target="_blank" rel="noreferrer">
           도매몰 <ExternalLink size={14} />
         </a>
+        <SellerHeaderChip />
         <ThemeToggle className="public-theme-toggle" />
       </div>
     </header>
@@ -531,6 +541,8 @@ export function PageFrame({ children }: { children: ReactNode }) {
       {children}
       {/* 팝업(2026-12-14): 관리자 > 팝업 관리에서 '공개 단가표(위탁셀러)'를 고른 게시 중인 팝업 — 첫 화면 뒤에 묻고, 있을 때만 팝업 파일을 받음 */}
       <SitePopupHost audience="public" />
+      {/* 위탁셀러 카카오 1초 회원가입·로그인 창(2026-12-19) */}
+      <SellerAuthHost />
       <footer className="public-footer">
         <div className="footer-top footer-compact-row">
           <div className="footer-brand-block">
@@ -546,6 +558,7 @@ export function PageFrame({ children }: { children: ReactNode }) {
             <Link to="/sold-out">품절이슈</Link>
             <Link to="/encyclopedia">농축수산 백과사전</Link>
             <Link to="/encyclopedia/health">건강식품 백과사전</Link>
+            <Link to="/keyword">키워드 분석</Link>
             <Link to="/margin">마진계산기</Link>
             <Link to="/how-to/supplier">사용방법(공급사)</Link>
             <Link to="/guide">공지사항</Link>
@@ -945,6 +958,7 @@ function PriceChangeCard({
   const dayLabel = todayKey && dayKey === todayKey ? "오늘" : yesterdayKey && dayKey === yesterdayKey ? "어제" : "";
   const increased = history.changes.some((change) => change.newPrice > change.oldPrice);
   const decreased = history.changes.some((change) => change.newPrice < change.oldPrice);
+  const pricesLocked = usePricesLocked();
   return (
     <article className={`price-change-card ${increased && !decreased ? "increase" : !increased && decreased ? "decrease" : "mixed"}`}>
       <div className="history-thumb-wrap">
@@ -966,12 +980,13 @@ function PriceChangeCard({
         {product && <ProductInfoLine product={product} categoryName={categoryName} policy={policy} />}
       </div>
       <div className="price-change-fields">
-          {history.changes.map((change) => {
+          {pricesLocked && <PriceLockedBlock variant="inline" label="바뀐 가격은 로그인 후 보여요" />}
+          {!pricesLocked && history.changes.map((change) => {
             const changeIncreased = change.newPrice > change.oldPrice;
             const difference = Math.abs(change.newPrice - change.oldPrice);
             return <div className="price-change-field" key={change.id}><span>{priceFieldLabel(change.field)}</span><del>{formatPrice(change.oldPrice)}</del><ChevronRight size={14} /><b>{formatPrice(change.newPrice)}</b><em className={`change-difference ${changeIncreased ? "increase" : "decrease"}`}>{changeIncreased ? "+" : "-"}{formatPrice(difference)} 변동</em></div>;
           })}
-          {salePolicy && !saleChanged && product && (
+          {salePolicy && !saleChanged && product && !pricesLocked && (
             <div className={`price-change-field sale-static sale-${product.salePriceMode}`}><span>판매가</span><b>{salePolicy.main}</b><small>{salePolicy.sub}</small></div>
           )}
       </div>
@@ -2176,12 +2191,17 @@ export function NoticesPage() {
   const [pickedDay, setPickedDay] = useState("");
   const selectedDay = pickedDay === "all" || dayKeys.includes(pickedDay) ? pickedDay : todayKey ?? "all";
   const [downloading, setDownloading] = useState(false);
+  const pricesLocked = usePricesLocked();
   const downloadNotice = async () => {
     const days = selectedDay === "all" ? dayKeys : [selectedDay];
     if (days.length === 0) return;
+    if (pricesLocked) {
+      openSellerLogin("price");
+      return;
+    }
     setDownloading(true);
     try {
-      const response = await apiFetch(`/catalog/price-changes/export?days=${days.join(",")}`, { auth: false });
+      const response = await apiFetch(`/catalog/price-changes/export?days=${days.join(",")}`);
       if (!response.ok) throw new Error("가격변동 엑셀을 만들지 못했습니다.");
       const blob = await response.blob();
       const short = (day: string) => day.slice(5).replace("-", "");

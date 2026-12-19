@@ -4,9 +4,9 @@
 // 예전에 즐겨찾기한 주소도 그대로 열리고, 메뉴를 누르면 그 메뉴의 첫 화면으로 갑니다.
 
 /** 관리자 화면 하나 = 주소 /admin/<section> 하나(App.tsx 라우트 · CatalogAdmin section) */
-export type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "popups" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "refunds" | "taxInvoices" | "purchaseReconcile" | "bankAccount" | "settlements" | "settlementMails" | "admins" | "settings";
+export type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "popups" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "refunds" | "taxInvoices" | "purchaseReconcile" | "bankAccount" | "settlements" | "settlementMails" | "admins" | "settings" | "members";
 
-export type AdminMenuKey = "home" | "products" | "sync" | "sales" | "refunds" | "suppliers" | "money" | "bank" | "notices" | "settings";
+export type AdminMenuKey = "home" | "products" | "sync" | "sales" | "refunds" | "suppliers" | "money" | "bank" | "members" | "notices" | "settings";
 export type AdminMenuGroup = "shop" | "partner" | "operations";
 
 /** 왼쪽 메뉴의 작은 묶음 제목(접고 펴지 않음) */
@@ -74,6 +74,8 @@ export const ADMIN_MENUS: readonly AdminMenu[] = [
       { section: "purchaseReconcile", label: "출금 대조" }
     ]
   },
+  // 셀러 회원(2026-12-19 관리자 요청 "위탁셀러 관리하는 회원 메뉴를 따로"): 카카오 1초 회원가입 회원 · 가격/키워드 분석 잠금 · 마케팅 동의 엑셀
+  { key: "members", label: "셀러 회원", group: "operations", pages: [{ section: "members", label: "셀러 회원" }] },
   {
     key: "notices",
     label: "공지·팝업",

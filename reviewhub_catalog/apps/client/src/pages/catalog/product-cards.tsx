@@ -5,7 +5,7 @@
 // 묶지 않은 상품은 옵션 1개짜리 카드입니다. 원가·매입처는 다루지 않습니다.
 import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Ban, CalendarRange, Calculator, ChevronRight, CircleHelp, Download, Layers, RefreshCw, X } from "lucide-react";
+import { ArrowUpRight, Ban, CalendarRange, Calculator, ChevronRight, CircleHelp, Download, Layers, Lock, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { SUPPLY_STATUS_LABELS, supplyStatus, type SupplyStatus } from "@/lib/supply-status";
@@ -15,6 +15,9 @@ import { formatMarginRate, saleMargin } from "@/lib/sale-margin";
 import { openMarginCalculator } from "@/lib/margin-open";
 import { representativeFee } from "@/lib/shipping-rates";
 import { ProductThumb, effectiveAPrice, formatPrice, productImageSrc, salePriceLabel, seasonLabel, shippingFeeSummary, shippingInfoRows } from "./catalog-format";
+import { PriceLockedBlock } from "@/components/seller/SellerAuth";
+import { notePricesLocked, usePricesLocked } from "@/lib/price-lock";
+import { openSellerLogin } from "@/lib/seller-session";
 import type { CatalogData, Product, PublicShippingPolicy } from "./types";
 import "./product-cards.css";
 
@@ -136,8 +139,10 @@ function ProductCard({ card, categories, policyById, currentMonth, onOpen, onShi
   const saleText = allAutonomous ? "자율" : multi ? "옵션별 지정" : salePriceLabel(first.salePriceMode, first.salePrice).main;
   const origins = [...new Set(card.options.map((option) => option.origin?.trim()).filter(Boolean))];
   const unavailable = summary.status !== "on_sale";
+  // 가격 잠금(2026-12-19): 로그인 전이면 가격·판매가·마진·계산 대신 '로그인하고 가격 보기'
+  const pricesLocked = usePricesLocked();
   return (
-    <article className={`product-card is-${summary.status}`}>
+    <article className={`product-card is-${summary.status}${pricesLocked ? " is-price-locked" : ""}`}>
       <button type="button" className="product-card-media" onClick={onOpen} aria-label={`${card.name} 옵션·가격 보기`}>
         <ProductThumb product={card.imageProduct} src={card.group?.imageUrl} className="product-card-image" size={360} alt="" />
         <span className={`product-card-status is-${summary.status}`}>{summary.status === "sold_out" && <Ban size={12} strokeWidth={2.6} aria-hidden="true" />}{SUPPLY_STATUS_LABELS[summary.status]}{summary.status !== "on_sale" && <em> · 주문 불가</em>}</span>
@@ -155,6 +160,7 @@ function ProductCard({ card, categories, policyById, currentMonth, onOpen, onShi
           <button type="button" className={`shipping-fee-button ${shipping.kind}`} onClick={() => onShipping({ product: first, policy })} aria-label={`${card.name} 배송비 안내 보기`}><span className="shipping-fee-text">배송비 <b>{shipping.text}</b></span><CircleHelp size={14} aria-hidden="true" /></button>
           <span className="season-badge"><CalendarRange size={12} aria-hidden="true" /> {seasonLabel(first, categoryName)}</span>
         </div>
+        {pricesLocked ? <PriceLockedBlock /> : <>
         <dl className={`product-card-prices${unavailable ? " is-muted" : ""}`}>
           <div className="is-general">
             <dt>{GENERAL_PRICE_LABEL}</dt>
@@ -179,6 +185,7 @@ function ProductCard({ card, categories, policyById, currentMonth, onOpen, onShi
             <Calculator size={13} aria-hidden="true" /> 계산
           </button>
         </div>
+        </>}
         <button type="button" className="product-card-open" onClick={onOpen}>
           <span>{multi ? `전체 옵션 ${card.options.length}개 · 상품 안내` : "가격 흐름 · 상품 안내 보기"}</span><ChevronRight size={16} aria-hidden="true" />
         </button>
@@ -239,11 +246,12 @@ export function ProductOptionsModal({ card, categories, policyById, currentMonth
   useEffect(() => {
     let active = true;
     setLoadState("loading");
-    void apiFetch(`/catalog/options/${encodeURIComponent(card.lead.id)}`, { auth: false, silent: true })
+    void apiFetch(`/catalog/options/${encodeURIComponent(card.lead.id)}`, { silent: true })
       .then(async (response) => {
-        const payload = (await response.json().catch(() => null)) as { ok?: boolean; data?: ProductOptionsDetail } | null;
+        const payload = (await response.json().catch(() => null)) as { ok?: boolean; data?: ProductOptionsDetail & { pricesLocked?: boolean } } | null;
         if (!active) return;
         if (response.ok && payload?.ok && payload.data) {
+          if (payload.data.pricesLocked) notePricesLocked(true);
           setDetail(payload.data);
           setLoadState("ready");
         } else {
@@ -275,10 +283,15 @@ export function ProductOptionsModal({ card, categories, policyById, currentMonth
     };
   }, []);
 
+  const pricesLocked = usePricesLocked();
   const download = async () => {
+    if (pricesLocked) {
+      openSellerLogin("price");
+      return;
+    }
     setDownloading(true);
     try {
-      const response = await apiFetch(`/catalog/options/${encodeURIComponent(card.lead.id)}/export`, { auth: false, silent: true });
+      const response = await apiFetch(`/catalog/options/${encodeURIComponent(card.lead.id)}/export`, { silent: true });
       if (!response.ok) throw new Error("상품 엑셀을 만들지 못했습니다.");
       const blob = await response.blob();
       const filename = downloadName(response.headers.get("Content-Disposition"), `두고푸드_${card.name}_공급가.xlsx`);
@@ -328,7 +341,7 @@ export function ProductOptionsModal({ card, categories, policyById, currentMonth
             <div className="product-options-section-head">
               <h3 id={`${titleId}-options`}>전체 옵션 <small>전체 {card.options.length}개</small></h3>
               <button type="button" className="product-options-excel" onClick={() => void download()} disabled={downloading}>
-                <Download size={15} aria-hidden="true" /> {downloading ? "만드는 중…" : "이 상품 엑셀 다운로드"}
+                {pricesLocked ? <Lock size={15} aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {pricesLocked ? "로그인하고 엑셀 받기" : downloading ? "만드는 중…" : "이 상품 엑셀 다운로드"}
               </button>
             </div>
             <div className="product-options-table-wrap">
@@ -342,15 +355,15 @@ export function ProductOptionsModal({ card, categories, policyById, currentMonth
                       <tr key={option.product.id} className={`${isSelected ? "is-selected " : ""}is-${option.status}`} onClick={() => setSelectedId(option.product.id)}>
                         <th scope="row">
                           <button type="button" className="product-option-name" aria-pressed={isSelected} onClick={(event) => { event.stopPropagation(); setSelectedId(option.product.id); }}>{option.label}</button>
-                          {option.product.salePriceMode === "fixed" && (
+                          {option.product.salePriceMode === "fixed" && !pricesLocked && (
                             <span className="product-option-sale">
                               <span className="product-option-sale-price"><em>지정 판매가</em><b>{salePriceLabel("fixed", option.product.salePrice).main}</b></span>
                               {fixedMargin && <span className={`product-option-sale-margin${fixedMargin.rate < 0 ? " is-negative" : ""}`}><em>마진</em><b>{formatMarginRate(fixedMargin.rate)}</b></span>}
                             </span>
                           )}
                         </th>
-                        <td className="is-general">{formatPrice(option.general)}</td>
-                        <td className="is-student">{formatPrice(option.student)}</td>
+                        <td className="is-general">{pricesLocked ? <span className="price-locked-cell">로그인 후</span> : formatPrice(option.general)}</td>
+                        <td className="is-student">{pricesLocked ? <span className="price-locked-cell">로그인 후</span> : formatPrice(option.student)}</td>
                         <td><span className={`product-option-status is-${option.status}`}>{SUPPLY_STATUS_LABELS[option.status]}</span></td>
                       </tr>
                     );
@@ -358,6 +371,7 @@ export function ProductOptionsModal({ card, categories, policyById, currentMonth
                 </tbody>
               </table>
             </div>
+            {pricesLocked && <PriceLockedBlock variant="panel" />}
             <p className="product-options-hint">{anyFixedSale ? "지정 판매가가 있는 옵션은 옵션 이름 아래에 적었어요." : "판매가는 판매자가 자율로 정합니다."} 옵션을 누르면 아래 가격 흐름이 그 옵션으로 바뀝니다.</p>
           </section>
 
@@ -393,7 +407,9 @@ export function ProductOptionsModal({ card, categories, policyById, currentMonth
                 </select>
               </label>
             )}
-            {loadState === "failed" ? (
+            {pricesLocked ? (
+              <PriceLockedBlock variant="panel" label="가격 흐름은 로그인 후 보여요" />
+            ) : loadState === "failed" ? (
               <div className="product-options-error" role="status">
                 <span>가격 흐름을 불러오지 못했어요.</span>
                 <button type="button" onClick={() => setReloadKey((value) => value + 1)}><RefreshCw size={14} aria-hidden="true" /> 다시 불러오기</button>

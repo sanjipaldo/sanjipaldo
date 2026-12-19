@@ -229,7 +229,9 @@ describe("마진계산기 화면", () => {
     const { PageFrame } = await import("@/pages/catalog/PublicCatalog");
     render(<MemoryRouter><PageFrame><div /></PageFrame></MemoryRouter>);
     const nav = screen.getByRole("navigation", { name: "주요 메뉴" });
-    expect(within(nav).getAllByRole("link").map((link) => link.textContent?.trim())).toEqual(["단가표", "신규상품", "가격·품절", "백과사전", "마진계산기", "사용방법", "공지사항"]);
+    // 2026-12-19: 백과사전 앞에 '키워드 분석'(N 표시) — 이름 읽기에서는 N을 빼요
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent?.trim())).toEqual(["단가표", "신규상품", "가격·품절", "키워드 분석N", "백과사전", "마진계산기", "사용방법", "공지사항"]);
+    expect(within(nav).getByRole("link", { name: "키워드 분석" }).getAttribute("href")).toBe("/keyword");
     expect(within(nav).getByRole("link", { name: /마진계산기/ }).getAttribute("href")).toBe("/margin");
     expect(within(nav).queryByRole("link", { name: /1:1 상담/ })).toBeNull();
     expect(within(nav).queryByRole("button", { name: /소싱해주세요/ })).toBeNull();

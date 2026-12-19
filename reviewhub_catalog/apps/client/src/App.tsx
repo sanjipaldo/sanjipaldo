@@ -24,6 +24,7 @@ const HealthIngredientsPage = lazy(() => import("./pages/catalog/HealthEncyclope
 const HealthIngredientPage = lazy(() => import("./pages/catalog/HealthEncyclopedia").then((module) => ({ default: module.HealthIngredientPage })));
 const HealthGuidePage = lazy(() => import("./pages/catalog/HealthEncyclopedia").then((module) => ({ default: module.HealthGuidePage })));
 const MarginCalculatorPage = lazy(() => import("./pages/catalog/MarginCalculator").then((module) => ({ default: module.MarginCalculatorPage })));
+const KeywordAnalysisPage = lazy(() => import("./pages/catalog/KeywordAnalysis").then((module) => ({ default: module.KeywordAnalysisPage })));
 // 사용방법(공급사·셀러 안내 + 데모 화면, 약 330KB)은 들어갈 때 따로 불러옵니다 — 관리자·공개 단가표 첫 화면이 읽을 앱 파일을 줄이려고(2026-12-06 관리자 속도 개선).
 const SupplierGuidePage = lazy(() => import("./pages/catalog/UsageGuide").then((module) => ({ default: module.SupplierGuidePage })));
 const SellerGuidePage = lazy(() => import("./pages/catalog/UsageGuide").then((module) => ({ default: module.SellerGuidePage })));
@@ -84,6 +85,7 @@ const App = () => (
           <Route path="/how-to/seller" element={<LazyPage><SellerGuidePage /></LazyPage>} />
           <Route path="/sourcing" element={<SourcingPage />} />
           <Route path="/margin" element={<LazyPage><MarginCalculatorPage /></LazyPage>} />
+          <Route path="/keyword" element={<LazyPage><KeywordAnalysisPage /></LazyPage>} />
           <Route path="/auth" element={<AdminLoginPage />} />
           <Route path="/admin" element={<AdminLoginPage />} />
           <Route path="/admin/home" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="home" /></AdminGuard>} />
@@ -105,6 +107,7 @@ const App = () => (
           <Route path="/admin/purchaseReconcile" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="purchaseReconcile" /></AdminGuard>} />
           <Route path="/admin/bankAccount" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="bankAccount" /></AdminGuard>} />
           <Route path="/admin/refunds" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="refunds" /></AdminGuard>} />
+          <Route path="/admin/members" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="members" /></AdminGuard>} />
           <Route path="/admin/settlements" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="settlements" /></AdminGuard>} />
           <Route path="/admin/settlementMails" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="settlementMails" /></AdminGuard>} />
           <Route path="/admin/admins" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="admins" /></AdminGuard>} />

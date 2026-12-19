@@ -65,6 +65,7 @@ const PurchaseReconcileAdmin = lazy(() => import("./PurchaseReconcileAdmin").the
 const BankAccountAdmin = lazy(() => import("./BankAccountAdmin").then((module) => ({ default: module.BankAccountAdmin })));
 // 환불 송금(2026-12-17): 발주오라 취소·반품 → 매출처별 환불 · 환불 계좌 · 대량이체 엑셀 · 송금했어요 · 통장 확인
 const RefundsAdmin = lazy(() => import("./RefundsAdmin").then((module) => ({ default: module.RefundsAdmin })));
+const SellerMembersAdmin = lazy(() => import("./SellerMembersAdmin").then((module) => ({ default: module.SellerMembersAdmin })));
 const SupplierSettlementsAdmin = lazy(() => import("./SupplierSettlementsAdmin").then((module) => ({ default: module.SupplierSettlementsAdmin })));
 const SettlementMailHistoryAdmin = lazy(() => import("./SettlementMailHistoryAdmin").then((module) => ({ default: module.SettlementMailHistoryAdmin })));
 // 운영 홈(2026-11-24: 판매 요약·매출처·공급사·칸 편집)과 관리자 계정(서브 마스터)은 처음 열 때 불러옵니다.
@@ -671,7 +672,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     // 2,347-product catalog here made the bundle list wait for data it never
     // renders.
     // 운영 홈(home)도 자기 칸 자료를 스스로 부릅니다 — 예전에는 여기서 운영 홈 숫자(overview)를 다 받을 때까지 화면 전체가 '데이터 불러오는 중'이었음(2026-12-06).
-    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "refunds", "taxInvoices", "purchaseReconcile", "bankAccount", "settlements", "settlementMails", "admins", "settings", "popups"]);
+    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "refunds", "taxInvoices", "purchaseReconcile", "bankAccount", "settlements", "settlementMails", "admins", "settings", "popups", "members"]);
     if (childOwnsData.has(section)) {
       if (!silent) setLoading(false);
       return;
@@ -825,6 +826,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
               {section === "suppliers" && <SuppliersAdmin onProfileChecked={() => void refreshSupplierPending()} />}
               {section === "supplierRequests" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>변경 요청을 불러오는 중…</span></div>}><SupplierRequestsAdmin onChanged={() => void refreshSupplierPending()} /></Suspense>}
               {section === "notices" && <NoticesAdmin data={data} refresh={refresh} />}
+              {section === "members" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>셀러 회원을 불러오는 중…</span></div>}><SellerMembersAdmin /></Suspense>}
               {section === "popups" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>팝업 관리를 불러오는 중…</span></div>}><SitePopupsAdmin /></Suspense>}
               {section === "usageGuide" && <UsageGuideAdmin data={data} refresh={refresh} />}
               {section === "encyclopedia" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>백과사전 검색을 불러오는 중…</span></div>}><EncyclopediaSearchAdmin /></Suspense>}

@@ -4,6 +4,8 @@ import { z } from "zod";
 import { apiFailure, apiSuccess } from "@repo/shared/http";
 import { DatabaseError } from "../_core/db";
 import { adminRoute, publicRoute } from "../_core/route-helpers";
+import { lockCatalogData, lockOptionsDetail, lockPriceHistoryRows, lockedCatalogBody } from "../services/price-lock";
+import { sellerAccess } from "../services/seller-members";
 import {
   createCategory,
   createNotice,
@@ -466,7 +468,14 @@ function errorResponse(c: Context, error: unknown) {
 }
 
 // 공개 단가표 전체: 같은 버전이면 서버가 만들어 둔 응답을 그대로 보냅니다(응답에 catalogVersion 포함).
-const publicCatalogHandler = async (c: Context) => c.body(await publicCatalogBody(), 200, { "Content-Type": "application/json; charset=UTF-8" });
+// 가격 잠금(2026-12-19, services/price-lock.ts): 관리자가 '가격은 로그인한 회원만'을 켜면 로그인한 셀러·관리자·공급사 계정이 아닐 때 가격 칸을 0으로.
+const publicCatalogHandler = async (c: Context) => {
+  const body = await publicCatalogBody();
+  const access = await sellerAccess(c);
+  if (access.gate.prices) c.header("Cache-Control", "private, no-store");
+  return c.body(access.canSeePrices ? body : lockedCatalogBody(body), 200, { "Content-Type": "application/json; charset=UTF-8" });
+};
+const PRICE_LOGIN_MESSAGE = "가격은 카카오로 1초 회원가입·로그인한 셀러만 볼 수 있어요.";
 catalogRouter.get("", publicRoute, publicCatalogHandler);
 catalogRouter.get("/", publicRoute, publicCatalogHandler);
 // 공개 단가표 버전(아주 가벼움): 화면이 1분마다 묻고, 바뀌었을 때만 전체 목록을 다시 받습니다.
@@ -482,8 +491,18 @@ catalogRouter.get("/monthly-activity", publicRoute, async (c) => {
   const type = c.req.query("type") === "sold_out" ? "sold_out" : "new_product";
   return c.json(apiSuccess(await getMonthlyActivity(type)));
 });
-catalogRouter.get("/price-history", publicRoute, async (c) => c.json(apiSuccess(await getPublicPriceHistory())));
-catalogRouter.get("/initial", publicRoute, async (c) => c.json(apiSuccess(await getPublicCatalogInitial())));
+catalogRouter.get("/price-history", publicRoute, async (c) => {
+  const data = await getPublicPriceHistory();
+  const access = await sellerAccess(c);
+  if (access.gate.prices) c.header("Cache-Control", "private, no-store");
+  return c.json(apiSuccess(access.canSeePrices ? data : { ...data, priceHistory: lockPriceHistoryRows(data.priceHistory), pricesLocked: true }));
+});
+catalogRouter.get("/initial", publicRoute, async (c) => {
+  const data = await getPublicCatalogInitial();
+  const access = await sellerAccess(c);
+  if (access.gate.prices) c.header("Cache-Control", "private, no-store");
+  return c.json(apiSuccess(access.canSeePrices ? data : lockCatalogData(data)));
+});
 catalogRouter.get("/guide", publicRoute, async (c) => c.json(apiSuccess(await getPublicGuideSettings())));
 catalogRouter.get("/notices", publicRoute, async (c) => c.json(apiSuccess(await getPublicNotices())));
 // 팝업(2026-12-14): 공개 단가표(위탁셀러)에 지금 띄울 팝업 — 누구나. 공급사 센터 팝업은 공급사 로그인 뒤 /api/supplier/popups.
@@ -503,6 +522,7 @@ catalogRouter.get("/operations", publicRoute, async (c) => c.json(apiSuccess(awa
 
 // 가격변동 공지 엑셀(누구나 받기): days=2026-10-22,2026-10-21 (한국 날짜, 오늘 포함 최근 4일만)
 catalogRouter.get("/price-changes/export", publicRoute, async (c) => {
+  if (!(await sellerAccess(c)).canSeePrices) return c.json(apiFailure("SELLER_LOGIN_REQUIRED", PRICE_LOGIN_MESSAGE), 401);
   const days = (c.req.query("days") || "").split(",").map((day) => day.trim()).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)).slice(0, 7);
   if (days.length === 0) return c.json(apiFailure("INVALID_INPUT", "받을 날짜를 골라 주세요."), 400);
   const { bytes, filename } = await buildPriceChangeNoticeWorkbook(days);
@@ -518,11 +538,13 @@ catalogRouter.get("/options/:productId", publicRoute, async (c) => {
   const detail = await getPublicProductOptions(c.req.param("productId"));
   if (!detail) return c.json(apiFailure("NOT_FOUND", "상품을 찾을 수 없습니다."), 404);
   c.header("Cache-Control", "no-store");
-  return c.json(apiSuccess(detail));
+  const access = await sellerAccess(c);
+  return c.json(apiSuccess(access.canSeePrices ? detail : lockOptionsDetail(detail)));
 });
 
 // "이 상품 엑셀 다운로드"(누구나): 옵션별 공급가 표(원가·매입처 제외)
 catalogRouter.get("/options/:productId/export", publicRoute, async (c) => {
+  if (!(await sellerAccess(c)).canSeePrices) return c.json(apiFailure("SELLER_LOGIN_REQUIRED", PRICE_LOGIN_MESSAGE), 401);
   const origin = new URL(c.req.url).origin;
   const workbook = await buildProductOptionsWorkbook(c.req.param("productId"), origin);
   if (!workbook) return c.json(apiFailure("NOT_FOUND", "상품을 찾을 수 없습니다."), 404);

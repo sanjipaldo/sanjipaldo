@@ -1,0 +1,291 @@
+// 위탁셀러 카카오 1초 회원가입·로그인 API(/api/seller-auth, 2026-12-19).
+//   GET  /kakao/start?return=/keyword    카카오 로그인 화면으로(로그인 뒤 돌아올 경로는 이 사이트 안만)
+//   GET  /kakao/callback                 카카오가 돌려보내는 곳 → 회원 찾기·만들기 → 쿠키 → 돌아갈 경로#seller-login=결과
+//   GET  /me                             로그인 상태·잠금 설정·카카오 준비 여부(화면 위 줄·가격·키워드 분석이 씀)
+//   POST /consent {terms, privacy, marketing}  처음 가입 마무리(필수 2개 + 선택 마케팅)
+//   PUT  /marketing {agreed}             마케팅 수신 켜고 끄기(내 정보)
+//   POST /logout · POST /withdraw        로그아웃 · 회원 탈퇴
+//   관리자: GET /admin/members · PUT /admin/members/:id {status, memo} · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword}
+// 관리자 로그인(Better Auth, _core)은 그대로 두고 셀러는 이 경로의 쿠키(doogo_seller, HttpOnly · SameSite=Lax)로만 로그인합니다.
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { z } from "zod";
+import { apiFailure, apiSuccess } from "@repo/shared/http";
+import { safeReturnPath, type SellerStatusView } from "@repo/shared/keyword-analysis";
+import { adminRoute } from "../_core/route-helpers";
+import { bumpCatalogRevision } from "../services/catalog-version";
+import { env } from "../_core/env";
+import {
+  KakaoLoginError,
+  exchangeKakaoCode,
+  fetchKakaoChannelRelation,
+  fetchKakaoProfile,
+  kakaoAuthorizeUrl,
+  kakaoChannelUrl,
+  kakaoConfig,
+  kakaoRedirectUri,
+  missingKakaoEnv,
+  unlinkKakaoUser
+} from "../services/kakao-login";
+import {
+  SELLER_COOKIE,
+  SELLER_LIST_FILTERS,
+  SELLER_SESSION_DAYS,
+  createSellerSession,
+  deleteSellerSession,
+  listSellerMembers,
+  memberConsented,
+  readSellerGate,
+  saveSellerConsent,
+  saveSellerGate,
+  saveSellerMarketing,
+  sellerAccess,
+  sellerMarketingWorkbook,
+  sellerMeView,
+  sellerTablesReady,
+  sellerTokenOf,
+  updateSellerMember,
+  upsertKakaoMember,
+  withdrawSellerMember,
+  type SellerListFilter
+} from "../services/seller-members";
+
+export const sellerAuthRouter = new Hono();
+
+const OAUTH_COOKIE = "doogo_seller_oauth";
+const OAUTH_COOKIE_PATH = "/api/seller-auth";
+const STATE_MAX_AGE_MS = 10 * 60 * 1000;
+
+// 접속한 주소(https://doogofood.site) — Vercel이 넘겨 주는 x-forwarded-host·proto를 먼저 봅니다.
+function requestOrigin(c: Context) {
+  const url = new URL(c.req.url);
+  const host = c.req.header("x-forwarded-host")?.split(",")[0].trim() || c.req.header("host") || url.host;
+  const proto = c.req.header("x-forwarded-proto")?.split(",")[0].trim() || url.protocol.replace(":", "");
+  return `${proto === "http" ? "http" : "https"}://${host}`;
+}
+
+const secureCookie = (c: Context) => requestOrigin(c).startsWith("https://");
+
+function stateSecret() {
+  return process.env.SELLER_AUTH_SECRET?.trim() || env.BETTER_AUTH_SECRET;
+}
+
+function signState(payload: { n: string; r: string; t: number }) {
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = createHmac("sha256", stateSecret()).update(body).digest("base64url");
+  return `${body}.${signature}`;
+}
+
+function readState(state: string | undefined) {
+  if (!state || state.length > 1000) return null;
+  const [body, signature] = state.split(".");
+  if (!body || !signature) return null;
+  const expected = createHmac("sha256", stateSecret()).update(body).digest("base64url");
+  if (!safeEqual(signature, expected)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { n?: unknown; r?: unknown; t?: unknown };
+    if (typeof payload.n !== "string" || typeof payload.t !== "number") return null;
+    if (Date.now() - payload.t > STATE_MAX_AGE_MS || payload.t > Date.now() + 60_000) return null;
+    return { n: payload.n, r: safeReturnPath(payload.r) };
+  } catch {
+    return null;
+  }
+}
+
+function safeEqual(first: string, second: string) {
+  const a = Buffer.from(first);
+  const b = Buffer.from(second);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// 돌아갈 경로 뒤에 결과(#seller-login=…)를 붙입니다(경로에 #가 있으면 지우고).
+function backTo(c: Context, path: string, result: string) {
+  return c.redirect(`${requestOrigin(c)}${path.split("#")[0]}#seller-login=${result}`, 302);
+}
+
+// 다른 사이트에서 보낸 쓰기 요청 막기(쿠키가 SameSite=Lax라 대부분 막히지만 한 번 더)
+function sameOrigin(c: Context) {
+  const origin = c.req.header("origin");
+  if (!origin) return true;
+  try {
+    const host = new URL(origin).host;
+    const own = [c.req.header("x-forwarded-host")?.split(",")[0].trim(), c.req.header("host"), new URL(c.req.url).host].filter(Boolean);
+    return own.includes(host);
+  } catch {
+    return false;
+  }
+}
+
+function setSessionCookie(c: Context, token: string) {
+  setCookie(c, SELLER_COOKIE, token, { httpOnly: true, secure: secureCookie(c), sameSite: "Lax", path: "/", maxAge: SELLER_SESSION_DAYS * 24 * 60 * 60 });
+}
+
+function clearSessionCookie(c: Context) {
+  deleteCookie(c, SELLER_COOKIE, { path: "/", secure: secureCookie(c) });
+}
+
+sellerAuthRouter.get("/kakao/start", async (c) => {
+  const returnPath = safeReturnPath(c.req.query("return"));
+  const config = kakaoConfig();
+  if (!config.ready || !(await sellerTablesReady())) return backTo(c, returnPath, "unready");
+  const nonce = randomBytes(16).toString("base64url");
+  const state = signState({ n: nonce, r: returnPath, t: Date.now() });
+  setCookie(c, OAUTH_COOKIE, nonce, { httpOnly: true, secure: secureCookie(c), sameSite: "Lax", path: OAUTH_COOKIE_PATH, maxAge: STATE_MAX_AGE_MS / 1000 });
+  c.header("Cache-Control", "no-store");
+  return c.redirect(kakaoAuthorizeUrl(config, kakaoRedirectUri(config, requestOrigin(c)), state, c.req.query("switch") === "1" ? { prompt: "login" } : {}), 302);
+});
+
+sellerAuthRouter.get("/kakao/callback", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const nonce = getCookie(c, OAUTH_COOKIE);
+  deleteCookie(c, OAUTH_COOKIE, { path: OAUTH_COOKIE_PATH, secure: secureCookie(c) });
+  const state = readState(c.req.query("state"));
+  const returnPath = state?.r ?? "/keyword";
+  if (!state || !nonce || !safeEqual(nonce, state.n)) return backTo(c, returnPath, "expired");
+  const error = c.req.query("error");
+  if (error) return backTo(c, returnPath, error === "access_denied" ? "cancel" : "error");
+  const code = c.req.query("code");
+  if (!code || code.length > 1000) return backTo(c, returnPath, "error");
+  const config = kakaoConfig();
+  if (!config.ready || !(await sellerTablesReady())) return backTo(c, returnPath, "unready");
+  try {
+    const accessToken = await exchangeKakaoCode(config, code, kakaoRedirectUri(config, requestOrigin(c)));
+    const profile = await fetchKakaoProfile(accessToken);
+    const channel = await fetchKakaoChannelRelation(config, accessToken);
+    const result = await upsertKakaoMember(profile, channel);
+    if ("blocked" in result) return backTo(c, returnPath, "blocked");
+    const session = await createSellerSession(result.member.id);
+    setSessionCookie(c, session.token);
+    return backTo(c, returnPath, memberConsented(result.member) ? "ok" : "welcome");
+  } catch (failure) {
+    const code = failure instanceof KakaoLoginError ? failure.code : failure instanceof Error ? failure.name : "UNKNOWN";
+    console.warn(`[seller-auth] kakao login failed ${JSON.stringify({ code })}`);
+    return backTo(c, returnPath, "error");
+  }
+});
+
+sellerAuthRouter.get("/me", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const access = await sellerAccess(c);
+  const config = kakaoConfig();
+  const ready = await sellerTablesReady().catch(() => false);
+  const view: SellerStatusView = {
+    kakaoReady: config.ready && ready,
+    gate: access.gate,
+    member: access.member ? sellerMeView(access.member) : null,
+    staff: access.staff,
+    channelUrl: kakaoChannelUrl(config),
+    canSeePrices: access.canSeePrices,
+    canUseKeyword: access.canUseKeyword
+  };
+  return c.json(apiSuccess(view));
+});
+
+const ConsentSchema = z.object({ terms: z.literal(true), privacy: z.literal(true), marketing: z.boolean() });
+
+sellerAuthRouter.post("/consent", async (c) => {
+  if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
+  const access = await sellerAccess(c);
+  if (!access.member) return c.json(apiFailure("UNAUTHORIZED", "카카오로 다시 로그인해 주세요."), 401);
+  const parsed = ConsentSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "[필수] 이용약관과 개인정보 수집·이용에 동의해 주세요."), 400);
+  const member = await saveSellerConsent(access.member.id, parsed.data);
+  if (!member) return c.json(apiFailure("NOT_FOUND", "회원 정보를 찾지 못했어요. 다시 로그인해 주세요."), 404);
+  return c.json(apiSuccess({ member: sellerMeView(member) }));
+});
+
+sellerAuthRouter.put("/marketing", async (c) => {
+  if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
+  const access = await sellerAccess(c);
+  if (!access.member) return c.json(apiFailure("UNAUTHORIZED", "로그인이 필요해요."), 401);
+  const parsed = z.object({ agreed: z.boolean() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "켜기·끄기 값을 확인해 주세요."), 400);
+  const member = await saveSellerMarketing(access.member.id, parsed.data.agreed);
+  if (!member) return c.json(apiFailure("NOT_FOUND", "회원 정보를 찾지 못했어요."), 404);
+  return c.json(apiSuccess({ member: sellerMeView(member) }));
+});
+
+sellerAuthRouter.post("/logout", async (c) => {
+  if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
+  await deleteSellerSession(sellerTokenOf(c));
+  clearSessionCookie(c);
+  return c.json(apiSuccess({ ok: true }));
+});
+
+sellerAuthRouter.post("/withdraw", async (c) => {
+  if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
+  const access = await sellerAccess(c);
+  if (!access.member) return c.json(apiFailure("UNAUTHORIZED", "로그인이 필요해요."), 401);
+  const result = await withdrawSellerMember(access.member.id);
+  clearSessionCookie(c);
+  if (result?.kakaoId) await unlinkKakaoUser(kakaoConfig(), result.kakaoId);
+  return c.json(apiSuccess({ ok: true }));
+});
+
+// 관리자 > 셀러 회원
+
+function kakaoAdminStatus(c: Context) {
+  const config = kakaoConfig();
+  return {
+    ready: config.ready,
+    missing: missingKakaoEnv(),
+    redirectUri: kakaoRedirectUri(config, requestOrigin(c)),
+    channel: Boolean(config.channelId),
+    adminKey: Boolean(config.adminKey)
+  };
+}
+
+sellerAuthRouter.get("/admin/members", adminRoute, async (c) => {
+  c.header("Cache-Control", "no-store");
+  const filter = (SELLER_LIST_FILTERS as string[]).includes(c.req.query("filter") ?? "") ? (c.req.query("filter") as SellerListFilter) : "all";
+  const view = await listSellerMembers({
+    filter,
+    query: c.req.query("q") ?? "",
+    page: Number(c.req.query("page") ?? 1) || 1,
+    size: Number(c.req.query("size") ?? 20) || 20
+  }, { kakao: kakaoAdminStatus(c) });
+  return c.json(apiSuccess(view));
+});
+
+const MemberUpdateSchema = z.object({
+  status: z.enum(["active", "blocked"]).optional(),
+  memo: z.string().max(500).nullable().optional()
+});
+
+sellerAuthRouter.put("/admin/members/:id", adminRoute, async (c) => {
+  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", "운영 배포 뒤에 쓸 수 있어요(셀러 회원 표가 아직 없음)."), 503);
+  const parsed = MemberUpdateSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "바꿀 값을 확인해 주세요."), 400);
+  const result = await updateSellerMember(c.req.param("id") ?? "", parsed.data, c.var.currentUser?.username || c.var.currentUser?.email || "admin");
+  if (!result) return c.json(apiFailure("NOT_FOUND", "회원을 찾지 못했어요."), 404);
+  if (!result.ok) return c.json(apiFailure("INVALID_INPUT", result.error), 400);
+  return c.json(apiSuccess({ member: result.member }));
+});
+
+sellerAuthRouter.get("/admin/export", adminRoute, async (c) => {
+  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", "운영 배포 뒤에 쓸 수 있어요(셀러 회원 표가 아직 없음)."), 503);
+  const { bytes, filename, count } = await sellerMarketingWorkbook();
+  console.info(`[seller-members] export ${JSON.stringify({ count, by: c.var.currentUser?.username || "admin" })}`);
+  return c.body(bytes as unknown as ArrayBuffer, 200, {
+    "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    "Cache-Control": "no-store"
+  });
+});
+
+const GateSchema = z.object({ prices: z.boolean().optional(), keyword: z.boolean().optional() });
+
+sellerAuthRouter.get("/admin/settings", adminRoute, async (c) => {
+  c.header("Cache-Control", "no-store");
+  return c.json(apiSuccess({ gate: await readSellerGate(), kakao: kakaoAdminStatus(c), ready: await sellerTablesReady() }));
+});
+
+sellerAuthRouter.put("/admin/settings", adminRoute, async (c) => {
+  const parsed = GateSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "설정 값을 확인해 주세요."), 400);
+  const gate = await saveSellerGate(parsed.data, c.var.currentUser?.username || c.var.currentUser?.email || "admin");
+  // 가격 잠금을 바꾸면 열려 있는 공개 단가표가 1분 안에 다시 받게(버전 바꿈)
+  await bumpCatalogRevision();
+  return c.json(apiSuccess({ gate }));
+});

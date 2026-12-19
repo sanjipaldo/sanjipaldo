@@ -6,6 +6,7 @@ import { ArrowRight, Calculator, Download, FolderOpen, PencilLine, Plus, RotateC
 import { toast } from "sonner";
 import { PageFrame } from "./PublicCatalog";
 import { loadCatalogShared } from "./catalog-cache";
+import { PriceLockedBlock } from "@/components/seller/SellerAuth";
 import type { CatalogData, Product, PublicShippingPolicy } from "./types";
 import { representativeFee } from "@/lib/shipping-rates";
 import {
@@ -317,6 +318,9 @@ function ProductPicker({ onPick }: { onPick: (prefill: MarginPrefill) => void })
         <div className="mc-picker-results" role="group" aria-label="상품 검색 결과">
           {loading || !catalog ? (
             <p>{loading ? "두고푸드 상품을 불러오는 중이에요…" : "상품을 불러오지 못했어요. 잠시 후 다시 검색해 주세요."}</p>
+          ) : catalog.pricesLocked ? (
+            // 가격 잠금(2026-12-19): 로그인 전에는 상품 가격을 불러오지 않습니다(직접 넣어 계산은 그대로).
+            <PriceLockedBlock variant="panel" label="상품 가격 불러오기는 로그인 후 쓸 수 있어요" />
           ) : results.length ? (
             results.map((product) => (
               <button key={product.id} type="button" onClick={() => pick(product)}>

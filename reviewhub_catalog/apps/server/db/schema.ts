@@ -1040,3 +1040,77 @@ export const purchaseTaxInvoices = sqliteTable(
 );
 
 export type PurchaseTaxInvoiceRow = typeof purchaseTaxInvoices.$inferSelect;
+
+// 위탁셀러 카카오 1초 회원가입 · 키워드 분석(migration 046, 2026-12-19). 관리자·공급사 계정(user 표)과 따로입니다.
+export const sellerMembers = sqliteTable(
+  "seller_members",
+  {
+    id: text("id").primaryKey(),
+    provider: text("provider").notNull(),
+    providerId: text("providerId").notNull(),
+    nickname: text("nickname"),
+    name: text("name"),
+    email: text("email"),
+    phone: text("phone"),
+    gender: text("gender"),
+    ageRange: text("ageRange"),
+    birthyear: text("birthyear"),
+    profileImage: text("profileImage"),
+    status: text("status").notNull().default("active"),
+    termsAgreedAt: text("termsAgreedAt"),
+    privacyAgreedAt: text("privacyAgreedAt"),
+    marketingAgreed: integer("marketingAgreed").notNull().default(0),
+    marketingAgreedAt: text("marketingAgreedAt"),
+    marketingWithdrawnAt: text("marketingWithdrawnAt"),
+    channelRelation: text("channelRelation"),
+    channelCheckedAt: text("channelCheckedAt"),
+    memo: text("memo"),
+    loginCount: integer("loginCount").notNull().default(0),
+    lastLoginAt: text("lastLoginAt"),
+    keywordCount: integer("keywordCount").notNull().default(0),
+    lastKeywordAt: text("lastKeywordAt"),
+    withdrawnAt: text("withdrawnAt"),
+    createdAt: text("createdAt").notNull(),
+    updatedAt: text("updatedAt").notNull()
+  },
+  (table) => [
+    uniqueIndex("idx_seller_members_provider").on(table.provider, table.providerId),
+    index("idx_seller_members_created").on(table.createdAt)
+  ]
+);
+
+export type SellerMemberRow = typeof sellerMembers.$inferSelect;
+
+export const sellerSessions = sqliteTable(
+  "seller_sessions",
+  {
+    id: text("id").primaryKey(),
+    memberId: text("memberId").notNull(),
+    createdAt: text("createdAt").notNull(),
+    expiresAt: text("expiresAt").notNull(),
+    lastSeenAt: text("lastSeenAt")
+  },
+  (table) => [index("idx_seller_sessions_member").on(table.memberId)]
+);
+
+export const keywordAnalyses = sqliteTable("keyword_analyses", {
+  keyword: text("keyword").primaryKey(),
+  payload: text("payload").notNull(),
+  fetchedAt: text("fetchedAt").notNull(),
+  hits: integer("hits").notNull().default(0)
+});
+
+export const keywordSearchLogs = sqliteTable(
+  "keyword_search_logs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    memberId: text("memberId"),
+    keyword: text("keyword").notNull(),
+    fresh: integer("fresh").notNull().default(0),
+    createdAt: text("createdAt").notNull()
+  },
+  (table) => [
+    index("idx_keyword_search_logs_member").on(table.memberId, table.createdAt),
+    index("idx_keyword_search_logs_created").on(table.createdAt)
+  ]
+);

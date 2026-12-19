@@ -1,0 +1,359 @@
+// 셀러 회원(관리자 메뉴 운영 > '셀러 회원', /admin/members — 2026-12-19 관리자 요청 "위탁셀러가 로그인하니까 마스터 대시보드에서
+// 위탁셀러 관리하는 회원 메뉴를 따로 · 1초 회원가입을 해야 프로그램을 쓰게 · 나중에 카카오 친구 수를 늘리고 가입한 DB를 홍보에 쓰려고"):
+// ① 공개 화면 잠금(가격은 로그인한 셀러만 · 키워드 분석은 로그인한 셀러만) ② 카카오 로그인 연결 상태(키·Redirect URI·채널·연결 끊기 키)
+// ③ 회원 목록(검색·상태 탭·이용 막기/풀기·메모) ④ 마케팅 수신 동의 회원 엑셀 ⑤ 최근 7일 셀러들이 많이 본 키워드.
+// 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/export · /admin/settings(관리자만).
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Ban, CheckCircle2, ClipboardCopy, Download, ExternalLink, KeyRound, Lock, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound } from "lucide-react";
+import { toast } from "sonner";
+import {
+  SELLER_MEMBER_STATUS_LABELS,
+  type SellerAdminListView,
+  type SellerAdminMember,
+  type SellerGateSettings
+} from "@repo/shared/keyword-analysis";
+import { apiFetch } from "@/lib/api";
+import { Icon3D } from "@/components/icon3d/Icon3D";
+import { ListPager } from "@/components/list-paging";
+import "./seller-members-admin.css";
+
+type Filter = "all" | "active" | "pending" | "marketing" | "blocked" | "withdrawn";
+const FILTERS: Array<{ key: Filter; label: string; count: keyof SellerAdminListView["counts"] }> = [
+  { key: "all", label: "전체", count: "all" },
+  { key: "active", label: "이용 중", count: "active" },
+  { key: "pending", label: "가입 마무리 전", count: "pending" },
+  { key: "marketing", label: "마케팅 동의", count: "marketing" },
+  { key: "blocked", label: "이용 막음", count: "blocked" },
+  { key: "withdrawn", label: "탈퇴", count: "withdrawn" }
+];
+const PAGE_SIZE = 20;
+
+async function readData<T>(response: Response): Promise<T> {
+  const payload = (await response.json().catch(() => ({ ok: false }))) as { ok: boolean; data: T; error?: { message?: string } };
+  if (!response.ok || !payload.ok) throw new Error(payload.error?.message || "요청을 처리하지 못했습니다.");
+  return payload.data;
+}
+
+const count = (value: number) => value.toLocaleString("ko-KR");
+function dateText(value: string | null, withTime = false) {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.slice(0, 10);
+  const day = `${date.getFullYear()}.${date.getMonth() + 1}.${date.getDate()}`;
+  return withTime ? `${day} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}` : day;
+}
+const genderText = (value: string | null) => (value === "female" ? "여성" : value === "male" ? "남성" : null);
+// 카카오 연령대 "20~29" → "20대", "15~19" → "10대"
+function ageText(value: string | null) {
+  const start = Number(String(value ?? "").split("~")[0]);
+  if (!Number.isFinite(start) || start <= 0) return null;
+  return `${Math.floor(start / 10) * 10}대`;
+}
+const CHANNEL_TEXT: Record<string, { label: string; tone: string }> = {
+  ADDED: { label: "채널 친구", tone: "good" },
+  BLOCKED: { label: "채널 차단", tone: "bad" },
+  NONE: { label: "채널 친구 아님", tone: "mute" }
+};
+
+async function copy(text: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success(`${label}을(를) 복사했어요.`);
+  } catch {
+    window.prompt(`${label} — 길게 눌러 복사해 주세요.`, text);
+  }
+}
+
+function filenameOf(response: Response, fallback: string) {
+  const header = response.headers.get("Content-Disposition") ?? "";
+  const match = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (!match) return fallback;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return fallback;
+  }
+}
+
+function GateSwitch({ checked, busy, title, description, onChange }: { checked: boolean; busy: boolean; title: string; description: string; onChange: (value: boolean) => void }) {
+  return (
+    <label className={`smb-switch${checked ? " is-on" : ""}`}>
+      <span className="smb-switch-copy"><b>{title}</b><small>{description}</small></span>
+      <input type="checkbox" role="switch" checked={checked} disabled={busy} onChange={(event) => onChange(event.target.checked)} />
+      <span className="smb-switch-track" aria-hidden="true"><span /></span>
+    </label>
+  );
+}
+
+function MemberRow({ member, onChanged }: { member: SellerAdminMember; onChanged: (member: SellerAdminMember) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [memo, setMemo] = useState(member.memo ?? "");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setMemo(member.memo ?? ""); }, [member.memo]);
+  const save = async (body: { status?: "active" | "blocked"; memo?: string | null }, done: string) => {
+    setBusy(true);
+    try {
+      const data = await readData<{ member: SellerAdminMember }>(await apiFetch(`/seller-auth/admin/members/${encodeURIComponent(member.id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }));
+      onChanged(data.member);
+      toast.success(done);
+      setEditing(false);
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "저장하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const block = () => {
+    if (!window.confirm(`'${member.nickname || member.name || "이 회원"}'의 이용을 막을까요? 바로 로그아웃되고 다시 로그인할 수 없어요(가격·키워드 분석도 못 봐요).`)) return;
+    void save({ status: "blocked" }, "이용을 막았어요.");
+  };
+  const gender = genderText(member.gender);
+  const age = ageText(member.ageRange);
+  const channel = member.channelRelation ? CHANNEL_TEXT[member.channelRelation] : null;
+  const title = member.nickname || member.name || "이름 없음";
+  return (
+    <li className={`smb-member is-${member.status}${member.consented ? "" : " is-pending"}`}>
+      <div className="smb-member-main">
+        <span className="smb-avatar" aria-hidden="true">{title.slice(0, 1)}</span>
+        <div className="smb-member-name">
+          <b>{title}{member.name && member.nickname && member.name !== member.nickname ? <small> · {member.name}</small> : null}</b>
+          <span className="smb-chips">
+            <em className={`smb-chip is-status-${member.status}`}>{SELLER_MEMBER_STATUS_LABELS[member.status]}</em>
+            {member.status === "active" && !member.consented && <em className="smb-chip is-warn">가입 마무리 전</em>}
+            {member.marketingAgreed && <em className="smb-chip is-good">마케팅 동의{member.marketingAgreedAt ? ` ${dateText(member.marketingAgreedAt)}` : ""}</em>}
+            {channel && <em className={`smb-chip is-${channel.tone}`}>{channel.label}</em>}
+          </span>
+        </div>
+      </div>
+      <dl className="smb-member-facts">
+        <div><dt>연락처</dt><dd>{member.phone || member.email ? <>{member.phone && <span>{member.phone}</span>}{member.email && <span>{member.email}</span>}</> : <span className="is-mute">동의 받은 연락처 없음</span>}</dd></div>
+        <div><dt>성별·연령</dt><dd>{gender || age ? [gender, age].filter(Boolean).join(" · ") : <span className="is-mute">-</span>}</dd></div>
+        <div><dt>활동</dt><dd><span>로그인 {count(member.loginCount)}회 · {dateText(member.lastLoginAt, true)}</span><span>키워드 분석 {count(member.keywordCount)}회</span></dd></div>
+        <div><dt>가입</dt><dd>{dateText(member.createdAt, true)}</dd></div>
+      </dl>
+      {member.memo && !editing && <p className="smb-memo"><Pencil size={13} aria-hidden="true" /> {member.memo}</p>}
+      {editing && (
+        <form className="smb-memo-form" onSubmit={(event) => { event.preventDefault(); void save({ memo: memo.trim() || null }, "메모를 저장했어요."); }}>
+          <textarea value={memo} onChange={(event) => setMemo(event.target.value)} maxLength={500} rows={2} placeholder="이 회원 메모(관리자만 봐요) — 예: 스마트스토어 운영, 과일 위주" aria-label={`${title} 메모`} />
+          <div>
+            <button type="submit" className="primary-action" disabled={busy}>메모 저장</button>
+            <button type="button" className="secondary-action" onClick={() => { setEditing(false); setMemo(member.memo ?? ""); }}>취소</button>
+          </div>
+        </form>
+      )}
+      <div className="smb-member-actions">
+        {!editing && <button type="button" className="smb-mini" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> 메모</button>}
+        {member.status === "active" && <button type="button" className="smb-mini is-danger" disabled={busy} onClick={block}><Ban size={13} aria-hidden="true" /> 이용 막기</button>}
+        {member.status === "blocked" && <button type="button" className="smb-mini" disabled={busy} onClick={() => void save({ status: "active" }, "다시 쓸 수 있게 풀었어요.")}><Undo2 size={13} aria-hidden="true" /> 이용 풀기</button>}
+      </div>
+    </li>
+  );
+}
+
+export function SellerMembersAdmin() {
+  const [view, setView] = useState<SellerAdminListView | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
+  const [input, setInput] = useState("");
+  const [page, setPage] = useState(1);
+  const [gateBusy, setGateBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ filter, q: query, page: String(page), size: String(PAGE_SIZE) });
+      const data = await readData<SellerAdminListView>(await apiFetch(`/seller-auth/admin/members?${params.toString()}`, { silent: true }));
+      setView(data);
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "셀러 회원을 불러오지 못했습니다.");
+    } finally {
+      setLoading(false);
+    }
+  }, [filter, query, page]);
+  useEffect(() => { void load(); }, [load]);
+
+  const search = (event: FormEvent) => {
+    event.preventDefault();
+    setPage(1);
+    setQuery(input.trim());
+  };
+
+  const saveGate = async (patch: Partial<SellerGateSettings>) => {
+    if (!view) return;
+    if (patch.prices && !view.kakao.ready && !window.confirm("카카오 로그인이 아직 준비되지 않았어요(키 없음). 지금 켜면 아무도 가입·로그인할 수 없어 관리자·공급사 말고는 가격을 볼 수 없어요. 그래도 켤까요?")) return;
+    if (patch.prices && view.kakao.ready && !window.confirm("가격을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 공급가·가격변동·엑셀 받기가 '로그인 후'로 바뀌어요.")) return;
+    setGateBusy(true);
+    try {
+      const data = await readData<{ gate: SellerGateSettings }>(await apiFetch("/seller-auth/admin/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch)
+      }));
+      setView((current) => (current ? { ...current, gate: data.gate } : current));
+      toast.success(patch.prices !== undefined
+        ? (data.gate.prices ? "이제 로그인한 셀러만 가격을 봐요." : "가격을 누구나 볼 수 있게 열었어요.")
+        : (data.gate.keyword ? "이제 로그인한 셀러만 키워드 분석을 써요." : "키워드 분석을 누구나 쓸 수 있게 열었어요(로그인 없이 하루 10개)."));
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "설정을 저장하지 못했습니다.");
+    } finally {
+      setGateBusy(false);
+    }
+  };
+
+  const exportMarketing = async () => {
+    setExporting(true);
+    try {
+      const response = await apiFetch("/seller-auth/admin/export", { silent: true });
+      if (!response.ok) await readData(response);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filenameOf(response, `두고푸드_마케팅수신동의_셀러회원_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+      toast.success("마케팅 수신 동의 회원 엑셀을 받았어요. 개인정보가 든 파일이라 홍보에 쓴 뒤에는 지워 주세요.");
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "엑셀을 만들지 못했습니다.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const replaceMember = (next: SellerAdminMember) => {
+    setView((current) => (current ? { ...current, members: current.members.map((member) => (member.id === next.id ? next : member)) } : current));
+    void load();
+  };
+
+  const counts = view?.counts;
+  const pageCount = view ? Math.max(1, Math.ceil(view.total / PAGE_SIZE)) : 1;
+  return (
+    <div className="smb-page">
+      <div className="admin-page-heading">
+        <div>
+          <span>SELLER MEMBERS</span>
+          <h1>셀러 회원</h1>
+          <p>카카오 1초 회원가입으로 들어온 위탁셀러예요. 가격·키워드 분석 잠금과 마케팅 수신 동의 회원 엑셀을 여기서 관리해요.</p>
+        </div>
+        <div className="smb-head-actions">
+          <button type="button" className="outline-button" onClick={() => void load()} disabled={loading}><RefreshCw size={15} aria-hidden="true" /> {loading ? "불러오는 중…" : "새로 고침"}</button>
+          <button type="button" className="primary-action" onClick={() => void exportMarketing()} disabled={exporting || !view?.ready || !counts?.marketing}><Download size={15} aria-hidden="true" /> 마케팅 동의 회원 엑셀{counts ? ` (${count(counts.marketing)})` : ""}</button>
+        </div>
+      </div>
+
+      {error && <p className="smb-error" role="alert">{error}</p>}
+      {view && !view.ready && <p className="smb-warn">셀러 회원 표가 아직 없어요(운영 배포 때 만들어져요). 지금은 설정과 카카오 연결 상태만 볼 수 있어요.</p>}
+
+      {counts && (
+        <div className="smb-cards">
+          <article className="smb-card"><Icon3D name="id-card" tone="teal" size="sm" /><div><span>이용 중 회원</span><b>{count(counts.active)}명</b><small>전체 {count(counts.all)}명 · 오늘 가입 {count(counts.today)}명</small></div></article>
+          <article className="smb-card is-good"><Icon3D name="e-mail" tone="green" size="sm" /><div><span>마케팅 수신 동의</span><b>{count(counts.marketing)}명</b><small>{counts.active > 0 ? `이용 중 회원의 ${Math.round((counts.marketing / counts.active) * 100)}%` : "홍보 연락처로 쓸 수 있는 회원"}</small></div></article>
+          <article className="smb-card is-warn"><Icon3D name="hourglass" tone="amber" size="sm" /><div><span>가입 마무리 전</span><b>{count(counts.pending)}명</b><small>카카오 로그인만 하고 약관 동의 전</small></div></article>
+          <article className="smb-card is-mute"><Icon3D name="cross-mark" tone="slate" size="sm" /><div><span>이용 막음 · 탈퇴</span><b>{count(counts.blocked + counts.withdrawn)}명</b><small>이용 막음 {count(counts.blocked)} · 탈퇴 {count(counts.withdrawn)}</small></div></article>
+        </div>
+      )}
+
+      {view && (
+        <div className="smb-grid">
+          <section className="admin-card smb-gate" aria-labelledby="smb-gate-title">
+            <div className="card-heading"><div><h2 id="smb-gate-title"><Lock size={16} aria-hidden="true" /> 공개 화면 잠금</h2><p>관리자·공급사 계정으로 들어온 사람은 늘 그대로 봐요.</p></div></div>
+            <GateSwitch
+              checked={view.gate.prices}
+              busy={gateBusy}
+              title="가격은 로그인한 셀러만"
+              description="켜면 로그인하지 않은 사람에게는 공급가·가격변동·옵션 가격·엑셀 받기가 '로그인 후'로 바뀌어요. 카카오 로그인이 잘 되는 걸 확인한 뒤 켜 주세요."
+              onChange={(value) => void saveGate({ prices: value })}
+            />
+            <GateSwitch
+              checked={view.gate.keyword}
+              busy={gateBusy}
+              title="키워드 분석은 로그인한 셀러만"
+              description="켜 두면 1초 회원가입을 해야 키워드 분석을 써요(회원은 하루 검색어 50개). 끄면 로그인 없이도 하루 검색어 10개까지 써요."
+              onChange={(value) => void saveGate({ keyword: value })}
+            />
+          </section>
+
+          <section className="admin-card smb-kakao" aria-labelledby="smb-kakao-title">
+            <div className="card-heading">
+              <div><h2 id="smb-kakao-title"><MessageCircle size={16} aria-hidden="true" /> 카카오 로그인 연결</h2><p>카카오 Developers 앱의 키를 Vercel 환경 변수에 넣으면 연결돼요.</p></div>
+              <span className={`smb-state ${view.kakao.ready ? "is-good" : "is-warn"}`}>{view.kakao.ready ? <><CheckCircle2 size={14} aria-hidden="true" /> 연결됨</> : <><KeyRound size={14} aria-hidden="true" /> 키가 없어요</>}</span>
+            </div>
+            {!view.kakao.ready && view.kakao.missing.length > 0 && (
+              <p className="smb-missing">넣어야 할 환경 변수: {view.kakao.missing.map((name) => <code key={name}>{name}</code>)}</p>
+            )}
+            <dl className="smb-kakao-facts">
+              <div>
+                <dt>Redirect URI</dt>
+                <dd>
+                  {view.kakao.redirectUri ? <><code>{view.kakao.redirectUri}</code><button type="button" className="smb-mini" onClick={() => void copy(view.kakao.redirectUri ?? "", "Redirect URI")}><ClipboardCopy size={13} aria-hidden="true" /> 복사</button></> : "-"}
+                  <small>카카오 Developers › 앱 › 카카오 로그인 › Redirect URI에 그대로 넣어 주세요.</small>
+                </dd>
+              </div>
+              <div><dt>채널 친구 추가</dt><dd>{view.kakao.channel ? <span className="smb-ok"><CheckCircle2 size={14} aria-hidden="true" /> 연결됨(가입 뒤 채널 추가 안내)</span> : <span className="is-mute">없음 · KAKAO_CHANNEL_ID를 넣으면 가입 뒤 채널 친구 추가를 안내해요</span>}</dd></div>
+              <div><dt>탈퇴 때 연결 끊기</dt><dd>{view.kakao.adminKey ? <span className="smb-ok"><ShieldCheck size={14} aria-hidden="true" /> 켜짐(Admin 키 있음)</span> : <span className="is-mute">없음 · KAKAO_ADMIN_KEY가 있으면 탈퇴 때 카카오 연결도 끊어요</span>}</dd></div>
+            </dl>
+            <a className="smb-link" href="https://developers.kakao.com/console/app" target="_blank" rel="noopener noreferrer">카카오 Developers 열기 <ExternalLink size={13} aria-hidden="true" /></a>
+          </section>
+        </div>
+      )}
+
+      {view && (
+        <section className="admin-card smb-list" aria-labelledby="smb-list-title">
+          <div className="card-heading"><div><h2 id="smb-list-title"><UserRound size={16} aria-hidden="true" /> 회원 목록</h2><p>새로 가입한 순서예요. 전화번호·이메일·성별·연령은 회원이 카카오에서 동의한 것만 들어와요.</p></div></div>
+          <div className="smb-toolbar">
+            <div className="smb-tabs" role="tablist" aria-label="회원 상태">
+              {FILTERS.map((item) => (
+                <button key={item.key} type="button" role="tab" aria-selected={filter === item.key} className={filter === item.key ? "is-on" : ""} onClick={() => { setFilter(item.key); setPage(1); }}>
+                  {item.label} <small>{count(view.counts[item.count])}</small>
+                </button>
+              ))}
+            </div>
+            <form className="smb-search" role="search" onSubmit={search}>
+              <Search size={15} aria-hidden="true" />
+              <input type="search" value={input} onChange={(event) => setInput(event.target.value)} placeholder="닉네임·이름·전화번호·이메일·메모" aria-label="회원 찾기" />
+              <button type="submit">찾기</button>
+            </form>
+          </div>
+          {query && <p className="smb-query">‘{query}’ 찾은 회원 {count(view.total)}명 <button type="button" className="smb-mini" onClick={() => { setQuery(""); setInput(""); setPage(1); }}>찾기 풀기</button></p>}
+          {view.members.length === 0 ? (
+            <div className="empty-state smb-empty">
+              <UserRound size={28} aria-hidden="true" />
+              <strong>{view.ready ? (query ? "찾는 회원이 없어요." : "아직 이 탭에 회원이 없어요.") : "운영 배포 뒤 가입한 회원이 여기에 보여요."}</strong>
+              <span>공개 화면 위 줄 '카카오 로그인'이나 키워드 분석에서 1초 회원가입을 하면 여기에 쌓여요.</span>
+            </div>
+          ) : (
+            <ul className="smb-members">
+              {view.members.map((member) => <MemberRow key={member.id} member={member} onChanged={replaceMember} />)}
+            </ul>
+          )}
+          <ListPager paging={{ page: view.page, pageCount, pageSize: PAGE_SIZE, total: view.total, goPage: (next) => setPage(Math.min(pageCount, Math.max(1, next))) }} label="셀러 회원 쪽" unit="명" />
+        </section>
+      )}
+
+      {view && view.popular.length > 0 && (
+        <section className="admin-card smb-popular" aria-labelledby="smb-popular-title">
+          <div className="card-heading"><div><h2 id="smb-popular-title">최근 7일 셀러들이 많이 본 키워드</h2><p>회원이 키워드 분석에서 찾아본 검색어예요. 소싱·상품 기획에 참고하세요.</p></div></div>
+          <ol>
+            {view.popular.map((item, index) => (
+              <li key={item.keyword}>
+                <span className="smb-rank">{index + 1}</span>
+                <a href={`/keyword?q=${encodeURIComponent(item.keyword)}`} target="_blank" rel="noopener noreferrer">{item.keyword}</a>
+                <small>{count(item.count)}번</small>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {!view && !error && <div className="admin-loading inline"><div className="spinner" /><span>셀러 회원을 불러오는 중…</span></div>}
+    </div>
+  );
+}

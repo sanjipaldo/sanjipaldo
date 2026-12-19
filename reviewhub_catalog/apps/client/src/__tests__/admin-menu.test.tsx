@@ -1,5 +1,6 @@
 // 관리자 메뉴 개편(2026-12-19 관리자 요청 "메뉴가 너무 많아 헷갈린다 — 두고 허브처럼 간단하면서 명료하게"):
 // 화면 28개(예전 메뉴 29줄 · 묶음 4개 접기)를 메뉴 10개로 묶고, 묶은 메뉴는 화면 위 탭 줄로 오갑니다. 화면 주소·기능은 그대로.
+// 같은 날 '셀러 회원'(/admin/members)을 운영 묶음 첫 메뉴로 더해 화면 29개 · 메뉴 11개.
 import React from "react";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
@@ -48,14 +49,14 @@ afterEach(() => {
 });
 
 describe("메뉴 구성(lib/admin-menu.ts)", () => {
-  it("메뉴 10개 · 묶음 제목 3개(상품·판매 · 공급사·정산 · 운영) · 순서", () => {
-    expect(ADMIN_MENUS.map((menu) => menu.label)).toEqual(["홈", "상품 관리", "발주오라 동기화", "판매·매출", "환불 송금", "공급사 관리", "정산·세금계산서", "통장 입출금", "공지·팝업", "설정"]);
-    expect(ADMIN_MENUS.map((menu) => menu.group ?? "-")).toEqual(["-", "shop", "shop", "shop", "shop", "partner", "partner", "partner", "operations", "operations"]);
+  it("메뉴 11개(2026-12-19 셀러 회원 더함) · 묶음 제목 3개(상품·판매 · 공급사·정산 · 운영) · 순서", () => {
+    expect(ADMIN_MENUS.map((menu) => menu.label)).toEqual(["홈", "상품 관리", "발주오라 동기화", "판매·매출", "환불 송금", "공급사 관리", "정산·세금계산서", "통장 입출금", "셀러 회원", "공지·팝업", "설정"]);
+    expect(ADMIN_MENUS.map((menu) => menu.group ?? "-")).toEqual(["-", "shop", "shop", "shop", "shop", "partner", "partner", "partner", "operations", "operations", "operations"]);
     expect(ADMIN_MENU_GROUP_LABELS).toEqual({ shop: "상품·판매", partner: "공급사·정산", operations: "운영" });
   });
 
-  it("화면 28개가 모두 꼭 한 메뉴에 들어 있고(빠지거나 겹치는 화면 없음) 주소(/admin/<section>)도 그대로 있어요", () => {
-    expect(allSections.length).toBe(28);
+  it("화면 29개가 모두 꼭 한 메뉴에 들어 있고(빠지거나 겹치는 화면 없음) 주소(/admin/<section>)도 그대로 있어요", () => {
+    expect(allSections.length).toBe(29);
     const inMenus = ADMIN_MENUS.flatMap((menu) => menu.pages.map((page) => page.section));
     expect([...inMenus].sort()).toEqual([...allSections].sort());
     expect(new Set(inMenus).size).toBe(inMenus.length);
@@ -129,9 +130,9 @@ describe("관리자 틀(CatalogAdmin)의 왼쪽 메뉴·휴대폰 아래 탭·�
   }
   const navLabels = (nav: HTMLElement) => [...nav.querySelectorAll(".admin-nav-label")].map((node) => node.textContent);
 
-  it("메뉴 10줄 + 묶음 제목 3개(접는 버튼 없음) · 지금 메뉴만 진하게 · 위 줄 제목은 메뉴 이름 · 탭 줄은 그 메뉴 화면", async () => {
+  it("메뉴 11줄 + 묶음 제목 3개(접는 버튼 없음) · 지금 메뉴만 진하게 · 위 줄 제목은 메뉴 이름 · 탭 줄은 그 메뉴 화면", async () => {
     const nav = await renderAdmin("backup");
-    expect(navLabels(nav)).toEqual(["홈", "상품 관리", "발주오라 동기화", "판매·매출", "환불 송금", "공급사 관리", "정산·세금계산서", "통장 입출금", "공지·팝업", "설정"]);
+    expect(navLabels(nav)).toEqual(["홈", "상품 관리", "발주오라 동기화", "판매·매출", "환불 송금", "공급사 관리", "정산·세금계산서", "통장 입출금", "셀러 회원", "공지·팝업", "설정"]);
     expect([...nav.querySelectorAll(".admin-nav-caption")].map((node) => node.textContent)).toEqual(["상품·판매", "공급사·정산", "운영"]);
     expect(within(nav).queryAllByRole("button")).toEqual([]);
     const active = nav.querySelectorAll("a.active");
@@ -152,7 +153,7 @@ describe("관리자 틀(CatalogAdmin)의 왼쪽 메뉴·휴대폰 아래 탭·�
   it("상품 관리 첫 화면: 메뉴 aria-current=page · 아래 탭 '상품' · 메뉴 링크는 모두 각 메뉴 첫 화면", async () => {
     const nav = await renderAdmin("sort");
     const links = within(nav).getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/admin/home", "/admin/products", "/admin/sync", "/admin/sales", "/admin/refunds", "/admin/suppliers", "/admin/settlements", "/admin/bankAccount", "/admin/notices", "/admin/settings"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/admin/home", "/admin/products", "/admin/sync", "/admin/sales", "/admin/refunds", "/admin/suppliers", "/admin/settlements", "/admin/bankAccount", "/admin/members", "/admin/notices", "/admin/settings"]);
     expect(nav.querySelector("a.active")?.textContent).toBe("상품 관리");
     expect(document.querySelector(".admin-topbar strong")?.textContent).toBe("상품 관리");
     const bottom = screen.getByRole("navigation", { name: "관리자 아래 메뉴" });
@@ -177,7 +178,7 @@ describe("관리자 틀(CatalogAdmin)의 왼쪽 메뉴·휴대폰 아래 탭·�
   it("예전 메뉴 묶음 접기 기억(doogo:admin:nav-groups)은 더 쓰지 않아요", async () => {
     window.localStorage.setItem("doogo:admin:nav-groups", JSON.stringify({ product: false, baljuora: false, supplier: false, operations: false }));
     const nav = await renderAdmin("refunds");
-    expect(navLabels(nav)).toHaveLength(10);
+    expect(navLabels(nav)).toHaveLength(11);
     expect(nav.querySelector("a.active")?.textContent).toBe("환불 송금");
     expect(document.querySelector(".admin-menu-tabs")).toBeNull();
     expect(read("pages/admin/CatalogAdmin.tsx")).not.toMatch(/doogo:admin:nav-groups|openNavGroups|adminNavGroupLabels/);
