@@ -10,7 +10,8 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ICON_2D, Icon2D, Icon3D, MenuIcon3D, icon3dSrc, type Icon3DName } from "@/components/icon3d/Icon3D";
-import { ADMIN_ROLE_ICON, ADMIN_SECTION_ICONS, SUPPLIER_ROLE_ICON, SUPPLIER_SECTION_ICONS } from "@/lib/section-icons";
+import { ADMIN_MENU_ICONS, ADMIN_ROLE_ICON, ADMIN_SECTION_ICONS, SUPPLIER_ROLE_ICON, SUPPLIER_SECTION_ICONS } from "@/lib/section-icons";
+import { ADMIN_MENUS } from "@/lib/admin-menu";
 import { TAB_IMAGES } from "@/components/navigation/AppTabBar";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { setTheme } from "@/lib/theme";
@@ -40,12 +41,13 @@ afterEach(() => {
 });
 
 describe("메뉴만 3D 그림(왼쪽 메뉴·메뉴 서랍·역할 칸·아래 탭), 나머지는 2D", () => {
-  it("관리자 메뉴 28개(2026-12-07 매출 분석 · 2026-12-14 팝업 관리 · 출금 대조 · 2026-12-15 입/출금 계좌 조회 · 2026-12-17 환불 송금 더함)·공급사 메뉴 6개(2026-12-08 판매 현황 더함) 모두 그림·색이 있고, 그림 파일이 저장소에 있어요(3D 그림 주소는 메뉴 코드에서만)", () => {
-    const adminSections = read("pages/admin/CatalogAdmin.tsx").match(/type AdminSection = ([^;]+);/)?.[1].match(/"([a-zA-Z]+)"/g)?.map((value) => value.replace(/"/g, "")) ?? [];
+  it("관리자 화면 28개(2026-12-07 매출 분석 · 2026-12-14 팝업 관리 · 출금 대조 · 2026-12-15 입/출금 계좌 조회 · 2026-12-17 환불 송금 더함)·관리자 메뉴 10개(2026-12-19 메뉴 개편)·공급사 메뉴 6개(2026-12-08 판매 현황 더함) 모두 그림·색이 있고, 그림 파일이 저장소에 있어요(3D 그림 주소는 메뉴 코드에서만)", () => {
+    const adminSections = read("lib/admin-menu.ts").match(/type AdminSection = ([^;]+);/)?.[1].match(/"([a-zA-Z]+)"/g)?.map((value) => value.replace(/"/g, "")) ?? [];
     expect(adminSections.length).toBe(28);
     expect(Object.keys(ADMIN_SECTION_ICONS).sort()).toEqual([...adminSections].sort());
+    expect(Object.keys(ADMIN_MENU_ICONS)).toEqual(ADMIN_MENUS.map((menu) => menu.key));
     expect(Object.keys(SUPPLIER_SECTION_ICONS)).toEqual(["home", "products", "requests", "salesStatus", "sales", "account"]);
-    const names = new Set<Icon3DName>([...Object.values(ADMIN_SECTION_ICONS), ...Object.values(SUPPLIER_SECTION_ICONS)].map((icon) => icon.name));
+    const names = new Set<Icon3DName>([...Object.values(ADMIN_SECTION_ICONS), ...Object.values(ADMIN_MENU_ICONS), ...Object.values(SUPPLIER_SECTION_ICONS)].map((icon) => icon.name));
     // + 메뉴 서랍 역할 칸(마스터 방패 · 공급사 농부) + 아래 탭 그림
     for (const name of [...names, ADMIN_ROLE_ICON, SUPPLIER_ROLE_ICON, ...Object.values(TAB_IMAGES), "money-bag"] as Icon3DName[]) {
       expect(existsSync(path.resolve(root, `../public/assets/icons3d/${name}.webp`)), name).toBe(true);
@@ -81,7 +83,8 @@ describe("메뉴만 3D 그림(왼쪽 메뉴·메뉴 서랍·역할 칸·아래 �
 
   it("왼쪽 메뉴·메뉴 서랍: 메뉴 줄마다 묶음 색 옅은 칸 + 3D 그림, 역할 칸도 3D — 관리자·공급사 같은 is-master 모양", () => {
     const admin = read("pages/admin/CatalogAdmin.tsx");
-    expect(admin).toContain('<span className={`admin-nav-icon is-3d tone-${ADMIN_ICONS[item.section].tone}`} aria-hidden="true"><MenuIcon3D name={ADMIN_ICONS[item.section].name} size={22} /></span>');
+    expect(admin).toContain('<span className={`admin-nav-icon is-3d tone-${icon.tone}`} aria-hidden="true"><MenuIcon3D name={icon.name} size={22} /></span>');
+    expect(admin).toContain("const icon = ADMIN_MENU_ICONS[menu.key];");
     expect(admin).toContain('<span className="admin-role-icon is-3d tone-green" aria-hidden="true"><MenuIcon3D name={ADMIN_ROLE_ICON} size={22} /></span>');
     expect(admin).toContain('<div className="admin-content">');
     const supplier = read("pages/supplier/SupplierCenter.tsx");

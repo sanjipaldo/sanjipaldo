@@ -5,6 +5,7 @@
 // 색은 메뉴 묶음 색(그림 뒤 옅은 칸 — wise-theme.css .admin-nav-icon.is-3d): 홈 초록 · 상품 관리 주황 · 발주오라 도매몰 파랑 · 공급사·입점 보라 ·
 // 공지·운영 청록 · 설정 회색. 두고푸드 느낌으로 홈은 나무가 있는 집(house-garden), 입점·소싱은 악수(handshake).
 import type { Icon3DName, PageTone } from "@/components/icon3d/Icon3D";
+import type { AdminMenuKey } from "@/lib/admin-menu";
 
 export type SectionIcon = { name: Icon3DName; tone: PageTone };
 
@@ -46,6 +47,22 @@ export const ADMIN_SECTION_ICONS = {
 } as const satisfies Record<string, SectionIcon>;
 
 export type AdminIconSection = keyof typeof ADMIN_SECTION_ICONS;
+
+// 왼쪽 메뉴 10줄(2026-12-19 메뉴 개편 — lib/admin-menu.ts ADMIN_MENUS)의 그림·색. 화면 하나짜리 메뉴는 그 화면 그림 그대로,
+// 묶은 메뉴는 대표 그림: 상품 관리 상자 · 판매·매출 오르는 그래프 · 공급사 관리 농부 · 정산·세금계산서 돈주머니 · 통장 입출금 은행 · 공지·팝업 확성기.
+// 색은 묶음별: 상품 주황 · 판매(발주오라) 파랑 · 공급사·정산 보라 · 공지 청록 · 설정 회색.
+export const ADMIN_MENU_ICONS = {
+  home: ADMIN_SECTION_ICONS.home,
+  products: ADMIN_SECTION_ICONS.products,
+  sync: ADMIN_SECTION_ICONS.sync,
+  sales: ADMIN_SECTION_ICONS.sales,
+  refunds: ADMIN_SECTION_ICONS.refunds,
+  suppliers: ADMIN_SECTION_ICONS.suppliers,
+  money: ADMIN_SECTION_ICONS.settlements,
+  bank: ADMIN_SECTION_ICONS.purchaseReconcile,
+  notices: ADMIN_SECTION_ICONS.notices,
+  settings: ADMIN_SECTION_ICONS.settings
+} as const satisfies Record<AdminMenuKey, SectionIcon>;
 
 export const SUPPLIER_SECTION_ICONS = {
   home: { name: "house-garden", tone: "green" },

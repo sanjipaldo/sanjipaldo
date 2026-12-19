@@ -3709,6 +3709,8 @@ html[data-theme="dark"] .admin-sidebar.is-master .admin-role .admin-role-icon.to
 .admin-sidebar.is-master nav .nav-group-caption { flex: 0 0 auto; width: 100%; margin: 16px 0 4px; padding: 4px 14px; color: var(--sb-caption); font-size: 12.5px; font-weight: 700; letter-spacing: .04em; }
 .admin-sidebar.is-master nav .nav-group-caption:first-of-type { margin-top: 12px; }
 .admin-sidebar.is-master nav .nav-group-caption:hover { color: var(--sb-text); }
+/* 메뉴 10개(2026-12-19 메뉴 개편 — lib/admin-menu.ts): 묶음 제목은 접고 펴는 버튼이 아니라 작은 글자 한 줄 */
+.admin-sidebar.is-master nav .admin-nav-caption { flex: 0 0 auto; margin: 14px 0 4px; padding: 4px 14px; color: var(--sb-caption); font-size: 12.5px; font-weight: 700; letter-spacing: .04em; }
 /* 숫자(승인 대기)는 연두 알약 */
 .admin-sidebar.is-master .admin-nav-badge { margin-left: auto; min-width: 24px; height: 22px; padding: 0 8px; color: var(--sb-text); background: #e4f8d2; font-size: 12px; font-weight: 800; }
 .admin-sidebar.is-master nav a.active .admin-nav-badge { color: var(--sb-text); background: var(--sb-accent); }
@@ -3731,19 +3733,33 @@ html[data-theme="dark"] .admin-sidebar.is-master .admin-role .admin-role-icon.to
 .admin-sidebar.is-master .sidebar-bottom.is-stacked > :last-child { color: var(--sb-caption); background: #f7f8f5; }
 .admin-sidebar.is-master .sidebar-bottom.is-stacked > :last-child:hover { color: var(--sb-text); background: var(--sb-hover); }
 
-/* 낮은 화면(노트북 125% 배율 등): 위쪽을 줄여 메뉴가 더 많이 보이게 */
+/* 낮은 화면(노트북 125% 배율 등): 위쪽을 줄여 메뉴가 더 많이 보이게
+   2026-12-19 메뉴 10개(lib/admin-menu.ts)가 노트북 한 화면에 다 보이게: 메뉴 줄 위아래 3px(3 + 32 + 3 = 38px — 예전 7px은 3D 아이콘 칸(32px)을
+   넣기 전 값이라 줄이 오히려 46px로 커졌음) · 메뉴 사이 2px · 묶음 제목 간격 줄임 */
 @media (max-height: 820px) {
   .admin-sidebar.is-master { padding-top: 12px; }
   .admin-sidebar.is-master .admin-brand { padding-bottom: 8px; }
   .admin-sidebar.is-master .admin-brand .doogo-logo { width: 118px; height: 40px; }
   .admin-sidebar.is-master .admin-role { margin-bottom: 8px; padding: 7px 11px; }
   .admin-sidebar.is-master .admin-sidebar-primary { min-height: 40px; margin-bottom: 10px; }
+  .admin-sidebar.is-master nav { gap: 2px; padding-top: 2px; padding-bottom: 6px; }
   .admin-sidebar.is-master nav a,
-  .admin-sidebar.is-master nav a.nav-child { padding-top: 7px; padding-bottom: 7px; }
+  .admin-sidebar.is-master nav a.nav-child { padding-top: 3px; padding-bottom: 3px; }
   .admin-sidebar.is-master nav .nav-group-caption { margin-top: 10px; margin-bottom: 2px; }
+  .admin-sidebar.is-master nav .admin-nav-caption { margin: 8px 0 1px; padding-top: 2px; padding-bottom: 2px; }
   .admin-sidebar.is-master .sidebar-bottom { padding-top: 9px; }
   .admin-sidebar.is-master .sidebar-bottom a,
   .admin-sidebar.is-master .sidebar-bottom button { padding-top: 8px; padding-bottom: 8px; }
+}
+/* 더 낮은 PC 화면(높이 740px 이하 — 1280×720 · 1366×768 노트북 등): 역할 칸(MASTER 마스터 관리자)은 위 줄 오른쪽 계정 칩과 같은 내용이라 숨기고,
+   680px 이하는 메뉴 줄을 1px씩 더 줄임(2026-12-19 메뉴 10개). 휴대폰 메뉴 서랍(#admin-menu-sheet)은 app-tabbar.css가 따로 정함 */
+@media (min-width: 721px) and (max-height: 740px) {
+  .admin-sidebar.is-master .admin-role { display: none; }
+}
+@media (min-width: 721px) and (max-height: 680px) {
+  .admin-sidebar.is-master nav { gap: 1px; padding-bottom: 2px; }
+  .admin-sidebar.is-master nav a { padding-top: 2px; padding-bottom: 2px; }
+  .admin-sidebar.is-master nav .admin-nav-caption { margin-top: 6px; }
 }
 
 /* ---------- 상품 등록·수정 창 가격 칸(2026-11-23 관리자 요청): 원가 → 수강생 단가 → 일반공급가를 위에서 아래로, 두 단가 모두 마진 표시 ---------- */

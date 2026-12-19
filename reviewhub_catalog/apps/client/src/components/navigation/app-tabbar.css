@@ -147,6 +147,14 @@
   }
   /* 위 줄에 로고가 있어 서랍 안 로고 줄(로고 · ×)은 숨김 — 닫기는 어두운 곳이나 '전체' 탭을 다시 누름 */
   .admin-shell .admin-sidebar .admin-brand { display: none; }
+  /* 관리자 메뉴 10개(2026-12-19 메뉴 개편 — lib/admin-menu.ts)가 휴대폰 서랍 한 화면에 다 보이게(삼성 인터넷 주소창이 보일 때 384×727 기준):
+     서랍은 메뉴만 — 역할 칸(MASTER)·'상품 등록' 버튼은 PC 왼쪽 메뉴에만(상품 등록은 상품 관리 화면 '신규 상품 등록', 로그인한 계정은 설정 > 내 설정)
+     · 메뉴 줄·묶음 제목 간격을 조금 줄임. 공급사 센터 서랍(#supplier-menu-sheet)은 그대로. */
+  .admin-shell #admin-menu-sheet .admin-role,
+  .admin-shell #admin-menu-sheet .admin-sidebar-primary { display: none; }
+  .admin-shell #admin-menu-sheet nav { gap: 2px; padding: 2px 6px 6px; border-top: 0; }
+  .admin-shell #admin-menu-sheet nav a { padding-top: 3px; padding-bottom: 3px; }
+  .admin-shell #admin-menu-sheet nav .admin-nav-caption { margin: 8px 0 1px; padding: 2px 14px; }
   .admin-shell .admin-sidebar .sidebar-bottom a,
   .admin-shell .admin-sidebar .sidebar-bottom button { justify-content: center; gap: 6px; padding-right: 6px; padding-left: 6px; white-space: nowrap; }
   .admin-shell .admin-sidebar-backdrop {

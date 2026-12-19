@@ -14,7 +14,7 @@ import { COURIER_SUGGESTIONS, DOMESTIC_REGIONS, ORIGIN_KINDS, emptyProductExtras
 import { AppInstallChip } from "@/components/app-install/AppInstall";
 import { AppTabBar, TopbarHomeLogo, type AppTab } from "@/components/navigation/AppTabBar";
 import { Icon2D, Icon3D, MenuIcon3D } from "@/components/icon3d/Icon3D";
-import { ADMIN_ROLE_ICON, ADMIN_SECTION_ICONS, type SectionIcon } from "@/lib/section-icons";
+import { ADMIN_MENU_ICONS, ADMIN_ROLE_ICON } from "@/lib/section-icons";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { CenterLoginPage } from "../login/CenterLoginPage";
 import { rememberLoginTab } from "@/lib/center-login";
@@ -39,8 +39,8 @@ import { useBrandLogoSrc } from "@/lib/brand-logo";
 import "@/components/navigation/topbar-tools.css";
 import { NEW_PRODUCT_DEFAULT_DAYS, NEW_PRODUCT_MAX_DAYS, NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, seoulDayKey, shortDayLabel } from "@/lib/new-products";
 import type { AdminCatalogData, Category, GuideContent, Notice, PriceHistory, Product, ProductGroup, ProductOption, ShippingPolicy, ShippingRateTiers, ShippingRateType, ShippingType, SourcingRequest, Supplier } from "../catalog/types";
-
-type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "popups" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "refunds" | "taxInvoices" | "purchaseReconcile" | "bankAccount" | "settlements" | "settlementMails" | "admins" | "settings";
+import { ADMIN_MENUS, ADMIN_MENU_GROUP_LABELS, adminMenuHref, adminMenuOf, type AdminSection } from "@/lib/admin-menu";
+import { AdminMenuTabs } from "./admin-menu-tabs";
 
 // 공급사 센터 관련 관리자 화면(변경 요청 검토 · 공급사 계정 창)은 처음 열 때만 불러옵니다.
 const SupplierRequestsAdmin = lazy(() => import("./SupplierPortalAdmin").then((module) => ({ default: module.SupplierRequestsAdmin })));
@@ -537,67 +537,9 @@ export function AdminLoginPage() {
   return <CenterLoginPage entry="admin" />;
 }
 
-// 마스터 관리자 메뉴(2026-11-22 정리): 발주오라 API를 전제로 만든 "상품 변경전·상품 변경완료·발주오라 연동(API 키)"과
-// 주문 자료가 들어오지 않던 "통계"를 빼고, 실제로 동작하는 "발주오라 동기화" 하나로 합쳤습니다.
-type AdminNavGroup = "product" | "baljuora" | "supplier" | "operations";
-const adminNavGroupLabels: Record<AdminNavGroup, string> = { product: "상품 관리", baljuora: "발주오라 도매몰", supplier: "공급사·입점", operations: "공지·운영" };
-// 메뉴 줄 아이콘(lib/section-icons.ts): 2026-12-06 다섯 번째 요청으로 다시 3D 그림(MenuIcon3D) — 왼쪽 메뉴·휴대폰 메뉴 서랍만, 화면 안 아이콘은 2D
-const ADMIN_ICONS: Record<AdminSection, SectionIcon> = ADMIN_SECTION_ICONS;
-const adminNav: Array<{ section: AdminSection; label: string; group?: AdminNavGroup }> = [
-  { section: "home", label: "홈" },
-  { section: "products", label: "상품 리스트", group: "product" },
-  { section: "bundles", label: "옵션 묶음 관리", group: "product" },
-  { section: "newProducts", label: "신규상품 관리", group: "product" },
-  { section: "sort", label: "상품 진열순서 설정", group: "product" },
-  { section: "categories", label: "상품 카테고리", group: "product" },
-  { section: "shippingPolicies", label: "배송 정책", group: "product" },
-  { section: "history", label: "가격변동 이력", group: "product" },
-  { section: "sync", label: "발주오라 동기화", group: "baljuora" },
-  { section: "sales", label: "판매 현황", group: "baljuora" },
-  { section: "salesAnalysis", label: "매출 분석", group: "baljuora" },
-  { section: "buyers", label: "매출처(셀러)", group: "baljuora" },
-  // 환불 송금(2026-12-17 관리자 요청 "매출처가 취소 요청 → 동기화로 모이면 환불을 은행에서 하나하나 송금 — 너무 귀찮다"):
-  // 바로빌은 송금 기능이 없어 환불 목록·환불 계좌·대량이체 엑셀·송금했어요·통장 확인(바로빌 출금과 맞춤)을 한 화면에
-  { section: "refunds", label: "환불 송금", group: "baljuora" },
-  { section: "suppliers", label: "공급사 관리", group: "supplier" },
-  { section: "settlements", label: "공급사 정산", group: "supplier" },
-  // 정산서 발송내역(2026-12-01): 정산일 자동 메일로 보낸 정산서·판매 수수료 청구서 기록(날짜·검색, 누르면 보낸 메일 그대로)
-  { section: "settlementMails", label: "정산서 발송내역", group: "supplier" },
-  // 세금계산서(2026-12-05 관리자 요청 "정산 메뉴 밑에 세금계산서 — 위에 매출처·매입처, 버튼 한 번으로 발행, 기록·몇 월~몇 월 검색"):
-  // 예전 발주오라 도매몰 묶음의 '세금계산서 신고'(매출처 홈택스 엑셀)를 이 메뉴 매출처 탭으로 옮김(주소 /admin/taxInvoices 그대로)
-  { section: "taxInvoices", label: "세금계산서", group: "supplier" },
-  // 출금 대조(2026-12-14 관리자 요청 "메뉴를 따로 만들어서 실시간 월별로 쭉 대조 — 통장 출금 금액 = 공급사(매입처)한테 받은 세금계산서"):
-  // 같은 날 세금계산서 메뉴 매입처 탭에 처음 만든 '통장 출금 ↔ 세금계산서 대조'를 따로 뺀 메뉴(하나은행 출금 · 홈택스 매입 세금계산서 · 바로빌)
-  { section: "purchaseReconcile", label: "출금 대조", group: "supplier" },
-  // 입/출금 계좌 조회(2026-12-15 관리자 요청 "발주오라 정산 관리 > 입/출금 계좌 조회처럼 — 버튼을 누르면 실시간으로, 일반 직원은 은행에
-  // 접속할 수 없으니 돈이 들어왔는지 DB센터에서"): 바로빌 계좌조회로 등록 계좌의 입금·출금을 바로 읽음(메모는 바로빌 입출금내역 메모)
-  { section: "bankAccount", label: "입/출금 계좌 조회", group: "supplier" },
-  { section: "supplierRequests", label: "변경 요청", group: "supplier" },
-  { section: "sourcing", label: "입점·소싱 요청", group: "supplier" },
-  { section: "notices", label: "공지·필독", group: "operations" },
-  // 팝업 관리(2026-12-14 관리자 요청 "두고클래스처럼 — 위탁셀러 공개 단가표·공급사 센터에 들어오면 팝업, 링크는 새 창")
-  { section: "popups", label: "팝업 관리", group: "operations" },
-  { section: "usageGuide", label: "사용방법 관리", group: "operations" },
-  { section: "encyclopedia", label: "백과사전 검색량", group: "operations" },
-  { section: "backup", label: "DB 백업", group: "operations" },
-  { section: "admins", label: "관리자 계정", group: "operations" },
-  // 마이페이지 · 설정(2026-11-26): 앱으로 설치(홈 화면에 추가) — 묶음 밖이라 묶음을 접어도 보입니다.
-  { section: "settings", label: "설정" }
-];
-
-// 왼쪽 메뉴 묶음을 접어 둔 상태는 이 기기에 기억합니다(노트북처럼 화면이 낮으면 잘 안 쓰는 묶음을 접어 한 화면에 맞춤).
-const ADMIN_NAV_GROUPS_KEY = "doogo:admin:nav-groups";
-function readAdminNavGroups(): Record<AdminNavGroup, boolean> {
-  const open = { product: true, baljuora: true, supplier: true, operations: true };
-  try {
-    const saved: unknown = JSON.parse(window.localStorage.getItem(ADMIN_NAV_GROUPS_KEY) ?? "null");
-    if (!saved || typeof saved !== "object") return open;
-    const record = saved as Partial<Record<AdminNavGroup, unknown>>;
-    return { product: record.product !== false, baljuora: record.baljuora !== false, supplier: record.supplier !== false, operations: record.operations !== false };
-  } catch {
-    return open;
-  }
-}
+// 마스터 관리자 메뉴: 2026-12-19 관리자 요청("메뉴가 너무 많아 헷갈린다 — 두고 허브처럼 간단하면서 명료하게")으로 화면 28개를 메뉴 10개로
+// 묶었습니다(lib/admin-menu.ts ADMIN_MENUS). 묶은 메뉴는 화면 위 탭 줄(admin-menu-tabs.tsx)로 오가고, 화면 주소·기능은 그대로입니다.
+// 메뉴 줄 아이콘(lib/section-icons.ts ADMIN_MENU_ICONS): 3D 그림(MenuIcon3D) — 왼쪽 메뉴·휴대폰 메뉴 서랍만, 화면 안 아이콘은 2D
 
 const blankProduct = {
   id: "",
@@ -684,7 +626,6 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
   const [supplierPending, setSupplierPending] = useState(0);
   // 공급사가 사업자등록번호·정산 계좌를 등록·변경했는데 아직 확인하지 않은 알림 수(2026-11-27)
   const [profileChanges, setProfileChanges] = useState(0);
-  const [openNavGroups, setOpenNavGroups] = useState<Record<AdminNavGroup, boolean>>(readAdminNavGroups);
   // 메뉴 목록은 왼쪽 칸 안에서 따로 스크롤됩니다. 위·아래에 메뉴가 더 있으면 그쪽을 흐리게 보여 줍니다.
   const navRef = useRef<HTMLElement>(null);
   const [navScroll, setNavScroll] = useState({ up: false, down: false });
@@ -780,20 +721,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     void refresh(Boolean(section === "home" || nextCachedData || section === "bundles"));
   }, [refresh, section]);
 
-  useEffect(() => {
-    const current = adminNav.find((item) => item.section === section)?.group;
-    if (current) setOpenNavGroups((state) => (state[current] ? state : { ...state, [current]: true }));
-  }, [section]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(ADMIN_NAV_GROUPS_KEY, JSON.stringify(openNavGroups));
-    } catch {
-      /* 저장이 막힌 브라우저는 이 화면에서만 기억 */
-    }
-  }, [openNavGroups]);
-
-  // 화면 높이가 바뀌거나 묶음을 접고 펴면 "메뉴가 더 있음" 표시를 다시 계산합니다.
+  // 화면 높이가 바뀌면 "메뉴가 더 있음" 표시를 다시 계산합니다(휴대폰 메뉴 서랍·낮은 노트북 화면).
   useEffect(() => {
     const nav = navRef.current;
     if (!nav) return;
@@ -802,9 +730,9 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     const observer = new ResizeObserver(updateNavScroll);
     observer.observe(nav);
     return () => observer.disconnect();
-  }, [openNavGroups, updateNavScroll]);
+  }, [updateNavScroll]);
 
-  // 지금 연 메뉴가 메뉴 칸 밖(아래쪽)에 있으면 보이는 곳으로 옮깁니다(예: 주소로 바로 연 "DB 백업").
+  // 지금 연 메뉴가 메뉴 칸 밖(아래쪽)에 있으면 보이는 곳으로 옮깁니다(예: 주소로 바로 연 "DB 백업" → 설정).
   useEffect(() => {
     const nav = navRef.current;
     const active = nav?.querySelector<HTMLElement>("a.active");
@@ -815,7 +743,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
       nav.scrollTop = Math.max(0, top - (nav.clientHeight - active.offsetHeight) / 2);
     }
     updateNavScroll();
-  }, [openNavGroups, section, updateNavScroll]);
+  }, [section, updateNavScroll]);
 
   const refreshSupplierPending = useCallback(async () => {
     try {
@@ -844,14 +772,18 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     navigate("/admin", { replace: true });
   };
 
-  // 휴대폰 아래 탭(2026-12-01): 메뉴(모든 메뉴, 맨 왼쪽 — 2026-12-03 이름 '전체' → '메뉴') · 상품(상품 관리) · 홈(가운데) · 판매(발주오라 도매몰) · 정산(공급사·입점)
-  const currentGroup = adminNav.find((item) => item.section === section)?.group;
+  // 휴대폰 아래 탭(2026-12-01): 메뉴(모든 메뉴, 맨 왼쪽 — 2026-12-03 이름 '전체' → '메뉴') · 상품(상품 관리) · 홈(가운데) · 판매 · 정산.
+  // 2026-12-19 메뉴 개편 뒤: 상품 = 상품 관리 메뉴 · 판매 = 발주오라 동기화·판매·매출·환불 송금 · 정산 = 공급사·정산 묶음(공급사 관리·정산·세금계산서·통장 입출금)
+  const currentMenu = adminMenuOf(section);
   const mobileTabs: AppTab[] = [
-    { key: "products", label: "상품", icon: Boxes, to: "/admin/products", active: currentGroup === "product" },
+    { key: "products", label: "상품", icon: Boxes, to: "/admin/products", active: currentMenu.key === "products" },
     { key: "home", label: "홈", icon: LayoutDashboard, to: "/admin/home", active: section === "home" },
-    { key: "sales", label: "판매", icon: BarChart3, to: "/admin/sales", active: currentGroup === "baljuora" },
-    { key: "settlements", label: "정산", icon: HandCoins, to: "/admin/settlements", active: currentGroup === "supplier" }
+    { key: "sales", label: "판매", icon: BarChart3, to: "/admin/sales", active: currentMenu.group === "shop" && currentMenu.key !== "products" },
+    { key: "settlements", label: "정산", icon: HandCoins, to: "/admin/settlements", active: currentMenu.group === "partner" }
   ];
+  // 메뉴 숫자: 공급사 관리 = 승인 대기 변경 요청 + 확인 안 한 공급사 정보 변경(안쪽 탭에도 따로)
+  const supplierMenuCount = supplierPending + profileChanges;
+  const supplierMenuLabel = [supplierPending > 0 ? `변경 요청 승인 대기 ${supplierPending}건` : "", profileChanges > 0 ? `공급사 정보 변경 알림 ${profileChanges}건` : ""].filter(Boolean).join(" · ");
 
   return (
     <div className="admin-shell">
@@ -860,30 +792,19 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
         <div className="admin-role"><span className="admin-role-icon is-3d tone-green" aria-hidden="true"><MenuIcon3D name={ADMIN_ROLE_ICON} size={22} /></span><span><small>{isPrimaryAdmin ? "MASTER" : "SUB MASTER"}</small><strong>{adminName}</strong></span></div>
         <Link to="/admin/products" className="admin-sidebar-primary" onClick={() => setSidebarOpen(false)}><Plus size={17} /> 상품 등록</Link>
         <nav ref={navRef} onScroll={updateNavScroll} className={`${navScroll.up ? "can-scroll-up" : ""} ${navScroll.down ? "can-scroll-down" : ""}`} aria-label="관리자 메뉴">
-          {adminNav.map((item, index) => {
-            const previousGroup = adminNav[index - 1]?.group;
-            const groupCaption = item.group && item.group !== previousGroup
-              ? <button
-                type="button"
-                className={`nav-caption nav-group-caption ${openNavGroups[item.group] ? "open" : ""}`}
-                onClick={() => setOpenNavGroups((state) => ({ ...state, [item.group!]: !state[item.group!] }))}
-                aria-expanded={openNavGroups[item.group]}
-              >
-                <span>{adminNavGroupLabels[item.group]}</span>
-                <ChevronDown size={14} />
-              </button>
-              : null;
-            const groupOpen = !item.group || openNavGroups[item.group];
-            const badge = item.section === "supplierRequests" && supplierPending > 0 ? <span className="admin-nav-badge" aria-label={`승인 대기 ${supplierPending}건`}>{supplierPending}</span>
-              : item.section === "suppliers" && profileChanges > 0 ? <span className="admin-nav-badge" aria-label={`공급사 정보 변경 알림 ${profileChanges}건`}>{profileChanges}</span> : null;
-            return <Fragment key={item.section}>{groupCaption}{groupOpen && <Link to={`/admin/${item.section}`} className={`${section === item.section ? "active" : ""} ${item.group ? "nav-child" : ""}`} data-group={item.group ?? "home"} aria-current={section === item.section ? "page" : undefined} onClick={() => setSidebarOpen(false)}><span className={`admin-nav-icon is-3d tone-${ADMIN_ICONS[item.section].tone}`} aria-hidden="true"><MenuIcon3D name={ADMIN_ICONS[item.section].name} size={22} /></span><span className="admin-nav-label">{item.label}</span>{badge}</Link>}</Fragment>;
+          {ADMIN_MENUS.map((menu, index) => {
+            const caption = menu.group && menu.group !== ADMIN_MENUS[index - 1]?.group ? <p className="admin-nav-caption">{ADMIN_MENU_GROUP_LABELS[menu.group]}</p> : null;
+            const active = menu.key === currentMenu.key;
+            const icon = ADMIN_MENU_ICONS[menu.key];
+            const badge = menu.key === "suppliers" && supplierMenuCount > 0 ? <span className="admin-nav-badge" aria-label={supplierMenuLabel}>{supplierMenuCount}</span> : null;
+            return <Fragment key={menu.key}>{caption}<Link to={adminMenuHref(menu)} className={active ? "active" : ""} data-group={menu.group ?? "home"} aria-current={active ? (menu.pages[0].section === section ? "page" : "true") : undefined} onClick={() => setSidebarOpen(false)}><span className={`admin-nav-icon is-3d tone-${icon.tone}`} aria-hidden="true"><MenuIcon3D name={icon.name} size={22} /></span><span className="admin-nav-label">{menu.label}</span>{badge}</Link></Fragment>;
           })}
         </nav>
         <div className="sidebar-bottom"><Link to="/" onClick={() => setSidebarOpen(false)} title="공개 페이지 보기"><Truck size={17} /> 공개 페이지</Link><button onClick={() => void signOut()}><LogOut size={17} /> 로그아웃</button></div>
       </aside>
       {sidebarOpen && <button className="admin-sidebar-backdrop" type="button" onClick={() => setSidebarOpen(false)} aria-label="관리자 메뉴 닫기" />}
       <main className="admin-main">
-        <header className="admin-topbar"><TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setSidebarOpen(false)} /><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{adminNav.find((item) => item.section === section)?.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools">
+        <header className="admin-topbar"><TopbarHomeLogo to="/admin/home" label="두고푸드 운영 홈으로" onNavigate={() => setSidebarOpen(false)} /><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="메뉴 열기"><Menu size={21} /></button><div><strong>{currentMenu.label}</strong><span>DOOGO FOOD 상품 정보 운영</span></div><div className="admin-topbar-tools">
           <AppInstallChip area="admin" />
           {/* 위 줄 버튼(2026-12-03 관리자 요청 "발주오라 / 마스터 관리자 / 달 순서로, 더 깔끔하게"): 같은 높이·모양의 칩(topbar-tools.css) — 2026-12-06부터 2D 선 아이콘 */}
           <a className="topbar-tool is-baljuora" href={baljuoraHomeUrl()} target="_blank" rel="noopener noreferrer" title="발주오라 두고푸드 관리자 페이지(새 창)" aria-label="발주오라 두고푸드 관리자 페이지 새 창으로 열기"><Icon2D name="shopping-cart" size={18} className="topbar-tool-icon" /><span className="topbar-tool-text">발주오라</span><ArrowUpRight size={14} strokeWidth={2.5} className="topbar-tool-arrow" aria-hidden="true" /></a>
@@ -891,6 +812,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
           <ThemeToggle look="chip" />
         </div></header>
         <div className="admin-content">
+          <AdminMenuTabs section={section} badges={{ suppliers: { count: profileChanges, label: `공급사 정보 변경 알림 ${profileChanges}건` }, supplierRequests: { count: supplierPending, label: `승인 대기 ${supplierPending}건` } }} />
           {loading ? <div className="admin-loading inline"><div className="spinner" /><span>데이터 불러오는 중…</span></div> : (
             <>
               {section === "home" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>운영 홈을 불러오는 중…</span></div>}><AdminHomeBoard /></Suspense>}
