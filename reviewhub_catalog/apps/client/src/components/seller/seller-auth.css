@@ -112,6 +112,8 @@ html[data-theme="dark"] .price-locked-button { color: rgba(0, 0, 0, .85); backgr
   .public-header .seller-chip.is-login span { display: none; }
   .public-header .seller-chip.is-member { padding: 2px; }
   .public-header .seller-chip.is-member .seller-chip-name { display: none; }
+  .public-header .seller-chip.is-pending { justify-content: center; width: 34px; padding: 0; }
+  .public-header .seller-chip.is-pending .seller-chip-text { display: none; }
   .seller-sheet-backdrop { align-items: flex-end; padding: 0; }
   .seller-sheet { width: 100%; max-height: calc(100dvh - 24px); padding: 26px 18px calc(20px + env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; }
   .seller-sheet h2 { font-size: 21px; }
@@ -130,39 +132,16 @@ html[data-theme="dark"] .price-locked-button { color: rgba(0, 0, 0, .85); backgr
 .product-card .price-locked { margin: 2px 0 2px; }
 .product-options-section .price-locked.is-panel { margin-top: 10px; }
 
-/* 공개 위 메뉴 '키워드 분석'(새 메뉴 — 눈에 띄게) */
-.public-nav a.keyword-nav-link { position: relative; color: #0b5cad; }
-.public-nav a.keyword-nav-link.active { color: #ffffff; background: #0b5cad; }
-.keyword-nav-new { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 2px; border-radius: 50%; color: #ffffff; background: #e5484d; font-size: 9.5px; font-weight: 900; line-height: 1; }
-.public-nav a.keyword-nav-link.active .keyword-nav-new { color: #0b5cad; background: #ffffff; }
-
-/* 공개 위 줄 한 줄 맞추기(2026-12-19): '키워드 분석' 메뉴·로그인 칩이 더해져 PC(1051px~)에서도 메뉴 글자가 줄바꿈되지 않고
-   오른쪽 버튼(공식홈페이지·도매몰·로그인·다크 모드)과 겹치거나 화면 밖으로 나가지 않게 간격·글자 크기를 조금 줄입니다.
-   PC 머리글 안쪽 폭은 본문과 같은 1200px(1248px 이상 화면)이라 넓은 화면도 같은 규칙. 1050px 이하(휴대폰·태블릿 두 줄 머리글)는 그대로.
+/* 공개 위 줄 로그인 칩(2026-12-19): PC(1051px~)에서는 로그인한 셀러를 첫 글자 동그라미 + '내 정보'로(닉네임은 누르면 보이는 창에).
+   위 메뉴 · 공급사 · 도매몰 버튼 크기는 components/public-nav/public-nav.css(2026-12-19 위 메뉴 정리).
    CSS 불러오는 순서와 상관없이 이기도록 .public-header 를 앞에 붙입니다. */
 .seller-chip-short { display: none; }
 @media (min-width: 1051px) {
-  .public-header { column-gap: 12px; }
-  .public-header .public-nav { gap: 1px; min-width: 0; }
-  .public-header .public-nav a, .public-header .public-nav .sourcing-nav-button { padding-right: 10px; padding-left: 10px; font-size: 13.5px; white-space: nowrap; }
-  /* 마진계산기·키워드 분석 앞 작은 그림은 휴대폰·태블릿에서만(PC 한 줄에 글자를 다 보이게) */
-  .public-header .public-nav a > svg { display: none; }
-  .public-header .keyword-nav-new { width: 14px; height: 14px; font-size: 8.5px; }
-  .public-header .public-external-links { gap: 6px; }
-  .public-header .company-profile-link, .public-header .wholesale-mall-link { padding-right: 12px; padding-left: 12px; }
   .public-header .seller-chip { padding-right: 11px; padding-left: 11px; }
-  /* 로그인한 셀러: 첫 글자 동그라미 + '내 정보'(닉네임은 누르면 보이는 창에) */
   .public-header .seller-chip.is-member { padding: 3px 11px 3px 3px; }
   .public-header .seller-chip.is-member .seller-chip-name { display: none; }
   .public-header .seller-chip.is-member .seller-chip-short { display: inline; }
 }
 @media (min-width: 1051px) and (max-width: 1247px) {
-  .public-header { grid-template-columns: 118px minmax(0, 1fr) auto; column-gap: 10px; }
-  .public-header .doogo-logo { width: 118px; height: 42px; }
-  .public-header .public-nav { padding: 4px; }
-  .public-header .public-nav a, .public-header .public-nav .sourcing-nav-button { padding-right: 7px; padding-left: 7px; font-size: 12.5px; }
-  .public-header .company-profile-link, .public-header .wholesale-mall-link { gap: 4px; padding-right: 10px; padding-left: 10px; font-size: 12.5px; }
-  .public-header .company-profile-link svg, .public-header .wholesale-mall-link svg { display: none; }
-  .public-header .company-profile-prefix { display: none; }
-  .public-header .seller-chip { gap: 4px; padding-right: 9px; padding-left: 9px; font-size: 12.5px; }
+  .public-header .seller-chip { gap: 4px; padding-right: 9px; padding-left: 9px; font-size: 13px; }
 }

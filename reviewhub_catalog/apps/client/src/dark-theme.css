@@ -111,7 +111,9 @@ html[data-theme="dark"]:root .primary-action:not(:disabled) svg { color: #0b1a05
 
 /* 선택된 기간·탭 알약(기본 모드의 검은 알약) → 밝은 남색 면 + 흰 글자 */
 html[data-theme="dark"]:root .sa-period button.is-active,
-html[data-theme="dark"]:root .public-nav a.active {
+html[data-theme="dark"]:root .public-header .pubnav-link.active,
+html[data-theme="dark"]:root .public-header .pubnav-link.is-current,
+html[data-theme="dark"]:root .public-header .pubnav-supplier-trigger.is-current {
   color: #fff !important;
   background: #33415a !important;
 }

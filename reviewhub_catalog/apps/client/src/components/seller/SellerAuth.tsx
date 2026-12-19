@@ -236,7 +236,7 @@ export function SellerHeaderChip() {
   const { status } = useSellerStatus();
   if (!status || status.staff) return null;
   if (status.member && !status.member.consented) {
-    return <button type="button" className="seller-chip is-pending" onClick={() => openSellerLogin("menu")}><ShieldCheck size={15} aria-hidden="true" /> 가입 마무리</button>;
+    return <button type="button" className="seller-chip is-pending" onClick={() => openSellerLogin("menu")} aria-label="가입 마무리" title="카카오 회원가입 마무리"><ShieldCheck size={15} aria-hidden="true" /> <span className="seller-chip-text">가입 마무리</span></button>;
   }
   if (status.member) {
     return (

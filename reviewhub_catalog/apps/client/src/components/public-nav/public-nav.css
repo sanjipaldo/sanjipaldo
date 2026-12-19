@@ -1,0 +1,292 @@
+/* 공개 화면 위 메뉴(2026-12-19 위 메뉴 정리 — 위탁셀러 · 공급사 나눠 보기). 부품: PublicNav.tsx · 구성: lib/public-menu.ts
+   머리글 틀(.public-header: PC 한 줄 76px · 태블릿 76px + 아래 떠 있는 막대 · 휴대폰 두 줄 114px)은 catalog.css · wise-theme.css 그대로이고,
+   여기서는 메뉴(.pubnav) · 펼친 칸(.pubmenu-*) · 공급사 버튼만 그립니다. CSS 불러오는 순서와 상관없이 이기도록 .public-header 를 앞에 붙입니다. */
+
+/* ---------- 위 메뉴(PC) ---------- */
+.public-header .pubnav { display: flex; align-items: center; justify-self: center; gap: 2px; min-width: 0; margin: 0; padding: 5px; border-radius: 999px; background: var(--w-soft-2); }
+.public-header .pubnav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 40px;
+  margin: 0;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 999px;
+  color: var(--w-ink);
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.public-header .pubnav-link:focus-visible,
+.public-header .pubnav-supplier-trigger:focus-visible,
+.public-header .pubmenu-item:focus-visible { outline: 3px solid var(--w-primary); outline-offset: 1px; }
+.public-header .pubnav-link.active,
+.public-header .pubnav-link.is-current { color: #ffffff; background: var(--w-ink); }
+.public-header .pubnav-icon { display: none; flex: 0 0 auto; place-items: center; }
+.public-header .pubnav-label { display: block; }
+.public-header .pubnav-more { display: none; }
+
+/* 키워드 분석(위탁셀러 새 메뉴 — 눈에 띄게): 파란 글자 + 작은 그래프 + 빨간 N */
+.public-header .pubnav-link.is-keyword { color: #0b5cad; }
+.public-header .pubnav-link.is-keyword .pubnav-icon { display: inline-grid; }
+.public-header .pubnav-link.is-keyword .pubnav-icon svg { width: 15px; height: 15px; }
+.public-header .pubnav-link.is-keyword.active { color: #ffffff; background: #0b5cad; }
+.public-header .pubnav-new { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 1px; border-radius: 50%; color: #ffffff; background: #e5484d; font-size: 9px; font-weight: 900; line-height: 1; }
+.public-header .pubnav-link.is-keyword.active .pubnav-new { color: #0b5cad; background: #ffffff; }
+
+/* 판매 도구 ▾ · 공급사 ▾ */
+.public-header .pubnav-drop { position: relative; display: flex; margin: 0; }
+.public-header .pubnav-chevron { flex: 0 0 auto; margin-right: -3px; transition: transform .18s ease; }
+.public-header .pubnav-drop.is-open .pubnav-chevron { transform: rotate(180deg); }
+.public-header .pubnav-drop.is-open > .pubnav-trigger:not(.is-current) { background: var(--w-canvas); box-shadow: 0 1px 3px rgba(14, 15, 12, .12); }
+.public-header .pubnav-supplier-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 40px;
+  margin: 0;
+  padding: 0 13px 0 14px;
+  border: 1px solid var(--w-ink);
+  border-radius: 999px;
+  color: var(--w-ink);
+  background: var(--w-canvas);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.public-header .pubnav-drop.is-open > .pubnav-supplier-trigger { background: var(--w-soft-2); }
+.public-header .pubnav-supplier-trigger.is-current { color: #ffffff; background: var(--w-ink); }
+.public-header .pubnav-supplier-icon { flex: 0 0 auto; }
+@media (hover: hover) {
+  .public-header .pubnav-link:not(.active):not(.is-current):hover { background: var(--w-canvas); }
+  .public-header .pubnav-supplier-trigger:not(.is-current):hover { background: var(--w-soft-2); }
+  .public-header .pubmenu-item:not(.is-current):hover { background: var(--w-soft-2); }
+}
+
+/* ---------- 펼친 칸(판매 도구 · 공급사) ---------- */
+.public-header .pubmenu-panel {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 14px);
+  left: -6px;
+  width: 330px;
+  padding: 12px 10px 10px;
+  border: 1px solid var(--w-line);
+  border-radius: 20px;
+  background: var(--w-canvas);
+  box-shadow: 0 18px 48px rgba(14, 15, 12, .16), 0 2px 8px rgba(14, 15, 12, .06);
+  text-align: left;
+  animation: pubmenu-in .16s ease-out;
+}
+.public-header .pubmenu-panel[hidden],
+.public-header .pubmenu-sheet[hidden],
+.public-header .pubmenu-backdrop[hidden] { display: none; }
+.public-header .pubmenu-panel.is-supplier { right: 0; left: auto; }
+@keyframes pubmenu-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+.public-header .pubmenu-head { display: grid; gap: 3px; margin: 0 8px 8px; }
+.public-header .pubmenu-head b { color: var(--w-ink); font-size: 13px; font-weight: 800; letter-spacing: -.01em; }
+.public-header .pubmenu-head small { color: var(--w-mute); font-size: 12px; font-weight: 500; line-height: 1.35; }
+.public-header .pubmenu-list,
+.public-header .pubmenu-grid { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.public-header .pubmenu-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  margin: 0;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 14px;
+  color: var(--w-ink);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color .15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.public-header .pubmenu-item.is-current { background: var(--w-primary-pale); }
+.public-header .pubmenu-icon { display: grid; flex: 0 0 auto; place-items: center; width: 40px; height: 40px; border-radius: 12px; }
+.public-header .pubmenu-icon.tone-green { color: #24701c; background: #e2f6d5; }
+.public-header .pubmenu-icon.tone-blue { color: #0b5cad; background: #e3effc; }
+.public-header .pubmenu-icon.tone-amber { color: #9a5a00; background: #fff1d6; }
+.public-header .pubmenu-icon.tone-violet { color: #6a3fc2; background: #efe8fd; }
+.public-header .pubmenu-icon.tone-teal { color: #0d6f6a; background: #dcf4f1; }
+.public-header .pubmenu-icon.tone-rose { color: #b4283a; background: #fde8eb; }
+.public-header .pubmenu-icon.tone-slate { color: #3f4a45; background: #eceeea; }
+.public-header .pubmenu-icon.tone-kakao { color: #3c1e1e; background: #fee500; }
+.public-header .pubmenu-text { display: grid; gap: 3px; min-width: 0; }
+.public-header .pubmenu-text b { display: inline-flex; align-items: center; gap: 4px; color: var(--w-ink); font-size: 14.5px; font-weight: 700; letter-spacing: -.02em; line-height: 1.25; }
+.public-header .pubmenu-text small { color: var(--w-mute); font-size: 12.5px; font-weight: 500; line-height: 1.35; }
+.public-header .pubmenu-out { flex: 0 0 auto; color: var(--w-mute); }
+.public-header .pubmenu-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+.public-header .pubmenu-foot { margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid var(--w-line); }
+.public-header .pubmenu-item.is-plain { gap: 10px; min-height: 42px; padding: 6px 10px; }
+.public-header .pubmenu-item.is-plain .pubmenu-icon { width: 30px; height: 30px; border-radius: 10px; }
+.public-header .pubmenu-item.is-plain .pubmenu-text b { color: var(--w-body); font-size: 13.5px; font-weight: 600; }
+
+/* 머리글이 펼친 칸을 덮지 않게: 펼친 동안만 오른쪽 아래 빠른 메뉴(z 40)보다 위로 */
+.public-header.has-open-menu { z-index: 45; }
+
+/* ---------- PC 좁은 폭(1051~1247px: 머리글 안쪽이 1200px보다 좁음) ---------- */
+@media (min-width: 1051px) and (max-width: 1247px) {
+  .public-header { grid-template-columns: 118px minmax(0, 1fr) auto; column-gap: 12px; }
+  .public-header .doogo-logo { width: 118px; height: 42px; }
+  .public-header .pubnav-link { padding: 0 11px; font-size: 13.5px; }
+  .public-header .pubnav-supplier-trigger { padding: 0 11px 0 12px; font-size: 13.5px; }
+  .public-header .public-external-links { gap: 6px; }
+  .public-header .wholesale-mall-link { padding-right: 11px; padding-left: 11px; font-size: 13.5px; }
+}
+
+/* ---------- 태블릿(721~1050px): 메뉴는 화면 아래 떠 있는 막대 ---------- */
+@media (max-width: 1050px) {
+  .public-header .pubnav {
+    order: 3;
+    position: fixed;
+    z-index: 25;
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+    justify-self: stretch;
+    justify-content: space-around;
+    border: 1px solid var(--w-line);
+    background: var(--w-soft-2);
+    box-shadow: 0 10px 35px rgba(25, 50, 83, .18);
+  }
+  .public-header .pubnav-link { padding: 0 12px; font-size: 13.5px; }
+  /* 판매 도구는 막대 위로 펼침(오른쪽 끝을 버튼에 맞춰 화면 밖으로 나가지 않게) */
+  .public-header .pubmenu-panel.is-tools { top: auto; right: -6px; bottom: calc(100% + 16px); left: auto; animation-name: pubmenu-up; }
+  .public-header .public-external-links { gap: 7px; }
+}
+@keyframes pubmenu-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+/* ---------- 휴대폰(~720px): 둘째 줄 5칸 + 더보기 칸 ---------- */
+@media (max-width: 720px) {
+  .public-header .pubnav {
+    position: static;
+    order: initial;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    justify-self: stretch;
+    gap: 3px;
+    width: 100%;
+    padding: 4px;
+    border: 0;
+    border-radius: 14px;
+    box-shadow: none;
+  }
+  .public-header .pubnav-link {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    height: 44px;
+    padding: 4px 2px 3px;
+    border-radius: 11px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: -.04em;
+  }
+  .public-header .pubnav-icon { display: grid; }
+  .public-header .pubnav-icon svg,
+  .public-header .pubnav-link.is-keyword .pubnav-icon svg { width: 18px; height: 18px; }
+  .public-header .pubnav-label { max-width: 100%; overflow: hidden; text-overflow: clip; }
+  .public-header .pubnav-drop.is-tools,
+  .public-header .pubnav-link.is-notice { display: none; }
+  .public-header .pubnav-more { display: inline-flex; }
+  .public-header .pubnav-more[aria-expanded="true"] { color: var(--w-ink); background: var(--w-canvas); box-shadow: 0 1px 3px rgba(14, 15, 12, .14); }
+  /* N: 그래프 그림 오른쪽 위 작은 동그라미 */
+  .public-header .pubnav-new { position: absolute; top: 3px; left: calc(50% + 5px); width: 14px; height: 14px; margin: 0; font-size: 8.5px; box-shadow: 0 0 0 2px var(--w-soft-2); }
+  .public-header .pubnav-link.is-keyword.active .pubnav-new { box-shadow: none; }
+
+  /* 위 줄 오른쪽: 공급사 ▾ · 도매몰 · 로그인 · 다크 모드 — 같은 높이 34px.
+     위 줄 칸 높이 37px = 예전과 같은 머리글 114px(백과사전 탭 줄 top:114px · 단가표 scroll-margin 등이 이 높이에 맞춰져 있음) */
+  .public-header .public-external-links { gap: 5px; min-height: 37px; }
+  .public-header .pubnav-supplier-trigger,
+  .public-header .wholesale-mall-link { gap: 3px; height: 34px; padding: 0 9px; font-size: 12px; font-weight: 700; }
+  .public-header .wholesale-mall-link svg { width: 11px; height: 11px; }
+  .public-header .pubnav-supplier-icon { width: 13px; height: 13px; }
+  .public-header .pubnav-chevron { width: 13px; height: 13px; margin-right: -2px; }
+  /* 공급사 펼친 칸: 머리글 폭에 맞춰 화면 안에(버튼 밑 오른쪽에 맞추면 왼쪽이 화면 밖으로 나감) */
+  .public-header .pubnav-drop.is-supplier { position: static; }
+  .public-header .pubmenu-panel.is-supplier { top: calc(100% + 6px); right: 10px; left: 10px; width: auto; max-height: calc(100dvh - 140px); overflow-y: auto; overscroll-behavior: contain; }
+
+  /* 더보기: 머리글 바로 아래 칸(뒤 화면은 살짝 어둡게) */
+  .public-header .pubmenu-backdrop { position: fixed; z-index: 1; top: var(--pubnav-sheet-top, 114px); right: 0; bottom: 0; left: 0; background: rgba(14, 15, 12, .34); animation: pubmenu-fade .16s ease-out; }
+  .public-header .pubmenu-sheet {
+    position: fixed;
+    z-index: 2;
+    top: calc(var(--pubnav-sheet-top, 114px) + 8px);
+    right: 10px;
+    left: 10px;
+    max-height: calc(100dvh - var(--pubnav-sheet-top, 114px) - 20px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 14px 12px 12px;
+    border: 1px solid var(--w-line);
+    border-radius: 20px;
+    background: var(--w-canvas);
+    box-shadow: 0 18px 48px rgba(14, 15, 12, .2);
+    text-align: left;
+    animation: pubmenu-in .16s ease-out;
+  }
+  .public-header .pubmenu-section + .pubmenu-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--w-line); }
+  .public-header .pubmenu-sheet .pubmenu-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0 2px 8px; }
+  .public-header .pubmenu-sheet .pubmenu-head small { font-size: 11.5px; }
+  .public-header .pubmenu-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .public-header .pubmenu-grid > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .public-header .pubmenu-item.is-compact { gap: 9px; min-height: 52px; padding: 7px 8px; border: 1px solid var(--w-line); border-radius: 14px; }
+  .public-header .pubmenu-item.is-compact.is-current { border-color: var(--w-primary); }
+  .public-header .pubmenu-item.is-compact .pubmenu-icon { width: 34px; height: 34px; border-radius: 11px; }
+  .public-header .pubmenu-item.is-compact .pubmenu-icon svg { width: 17px; height: 17px; }
+  .public-header .pubmenu-item.is-compact .pubmenu-text b { font-size: 13.5px; }
+  .public-header .pubmenu-item.is-compact .pubmenu-text small { display: none; }
+}
+@keyframes pubmenu-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* 아주 좁은 휴대폰(~380px): 위 줄 공급사 버튼의 가게 그림을 빼서 로고가 눌리지 않게 */
+@media (max-width: 380px) {
+  .public-header .pubnav-supplier-icon { display: none; }
+  .public-header .pubnav-supplier-trigger,
+  .public-header .wholesale-mall-link { padding: 0 8px; }
+}
+@media (max-width: 340px) {
+  .public-header .pubnav-link { font-size: 10px; }
+  .public-header .pubnav-supplier-trigger,
+  .public-header .wholesale-mall-link { padding: 0 7px; font-size: 11px; }
+}
+
+/* 다크 모드(손으로 정한 색 — 자동 다크 규칙은 data-theme 선택자를 건너뜀) */
+html[data-theme="dark"] .public-header .pubmenu-icon.tone-kakao { color: #3c1e1e; background: #fee500; }
+html[data-theme="dark"] .public-header .pubnav-link.is-keyword.active { color: #ffffff; background: #1f6fd1; }
+html[data-theme="dark"] .public-header .pubnav-link.is-keyword.active .pubnav-new { color: #1f6fd1; background: #ffffff; }
+html[data-theme="dark"] .public-header .pubnav-more[aria-expanded="true"] { color: #e7ecf3; background: #1a2331; box-shadow: 0 0 0 1px #33415a; }
+
+@media (prefers-reduced-motion: reduce) {
+  .public-header .pubmenu-panel,
+  .public-header .pubmenu-sheet,
+  .public-header .pubmenu-backdrop { animation: none; }
+  .public-header .pubnav-chevron,
+  .public-header .pubnav-link,
+  .public-header .pubmenu-item { transition: none; }
+}

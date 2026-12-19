@@ -1,6 +1,6 @@
 import { FormEvent, Fragment, type ReactNode, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -44,12 +44,9 @@ import {
   MoonStar,
   Handshake,
   Megaphone,
-  Mail,
-  Calculator,
-  LineChart
+  Mail
 } from "lucide-react";
 import { toast } from "sonner";
-import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
 import { apiFetch } from "@/lib/api";
 import { startVisibleInterval } from "@/lib/visible-interval";
@@ -63,7 +60,8 @@ import { MARGIN_OPEN_EVENT, type MarginPrefill, openMarginCalculator } from "@/l
 import { FloatingActions, KAKAO_CHANNEL_URL } from "./FloatingActions";
 import { SupplierReturnBar } from "../supplier/supplier-return";
 import { SitePopupHost } from "@/components/site-popup/SitePopupHost";
-import { PriceLockedBlock, SellerAuthHost, SellerHeaderChip } from "@/components/seller/SellerAuth";
+import { PriceLockedBlock, SellerAuthHost } from "@/components/seller/SellerAuth";
+import { PublicHeader } from "@/components/public-nav/PublicNav";
 import { notePricesLocked, usePricesLocked } from "@/lib/price-lock";
 import { openSellerLogin } from "@/lib/seller-session";
 
@@ -468,39 +466,9 @@ export function seoulMonth(value: Date) {
   }).format(value));
 }
 
-// 상단 메뉴: 가격변동·품절이슈는 "가격·품절" 하나로 묶고(두 화면 위 탭으로 오감), 백과사전은 사용방법 왼쪽에 둡니다.
-const PRICE_ALERT_PATHS = ["/notices", "/sold-out"];
-
+// 위 줄(머리글) · 위 메뉴: components/public-nav/PublicNav.tsx(구성 lib/public-menu.ts — 2026-12-19 위탁셀러 · 공급사 나눠 보기)
 function BrandHeader() {
-  const location = useLocation();
-  const priceAlertActive = PRICE_ALERT_PATHS.some((path) => location.pathname.startsWith(path));
-  return (
-    <header className="public-header">
-      <Link to="/" className="public-brand" aria-label="두고푸드 상품 DB 홈">
-        <BrandLogo />
-      </Link>
-      <nav className="public-nav" aria-label="주요 메뉴">
-        <NavLink to="/" end>단가표</NavLink>
-        <NavLink to="/new-products">신규상품</NavLink>
-        <NavLink to="/notices" className={() => (priceAlertActive ? "active" : "")} aria-current={priceAlertActive ? "page" : undefined}>가격·품절</NavLink>
-        <NavLink to="/keyword" className={({ isActive }) => `keyword-nav-link${isActive ? " active" : ""}`}><LineChart size={14} aria-hidden="true" /> 키워드 분석<span className="keyword-nav-new" aria-hidden="true">N</span></NavLink>
-        <NavLink to="/encyclopedia">백과사전</NavLink>
-        <NavLink to="/margin" className={({ isActive }) => `margin-nav-link${isActive ? " active" : ""}`}><Calculator size={14} aria-hidden="true" /> 마진계산기</NavLink>
-        <NavLink to="/how-to">사용방법</NavLink>
-        <NavLink to="/guide">공지사항</NavLink>
-      </nav>
-      <div className="public-external-links" aria-label="두고푸드 외부 사이트">
-        <a className="company-profile-link" href="https://www.doogofood.com/" target="_blank" rel="noreferrer" aria-label="공식홈페이지">
-          <span className="company-profile-text"><span className="company-profile-prefix">공식</span>홈페이지</span> <ExternalLink size={14} />
-        </a>
-        <a className="wholesale-mall-link" href="https://shop.baljuora.com/doogofood" target="_blank" rel="noreferrer">
-          도매몰 <ExternalLink size={14} />
-        </a>
-        <SellerHeaderChip />
-        <ThemeToggle className="public-theme-toggle" />
-      </div>
-    </header>
-  );
+  return <PublicHeader logo={<BrandLogo />} />;
 }
 
 // "가격·품절" 메뉴 안의 두 화면(가격변동 · 품절이슈)을 오가는 탭

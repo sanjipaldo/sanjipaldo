@@ -225,14 +225,17 @@ describe("마진계산기 화면", () => {
     expect(screen.getByRole("button", { name: "소싱요청" })).toBeTruthy();
   });
 
-  it("상단 메뉴: 백과사전 · 마진계산기 · 사용방법 · 공지사항(맨 끝), 1:1 상담 없음 · 빠른 메뉴로 계산기 팝업", async () => {
+  it("상단 메뉴: 위탁셀러 메뉴 + 판매 도구 ▾(백과사전 · 마진계산기 …) · 공지사항(맨 끝), 1:1 상담 없음 · 빠른 메뉴로 계산기 팝업", async () => {
     const { PageFrame } = await import("@/pages/catalog/PublicCatalog");
     render(<MemoryRouter><PageFrame><div /></PageFrame></MemoryRouter>);
     const nav = screen.getByRole("navigation", { name: "주요 메뉴" });
-    // 2026-12-19: 백과사전 앞에 '키워드 분석'(N 표시) — 이름 읽기에서는 N을 빼요
-    expect(within(nav).getAllByRole("link").map((link) => link.textContent?.trim())).toEqual(["단가표", "신규상품", "가격·품절", "키워드 분석N", "백과사전", "마진계산기", "사용방법", "공지사항"]);
+    // 2026-12-19 위 메뉴 정리: 위탁셀러가 매일 보는 것만 위에, 백과사전·마진계산기·소싱 요청·위탁셀러 사용방법은 '판매 도구 ▾' 안,
+    // 공급사 사용방법은 오른쪽 '공급사 ▾' 안(테스트는 components/public-nav — public-nav.test.tsx). '키워드 분석' 이름 읽기에서는 N을 빼요
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent?.trim())).toEqual(["단가표", "신규상품", "가격·품절", "키워드 분석N", "공지사항"]);
     expect(within(nav).getByRole("link", { name: "키워드 분석" }).getAttribute("href")).toBe("/keyword");
+    fireEvent.click(within(nav).getByRole("button", { name: /^판매 도구/ }));
     expect(within(nav).getByRole("link", { name: /마진계산기/ }).getAttribute("href")).toBe("/margin");
+    expect(within(nav).getByRole("link", { name: /백과사전/ }).getAttribute("href")).toBe("/encyclopedia");
     expect(within(nav).queryByRole("link", { name: /1:1 상담/ })).toBeNull();
     expect(within(nav).queryByRole("button", { name: /소싱해주세요/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /빠른 메뉴 열기/ }));

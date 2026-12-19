@@ -46,13 +46,7 @@ body { color: var(--w-ink); background: var(--w-soft); font-family: var(--w-font
 .section-kicker { color: var(--w-positive-deep) !important; letter-spacing: .08em; }
 
 .public-header { border-bottom: 1px solid var(--w-line); background: var(--w-canvas); backdrop-filter: none; }
-.public-nav { border: 0; border-radius: 999px; background: var(--w-soft-2); box-shadow: none; }
-.public-nav a, .public-nav .sourcing-nav-button { border-radius: 999px; color: var(--w-ink); background: transparent; font-size: 14px; font-weight: 600; }
-.public-nav a:hover, .public-nav .sourcing-nav-button:hover { color: var(--w-ink); background: var(--w-canvas); transform: none; }
-.public-nav a.active { color: var(--w-canvas); background: var(--w-ink); box-shadow: none; }
-.company-profile-link, .wholesale-mall-link { border-radius: 999px; font-size: 14px; font-weight: 600; box-shadow: none; }
-.company-profile-link { border: 1px solid var(--w-ink); color: var(--w-ink); background: var(--w-canvas); }
-.company-profile-link:hover { border-color: var(--w-ink); background: var(--w-soft-2); transform: none; }
+.wholesale-mall-link { border-radius: 999px; font-size: 14px; font-weight: 600; box-shadow: none; }
 .wholesale-mall-link { border: 1px solid var(--w-primary); color: var(--w-ink); background: var(--w-primary); }
 .wholesale-mall-link:hover { border-color: var(--w-primary-active); background: var(--w-primary-active); transform: none; box-shadow: none; }
 
@@ -363,10 +357,6 @@ body { color: var(--w-ink); background: var(--w-soft); font-family: var(--w-font
 
 /* ---------- 모바일(카드형 단가표) ---------- */
 @media (max-width: 720px) {
-  /* 공개 헤더 메뉴 5개: 가로로 넘겨 보기 */
-  .public-nav { display: flex !important; overflow-x: auto; flex-wrap: nowrap; gap: 4px; scrollbar-width: none; }
-  .public-nav::-webkit-scrollbar { display: none; }
-  .public-nav a, .public-nav .sourcing-nav-button { flex: 0 0 auto; min-height: 44px; }
 
   /* 관리자 모바일 가독성: 상품 카드·옵션·편집기 글씨 확대 */
   .product-admin-table tbody > tr:not(.admin-option-detail-row) > td[data-label]::before { font-size: 13px !important; font-weight: 700; color: var(--w-body) !important; }
@@ -455,7 +445,6 @@ body { color: var(--w-ink); background: var(--w-soft); font-family: var(--w-font
   .catalog-table tbody > tr.order-unavailable:hover:not(.option-detail-row) > td,
   .catalog-table tbody > tr.order-unavailable:hover:not(.option-detail-row) > .catalog-product-cell { background: var(--w-negative-row); }
   .catalog-table tbody > tr.order-unavailable > td:first-child { box-shadow: none; }
-  .public-nav a, .public-nav .sourcing-nav-button { padding: 9px 10px; font-size: 12.5px; white-space: nowrap; }
   .catalog-pagination nav { flex-wrap: nowrap; gap: 3px; }
   .catalog-pagination { padding: 12px 8px; }
   .catalog-pagination button { min-width: 32px; height: 32px; padding: 0; }
@@ -1811,17 +1800,9 @@ body, .public-app, .admin-shell, .admin-main { background: var(--w-canvas); }
   .usage-admin-video-actions { flex-direction: row; }
   .usage-admin-links { width: 100%; }
 }
-/* 상단 메뉴 8개(사용방법 추가): 1051~1279px에서는 간격을 줄여 한 줄에 맞춥니다. */
-@media (min-width: 1051px) and (max-width: 1279px) {
-  .public-nav { gap: 2px; }
-  .public-nav a, .public-nav .sourcing-nav-button { padding: 9px 10px; font-size: 13px; }
-  .company-profile-link, .wholesale-mall-link { padding-left: 12px; padding-right: 12px; font-size: 13px; }
-}
+/* PC 좁은 폭(1051~1179px): 머리글 좌우 여백을 줄여 한 줄에 맞춤. 위 메뉴 글자 크기는 components/public-nav/public-nav.css */
 @media (min-width: 1051px) and (max-width: 1179px) {
   .public-header { padding-left: 24px !important; padding-right: 24px !important; }
-  .public-nav a, .public-nav .sourcing-nav-button { padding: 8px 8px; font-size: 12.5px; }
-  .public-nav .sourcing-nav-button svg, .public-nav a svg { width: 12px; height: 12px; }
-  .company-profile-link, .wholesale-mall-link { padding-left: 10px; padding-right: 10px; font-size: 12.5px; }
 }
 
 /* 입점 신청 진행 단계(관리자): 접수 회색 · 연락 완료 파랑 · 상담 노랑 · 입점 성공 초록 · 거래 실패 빨강 */
