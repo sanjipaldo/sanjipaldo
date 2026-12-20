@@ -1,12 +1,12 @@
 // 위탁셀러 로그인·회원가입 화면(2026-12-19 카카오 1초 회원가입 → 2026-12-20 관리자 요청 "카카오 대신 일반 회원가입 — 아이디·비밀번호 /
 // 이메일 / 성함 / 핸드폰 번호만" → 같은 날 두 번째 요청 "탭 말고 로그인이 바로 보이고, 회원가입은 밑의 '회원가입하기' 버튼으로,
 // 그 위에 카카오 1초 회원가입(보내 준 KeepGrow 레이아웃) — 일단은 카카오만"):
-// 로그인 창 = 로고 · 로그인 · 노란 '카카오 1초 로그인 / 회원가입'(서버에 카카오 키가 없으면 누를 때 '준비 중' 안내만) · 가입 혜택 배너 ·
+// 로그인 창 = 로고 · 로그인 · 노란 '카카오 1초 로그인 / 회원가입'(서버에 카카오 키가 없으면 누를 때 '준비 중 · 일반 회원가입으로' 팝업) · 가입 혜택 배너 ·
 // 또는 · 기존 회원이신가요?(아이디·비밀번호 로그인) · '회원가입하기' → 회원가입 화면(뒤로 · 카카오로 1초 회원가입 · 아이디 가입 칸 · 동의).
 // - SellerHeaderChip: 공개 화면 위 줄 '로그인' · (카카오) 가입 마무리 · 내 정보(성함)
 // - SellerAuthHost: 공개 화면 틀(PageFrame)에 한 번 — 로그인·회원가입 창 · (카카오) 가입 마무리 창 · 내 정보 창 · 결과 알림
 // - PriceLockedBlock: 가격 잠금일 때 가격 자리에 '로그인하고 가격 보기' · SellerJoinActions: 잠금 화면 '로그인 / 회원가입' 버튼
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Check,
@@ -148,22 +148,84 @@ function SellerPerkBanner({ reason }: { reason: SellerLoginReason }) {
   );
 }
 
+// 카카오 키가 아직 없을 때 카카오 버튼을 누르면 뜨는 팝업(2026-12-20 관리자 요청 "카카오톡 1초 회원가입을 눌렀을 때는 준비 중이라고
+// 팝업창 띄워 줘. 그리고 일반 회원가입으로 하세요 라고"). 로그인 창 위에 한 겹 더 — Esc·바깥 누르기·'닫기'는 이 팝업만 닫고,
+// '일반 회원가입하기'는 회원가입 화면(아이디 칸)으로. 회원 표가 없는 DB(canJoin false)면 가입 버튼 없이 '준비 중'만.
+function KakaoSoonDialog({ canJoin, onJoin, onClose }: { canJoin: boolean; onJoin: () => void; onClose: () => void }) {
+  const titleId = useId();
+  const textId = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  const firstRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  useEffect(() => {
+    firstRef.current?.focus({ preventScroll: true });
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // 맨 위 창만 닫기(뒤의 로그인 창은 그대로)
+      const dialogs = Array.from(document.querySelectorAll('[aria-modal="true"]'));
+      if (dialogs[dialogs.length - 1] === ref.current) onCloseRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // Tab은 팝업 버튼 안에서만 돌기
+  const keepFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab") return;
+    const buttons = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+    if (buttons.length === 0) return;
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+  return createPortal(
+    <div className="seller-soon-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div ref={ref} className="seller-soon" role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={textId} onKeyDown={keepFocus}>
+        <span className="seller-soon-badge" aria-hidden="true"><KakaoSymbol size={30} /></span>
+        <span className="seller-soon-pill">준비 중</span>
+        <h3 id={titleId}>카카오 1초 회원가입은<br />준비 중이에요</h3>
+        {canJoin ? (
+          <p id={textId}>지금은 <b>일반 회원가입</b>으로 해 주세요.<br />아이디·비밀번호, 성함, 휴대폰 번호, 이메일만 받아요.<br />이미 회원이면 아이디로 로그인하면 돼요.</p>
+        ) : (
+          <p id={textId}>회원가입도 준비 중이에요. 잠시 뒤 다시 시도해 주세요.</p>
+        )}
+        <div className="seller-soon-actions">
+          {canJoin && (
+            <button ref={firstRef} type="button" className="seller-primary-button" onClick={onJoin}>
+              <UserPlus size={18} aria-hidden="true" /> 일반 회원가입하기
+            </button>
+          )}
+          <button ref={canJoin ? undefined : firstRef} type="button" className="seller-outline-button" onClick={onClose}>닫기</button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 // 노란 '카카오 1초 로그인 / 회원가입'(카카오 디자인 가이드: 말풍선은 왼쪽 끝 · 글자는 가운데). 처음이면 카카오에서 가입 → 가입 마무리(동의),
-// 이미 가입했으면 바로 로그인. 서버에 카카오 키가 없으면(kakaoReady false) 카카오로 보내지 않고 '준비 중' 안내만 보여 줍니다.
-function KakaoQuickButton({ reason, ready, label, compact = false, fallback }: { reason: SellerLoginReason; ready: boolean; label: string; compact?: boolean; fallback: string }) {
-  const noteId = useId();
+// 이미 가입했으면 바로 로그인. 서버에 카카오 키가 없으면(kakaoReady false) 카카오로 보내지 않고 '준비 중' 팝업(KakaoSoonDialog)을 띄웁니다.
+function KakaoQuickButton({ reason, ready, label, compact = false, canJoin, onJoin }: { reason: SellerLoginReason; ready: boolean; label: string; compact?: boolean; canJoin: boolean; onJoin: () => void }) {
   const [going, setGoing] = useState(false);
-  const [note, setNote] = useState(false);
+  const [soon, setSoon] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   return (
     <div className="seller-kakao-block">
       <button
+        ref={buttonRef}
         type="button"
         className={`kakao-login-button seller-kakao-quick${compact ? " is-compact" : ""}`}
         disabled={going}
-        aria-describedby={note ? noteId : undefined}
+        aria-haspopup={ready ? undefined : "dialog"}
         onClick={() => {
           if (!ready) {
-            setNote(true);
+            setSoon(true);
             return;
           }
           setGoing(true);
@@ -174,7 +236,19 @@ function KakaoQuickButton({ reason, ready, label, compact = false, fallback }: {
         <KakaoSymbol size={20} />
         <span>{going ? "카카오로 이동하는 중…" : label}</span>
       </button>
-      {note && <p className="seller-kakao-note" id={noteId} role="status">카카오 1초 로그인은 준비 중이에요. {fallback}</p>}
+      {soon && (
+        <KakaoSoonDialog
+          canJoin={canJoin}
+          onClose={() => {
+            setSoon(false);
+            buttonRef.current?.focus({ preventScroll: true });
+          }}
+          onJoin={() => {
+            setSoon(false);
+            onJoin();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -478,13 +552,24 @@ function SellerLoginSheet({ reason, initialTab, status, onClose }: { reason: Sel
   const titleId = useId();
   const logo = useBrandLogoSrc();
   const [view, setView] = useState<SellerAuthTab>(initialTab ?? "login");
+  // 카카오 '준비 중' 팝업의 '일반 회원가입하기' → 회원가입 화면 아이디 칸으로(누를 때마다 1씩)
+  const [joinFocus, setJoinFocus] = useState(0);
   const signupReady = status?.signupReady !== false;
   const kakaoReady = Boolean(status?.kakaoReady);
+  const goJoin = () => {
+    setView("join");
+    setJoinFocus((count) => count + 1);
+  };
   // 로그인 ↔ 회원가입을 바꾸면 창 맨 위부터
   useEffect(() => {
     const sheet = document.getElementById(titleId)?.closest(".seller-sheet");
     if (sheet) sheet.scrollTop = 0;
   }, [view, titleId]);
+  useEffect(() => {
+    if (!joinFocus) return;
+    const sheet = document.getElementById(titleId)?.closest(".seller-sheet");
+    sheet?.querySelector<HTMLInputElement>(".seller-auth-form.is-join input[name='username']")?.focus({ preventScroll: true });
+  }, [joinFocus, titleId]);
   const notice = reason !== "menu" ? <p className="seller-reason"><Lock size={13} aria-hidden="true" /> {REASON_TEXT[reason]}</p> : null;
   const wait = <p className="seller-auth-wait" role="status">회원가입 준비 중이에요. 잠시 뒤 다시 시도해 주세요.</p>;
   return (
@@ -495,7 +580,7 @@ function SellerLoginSheet({ reason, initialTab, status, onClose }: { reason: Sel
           {notice}
           <h2 id={titleId}>로그인</h2>
           <p className="seller-sheet-lead">아이디와 비밀번호 입력하기 귀찮으시죠?<br />1초 회원가입으로 입력 없이 간편하게 로그인하세요.</p>
-          <KakaoQuickButton reason={reason} ready={kakaoReady} label="카카오 1초 로그인 / 회원가입" fallback="지금은 아래에서 아이디로 로그인하거나 회원가입해 주세요." />
+          <KakaoQuickButton reason={reason} ready={kakaoReady} label="카카오 1초 로그인 / 회원가입" canJoin={signupReady} onJoin={goJoin} />
           <SellerPerkBanner reason={reason} />
           <span className="seller-auth-or"><span>또는</span></span>
           <div className="seller-login-block">
@@ -518,7 +603,7 @@ function SellerLoginSheet({ reason, initialTab, status, onClose }: { reason: Sel
           {notice}
           <h2 id={titleId}>회원가입</h2>
           <p className="seller-sheet-lead">아이디·비밀번호 · 성함 · 휴대폰 번호 · 이메일만 받아요.</p>
-          <KakaoQuickButton reason={reason} ready={kakaoReady} label="카카오로 1초 회원가입" compact fallback="지금은 아래 칸을 채워 회원가입해 주세요." />
+          <KakaoQuickButton reason={reason} ready={kakaoReady} label="카카오로 1초 회원가입" compact canJoin={signupReady} onJoin={goJoin} />
           <span className="seller-auth-or"><span>또는 아이디로 가입</span></span>
           {signupReady ? <SellerJoinForm key="join" reason={reason} /> : wait}
           <p className="seller-join-login">이미 회원이세요? <button type="button" onClick={() => setView("login")}>로그인</button></p>

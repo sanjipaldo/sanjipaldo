@@ -483,24 +483,54 @@ describe("로그인 · 회원가입 창(공개 화면)", () => {
     expect(within(account).queryByRole("button", { name: "그만두기" })).toBeNull();
   });
 
-  it("카카오 1초 로그인 / 회원가입: 키가 없으면 카카오로 가지 않고 '준비 중' 안내 · 키가 있으면 /api/seller-auth/kakao/start", async () => {
+  it("카카오 1초 로그인 / 회원가입: 키가 없으면 카카오로 가지 않고 '준비 중 · 일반 회원가입으로' 팝업(2026-12-20) · 키가 있으면 /api/seller-auth/kakao/start", async () => {
     status = baseStatus({ kakaoReady: false });
     const assign = vi.fn();
     vi.spyOn(window.location, "assign").mockImplementation(assign);
     const { session } = await renderShell();
     let dialog = await openSheet(session, "keyword");
+    expect(kakaoButton(dialog).getAttribute("aria-haspopup")).toBe("dialog");
+    // 로그인 화면에서 누르면 팝업: 준비 중 · 일반 회원가입으로 해 주세요 · [일반 회원가입하기] [닫기]
     fireEvent.click(kakaoButton(dialog));
-    expect(dialog.querySelector(".seller-kakao-note")?.textContent).toBe("카카오 1초 로그인은 준비 중이에요. 지금은 아래에서 아이디로 로그인하거나 회원가입해 주세요.");
+    let soon = await screen.findByRole("alertdialog", { name: /카카오 1초 회원가입은\s*준비 중이에요/ });
+    expect(soon.getAttribute("aria-modal")).toBe("true");
+    expect(soon.textContent).toContain("준비 중");
+    expect(soon.textContent).toContain("지금은 일반 회원가입으로 해 주세요.");
+    expect(soon.textContent).toContain("이미 회원이면 아이디로 로그인하면 돼요.");
+    expect(document.activeElement).toBe(within(soon).getByRole("button", { name: "일반 회원가입하기" }));
     expect(assign).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: /회원가입하기/ }));
+    expect(dialog.querySelector(".seller-kakao-note")).toBeNull();
+    // Esc는 팝업만 닫고 로그인 창은 그대로 · 카카오 버튼으로 돌아감
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(document.activeElement).toBe(kakaoButton(dialog));
+    // '일반 회원가입하기' → 회원가입 화면 · 아이디 칸
     fireEvent.click(kakaoButton(dialog));
-    expect(dialog.querySelector(".seller-kakao-note")?.textContent).toContain("지금은 아래 칸을 채워 회원가입해 주세요.");
+    soon = await screen.findByRole("alertdialog");
+    fireEvent.click(within(soon).getByRole("button", { name: "일반 회원가입하기" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(within(dialog).getByRole("heading", { name: "회원가입" })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(field(dialog, "아이디")));
+    // 회원가입 화면의 '카카오로 1초 회원가입'도 같은 팝업 · 팝업 '닫기'는 팝업만 · 바깥(어두운 곳)을 눌러도 팝업만
+    fireEvent.click(kakaoButton(dialog));
+    soon = await screen.findByRole("alertdialog");
+    fireEvent.click(within(soon).getByRole("button", { name: "닫기" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(within(dialog).getByRole("heading", { name: "회원가입" })).toBeTruthy();
+    fireEvent.click(kakaoButton(dialog));
+    soon = await screen.findByRole("alertdialog");
+    fireEvent.mouseDown(soon.parentElement as HTMLElement);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByRole("dialog")).toBe(dialog);
     expect(assign).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "닫기" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     act(() => session.setSellerStatusForTest(baseStatus({ kakaoReady: true })));
     dialog = await openSheet(session, "keyword");
+    expect(kakaoButton(dialog).getAttribute("aria-haspopup")).toBeNull();
     fireEvent.click(kakaoButton(dialog));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(assign).toHaveBeenCalledTimes(1);
     expect(new URL(String(assign.mock.calls[0][0]), "http://local").pathname).toBe("/api/seller-auth/kakao/start");
     expect(within(dialog).getByRole("button", { name: /카카오로 이동하는 중/ })).toBeTruthy();
@@ -513,6 +543,12 @@ describe("로그인 · 회원가입 창(공개 화면)", () => {
     expect(within(dialog).getByText("회원가입 준비 중이에요. 잠시 뒤 다시 시도해 주세요.")).toBeTruthy();
     expect(within(dialog).queryByLabelText("아이디")).toBeNull();
     expect((within(dialog).getByRole("button", { name: /회원가입하기/ }) as HTMLButtonElement).disabled).toBe(true);
+    // 카카오 팝업도 가입 버튼 없이 '준비 중'만
+    fireEvent.click(kakaoButton(dialog));
+    const soon = await screen.findByRole("alertdialog");
+    expect(soon.textContent).toContain("회원가입도 준비 중이에요. 잠시 뒤 다시 시도해 주세요.");
+    expect(within(soon).queryByRole("button", { name: "일반 회원가입하기" })).toBeNull();
+    expect(document.activeElement).toBe(within(soon).getByRole("button", { name: "닫기" }));
   });
 
   it("가입 마무리(카카오 회원): [필수] 세 가지 전에는 버튼이 막히고 · 모두 동의 → POST /seller-auth/consent(마케팅 포함) · 새로 열 때 알림 기억", async () => {

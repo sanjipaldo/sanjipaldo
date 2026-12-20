@@ -37,7 +37,6 @@ html[data-theme="dark"] .seller-chip.is-login:hover { border-color: #b8f08f; col
 .seller-reason { display: inline-flex; align-self: flex-start; align-items: center; gap: 6px; margin: 0; padding: 6px 12px; border-radius: 999px; color: #163300; background: #eef8e6; font-size: 12.5px; font-weight: 800; line-height: 1.4; }
 .seller-reason svg { flex: 0 0 auto; }
 .seller-kakao-block { display: grid; gap: 8px; }
-.seller-kakao-note { margin: 0; padding: 10px 12px; border-radius: 10px; color: #4a3b1c; background: #fff7d6; font-size: 13px; font-weight: 700; line-height: 1.5; }
 .seller-perk-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 16px; background: linear-gradient(120deg, #e9f7df 0%, #f4fbee 55%, #e5f2ff 100%); }
 .seller-perk-copy { display: grid; gap: 2px; min-width: 0; }
 .seller-perk-copy small { color: #2c6a0a; font-size: 12px; font-weight: 800; }
@@ -57,8 +56,28 @@ html[data-theme="dark"] .seller-chip.is-login:hover { border-color: #b8f08f; col
 .seller-back:hover { background: #f2f4f1; }
 .seller-back:focus-visible { outline: 3px solid #9fe870; outline-offset: 1px; }
 .seller-login-sheet .seller-join-login { text-align: center; }
+
+/* 카카오 '준비 중' 팝업(2026-12-20 관리자 요청 "카카오톡 1초 회원가입을 눌렀을 때는 준비 중이라고 팝업창 — 일반 회원가입으로 하세요"):
+   로그인 창 위 한 겹(z 1300) · 휴대폰도 가운데 작은 카드 · 노란 카카오 칸 + '준비 중' + 일반 회원가입하기 / 닫기 */
+.seller-soon-backdrop { position: fixed; z-index: 1300; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(14, 15, 12, .5); animation: seller-soon-fade .16s ease-out; }
+.seller-soon { display: grid; justify-items: center; gap: 10px; width: min(360px, 100%); max-height: calc(100dvh - 40px); overflow-y: auto; padding: 26px 22px 20px; border-radius: 22px; color: #0e0f0c; background: #ffffff; box-shadow: 0 24px 60px rgba(14, 15, 12, .32); text-align: center; word-break: keep-all; overflow-wrap: break-word; animation: seller-soon-pop .18s ease-out; }
+.seller-soon-badge { display: inline-flex; align-items: center; justify-content: center; width: 60px; height: 60px; border-radius: 20px; color: #191600; background: #fee500; box-shadow: 0 8px 18px rgba(226, 196, 0, .35); }
+.seller-soon-pill { display: inline-flex; align-items: center; min-height: 26px; padding: 3px 12px; border-radius: 999px; color: #6b4a00; background: #fff3c4; font-size: 12.5px; font-weight: 800; }
+.seller-soon h3 { margin: 2px 0 0; font-size: 20px; font-weight: 800; line-height: 1.4; letter-spacing: -.02em; }
+.seller-soon p { margin: 0; color: #454745; font-size: 14.5px; line-height: 1.6; }
+.seller-soon p b { color: #163300; font-weight: 800; }
+.seller-soon-actions { display: grid; gap: 8px; width: 100%; margin-top: 8px; }
+.seller-soon-actions .seller-primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.seller-soon-actions button:focus-visible { outline: 3px solid #9fe870; outline-offset: 2px; }
+@keyframes seller-soon-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes seller-soon-pop { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .seller-soon-backdrop, .seller-soon { animation: none; } }
+html[data-theme="dark"] .seller-soon { color: #f1f4f8; background: #141c28; box-shadow: 0 24px 60px rgba(0, 0, 0, .6); }
+html[data-theme="dark"] .seller-soon-badge { color: #191600; background: #fee500; box-shadow: none; }
+html[data-theme="dark"] .seller-soon-pill { color: #f3d58a; background: #2b2412; }
+html[data-theme="dark"] .seller-soon p { color: #c3cbd6; }
+html[data-theme="dark"] .seller-soon p b { color: #c6f6a3; }
 html[data-theme="dark"] .seller-reason { color: #c6f6a3; background: #1b2a1c; }
-html[data-theme="dark"] .seller-kakao-note { color: #f3d58a; background: #2b2412; }
 html[data-theme="dark"] .seller-perk-banner { background: linear-gradient(120deg, #18251a 0%, #172131 100%); }
 html[data-theme="dark"] .seller-perk-copy small { color: #9fe870; }
 html[data-theme="dark"] .seller-perk-copy b { color: #f1f4f8; }
