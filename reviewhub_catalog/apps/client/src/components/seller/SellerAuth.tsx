@@ -793,11 +793,11 @@ function SellerAvatar({ status, size = 28 }: { status: SellerStatusView; size?: 
 }
 
 // 위 줄 칩: 로그인 전이면 늘 '로그인'(누르면 로그인·간편 회원가입 창) · (카카오) 가입 마무리 · 내 정보.
-// 관리자·공급사 계정은 그대로 둡니다(가격·메뉴를 다 봄). 상태를 받기 전에는 같은 크기의 빈칸(위 줄이 흔들리지 않게), 받지 못했으면 로그인 칩.
+// 관리자·공급사 계정으로 볼 때도 손님과 똑같이 보입니다(2026-12-20 관리자 요청 "관리자·공급사도 메인 홈페이지는 다 보이게" — 예전에는 숨겼음).
+// 상태를 받기 전에는 같은 크기의 빈칸(위 줄이 흔들리지 않게), 받지 못했으면 로그인 칩.
 export function SellerHeaderChip() {
   const { status, failed } = useSellerStatus();
   if (!status && !failed) return <span className="seller-chip is-login is-placeholder" aria-hidden="true"><UserRound size={16} /> <span>로그인</span></span>;
-  if (status?.staff) return null;
   if (status?.member && !status.member.consented) {
     return <button type="button" className="seller-chip is-pending" onClick={() => openSellerLogin("menu")} aria-label="가입 마무리" title="회원가입 마무리"><ShieldCheck size={15} aria-hidden="true" /> <span className="seller-chip-text">가입 마무리</span></button>;
   }
@@ -815,9 +815,10 @@ export function SellerHeaderChip() {
 }
 
 // 휴대폰 더보기 칸 맨 위 회원 칸: 로그인 전 = 로그인 · 회원가입 · (카카오) 가입 마무리 전 = 가입 마무리 · 회원 = 성함·내 정보
+// (관리자·공급사 계정으로 볼 때도 손님과 똑같이 — 2026-12-20)
 export function SellerMenuCard({ onPick }: { onPick: () => void }) {
   const { status, failed } = useSellerStatus();
-  if (status?.staff || (!status && !failed)) return null;
+  if (!status && !failed) return null;
   const pick = (open: () => void) => () => {
     onPick();
     open();

@@ -347,7 +347,7 @@ describe("로그인 · 회원가입 창(공개 화면)", () => {
   }
   const kakaoButton = (dialog: HTMLElement) => within(dialog).getByRole("button", { name: /카카오 1초 로그인 \/ 회원가입|카카오로 1초 회원가입/ });
 
-  it("위 줄 칩: 로그인 전 '로그인'(카카오 그림 없음) · 회원이면 성함 · 관리자 계정이면 숨김", async () => {
+  it("위 줄 칩: 로그인 전 '로그인'(카카오 그림 없음) · 회원이면 성함 · 관리자·공급사 계정도 손님과 똑같이(2026-12-20)", async () => {
     const auth = await import("@/components/seller/SellerAuth");
     const session = await import("@/lib/seller-session");
     const { container } = render(<MemoryRouter><auth.SellerHeaderChip /></MemoryRouter>);
@@ -358,8 +358,13 @@ describe("로그인 · 회원가입 창(공개 화면)", () => {
     expect(within(container).getByRole("button", { name: "로그인 · 회원가입" })).toBeTruthy();
     act(() => session.setSellerStatusForTest(baseStatus({ member: memberOf(), canUseKeyword: true })));
     expect(within(container).getByRole("button", { name: "김햇살 내 정보" })).toBeTruthy();
-    act(() => session.setSellerStatusForTest(baseStatus({ staff: "admin", canUseKeyword: true })));
-    expect(container.textContent).toBe("");
+    // 관리자·공급사 계정으로 볼 때도 '로그인'이 보이고(눌러서 로그인·회원가입 창), 셀러 회원으로도 로그인했으면 성함
+    act(() => session.setSellerStatusForTest(baseStatus({ staff: "admin", canUseKeyword: true, canSeePrices: true, canReadEncyclopedia: true, canApplyPartner: true })));
+    expect(within(container).getByRole("button", { name: "로그인 · 회원가입" })).toBeTruthy();
+    act(() => session.setSellerStatusForTest(baseStatus({ staff: "supplier", canUseKeyword: true, canSeePrices: true, canReadEncyclopedia: true, canApplyPartner: true })));
+    expect(within(container).getByRole("button", { name: "로그인 · 회원가입" })).toBeTruthy();
+    act(() => session.setSellerStatusForTest(baseStatus({ staff: "admin", member: memberOf(), canUseKeyword: true })));
+    expect(within(container).getByRole("button", { name: "김햇살 내 정보" })).toBeTruthy();
   });
 
   it("로그인 창(KeepGrow 레이아웃): 로고 · 로그인 · 카카오 1초 로그인 / 회원가입 · 가입 혜택 · 또는 · 기존 회원 아이디 로그인 · 회원가입하기 — 탭 없음", async () => {
@@ -604,6 +609,23 @@ describe("로그인 · 회원가입 창(공개 화면)", () => {
     fireEvent.click(screen.getByRole("button", { name: "회원가입" }));
     dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "회원가입" })).toBeTruthy();
+  });
+
+  it("더보기 회원 칸: 관리자·공급사 계정으로 볼 때도 손님과 똑같이 '로그인 · 회원가입'(2026-12-20)", async () => {
+    status = baseStatus({ staff: "admin", canUseKeyword: true, canSeePrices: true, canReadEncyclopedia: true, canApplyPartner: true });
+    const { auth, session } = await renderShell();
+    const onPick = vi.fn();
+    const { container } = render(<MemoryRouter><auth.SellerMenuCard onPick={onPick} /></MemoryRouter>);
+    expect(container.querySelector(".seller-menu-card.is-guest")).toBeTruthy();
+    expect(within(container).getByText("로그인 · 회원가입")).toBeTruthy();
+    fireEvent.click(within(container).getByRole("button", { name: "회원가입" }));
+    expect(onPick).toHaveBeenCalledTimes(1);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "회원가입" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "닫기" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => session.setSellerStatusForTest(baseStatus({ staff: "supplier", canUseKeyword: true, canSeePrices: true, canReadEncyclopedia: true, canApplyPartner: true })));
+    expect(container.querySelector(".seller-menu-card.is-guest")).toBeTruthy();
   });
 
   it("가격 잠금 칸: '공급가는 로그인 후 보여요' · 가격 보기 → 로그인 창(공급가 안내)", async () => {
