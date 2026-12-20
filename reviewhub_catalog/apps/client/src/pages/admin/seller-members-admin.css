@@ -154,3 +154,29 @@ html[data-theme="dark"] .smb-link, html[data-theme="dark"] .smb-popular a:hover 
 .smb-gate-wait { margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; color: #6b4a00; background: #fff4d6; font-size: 13px; line-height: 1.55; }
 .smb-gate-wait b { font-weight: 800; }
 html[data-theme="dark"] .smb-gate-wait { color: #f3d58a; background: #2b2412; }
+
+/* 2026-12-20 간편 회원가입(아이디·비밀번호): 가입 방법 칩 · 아이디 회원 얼굴 색 · 카카오 칸 '쓰지 않음' · 임시 비밀번호 칸 */
+.smb-chip.is-local { color: #163300; background: #e2f6d5; }
+.smb-chip.is-kakao { color: #3a2f00; background: #fff3a6; }
+.smb-state.is-mute { color: var(--w-body); background: var(--w-soft-2); }
+.smb-member.is-local .smb-avatar { color: #163300; background: #e2f6d5; }
+.smb-temp { grid-column: 1 / -1; display: grid; gap: 6px; padding: 10px 12px; border: 1px solid #b9dfa0; border-radius: 12px; background: #f1fae9; }
+.smb-temp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--w-ink); font-size: 13.5px; font-weight: 800; }
+.smb-temp-head > svg { flex: none; color: #2c6a0a; }
+.smb-temp-head > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.smb-temp-head small { color: var(--w-mute); font-size: 12px; font-weight: 700; }
+.smb-temp-code { padding: 3px 10px; border: 1px dashed #8cc66a; border-radius: 8px; color: #163300; background: #ffffff; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 16px; font-weight: 800; letter-spacing: .06em; user-select: all; }
+.smb-temp-close { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-left: auto; border: 0; border-radius: 8px; color: var(--w-body); background: transparent; cursor: pointer; }
+.smb-temp-close:hover { background: #e2f0d6; }
+.smb-temp > small { color: var(--w-body); font-size: 12.5px; line-height: 1.5; }
+html[data-theme="dark"] .smb-chip.is-local, html[data-theme="dark"] .smb-member.is-local .smb-avatar { color: #163300; background: #9fe870; }
+html[data-theme="dark"] .smb-chip.is-kakao { color: #3a2f00; background: #fee500; }
+html[data-theme="dark"] .smb-temp { border-color: #2f4a1f; background: #18251a; }
+html[data-theme="dark"] .smb-temp-head > svg { color: #9fe870; }
+html[data-theme="dark"] .smb-temp-code { border-color: #4d7a2f; color: #c6f6a3; background: #0f1a12; }
+html[data-theme="dark"] .smb-temp-close:hover { background: #22331d; }
+/* PC(1181px~): 버튼(메모 · 이용 막기 · 임시 비밀번호)은 늘 첫 줄 오른쪽 — 메모·임시 비밀번호 칸은 그 아래 줄 전체 */
+@media (min-width: 1181px) {
+  .smb-member-actions { grid-column: 3; grid-row: 1; max-width: 240px; }
+}
+.smb-kakao-wait { margin: 6px 0 0; color: var(--w-body); font-size: 12.5px; line-height: 1.5; }

@@ -44,7 +44,7 @@ function LazyPage({ children }: { children: ReactNode }) {
   );
 }
 
-// 백과사전(2026-12-19 네 번째 요청): 카카오 키가 있으면 카카오 회원만 — 로그인 전이면 백과사전 파일을 받지 않고 잠금 화면(seller-lock.tsx)
+// 백과사전(2026-12-19 네 번째 요청): 회원만(2026-12-20부터 아이디·비밀번호 간편 회원가입) — 로그인 전이면 백과사전 파일을 받지 않고 잠금 화면(seller-lock.tsx)
 function EncyclopediaPage({ children }: { children: ReactNode }) {
   return <LazyPage><EncyclopediaGate>{children}</EncyclopediaGate></LazyPage>;
 }

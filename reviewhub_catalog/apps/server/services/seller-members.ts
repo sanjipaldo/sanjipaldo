@@ -1,15 +1,16 @@
-// 위탁셀러 회원(카카오 1초 회원가입, 2026-12-19, migration 046 seller_members·seller_sessions).
-// - 로그인: 카카오가 넘겨 준 회원 번호로 회원을 찾거나 만들고, 브라우저에 무작위 쿠키(doogo_seller, HttpOnly)를 줍니다.
-//   DB에는 쿠키 값의 SHA-256만 저장합니다(쿠키 값 자체는 저장하지 않음).
-// - 가입 마무리: 처음 가입한 회원은 [필수] 이용약관·개인정보 수집·이용과 [선택] 마케팅 수신에 답해야 '로그인한 회원'이 됩니다.
+// 위탁셀러 회원(2026-12-19 카카오 1초 회원가입 → 2026-12-20 아이디·비밀번호 일반 회원가입이 기본, migration 046 seller_members·seller_sessions).
+// - 아이디 가입(provider "local", providerId = 아이디): 아이디·비밀번호·성함·휴대폰 번호·이메일 + [필수] 만 14세 이상·이용약관·개인정보 수집·이용
+//   + [선택] 마케팅 수신을 한 화면에서 받아 바로 '로그인한 회원'이 됩니다. 비밀번호는 seller-passwords.ts(scrypt, baljuora_sync_store)에만.
+//   비밀번호를 5번 잇달아 틀리면 10분 동안 그 아이디 로그인을 막습니다. 관리자는 '셀러 회원'에서 임시 비밀번호를 만들어 줄 수 있습니다.
+// - 카카오 간편 가입(provider "kakao"): 카카오가 넘겨 준 회원 번호로 회원을 찾거나 만들고, 처음 가입한 회원은 가입 마무리(동의) 뒤에 '로그인한 회원'.
+// - 로그인하면 브라우저에 무작위 쿠키(doogo_seller, HttpOnly)를 줍니다. DB에는 쿠키 값의 SHA-256만 저장합니다(쿠키 값 자체는 저장하지 않음).
 // - 잠금(seller_gate, content_settings): 가격 · 키워드 분석 · 백과사전 · 입점 신청을 로그인한 회원(+ 관리자·공급사 계정)에게만
-//   (2026-12-19 네 번째 요청부터 백과사전·입점 신청도, 기본 모두 켬). 가격·백과사전·입점 신청은 카카오 로그인 키가 있을 때만 실제로 잠급니다
-//   — 키가 없으면 아무도 로그인할 수 없어 운영 화면이 모두에게 막히므로(sellerAccess).
-// - 046 전 DB(운영 DB를 함께 쓰는 미리보기)에서는 표가 없어 회원 기능을 쓰지 않고(로그인 안 됨 안내), 공개 화면은 예전처럼 둡니다.
+//   (2026-12-19 네 번째 요청부터 기본 모두 켬). 2026-12-20부터 아이디 가입이 늘 되므로 회원 표가 있으면 바로 잠급니다(sellerAccess).
+// - 046 전 DB에서는 표가 없어 회원 기능을 쓰지 않고(가입 안 됨 안내), 공개 화면은 예전처럼 둡니다.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
-import { and, desc, eq, gte, like, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, like, ne, or, sql } from "drizzle-orm";
 import ExcelJS from "exceljs";
 import {
   DEFAULT_SELLER_GATE,
@@ -23,11 +24,35 @@ import {
   type SellerMeView,
   type SellerMemberStatus
 } from "@repo/shared/keyword-analysis";
+import {
+  SELLER_LOCAL_PROVIDER,
+  SELLER_LOGIN_LOCK_MINUTES,
+  SELLER_LOGIN_MAX_FAILS,
+  cleanSellerEmail,
+  cleanSellerName,
+  cleanSellerUsername,
+  sellerPasswordProblem,
+  sellerPhoneText,
+  sellerSignupProblem,
+  type SellerSignupField,
+  type SellerSignupInput
+} from "@repo/shared/seller-account";
 import { getDb } from "../_core/db";
 import type { AuthUser } from "../_core/auth";
 import { contentSettings, keywordSearchLogs, sellerMembers, sellerSessions, type SellerMemberRow } from "../db/schema";
 import { getSupplierContext } from "./supplier-portal";
 import { kakaoConfig, type KakaoProfile } from "./kakao-login";
+import {
+  deletePasswordRecord,
+  dummySellerPasswordHash,
+  hashSellerPassword,
+  insertPasswordRecord,
+  makeTempPassword,
+  readPasswordRecord,
+  verifySellerPassword,
+  writePasswordRecord,
+  type PasswordRecord
+} from "./seller-passwords";
 
 export const SELLER_COOKIE = "doogo_seller";
 export const SELLER_SESSION_DAYS = 60;
@@ -149,8 +174,10 @@ export async function deleteSellerSession(token: string | null) {
   await getDb().delete(sellerSessions).where(eq(sellerSessions.id, id));
 }
 
-async function revokeMemberSessions(memberId: string) {
-  await getDb().delete(sellerSessions).where(eq(sellerSessions.memberId, memberId));
+async function revokeMemberSessions(memberId: string, keepSessionId?: string) {
+  await getDb().delete(sellerSessions).where(keepSessionId
+    ? and(eq(sellerSessions.memberId, memberId), ne(sellerSessions.id, keepSessionId))
+    : eq(sellerSessions.memberId, memberId));
   sessionCache.clear();
 }
 
@@ -183,7 +210,9 @@ export type SellerAccess = {
   staff: "admin" | "supplier" | null;
   member: SellerMemberRow | null;
   loggedIn: boolean;
-  // 카카오 로그인 키가 서버에 있고 회원 표(046)가 있는지 — 없으면 가격·백과사전·입점 신청은 잠그지 않음
+  // 회원 표(046)가 있어 아이디 가입·로그인을 할 수 있는지 — 없으면 가격·백과사전·입점 신청은 잠그지 않음
+  signupReady: boolean;
+  // 카카오 로그인 키도 서버에 있는지(가입 창의 '카카오로 간편 가입' 버튼)
   kakaoReady: boolean;
   // 가격 잠금이 실제로 걸렸는지(공개 단가표 응답을 사람마다 다르게 → 앞단 재사용 끔)
   pricesGated: boolean;
@@ -209,19 +238,21 @@ export async function sellerAccess(c: Context): Promise<SellerAccess> {
     member = null;
   }
   const loggedIn = memberConsented(member);
-  const kakaoReady = kakaoConfig().ready && (await sellerTablesReady().catch(() => false));
+  const signupReady = await sellerTablesReady().catch(() => false);
+  const kakaoReady = kakaoConfig().ready && signupReady;
   const open = loggedIn || Boolean(staff);
-  // 가격·백과사전·입점 신청: 카카오 로그인을 할 수 있을 때만 잠금(키가 없을 때 잠그면 아무도 볼 수 없음)
-  const enforced = (on: boolean) => on && kakaoReady;
+  // 가격·백과사전·입점 신청: 가입·로그인을 할 수 있을 때만 잠금(회원 표가 없을 때 잠그면 아무도 볼 수 없음)
+  const enforced = (on: boolean) => on && signupReady;
   const access: SellerAccess = {
     gate,
     staff,
     member,
     loggedIn,
+    signupReady,
     kakaoReady,
     pricesGated: enforced(gate.prices),
     canSeePrices: !enforced(gate.prices) || open,
-    // 키워드 분석은 예전처럼 설정만 보고 잠금(키가 없으면 관리자·공급사 계정만 — 네이버 API 하루 한도를 지키려고)
+    // 키워드 분석은 설정만 보고 잠금(회원 표가 없으면 관리자·공급사 계정만 — 네이버 API 하루 한도를 지키려고)
     canUseKeyword: !gate.keyword || open,
     canReadEncyclopedia: !enforced(gate.encyclopedia) || open,
     canApplyPartner: !enforced(gate.partner) || open
@@ -230,12 +261,18 @@ export async function sellerAccess(c: Context): Promise<SellerAccess> {
   return access;
 }
 
-export function sellerMeView(member: SellerMemberRow): SellerMeView {
+export function sellerMeView(member: SellerMemberRow, extras: { tempPassword?: boolean } = {}): SellerMeView {
+  const local = member.provider === SELLER_LOCAL_PROVIDER;
   return {
     id: member.id,
+    provider: member.provider,
+    username: local ? member.providerId : null,
+    name: member.name,
     nickname: member.nickname,
     email: member.email,
+    phone: member.phone,
     profileImage: member.profileImage,
+    tempPassword: local && extras.tempPassword === true,
     consented: memberConsented(member),
     marketingAgreed: member.marketingAgreed === 1,
     channelRelation: member.channelRelation,
@@ -324,7 +361,158 @@ export async function saveSellerMarketing(memberId: string, agreed: boolean, now
   return (await getDb().select().from(sellerMembers).where(eq(sellerMembers.id, memberId)).limit(1))[0] ?? null;
 }
 
-// 회원 탈퇴: 개인 정보 칸을 지우고(카카오 회원 번호도 끊어 다시 가입하면 새 회원), 로그인을 모두 끝냅니다.
+// 아이디·비밀번호 일반 회원가입(2026-12-20) ─────────────────────────────
+
+async function findLocalMember(username: string) {
+  if (!username) return null;
+  return (await getDb().select().from(sellerMembers)
+    .where(and(eq(sellerMembers.provider, SELLER_LOCAL_PROVIDER), eq(sellerMembers.providerId, username))).limit(1))[0] ?? null;
+}
+
+export async function sellerUsernameTaken(username: string) {
+  return Boolean(await findLocalMember(cleanSellerUsername(username)));
+}
+
+// 같은 이메일로 이용 중인(탈퇴하지 않은) 회원이 있는지 — 한 사람이 여러 아이디를 만들지 않게(탈퇴하면 이메일을 지우므로 다시 가입 가능)
+async function sellerEmailTaken(email: string) {
+  const rows = await getDb().select({ id: sellerMembers.id }).from(sellerMembers)
+    .where(and(sql`lower(${sellerMembers.email}) = ${email}`, ne(sellerMembers.status, "withdrawn"))).limit(1);
+  return rows.length > 0;
+}
+
+export type SellerAuthFailure = { ok: false; status: 400 | 401 | 403 | 409 | 429; code: string; message: string; field?: SellerSignupField };
+
+const isUniqueFailure = (error: unknown) => errorTexts(error).some((text) => /UNIQUE|constraint/i.test(text));
+
+export async function signupLocalMember(raw: SellerSignupInput, now = new Date()): Promise<{ ok: true; member: SellerMemberRow } | SellerAuthFailure> {
+  const input: SellerSignupInput = {
+    username: cleanSellerUsername(raw.username),
+    password: String(raw.password ?? ""),
+    name: cleanSellerName(raw.name),
+    email: cleanSellerEmail(raw.email),
+    phone: String(raw.phone ?? ""),
+    age14: raw.age14 === true,
+    terms: raw.terms === true,
+    privacy: raw.privacy === true,
+    marketing: raw.marketing === true
+  };
+  const problem = sellerSignupProblem(input);
+  if (problem) return { ok: false, status: 400, code: "INVALID_INPUT", message: problem.message, field: problem.field };
+  const taken = { ok: false as const, status: 409 as const, code: "USERNAME_TAKEN", message: "이미 쓰는 아이디예요. 다른 아이디로 해 주세요.", field: "username" as const };
+  if (await findLocalMember(input.username)) return taken;
+  if (await sellerEmailTaken(input.email)) {
+    return { ok: false, status: 409, code: "EMAIL_TAKEN", message: "이 이메일로 가입한 아이디가 이미 있어요. 로그인하거나 1:1 톡상담으로 문의해 주세요.", field: "email" };
+  }
+  const id = randomUUID();
+  const at = now.toISOString();
+  const record: PasswordRecord = { hash: await hashSellerPassword(input.password), updatedAt: at, failed: 0, lockedUntil: null, temp: false };
+  const db = getDb();
+  const insertMember = db.insert(sellerMembers).values({
+    id,
+    provider: SELLER_LOCAL_PROVIDER,
+    providerId: input.username,
+    name: input.name,
+    email: input.email,
+    phone: sellerPhoneText(input.phone),
+    status: "active",
+    termsAgreedAt: at,
+    privacyAgreedAt: at,
+    marketingAgreed: input.marketing ? 1 : 0,
+    marketingAgreedAt: input.marketing ? at : null,
+    loginCount: 1,
+    lastLoginAt: at,
+    createdAt: at,
+    updatedAt: at
+  });
+  try {
+    // 회원 줄과 비밀번호를 한 번에(둘 중 하나만 남지 않게)
+    await db.batch([insertMember, insertPasswordRecord(id, record)] as unknown as Parameters<typeof db.batch>[0]);
+  } catch (error) {
+    // 같은 아이디가 동시에 들어오면 표의 고유 색인이 막음
+    if (isUniqueFailure(error)) return taken;
+    throw error;
+  }
+  const member = (await db.select().from(sellerMembers).where(eq(sellerMembers.id, id)).limit(1))[0];
+  console.info(`[seller-members] joined ${JSON.stringify({ member: id.slice(0, 8), provider: SELLER_LOCAL_PROVIDER, marketing: input.marketing })}`);
+  return { ok: true, member };
+}
+
+const seoulTime = (iso: string) => new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+const lockedMessage = (until: string) =>
+  `비밀번호를 ${SELLER_LOGIN_MAX_FAILS}번 틀려 ${SELLER_LOGIN_LOCK_MINUTES}분 동안 로그인을 막았어요. ${seoulTime(until)}부터 다시 할 수 있어요. 비밀번호가 생각나지 않으면 1:1 톡상담으로 문의해 주세요.`;
+
+export async function loginLocalMember(rawUsername: unknown, rawPassword: unknown, now = new Date()): Promise<{ ok: true; member: SellerMemberRow; temp: boolean } | SellerAuthFailure> {
+  const username = cleanSellerUsername(rawUsername);
+  const password = String(rawPassword ?? "").slice(0, 200);
+  const wrong: SellerAuthFailure = { ok: false, status: 401, code: "INVALID_LOGIN", message: "아이디 또는 비밀번호가 맞지 않아요." };
+  if (!username || !password) return wrong;
+  const member = await findLocalMember(username);
+  const record = member ? await readPasswordRecord(member.id) : null;
+  if (!member || !record) {
+    // 없는 아이디도 걸리는 시간이 같게
+    await verifySellerPassword(password, await dummySellerPasswordHash());
+    return wrong;
+  }
+  if (record.lockedUntil && Date.parse(record.lockedUntil) > now.getTime()) {
+    return { ok: false, status: 429, code: "LOGIN_LOCKED", message: lockedMessage(record.lockedUntil) };
+  }
+  if (!(await verifySellerPassword(password, record.hash))) {
+    const failed = record.failed + 1;
+    if (failed >= SELLER_LOGIN_MAX_FAILS) {
+      const lockedUntil = new Date(now.getTime() + SELLER_LOGIN_LOCK_MINUTES * 60_000).toISOString();
+      await writePasswordRecord(member.id, { ...record, failed: 0, lockedUntil });
+      console.info(`[seller-members] login locked ${JSON.stringify({ member: member.id.slice(0, 8) })}`);
+      return { ok: false, status: 429, code: "LOGIN_LOCKED", message: lockedMessage(lockedUntil) };
+    }
+    await writePasswordRecord(member.id, { ...record, failed, lockedUntil: null });
+    const left = SELLER_LOGIN_MAX_FAILS - failed;
+    return { ...wrong, message: failed >= 3 ? `아이디 또는 비밀번호가 맞지 않아요. ${left}번 더 틀리면 ${SELLER_LOGIN_LOCK_MINUTES}분 동안 로그인할 수 없어요.` : wrong.message };
+  }
+  if (member.status === "blocked") return { ok: false, status: 403, code: "BLOCKED", message: "이용이 막힌 계정이에요. 두고푸드에 문의해 주세요." };
+  if (member.status !== "active") return wrong;
+  if (record.failed || record.lockedUntil) await writePasswordRecord(member.id, { ...record, failed: 0, lockedUntil: null });
+  const at = now.toISOString();
+  await getDb().update(sellerMembers).set({ loginCount: sql`${sellerMembers.loginCount} + 1`, lastLoginAt: at, updatedAt: at }).where(eq(sellerMembers.id, member.id));
+  const fresh = (await getDb().select().from(sellerMembers).where(eq(sellerMembers.id, member.id)).limit(1))[0] ?? member;
+  return { ok: true, member: fresh, temp: record.temp };
+}
+
+/** 내 정보: 관리자가 만든 임시 비밀번호로 들어왔는지 */
+export async function localPasswordIsTemp(member: SellerMemberRow) {
+  if (member.provider !== SELLER_LOCAL_PROVIDER) return false;
+  return (await readPasswordRecord(member.id))?.temp === true;
+}
+
+// 내 정보 > 비밀번호 바꾸기: 지금 비밀번호를 맞혀야 하고, 바꾸면 이 기기 말고 다른 곳의 로그인은 끝냅니다.
+export async function changeLocalPassword(member: SellerMemberRow, current: string, next: string, keepSessionId: string | null, now = new Date()): Promise<{ ok: true } | SellerAuthFailure> {
+  if (member.provider !== SELLER_LOCAL_PROVIDER) return { ok: false, status: 400, code: "NOT_LOCAL", message: "카카오로 가입한 회원은 비밀번호가 없어요." };
+  const record = await readPasswordRecord(member.id);
+  if (!record || !(await verifySellerPassword(String(current ?? "").slice(0, 200), record.hash))) {
+    return { ok: false, status: 400, code: "WRONG_PASSWORD", message: "지금 비밀번호가 맞지 않아요." };
+  }
+  const problem = sellerPasswordProblem(next, member.providerId);
+  if (problem) return { ok: false, status: 400, code: "INVALID_INPUT", message: problem, field: "password" };
+  if (next === current) return { ok: false, status: 400, code: "INVALID_INPUT", message: "지금 비밀번호와 다르게 해 주세요.", field: "password" };
+  await writePasswordRecord(member.id, { hash: await hashSellerPassword(next), updatedAt: now.toISOString(), failed: 0, lockedUntil: null, temp: false });
+  await revokeMemberSessions(member.id, keepSessionId ?? undefined);
+  console.info(`[seller-members] password changed ${JSON.stringify({ member: member.id.slice(0, 8) })}`);
+  return { ok: true };
+}
+
+// 관리자 > 셀러 회원 > 임시 비밀번호: 새로 만들어 한 번만 보여 주고(저장은 해시만), 그 회원의 로그인은 모두 끝냅니다.
+export async function issueTempPassword(memberId: string, by: string): Promise<{ ok: true; password: string; username: string } | { ok: false; status: 400 | 404; message: string }> {
+  const member = (await getDb().select().from(sellerMembers).where(eq(sellerMembers.id, memberId)).limit(1))[0];
+  if (!member) return { ok: false, status: 404, message: "회원을 찾지 못했어요." };
+  if (member.provider !== SELLER_LOCAL_PROVIDER) return { ok: false, status: 400, message: "카카오로 가입한 회원은 비밀번호가 없어요." };
+  if (member.status === "withdrawn") return { ok: false, status: 400, message: "탈퇴한 회원이에요." };
+  const password = makeTempPassword();
+  await writePasswordRecord(member.id, { hash: await hashSellerPassword(password), updatedAt: new Date().toISOString(), failed: 0, lockedUntil: null, temp: true });
+  await revokeMemberSessions(member.id);
+  console.info(`[seller-members] temp password ${JSON.stringify({ member: member.id.slice(0, 8), by })}`);
+  return { ok: true, password, username: member.providerId };
+}
+
+// 회원 탈퇴: 개인 정보 칸을 지우고(카카오 회원 번호·아이디도 끊어 다시 가입하면 새 회원 — 아이디는 다시 쓸 수 있음), 비밀번호를 지우고, 로그인을 모두 끝냅니다.
 export async function withdrawSellerMember(memberId: string, now = new Date()) {
   const current = (await getDb().select().from(sellerMembers).where(eq(sellerMembers.id, memberId)).limit(1))[0];
   if (!current) return null;
@@ -347,7 +535,8 @@ export async function withdrawSellerMember(memberId: string, now = new Date()) {
     updatedAt: at
   }).where(eq(sellerMembers.id, memberId));
   await revokeMemberSessions(memberId);
-  console.info(`[seller-members] withdrawn ${JSON.stringify({ member: memberId.slice(0, 8) })}`);
+  if (current.provider === SELLER_LOCAL_PROVIDER) await deletePasswordRecord(memberId);
+  console.info(`[seller-members] withdrawn ${JSON.stringify({ member: memberId.slice(0, 8), provider: current.provider })}`);
   return { kakaoId: current.provider === "kakao" ? current.providerId : null };
 }
 
@@ -357,6 +546,7 @@ function adminMemberOf(member: SellerMemberRow): SellerAdminMember {
   return {
     id: member.id,
     provider: member.provider,
+    username: member.provider === SELLER_LOCAL_PROVIDER ? member.providerId : null,
     nickname: member.nickname,
     name: member.name,
     email: member.email,
@@ -392,6 +582,7 @@ function filterWhere(filter: SellerListFilter, query: string) {
     const pattern = `%${text.replace(/[%_]/g, "")}%`;
     const digits = text.replace(/\D/g, "");
     parts.push(or(
+      and(eq(sellerMembers.provider, SELLER_LOCAL_PROVIDER), like(sellerMembers.providerId, pattern.toLowerCase())),
       like(sellerMembers.nickname, pattern),
       like(sellerMembers.name, pattern),
       like(sellerMembers.email, pattern),
@@ -483,8 +674,10 @@ export async function sellerMarketingWorkbook(now = new Date()) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("마케팅 수신 동의 회원");
   sheet.columns = [
-    { header: "닉네임", key: "nickname", width: 16 },
+    { header: "가입 방법", key: "provider", width: 10 },
+    { header: "아이디", key: "username", width: 16 },
     { header: "이름", key: "name", width: 12 },
+    { header: "닉네임(카카오)", key: "nickname", width: 16 },
     { header: "전화번호", key: "phone", width: 16 },
     { header: "이메일", key: "email", width: 28 },
     { header: "성별", key: "gender", width: 8 },
@@ -498,6 +691,8 @@ export async function sellerMarketingWorkbook(now = new Date()) {
   const kst = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 9 * 60 * 60 * 1000).toISOString().slice(0, 16).replace("T", " ") : "");
   for (const member of rows) {
     sheet.addRow({
+      provider: member.provider === SELLER_LOCAL_PROVIDER ? "아이디" : member.provider === "kakao" ? "카카오" : member.provider,
+      username: member.provider === SELLER_LOCAL_PROVIDER ? member.providerId : "",
       nickname: member.nickname ?? "",
       name: member.name ?? "",
       phone: member.phone ?? "",

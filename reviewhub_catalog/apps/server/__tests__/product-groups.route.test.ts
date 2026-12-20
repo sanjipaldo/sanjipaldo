@@ -12,7 +12,7 @@ import { autoOptionLabels, groupBaseName, optionLabelsFor, suggestProductGroups 
 process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "product-groups-")), "test.db")}`;
 const { default: app } = await import("../_core/create-app");
 const { executeSql } = await import("../_core/db");
-const { applyMigrations, fetchWithAuth, resetDatabase, signUpAndGetToken } = await import("../_test/helpers");
+const { applyMigrations, fetchWithAuth, openSellerGates, resetDatabase, signUpAndGetToken } = await import("../_test/helpers");
 const { buildOptionTrend, isMissingGroupColumn } = await import("../services/product-groups");
 
 const CATEGORY = "cat-domestic-farm";
@@ -24,6 +24,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await resetDatabase();
+  // 셀러 회원 잠금(가격·입점 신청)은 seller-auth.route.test.ts에서 봅니다.
+  await openSellerGates();
   await executeSql("DELETE FROM product_group_items");
   await executeSql("DELETE FROM product_groups");
   await executeSql(`DELETE FROM price_histories WHERE productId IN (${IDS.map(() => "?").join(",")})`, IDS);

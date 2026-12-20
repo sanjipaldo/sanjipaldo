@@ -1,13 +1,18 @@
-// 위탁셀러 카카오 1초 회원가입 · 로그인 상태(2026-12-19). 공개 화면 위 줄(로그인 칩)·가격 잠금·키워드 분석이 같이 씁니다.
+// 위탁셀러 회원가입 · 로그인 상태(2026-12-19 카카오 1초 회원가입 → 2026-12-20 아이디·비밀번호 일반 회원가입이 기본).
+// 공개 화면 위 줄(로그인 칩)·가격 잠금·키워드 분석·백과사전·입점 신청이 같이 씁니다.
 // 로그인은 서버 쿠키(doogo_seller, HttpOnly)로만 하고, 이 파일은 상태(/api/seller-auth/me)를 한 번 받아 나눠 씁니다.
-// 로그인·로그아웃·가입 마무리 뒤에는 가격이 들어 있는 화면 자료를 다시 받아야 해서 화면을 새로 엽니다.
+// 가입·로그인·로그아웃 뒤에는 가격이 들어 있는 화면 자료를 다시 받아야 해서 화면을 새로 엽니다.
 import { useEffect, useSyncExternalStore } from "react";
 import { apiFetch } from "@/lib/api";
 import { apiUrl } from "@/lib/api-base";
 import type { SellerMeView, SellerStatusView } from "@repo/shared/keyword-analysis";
+import type { SellerSignupField, SellerSignupInput } from "@repo/shared/seller-account";
 
-// 로그인 창을 연 까닭(창 첫 줄 글·혜택 줄이 바뀜). 2026-12-19 네 번째 요청: 백과사전·입점 신청도 카카오 회원만.
+// 로그인 창을 연 까닭(창 첫 줄 글·혜택 줄이 바뀜). 2026-12-19 네 번째 요청: 백과사전·입점 신청도 회원만.
 export type SellerLoginReason = "price" | "keyword" | "menu" | "encyclopedia" | "partner";
+// 로그인 창에서 처음 보여 줄 칸(간편 회원가입 · 로그인)
+export type SellerAuthTab = "join" | "login";
+export type SellerLoginRequest = { reason: SellerLoginReason; tab?: SellerAuthTab };
 export const SELLER_LOGIN_EVENT = "doogo:seller-login";
 export const SELLER_ACCOUNT_EVENT = "doogo:seller-account";
 
@@ -86,9 +91,17 @@ export function setSellerStatusForTest(status: SellerStatusView | null) {
 export const sellerSignedIn = (status: SellerStatusView | null | undefined): status is SellerStatusView & { member: SellerMeView } =>
   Boolean(status?.member?.consented);
 
-// 로그인 창 열기(가격 칸·키워드 분석·위 줄 버튼이 부름)
-export function openSellerLogin(reason: SellerLoginReason = "menu") {
-  window.dispatchEvent(new CustomEvent(SELLER_LOGIN_EVENT, { detail: reason }));
+// 로그인 창 열기(가격 칸·키워드 분석·위 줄 버튼이 부름) — tab을 주면 그 칸부터(안 주면 이 기기에서 로그인한 적이 있으면 로그인, 없으면 간편 회원가입)
+export function openSellerLogin(reason: SellerLoginReason = "menu", tab?: SellerAuthTab) {
+  const detail: SellerLoginRequest = tab ? { reason, tab } : { reason };
+  window.dispatchEvent(new CustomEvent(SELLER_LOGIN_EVENT, { detail }));
+}
+
+/** 로그인 창 열기 알림 → 까닭·처음 칸(예전처럼 까닭 글자만 보낸 알림도 받음) */
+export function sellerLoginRequestOf(detail: unknown): SellerLoginRequest {
+  if (typeof detail === "string") return { reason: detail as SellerLoginReason };
+  const value = (detail && typeof detail === "object" ? detail : {}) as Partial<SellerLoginRequest>;
+  return { reason: value.reason ?? "menu", ...(value.tab ? { tab: value.tab } : {}) };
 }
 
 export function openSellerAccount() {
@@ -151,6 +164,82 @@ async function postJson(path: string, method: "POST" | "PUT", body?: unknown) {
   const payload = (await response.json().catch(() => null)) as { ok?: boolean; error?: { message?: string } } | null;
   if (!response.ok || !payload?.ok) throw new Error(payload?.error?.message ?? "잠시 뒤 다시 시도해 주세요.");
   return payload;
+}
+
+// 아이디·비밀번호 일반 회원가입(2026-12-20) ───────────────────────────
+
+/** 서버가 막은 까닭 — field가 있으면 가입 창이 그 칸 아래에 보여 줍니다. */
+export class SellerAuthError extends Error {
+  constructor(message: string, readonly code?: string, readonly field?: SellerSignupField) {
+    super(message);
+    this.name = "SellerAuthError";
+  }
+}
+
+async function authRequest<T>(path: string, method: "POST" | "PUT", body: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await apiFetch(path, { method, silent: true, cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    throw new SellerAuthError("인터넷 연결을 확인하고 다시 눌러 주세요.");
+  }
+  const payload = (await response.json().catch(() => null)) as { ok?: boolean; data?: T; error?: { code?: string; message?: string; field?: SellerSignupField } } | null;
+  if (!response.ok || !payload?.ok) throw new SellerAuthError(payload?.error?.message ?? "잠시 뒤 다시 시도해 주세요.", payload?.error?.code, payload?.error?.field);
+  return payload.data as T;
+}
+
+export async function checkSellerUsername(username: string): Promise<{ available: boolean; message: string }> {
+  const response = await apiFetch(`/seller-auth/check-id?u=${encodeURIComponent(username)}`, { silent: true, cache: "no-store" });
+  const payload = (await response.json().catch(() => null)) as { ok?: boolean; data?: { available: boolean; message: string } } | null;
+  if (!response.ok || !payload?.ok || !payload.data) throw new SellerAuthError("아이디를 확인하지 못했어요. 잠시 뒤 다시 확인해 주세요.");
+  return payload.data;
+}
+
+export async function sellerSignup(input: SellerSignupInput & { website?: string }) {
+  await authRequest("/seller-auth/signup", "POST", input);
+}
+
+export async function sellerLogin(username: string, password: string): Promise<{ temp: boolean }> {
+  const data = await authRequest<{ temp?: boolean }>("/seller-auth/login", "POST", { username, password });
+  return { temp: Boolean(data?.temp) };
+}
+
+export async function changeSellerPassword(current: string, next: string) {
+  await authRequest("/seller-auth/password", "PUT", { current, next });
+  await refreshSellerStatus();
+}
+
+// 이 기기에서 마지막으로 로그인한 아이디(다음에 로그인 칸을 먼저 보여 주고 아이디를 채워 둠 — 비밀번호는 저장하지 않음)
+export const SELLER_LAST_ID_KEY = "doogo:seller-last-id";
+
+export function rememberedSellerId(): string {
+  try {
+    return window.localStorage.getItem(SELLER_LAST_ID_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function rememberSellerId(username: string) {
+  try {
+    window.localStorage.setItem(SELLER_LAST_ID_KEY, username.trim().toLowerCase());
+  } catch {
+    // 저장이 막혀도 로그인은 됩니다.
+  }
+}
+
+/** 가입·로그인을 마친 뒤: 입점 신청에서 열었으면 신청서가 바로 열리는 주소로, 아니면 지금 화면을 새로 엽니다(가격이 든 자료를 다시 받게). */
+export function afterSellerAuth(reason: SellerLoginReason, note: "ok" | "joined" | "temp") {
+  if (reason === "partner") {
+    try {
+      window.sessionStorage.setItem(SELLER_NOTE_KEY, note);
+    } catch {
+      // 알림만 빠짐
+    }
+    window.location.assign(partnerReturnPath());
+    return;
+  }
+  reloadForSellerChange(note);
 }
 
 export async function submitSellerConsent(marketing: boolean) {

@@ -254,8 +254,8 @@ export function seoulDayStart(now: Date) {
 
 // 잠금 설정(관리자 > 셀러 회원 · content_settings seller_gate)
 // 2026-12-19 네 번째 요청("로그인 전에는 가격이 안 보이고, 키워드 분석·백과사전도 못 보게. 입점도 회원가입하고 신청")부터
-// 네 가지 모두 기본 켬. 가격·백과사전·입점 신청 잠금은 카카오 로그인 키가 서버에 있을 때만 실제로 걸립니다(키가 없으면 아무도
-// 로그인할 수 없어 단가표·백과사전이 모두에게 막히므로 — sellerAccess). 키워드 분석은 예전처럼 키가 없으면 관리자·공급사 계정만.
+// 네 가지 모두 기본 켬. 2026-12-20부터 아이디·비밀번호 일반 회원가입(seller-account.ts)이 있어 회원 표(046)만 있으면 누구나
+// 가입·로그인할 수 있으므로 잠금이 바로 걸립니다(sellerAccess — 카카오 키와 상관없이). 표가 없으면(046 전 DB) 잠그지 않습니다.
 export type SellerGateSettings = {
   // 가격(공급가)을 로그인한 회원(+ 관리자·공급사 계정)에게만
   prices: boolean;
@@ -263,7 +263,7 @@ export type SellerGateSettings = {
   keyword: boolean;
   // 백과사전(농축수산·건강식품)을 로그인한 회원에게만
   encyclopedia: boolean;
-  // 입점 신청을 카카오 회원가입 뒤에만
+  // 입점 신청을 회원가입 뒤에만
   partner: boolean;
 };
 export const DEFAULT_SELLER_GATE: SellerGateSettings = { prices: true, keyword: true, encyclopedia: true, partner: true };
@@ -285,9 +285,17 @@ export function storedSellerGate(input: unknown): SellerGateSettings {
 
 export type SellerMeView = {
   id: string;
+  // 가입 방법: "local" 아이디·비밀번호(2026-12-20 일반 회원가입) · "kakao" 카카오 간편 가입
+  provider: string;
+  // 아이디(아이디 가입 회원만)
+  username: string | null;
+  name: string | null;
   nickname: string | null;
   email: string | null;
+  phone: string | null;
   profileImage: string | null;
+  // 관리자가 만든 임시 비밀번호로 들어왔으면 true(내 정보에서 새 비밀번호로 바꾸라고 안내)
+  tempPassword: boolean;
   // 가입 마무리(필수 동의) 전이면 false — 그 전에는 로그인하지 않은 것으로 봅니다.
   consented: boolean;
   marketingAgreed: boolean;
@@ -296,7 +304,9 @@ export type SellerMeView = {
 };
 
 export type SellerStatusView = {
-  // 카카오 로그인 키가 서버에 있는지(없으면 로그인 버튼이 '준비 중')
+  // 아이디·비밀번호 회원가입·로그인을 쓸 수 있는지(회원 표가 있으면 true — 046 전 DB만 false)
+  signupReady: boolean;
+  // 카카오 로그인 키가 서버에 있는지(있을 때만 가입 창에 '카카오로 간편 가입' 버튼)
   kakaoReady: boolean;
   gate: SellerGateSettings;
   member: SellerMeView | null;
@@ -318,6 +328,8 @@ export const SELLER_MEMBER_STATUS_LABELS: Record<SellerMemberStatus, string> = {
 export type SellerAdminMember = {
   id: string;
   provider: string;
+  // 아이디(아이디 가입 회원만)
+  username: string | null;
   nickname: string | null;
   name: string | null;
   email: string | null;

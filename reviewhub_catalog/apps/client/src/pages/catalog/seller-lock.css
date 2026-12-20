@@ -1,5 +1,5 @@
-/* 백과사전 회원 잠금 화면(2026-12-19 네 번째 요청 — 카카오 회원만 백과사전, seller-lock.tsx).
-   가운데 카드 하나: 3D 책 + 자물쇠 · 둘레에 품목 그림 · 제목 · 세 가지 볼 수 있는 것 · 카카오 버튼 · 다른 화면 링크.
+/* 백과사전 회원 잠금 화면(2026-12-19 네 번째 요청 — 회원만 백과사전, seller-lock.tsx · 2026-12-20부터 간편 회원가입).
+   가운데 카드 하나: 3D 책 + 자물쇠 · 둘레에 품목 그림 · 제목 · 세 가지 볼 수 있는 것 · 회원가입·로그인 버튼(SellerJoinActions) · 다른 화면 링크.
    농축수산은 연두, 건강식품은 보라 톤. 그림 효과(그림자 필터)는 넣지 않습니다(휴대폰 그리기 속도). */
 .enc-lock-page { display: flex; justify-content: center; padding-top: 28px; padding-bottom: 56px; }
 .enc-lock {
@@ -48,6 +48,7 @@
 .enc-lock-features small { color: #5d605a; font-size: 12.5px; line-height: 1.45; word-break: keep-all; }
 
 .enc-lock-button { max-width: 380px; margin-top: 4px; }
+.enc-lock-actions { margin-top: 4px; }
 .enc-lock-button.is-pending { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 54px; padding: 12px 18px; border: 0; border-radius: 12px; color: #2a2412; background: #ffd75e; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; }
 .enc-lock-note { margin: -4px 0 0; color: #868685; font-size: 12.5px; line-height: 1.55; word-break: keep-all; }
 .enc-lock-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 6px; width: 100%; margin-top: 4px; padding-top: 14px; border-top: 1px dashed #e3e8de; }

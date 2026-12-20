@@ -1,9 +1,9 @@
 // 공개 상단 메뉴 '키워드 분석'(/keyword?q=검색어, 2026-12-19 관리자 요청 "키워드 검색을 밖으로 — 언제 잘 팔리는지·지금 검색량·
-// 연간 추이·경쟁률·남녀·연령, 곡선 그래프, 아이템스카우트처럼"). 로그인한 셀러(카카오 1초 회원가입)·관리자·공급사 계정이 씁니다.
+// 연간 추이·경쟁률·남녀·연령, 곡선 그래프, 아이템스카우트처럼"). 로그인한 셀러(2026-12-20부터 아이디·비밀번호 간편 회원가입)·관리자·공급사 계정이 씁니다.
 // 자료: 서버 /api/keyword/analyze(네이버 검색광고·데이터랩·쇼핑인사이트·검색 API, 24시간 저장). 계산(시즌·경쟁강도)은 @repo/shared/keyword-analysis.
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowUpRight, BookOpen, CalendarClock, ChevronRight, CircleAlert, Flame, LineChart, Lock, Megaphone, RefreshCw, Search, ShoppingBag, Sparkles, Store, TrendingDown, TrendingUp, Users } from "lucide-react";
+import { ArrowUpRight, BookOpen, CalendarClock, ChevronRight, CircleAlert, Flame, LineChart, Lock, Megaphone, RefreshCw, Search, ShieldCheck, ShoppingBag, Sparkles, Store, TrendingDown, TrendingUp, Users } from "lucide-react";
 import {
   AGE_GROUP_LABELS,
   COMPETITION_LABELS,
@@ -22,7 +22,7 @@ import {
 } from "@repo/shared/keyword-analysis";
 import { apiFetch } from "@/lib/api";
 import { openSellerLogin, useSellerStatus } from "@/lib/seller-session";
-import { KakaoSymbol } from "@/components/seller/SellerAuth";
+import { SellerJoinActions } from "@/components/seller/SellerAuth";
 import { PageFrame } from "./PublicCatalog";
 import { AgeBars, SeasonStrip, ShareBar, TrendChart, type ChartSeries } from "./keyword-charts";
 import "./keyword-analysis.css";
@@ -185,8 +185,8 @@ export function KeywordAnalysisPage() {
         </section>
 
         <div ref={resultRef} className="kw-result-anchor" />
-        {state.kind === "locked" && <LockedPanel keyword={query} kakaoReady={Boolean(status?.kakaoReady)} pending={Boolean(status?.member && !status.member.consented)} />}
-        {state.kind === "idle" && !canUse && statusKnown && <LockedPanel keyword="" kakaoReady={Boolean(status?.kakaoReady)} pending={Boolean(status?.member && !status.member.consented)} />}
+        {state.kind === "locked" && <LockedPanel keyword={query} signupReady={status?.signupReady !== false} pending={Boolean(status?.member && !status.member.consented)} />}
+        {state.kind === "idle" && !canUse && statusKnown && <LockedPanel keyword="" signupReady={status?.signupReady !== false} pending={Boolean(status?.member && !status.member.consented)} />}
         {state.kind === "idle" && canUse && <IdleGuide />}
         {state.kind === "loading" && <LoadingPanel keyword={state.keyword} />}
         {state.kind === "error" && (
@@ -255,7 +255,8 @@ function LoadingPanel({ keyword }: { keyword: string }) {
   );
 }
 
-function LockedPanel({ keyword, kakaoReady, pending }: { keyword: string; kakaoReady: boolean; pending: boolean }) {
+// 회원만 쓰는 키워드 분석 잠금 칸 — '로그인 / 회원가입'(카카오로 가입한 회원이 동의 전이면 가입 마무리)
+function LockedPanel({ keyword, signupReady, pending }: { keyword: string; signupReady: boolean; pending: boolean }) {
   return (
     <section className="kw-locked">
       <div className="kw-locked-preview" aria-hidden="true">
@@ -265,10 +266,14 @@ function LockedPanel({ keyword, kakaoReady, pending }: { keyword: string; kakaoR
       <div className="kw-locked-body">
         <span className="kw-locked-icon" aria-hidden="true"><Lock size={22} /></span>
         <h2>{pending ? "가입 마무리만 하면 바로 분석해 드려요" : keyword ? `‘${keyword}’ 분석은 로그인 후 볼 수 있어요` : "키워드 분석은 로그인한 셀러만 쓸 수 있어요"}</h2>
-        <p>카카오로 <b>1초 만에 회원가입</b>하면 검색량 추이·판매 시기·경쟁강도·성별·연령을 바로 볼 수 있어요. 공급가도 함께 보여요.</p>
-        <button type="button" className="kakao-login-button kw-locked-button" onClick={() => openSellerLogin("keyword")} disabled={!kakaoReady && !pending}>
-          <KakaoSymbol size={20} /> <span>{pending ? "가입 마무리하기" : kakaoReady ? "카카오로 1초 회원가입·로그인" : "카카오 로그인 준비 중이에요"}</span>
-        </button>
+        <p><b>회원가입</b>하면 검색량 추이·판매 시기·경쟁강도·성별·연령을 바로 볼 수 있어요. 공급가도 함께 보여요.</p>
+        {pending ? (
+          <button type="button" className="seller-join-button kw-locked-button" onClick={() => openSellerLogin("keyword")}>
+            <ShieldCheck size={20} aria-hidden="true" /> <span>가입 마무리하기</span>
+          </button>
+        ) : (
+          <SellerJoinActions reason="keyword" ready={signupReady} className="kw-locked-actions" />
+        )}
       </div>
     </section>
   );

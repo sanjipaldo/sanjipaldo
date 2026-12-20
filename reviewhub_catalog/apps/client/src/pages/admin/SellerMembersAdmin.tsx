@@ -1,10 +1,12 @@
 // 셀러 회원(관리자 메뉴 운영 > '셀러 회원', /admin/members — 2026-12-19 관리자 요청 "위탁셀러가 로그인하니까 마스터 대시보드에서
-// 위탁셀러 관리하는 회원 메뉴를 따로 · 1초 회원가입을 해야 프로그램을 쓰게 · 나중에 카카오 친구 수를 늘리고 가입한 DB를 홍보에 쓰려고"):
-// ① 공개 화면 잠금(가격은 로그인한 셀러만 · 키워드 분석은 로그인한 셀러만) ② 카카오 로그인 연결 상태(키·Redirect URI·채널·연결 끊기 키)
-// ③ 회원 목록(검색·상태 탭·이용 막기/풀기·메모) ④ 마케팅 수신 동의 회원 엑셀 ⑤ 최근 7일 셀러들이 많이 본 키워드.
-// 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/export · /admin/settings(관리자만).
+// 위탁셀러 관리하는 회원 메뉴를 따로 · 1초 회원가입을 해야 프로그램을 쓰게 · 나중에 카카오 친구 수를 늘리고 가입한 DB를 홍보에 쓰려고",
+// 2026-12-20 "카카오 대신 일반 회원가입 — 아이디·비밀번호 / 이메일 / 성함 / 핸드폰 번호"):
+// ① 공개 화면 잠금(가격·백과사전·입점 신청·키워드 분석은 회원만) ② 회원 목록(검색·상태 탭·이용 막기/풀기·메모 · 아이디 가입 회원은
+// 임시 비밀번호 — 한 번만 보임) ③ 마케팅 수신 동의 회원 엑셀 ④ 최근 7일 셀러들이 많이 본 키워드 ⑤ 카카오 1초 로그인 연결(같은 날 두 번째 요청 —
+// 로그인 창 맨 위 '카카오 1초 로그인 / 회원가입' 버튼이 이 키로 작동, 키 전에는 누르면 '준비 중' 안내).
+// 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/members/:id/temp-password · /admin/export · /admin/settings(관리자만).
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Ban, CheckCircle2, ClipboardCopy, Download, ExternalLink, KeyRound, Lock, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound } from "lucide-react";
+import { Ban, CheckCircle2, ClipboardCopy, Download, ExternalLink, KeyRound, Lock, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   SELLER_MEMBER_STATUS_LABELS,
@@ -85,10 +87,27 @@ function GateSwitch({ checked, busy, title, description, onChange }: { checked: 
   );
 }
 
+// 아이디 가입 회원이 비밀번호를 잊었을 때: 관리자가 임시 비밀번호를 만들어 회원에게 알려 줌(이 화면에서 한 번만 보임 — 서버는 암호화한 값만 저장)
+function TempPasswordBox({ temp, onClose }: { temp: { password: string; username: string }; onClose: () => void }) {
+  return (
+    <div className="smb-temp" role="status">
+      <div className="smb-temp-head">
+        <KeyRound size={15} aria-hidden="true" />
+        <span>임시 비밀번호 <code className="smb-temp-code">{temp.password}</code> <small>아이디 {temp.username}</small></span>
+        <button type="button" className="smb-mini" onClick={() => void copy(temp.password, "임시 비밀번호")}><ClipboardCopy size={13} aria-hidden="true" /> 복사</button>
+        <button type="button" className="smb-temp-close" onClick={onClose} aria-label="임시 비밀번호 닫기"><X size={15} aria-hidden="true" /></button>
+      </div>
+      <small>회원에게 전화나 카카오톡으로 알려 주세요. 이 칸을 닫으면 다시 볼 수 없어요(다시 만들면 새 비밀번호). 회원이 로그인하면 새 비밀번호로 바꾸라고 안내해요.</small>
+    </div>
+  );
+}
+
 function MemberRow({ member, onChanged }: { member: SellerAdminMember; onChanged: (member: SellerAdminMember) => void }) {
   const [editing, setEditing] = useState(false);
   const [memo, setMemo] = useState(member.memo ?? "");
   const [busy, setBusy] = useState(false);
+  const [temp, setTemp] = useState<{ password: string; username: string } | null>(null);
+  const local = member.provider === "local";
   useEffect(() => { setMemo(member.memo ?? ""); }, [member.memo]);
   const save = async (body: { status?: "active" | "blocked"; memo?: string | null }, done: string) => {
     setBusy(true);
@@ -107,22 +126,36 @@ function MemberRow({ member, onChanged }: { member: SellerAdminMember; onChanged
       setBusy(false);
     }
   };
+  const title = member.name || member.nickname || "이름 없음";
   const block = () => {
-    if (!window.confirm(`'${member.nickname || member.name || "이 회원"}'의 이용을 막을까요? 바로 로그아웃되고 다시 로그인할 수 없어요(가격·키워드 분석도 못 봐요).`)) return;
+    if (!window.confirm(`'${title === "이름 없음" ? "이 회원" : title}'의 이용을 막을까요? 바로 로그아웃되고 다시 로그인할 수 없어요(가격·키워드 분석도 못 봐요).`)) return;
     void save({ status: "blocked" }, "이용을 막았어요.");
+  };
+  const makeTemp = async () => {
+    if (!window.confirm(`'${title}'(아이디 ${member.username ?? "-"})의 임시 비밀번호를 만들까요? 지금 비밀번호는 바로 못 쓰게 되고, 이 회원의 로그인도 모두 끝나요. 임시 비밀번호는 이 화면에서 한 번만 보여요.`)) return;
+    setBusy(true);
+    try {
+      const data = await readData<{ password: string; username: string }>(await apiFetch(`/seller-auth/admin/members/${encodeURIComponent(member.id)}/temp-password`, { method: "POST", cache: "no-store" }));
+      setTemp(data);
+      toast.success("임시 비밀번호를 만들었어요. 회원에게 알려 주세요.");
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "임시 비밀번호를 만들지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
   };
   const gender = genderText(member.gender);
   const age = ageText(member.ageRange);
   const channel = member.channelRelation ? CHANNEL_TEXT[member.channelRelation] : null;
-  const title = member.nickname || member.name || "이름 없음";
   return (
-    <li className={`smb-member is-${member.status}${member.consented ? "" : " is-pending"}`}>
+    <li className={`smb-member is-${member.status}${member.consented ? "" : " is-pending"}${local ? " is-local" : " is-kakao"}`}>
       <div className="smb-member-main">
         <span className="smb-avatar" aria-hidden="true">{title.slice(0, 1)}</span>
         <div className="smb-member-name">
-          <b>{title}{member.name && member.nickname && member.name !== member.nickname ? <small> · {member.name}</small> : null}</b>
+          <b>{title}{member.name && member.nickname && member.name !== member.nickname ? <small> · {member.nickname}</small> : null}</b>
           <span className="smb-chips">
             <em className={`smb-chip is-status-${member.status}`}>{SELLER_MEMBER_STATUS_LABELS[member.status]}</em>
+            <em className={`smb-chip ${local ? "is-local" : "is-kakao"}`}>{local ? `아이디 ${member.username ?? "-"}` : "카카오"}</em>
             {member.status === "active" && !member.consented && <em className="smb-chip is-warn">가입 마무리 전</em>}
             {member.marketingAgreed && <em className="smb-chip is-good">마케팅 동의{member.marketingAgreedAt ? ` ${dateText(member.marketingAgreedAt)}` : ""}</em>}
             {channel && <em className={`smb-chip is-${channel.tone}`}>{channel.label}</em>}
@@ -131,10 +164,15 @@ function MemberRow({ member, onChanged }: { member: SellerAdminMember; onChanged
       </div>
       <dl className="smb-member-facts">
         <div><dt>연락처</dt><dd>{member.phone || member.email ? <>{member.phone && <span>{member.phone}</span>}{member.email && <span>{member.email}</span>}</> : <span className="is-mute">동의 받은 연락처 없음</span>}</dd></div>
-        <div><dt>성별·연령</dt><dd>{gender || age ? [gender, age].filter(Boolean).join(" · ") : <span className="is-mute">-</span>}</dd></div>
+        {local ? (
+          <div><dt>가입 방법</dt><dd>아이디·비밀번호</dd></div>
+        ) : (
+          <div><dt>성별·연령</dt><dd>{gender || age ? [gender, age].filter(Boolean).join(" · ") : <span className="is-mute">-</span>}</dd></div>
+        )}
         <div><dt>활동</dt><dd><span>로그인 {count(member.loginCount)}회 · {dateText(member.lastLoginAt, true)}</span><span>키워드 분석 {count(member.keywordCount)}회</span></dd></div>
         <div><dt>가입</dt><dd>{dateText(member.createdAt, true)}</dd></div>
       </dl>
+      {temp && <TempPasswordBox temp={temp} onClose={() => setTemp(null)} />}
       {member.memo && !editing && <p className="smb-memo"><Pencil size={13} aria-hidden="true" /> {member.memo}</p>}
       {editing && (
         <form className="smb-memo-form" onSubmit={(event) => { event.preventDefault(); void save({ memo: memo.trim() || null }, "메모를 저장했어요."); }}>
@@ -149,6 +187,7 @@ function MemberRow({ member, onChanged }: { member: SellerAdminMember; onChanged
         {!editing && <button type="button" className="smb-mini" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> 메모</button>}
         {member.status === "active" && <button type="button" className="smb-mini is-danger" disabled={busy} onClick={block}><Ban size={13} aria-hidden="true" /> 이용 막기</button>}
         {member.status === "blocked" && <button type="button" className="smb-mini" disabled={busy} onClick={() => void save({ status: "active" }, "다시 쓸 수 있게 풀었어요.")}><Undo2 size={13} aria-hidden="true" /> 이용 풀기</button>}
+        {local && member.status !== "withdrawn" && <button type="button" className="smb-mini" disabled={busy} onClick={() => void makeTemp()}><KeyRound size={13} aria-hidden="true" /> 임시 비밀번호</button>}
       </div>
     </li>
   );
@@ -188,9 +227,9 @@ export function SellerMembersAdmin() {
 
   const saveGate = async (patch: Partial<SellerGateSettings>) => {
     if (!view) return;
-    // 가격·백과사전·입점 신청 잠금은 카카오 키가 있을 때만 실제로 걸려요(서버 sellerAccess) — 키가 없으면 켜 두기만 하고 묻지 않음
-    if (patch.prices && view.kakao.ready && !window.confirm("가격을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 공급가·가격변동·엑셀 받기가 '로그인 후'로 바뀌어요.")) return;
-    if (patch.encyclopedia && view.kakao.ready && !window.confirm("백과사전을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 백과사전 대신 '카카오로 1초 가입' 안내가 보여요.")) return;
+    // 가격·백과사전·입점 신청 잠금은 회원 표가 있을 때만 실제로 걸려요(서버 sellerAccess — 046 전 DB면 아무도 가입할 수 없어서) — 표가 없으면 켜 두기만 하고 묻지 않음
+    if (patch.prices && view.ready && !window.confirm("가격을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 공급가·가격변동·엑셀 받기가 '로그인 후'로 바뀌어요.")) return;
+    if (patch.encyclopedia && view.ready && !window.confirm("백과사전을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 백과사전 대신 '1분 간편 회원가입' 안내가 보여요.")) return;
     setGateBusy(true);
     try {
       const data = await readData<{ gate: SellerGateSettings }>(await apiFetch("/seller-auth/admin/settings", {
@@ -199,13 +238,13 @@ export function SellerMembersAdmin() {
         body: JSON.stringify(patch)
       }));
       setView((current) => (current ? { ...current, gate: data.gate } : current));
-      const waiting = !view.kakao.ready ? " 카카오 키를 넣으면 바로 잠겨요(지금은 모두에게 열려 있음)." : "";
+      const waiting = !view.ready ? " 운영 배포로 셀러 회원 표가 생기면 바로 잠겨요(지금은 모두에게 열려 있음)." : "";
       toast.success(patch.prices !== undefined
         ? (data.gate.prices ? `가격은 로그인한 셀러만 보게 했어요.${waiting}` : "가격을 누구나 볼 수 있게 열었어요.")
         : patch.encyclopedia !== undefined
           ? (data.gate.encyclopedia ? `백과사전은 로그인한 셀러만 보게 했어요.${waiting}` : "백과사전을 누구나 볼 수 있게 열었어요.")
           : patch.partner !== undefined
-            ? (data.gate.partner ? `입점 신청은 카카오 회원가입 뒤에 하게 했어요.${waiting}` : "입점 신청을 로그인 없이 할 수 있게 열었어요.")
+            ? (data.gate.partner ? `입점 신청은 회원가입 뒤에 하게 했어요.${waiting}` : "입점 신청을 로그인 없이 할 수 있게 열었어요.")
             : (data.gate.keyword ? "이제 로그인한 셀러만 키워드 분석을 써요." : "키워드 분석을 누구나 쓸 수 있게 열었어요(로그인 없이 하루 10개)."));
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : "설정을 저장하지 못했습니다.");
@@ -247,7 +286,7 @@ export function SellerMembersAdmin() {
         <div>
           <span>SELLER MEMBERS</span>
           <h1>셀러 회원</h1>
-          <p>카카오 1초 회원가입으로 들어온 위탁셀러예요. 가격·키워드 분석·백과사전·입점 신청 잠금과 마케팅 수신 동의 회원 엑셀을 여기서 관리해요.</p>
+          <p>간편 회원가입(아이디·비밀번호)으로 들어온 위탁셀러예요. 가격·키워드 분석·백과사전·입점 신청 잠금과 임시 비밀번호·마케팅 수신 동의 회원 엑셀을 여기서 관리해요.</p>
         </div>
         <div className="smb-head-actions">
           <button type="button" className="outline-button" onClick={() => void load()} disabled={loading}><RefreshCw size={15} aria-hidden="true" /> {loading ? "불러오는 중…" : "새로 고침"}</button>
@@ -256,13 +295,13 @@ export function SellerMembersAdmin() {
       </div>
 
       {error && <p className="smb-error" role="alert">{error}</p>}
-      {view && !view.ready && <p className="smb-warn">셀러 회원 표가 아직 없어요(운영 배포 때 만들어져요). 지금은 설정과 카카오 연결 상태만 볼 수 있어요.</p>}
+      {view && !view.ready && <p className="smb-warn">셀러 회원 표가 아직 없어요(운영 배포 때 만들어져요). 지금은 잠금 설정만 바꿀 수 있고, 회원가입은 운영 배포 뒤부터 돼요.</p>}
 
       {counts && (
         <div className="smb-cards">
           <article className="smb-card"><Icon3D name="id-card" tone="teal" size="sm" /><div><span>이용 중 회원</span><b>{count(counts.active)}명</b><small>전체 {count(counts.all)}명 · 오늘 가입 {count(counts.today)}명</small></div></article>
           <article className="smb-card is-good"><Icon3D name="e-mail" tone="green" size="sm" /><div><span>마케팅 수신 동의</span><b>{count(counts.marketing)}명</b><small>{counts.active > 0 ? `이용 중 회원의 ${Math.round((counts.marketing / counts.active) * 100)}%` : "홍보 연락처로 쓸 수 있는 회원"}</small></div></article>
-          <article className="smb-card is-warn"><Icon3D name="hourglass" tone="amber" size="sm" /><div><span>가입 마무리 전</span><b>{count(counts.pending)}명</b><small>카카오 로그인만 하고 약관 동의 전</small></div></article>
+          <article className="smb-card is-warn"><Icon3D name="hourglass" tone="amber" size="sm" /><div><span>가입 마무리 전</span><b>{count(counts.pending)}명</b><small>카카오로 로그인만 하고 약관 동의 전</small></div></article>
           <article className="smb-card is-mute"><Icon3D name="cross-mark" tone="slate" size="sm" /><div><span>이용 막음 · 탈퇴</span><b>{count(counts.blocked + counts.withdrawn)}명</b><small>이용 막음 {count(counts.blocked)} · 탈퇴 {count(counts.withdrawn)}</small></div></article>
         </div>
       )}
@@ -271,8 +310,8 @@ export function SellerMembersAdmin() {
         <div className="smb-grid">
           <section className="admin-card smb-gate" aria-labelledby="smb-gate-title">
             <div className="card-heading"><div><h2 id="smb-gate-title"><Lock size={16} aria-hidden="true" /> 공개 화면 잠금</h2><p>관리자·공급사 계정으로 들어온 사람은 늘 그대로 봐요.</p></div></div>
-            {!view.kakao.ready && (
-              <p className="smb-gate-wait" role="note">카카오 키가 아직 없어 <b>가격·백과사전·입점 신청은 지금 모두에게 열려 있어요.</b> 키를 넣으면 켜 둔 잠금이 바로 걸려요(키워드 분석은 지금도 관리자·공급사 계정만 써요).</p>
+            {!view.ready && (
+              <p className="smb-gate-wait" role="note">셀러 회원 표가 아직 없어 <b>가격·백과사전·입점 신청은 지금 모두에게 열려 있어요.</b> 운영 배포로 표가 생기면 켜 둔 잠금이 바로 걸려요(키워드 분석은 지금도 관리자·공급사 계정만 써요).</p>
             )}
             <GateSwitch
               checked={view.gate.prices}
@@ -285,32 +324,35 @@ export function SellerMembersAdmin() {
               checked={view.gate.encyclopedia}
               busy={gateBusy}
               title="백과사전은 로그인한 셀러만"
-              description="농축수산·건강식품 백과사전 전체예요. 켜면 로그인하지 않은 사람에게는 '카카오로 1초 가입' 안내가 보여요(검색엔진도 백과사전 글을 볼 수 없어요)."
+              description="농축수산·건강식품 백과사전 전체예요. 켜면 로그인하지 않은 사람에게는 '1분 간편 회원가입' 안내가 보여요(검색엔진도 백과사전 글을 볼 수 없어요)."
               onChange={(value) => void saveGate({ encyclopedia: value })}
             />
             <GateSwitch
               checked={view.gate.partner}
               busy={gateBusy}
-              title="입점 신청은 카카오 회원가입 뒤에"
-              description="켜면 '입점 신청'을 누를 때 카카오 로그인부터 하고, 가입을 마치면 신청서가 바로 열려요. 신청서에 어느 회원이 냈는지 남아요."
+              title="입점 신청은 회원가입 뒤에"
+              description="켜면 '입점 신청'을 누를 때 회원가입·로그인부터 하고, 마치면 신청서가 바로 열려요. 신청서에 어느 회원(성함·아이디)이 냈는지 남아요."
               onChange={(value) => void saveGate({ partner: value })}
             />
             <GateSwitch
               checked={view.gate.keyword}
               busy={gateBusy}
               title="키워드 분석은 로그인한 셀러만"
-              description="켜 두면 1초 회원가입을 해야 키워드 분석을 써요(회원은 하루 검색어 50개). 끄면 로그인 없이도 하루 검색어 10개까지 써요."
+              description="켜 두면 회원가입을 해야 키워드 분석을 써요(회원은 하루 검색어 50개). 끄면 로그인 없이도 하루 검색어 10개까지 써요."
               onChange={(value) => void saveGate({ keyword: value })}
             />
           </section>
 
           <section className="admin-card smb-kakao" aria-labelledby="smb-kakao-title">
             <div className="card-heading">
-              <div><h2 id="smb-kakao-title"><MessageCircle size={16} aria-hidden="true" /> 카카오 로그인 연결</h2><p>카카오 Developers 앱의 키를 Vercel 환경 변수에 넣으면 연결돼요.</p></div>
+              <div><h2 id="smb-kakao-title"><MessageCircle size={16} aria-hidden="true" /> 카카오 1초 로그인 연결</h2><p>로그인 창 맨 위 '카카오 1초 로그인 / 회원가입' 버튼이 이 연결로 작동해요. 카카오 Developers 앱 키를 Vercel 환경 변수에 넣으면 연결돼요.</p></div>
               <span className={`smb-state ${view.kakao.ready ? "is-good" : "is-warn"}`}>{view.kakao.ready ? <><CheckCircle2 size={14} aria-hidden="true" /> 연결됨</> : <><KeyRound size={14} aria-hidden="true" /> 키가 없어요</>}</span>
             </div>
             {!view.kakao.ready && view.kakao.missing.length > 0 && (
-              <p className="smb-missing">넣어야 할 환경 변수: {view.kakao.missing.map((name) => <code key={name}>{name}</code>)}</p>
+              <>
+                <p className="smb-missing">넣어야 할 환경 변수: {view.kakao.missing.map((name) => <code key={name}>{name}</code>)}</p>
+                <p className="smb-kakao-wait">키를 넣기 전에는 카카오 버튼을 누르면 '준비 중' 안내가 나와요. 아이디 로그인·회원가입은 지금도 돼요.</p>
+              </>
             )}
             <dl className="smb-kakao-facts">
               <div>
@@ -330,7 +372,7 @@ export function SellerMembersAdmin() {
 
       {view && (
         <section className="admin-card smb-list" aria-labelledby="smb-list-title">
-          <div className="card-heading"><div><h2 id="smb-list-title"><UserRound size={16} aria-hidden="true" /> 회원 목록</h2><p>새로 가입한 순서예요. 전화번호·이메일·성별·연령은 회원이 카카오에서 동의한 것만 들어와요.</p></div></div>
+          <div className="card-heading"><div><h2 id="smb-list-title"><UserRound size={16} aria-hidden="true" /> 회원 목록</h2><p>새로 가입한 순서예요. 아이디 가입 회원은 가입 때 성함·휴대폰 번호·이메일을 받고, 카카오 회원은 카카오에서 동의한 것만 들어와요.</p></div></div>
           <div className="smb-toolbar">
             <div className="smb-tabs" role="tablist" aria-label="회원 상태">
               {FILTERS.map((item) => (
@@ -341,7 +383,7 @@ export function SellerMembersAdmin() {
             </div>
             <form className="smb-search" role="search" onSubmit={search}>
               <Search size={15} aria-hidden="true" />
-              <input type="search" value={input} onChange={(event) => setInput(event.target.value)} placeholder="닉네임·이름·전화번호·이메일·메모" aria-label="회원 찾기" />
+              <input type="search" value={input} onChange={(event) => setInput(event.target.value)} placeholder="아이디·성함·닉네임·전화번호·이메일·메모" aria-label="회원 찾기" />
               <button type="submit">찾기</button>
             </form>
           </div>
@@ -350,7 +392,7 @@ export function SellerMembersAdmin() {
             <div className="empty-state smb-empty">
               <UserRound size={28} aria-hidden="true" />
               <strong>{view.ready ? (query ? "찾는 회원이 없어요." : "아직 이 탭에 회원이 없어요.") : "운영 배포 뒤 가입한 회원이 여기에 보여요."}</strong>
-              <span>공개 화면 위 줄 '카카오 로그인'이나 키워드 분석에서 1초 회원가입을 하면 여기에 쌓여요.</span>
+              <span>공개 화면 위 줄 '로그인' › 간편 회원가입이나 키워드 분석·백과사전에서 가입하면 여기에 쌓여요.</span>
             </div>
           ) : (
             <ul className="smb-members">

@@ -1,5 +1,7 @@
-// 위탁셀러 카카오 1초 회원가입·로그인 · 가격 잠금 · 관리자 셀러 회원(2026-12-19, migration 046).
-// 실제 카카오 대신 가짜 응답(kauth 토큰 · kapi 사용자 정보 · 채널 관계)을 씁니다. 키 값은 테스트용 가짜입니다.
+// 위탁셀러 회원가입·로그인 · 가격 잠금 · 관리자 셀러 회원(2026-12-19 카카오 1초 회원가입, migration 046 · 2026-12-20 아이디·비밀번호 일반 회원가입).
+// 실제 카카오 대신 가짜 응답(kauth 토큰 · kapi 사용자 정보 · 채널 관계)을 씁니다. 키 값·비밀번호는 테스트용 가짜입니다.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../_core/create-app";
 import { executeSql } from "../_core/db";
@@ -20,6 +22,7 @@ beforeEach(async () => {
   await resetDatabase();
   for (const table of ["seller_sessions", "seller_members", "keyword_search_logs", "keyword_analyses", "product_options", "products"]) await executeSql(`DELETE FROM ${table}`);
   await executeSql("DELETE FROM content_settings WHERE key = 'seller_gate'");
+  await executeSql("DELETE FROM baljuora_sync_store WHERE key LIKE 'seller_%'");
   savedEnv = Object.fromEntries(ENV_NAMES.map((name) => [name, process.env[name]]));
   for (const name of ENV_NAMES) delete process.env[name];
   process.env.KAKAO_REST_API_KEY = "test-rest-key";
@@ -108,6 +111,44 @@ async function adminToken() {
   const user = await signUpAndGetToken(app);
   await executeSql("UPDATE user SET role = ?, emailVerified = 1 WHERE id = ?", ["admin", user.userId!]);
   return user.token;
+}
+
+// 아이디·비밀번호 일반 회원가입(2026-12-20)
+const signupBody = (overrides: Record<string, unknown> = {}) => ({
+  username: "haetsal01",
+  password: "sun2026!!",
+  name: "김햇살",
+  email: "sun@example.com",
+  phone: "01022223333",
+  age14: true,
+  terms: true,
+  privacy: true,
+  marketing: false,
+  ...overrides
+});
+
+type AuthPayload = { ok: boolean; data?: { member?: Record<string, unknown>; temp?: boolean; password?: string; username?: string }; error?: { code?: string; message?: string; field?: string } };
+
+async function postAuth(path: string, body: unknown, headers: Record<string, string> = {}, method = "POST") {
+  const response = await app.request(`/api/seller-auth${path}`, {
+    method,
+    headers: { host: HOST, origin: `https://${HOST}`, "x-forwarded-proto": "https", "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body)
+  });
+  return { status: response.status, payload: (await response.json()) as AuthPayload, session: cookieOf(response, "doogo_seller") };
+}
+
+const signupLocal = (overrides: Record<string, unknown> = {}, headers: Record<string, string> = {}) => postAuth("/signup", signupBody(overrides), headers);
+const loginLocal = (username: string, password: string, headers: Record<string, string> = {}) => postAuth("/login", { username, password }, headers);
+
+async function checkId(username: string) {
+  const response = await app.request(`/api/seller-auth/check-id?u=${encodeURIComponent(username)}`, { headers: { host: HOST } });
+  return ((await response.json()) as { data: { available: boolean; message: string } }).data;
+}
+
+async function passwordRecord(memberId: string) {
+  const row = (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = ?", [`seller_password:${memberId}`])).rows[0];
+  return row ? (JSON.parse(String(row.value)) as { hash: string; failed: number; lockedUntil: string | null; temp: boolean }) : null;
 }
 
 describe("공용 규칙", () => {
@@ -264,8 +305,11 @@ describe("관리자 > 셀러 회원", () => {
     await workbook.xlsx.load(await exported.arrayBuffer());
     const sheet = workbook.worksheets[0];
     expect(sheet.rowCount).toBe(2);
-    expect(sheet.getRow(2).getCell(1).value).toBe("마케팅동의");
-    expect(sheet.getRow(2).getCell(3).value).toBe("010-5555-6666");
+    // 가입 방법 · 아이디 · 이름 · 닉네임(카카오) · 전화번호 …
+    expect(sheet.getRow(1).getCell(1).value).toBe("가입 방법");
+    expect(sheet.getRow(2).getCell(1).value).toBe("카카오");
+    expect(sheet.getRow(2).getCell(4).value).toBe("마케팅동의");
+    expect(sheet.getRow(2).getCell(5).value).toBe("010-5555-6666");
   });
 });
 
@@ -364,15 +408,33 @@ describe("회원 잠금 기본값 · 카카오 키 · 백과사전 · 입점 신
     expect(await me(login.session)).toMatchObject({ canSeePrices: true, canUseKeyword: true, canReadEncyclopedia: true, canApplyPartner: true });
   });
 
-  it("카카오 키가 없으면 가격·백과사전·입점 신청은 열어 둠(키워드 분석만 잠김) · 단가표는 예전처럼 캐시", async () => {
+  it("카카오 키가 없어도 아이디 가입이 되므로 네 가지 모두 잠김(2026-12-20) · 회원 표(046)가 없는 DB만 열어 두고 단가표는 예전처럼 캐시", async () => {
     delete process.env.KAKAO_REST_API_KEY;
     resetSellerMembersForTest();
     const guest = await me(null);
-    expect(guest).toMatchObject({ kakaoReady: false, canSeePrices: true, canUseKeyword: false, canReadEncyclopedia: true, canApplyPartner: true });
-    const catalog = await app.request("/api/catalog", { headers: { host: HOST } });
-    expect(catalog.headers.get("cache-control") ?? "").not.toContain("private");
-    expect(((await catalog.json()) as { data: { pricesLocked?: boolean } }).data.pricesLocked).toBeUndefined();
-    expect((await applyPartner()).status).toBe(201);
+    expect(guest).toMatchObject({ signupReady: true, kakaoReady: false, canSeePrices: false, canUseKeyword: false, canReadEncyclopedia: false, canApplyPartner: false });
+    const locked = await app.request("/api/catalog", { headers: { host: HOST } });
+    expect(locked.headers.get("cache-control") ?? "").toContain("private");
+    expect((await applyPartner()).status).toBe(401);
+
+    await executeSql("DROP TABLE seller_sessions");
+    await executeSql("DROP TABLE seller_members");
+    resetSellerMembersForTest();
+    try {
+      expect(await me(null)).toMatchObject({ signupReady: false, kakaoReady: false, canSeePrices: true, canUseKeyword: false, canReadEncyclopedia: true, canApplyPartner: true });
+      const catalog = await app.request("/api/catalog", { headers: { host: HOST } });
+      expect(catalog.headers.get("cache-control") ?? "").not.toContain("private");
+      expect(((await catalog.json()) as { data: { pricesLocked?: boolean } }).data.pricesLocked).toBeUndefined();
+      expect((await applyPartner()).status).toBe(201);
+      const signup = await app.request("/api/seller-auth/signup", { method: "POST", headers: { host: HOST, "Content-Type": "application/json" }, body: JSON.stringify(signupBody()) });
+      expect(signup.status).toBe(503);
+      const check = (await (await app.request("/api/seller-auth/check-id?u=haetsal01", { headers: { host: HOST } })).json()) as { data: { available: boolean; message: string } };
+      expect(check.data).toMatchObject({ available: false, message: expect.stringContaining("준비 중") });
+    } finally {
+      const migration = readFileSync(join(import.meta.dirname, "../migrations/046_seller_members.sql"), "utf8");
+      for (const statement of migration.replace(/--.*$/gm, "").split(";").map((part) => part.trim()).filter(Boolean)) await executeSql(statement);
+      resetSellerMembersForTest();
+    }
   });
 
   it("예전에 저장한 설정(v 없음)은 새 기본값으로 · 관리자가 바꾸면 v2로 저장 · 백과사전 잠금 끄기", async () => {
@@ -395,7 +457,7 @@ describe("회원 잠금 기본값 · 카카오 키 · 백과사전 · 입점 신
     await executeSql("DELETE FROM sourcing_requests");
     const blocked = await applyPartner();
     expect(blocked.status).toBe(401);
-    expect(blocked.payload.error).toMatchObject({ code: "SELLER_LOGIN_REQUIRED", message: "입점 신청은 카카오로 1초 회원가입·로그인한 뒤에 할 수 있어요." });
+    expect(blocked.payload.error).toMatchObject({ code: "SELLER_LOGIN_REQUIRED", message: "입점 신청은 회원가입·로그인한 뒤에 할 수 있어요." });
     expect((await executeSql("SELECT count(*) AS count FROM sourcing_requests")).rows[0].count).toBe(0);
     const login = await kakaoLogin({ id: 4002, nickname: "햇살농원" });
     expect((await applyPartner(login.session!)).status).toBe(401);
@@ -410,5 +472,140 @@ describe("회원 잠금 기본값 · 카카오 키 · 백과사전 · 입점 신
     await app.request("/api/seller-auth/admin/settings", { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ partner: false }) });
     resetSellerMembersForTest();
     expect((await applyPartner()).status).toBe(201);
+  });
+});
+
+describe("아이디·비밀번호 일반 회원가입(2026-12-20 관리자 요청 \"카카오 대신 일반 회원가입\")", () => {
+  it("아이디 확인 · 가입하면 바로 로그인(쿠키) · 내 정보 · 네 가지 잠금이 모두 열림 · 비밀번호는 해시만 저장", async () => {
+    delete process.env.KAKAO_REST_API_KEY;
+    resetSellerMembersForTest();
+    expect(await checkId("ab")).toMatchObject({ available: false, message: "아이디는 4~20자로 써 주세요." });
+    expect(await checkId("doogofood")).toMatchObject({ available: false });
+    expect(await checkId("HaetSal01")).toMatchObject({ available: true, message: "쓸 수 있는 아이디예요." });
+
+    const joined = await signupLocal({ username: "HaetSal01", name: "  김햇살 ", email: "Sun@Example.com", marketing: true });
+    expect(joined.status, JSON.stringify(joined.payload)).toBe(200);
+    expect(joined.session).toMatch(/^doogo_seller=/);
+    const status = await me(joined.session);
+    expect(status.member).toMatchObject({ provider: "local", username: "haetsal01", name: "김햇살", email: "sun@example.com", phone: "010-2222-3333", consented: true, marketingAgreed: true, tempPassword: false });
+    expect(status).toMatchObject({ signupReady: true, kakaoReady: false, canSeePrices: true, canUseKeyword: true, canReadEncyclopedia: true, canApplyPartner: true });
+    expect(await checkId("haetsal01")).toMatchObject({ available: false, message: "이미 쓰는 아이디예요. 다른 아이디로 해 주세요." });
+
+    const row = (await executeSql("SELECT id, provider, providerId, termsAgreedAt, privacyAgreedAt, loginCount FROM seller_members")).rows[0];
+    expect(row).toMatchObject({ provider: "local", providerId: "haetsal01", loginCount: 1 });
+    expect(row.termsAgreedAt).toBeTruthy();
+    expect(row.privacyAgreedAt).toBeTruthy();
+    const record = await passwordRecord(String(row.id));
+    expect(record?.hash).toMatch(/^scrypt\$16384\$8\$1\$/);
+    expect(JSON.stringify(record)).not.toContain("sun2026");
+    const store = (await executeSql("SELECT group_concat(value) AS text FROM baljuora_sync_store")).rows[0];
+    expect(String(store.text ?? "")).not.toContain("sun2026!!");
+  });
+
+  it("가입 칸 검사 · 같은 아이디(대소문자 무시)·이메일은 409 · 숨은 칸 · 다른 사이트 요청 403 · 한 곳에서 1시간에 10번까지", async () => {
+    expect((await signupLocal({ username: "a!b" })).payload.error).toMatchObject({ code: "INVALID_INPUT", field: "username" });
+    expect((await signupLocal({ password: "abcdefgh" })).payload.error).toMatchObject({ field: "password", message: "영문·숫자·특수문자 중 두 가지 이상을 섞어 주세요." });
+    expect((await signupLocal({ password: "haetsal01!" })).payload.error).toMatchObject({ field: "password", message: "비밀번호에 아이디를 넣지 말아 주세요." });
+    expect((await signupLocal({ name: "" })).payload.error).toMatchObject({ field: "name" });
+    expect((await signupLocal({ phone: "02-123-4567" })).payload.error).toMatchObject({ field: "phone" });
+    expect((await signupLocal({ email: "sun@" })).payload.error).toMatchObject({ field: "email" });
+    expect((await signupLocal({ age14: false })).payload.error).toMatchObject({ field: "consent" });
+    expect((await signupLocal({ privacy: false })).status).toBe(400);
+    expect((await executeSql("SELECT count(*) AS count FROM seller_members")).rows[0].count).toBe(0);
+
+    expect((await signupLocal()).status).toBe(200);
+    expect((await signupLocal({ username: "HAETSAL01", email: "other@example.com" })).payload.error).toMatchObject({ code: "USERNAME_TAKEN", field: "username" });
+    expect((await signupLocal({ username: "haetsal02", email: "SUN@example.com" })).payload.error).toMatchObject({ code: "EMAIL_TAKEN", field: "email" });
+    const bot = await signupLocal({ username: "botbot01", email: "bot@example.com", website: "http://spam" });
+    expect(bot.status).toBe(400);
+    const foreign = await postAuth("/signup", signupBody({ username: "outside01", email: "out@example.com" }), { origin: "https://evil.example" });
+    expect(foreign.status).toBe(403);
+    expect((await executeSql("SELECT count(*) AS count FROM seller_members")).rows[0].count).toBe(1);
+
+    const ip = { "x-forwarded-for": "198.51.100.9" };
+    for (let index = 0; index < 10; index += 1) {
+      expect((await signupLocal({ username: `burst${index}x`, email: `burst${index}@example.com` }, ip)).status).toBe(200);
+    }
+    const tooMany = await signupLocal({ username: "burst10x", email: "burst10@example.com" }, ip);
+    expect(tooMany.status).toBe(429);
+    expect((await signupLocal({ username: "other01", email: "other01@example.com" }, { "x-forwarded-for": "198.51.100.10" })).status).toBe(200);
+  });
+
+  it("로그인 · 틀리면 남은 횟수 · 5번 틀리면 10분 막힘(맞는 비밀번호도) · 시간이 지나면 다시 · 이용 막힌 회원 403 · 없는 아이디도 같은 문구", async () => {
+    const joined = await signupLocal();
+    const memberId = String((await executeSql("SELECT id FROM seller_members")).rows[0].id);
+    expect((await loginLocal("nobody99", "sun2026!!")).payload.error).toMatchObject({ code: "INVALID_LOGIN", message: "아이디 또는 비밀번호가 맞지 않아요." });
+    expect((await loginLocal("haetsal01", "wrong-1")).payload.error?.message).toBe("아이디 또는 비밀번호가 맞지 않아요.");
+    expect((await loginLocal("haetsal01", "wrong-2")).status).toBe(401);
+    expect((await loginLocal("haetsal01", "wrong-3")).payload.error?.message).toContain("2번 더 틀리면 10분 동안");
+    expect((await loginLocal("haetsal01", "wrong-4")).payload.error?.message).toContain("1번 더 틀리면");
+    const locked = await loginLocal("haetsal01", "wrong-5");
+    expect(locked.status).toBe(429);
+    expect(locked.payload.error).toMatchObject({ code: "LOGIN_LOCKED" });
+    expect(locked.payload.error?.message).toContain("5번 틀려 10분 동안 로그인을 막았어요");
+    expect((await loginLocal("haetsal01", "sun2026!!")).status).toBe(429);
+    expect((await passwordRecord(memberId))?.lockedUntil).toBeTruthy();
+
+    const record = (await passwordRecord(memberId))!;
+    await executeSql("UPDATE baljuora_sync_store SET value = ? WHERE key = ?", [JSON.stringify({ ...record, lockedUntil: new Date(Date.now() - 1000).toISOString() }), `seller_password:${memberId}`]);
+    const ok = await loginLocal("HaetSal01", "sun2026!!");
+    expect(ok.status).toBe(200);
+    expect(ok.session).toMatch(/^doogo_seller=/);
+    expect(ok.session).not.toBe(joined.session);
+    expect((await me(ok.session)).member).toMatchObject({ username: "haetsal01", tempPassword: false });
+    expect(await passwordRecord(memberId)).toMatchObject({ failed: 0, lockedUntil: null });
+    expect(Number((await executeSql("SELECT loginCount FROM seller_members")).rows[0].loginCount)).toBe(2);
+
+    const token = await adminToken();
+    await app.request(`/api/seller-auth/admin/members/${memberId}`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ status: "blocked" }) });
+    expect((await me(ok.session)).member).toBeNull();
+    expect((await loginLocal("haetsal01", "sun2026!!")).payload.error).toMatchObject({ code: "BLOCKED" });
+  });
+
+  it("비밀번호 바꾸기(다른 기기 로그인 끝) · 관리자 임시 비밀번호 → 바꾸라는 표시 → 바꾸면 사라짐 · 탈퇴하면 비밀번호 지우고 아이디 다시 쓸 수 있음", async () => {
+    const first = await signupLocal();
+    const second = await loginLocal("haetsal01", "sun2026!!");
+    const memberId = String((await executeSql("SELECT id FROM seller_members")).rows[0].id);
+    const change = (cookie: string, current: string, next: string) => postAuth("/password", { current, next }, { cookie }, "PUT");
+    expect((await change(first.session!, "wrong-pass1", "new2026??")).payload.error).toMatchObject({ code: "WRONG_PASSWORD" });
+    expect((await change(first.session!, "sun2026!!", "sun2026!!")).payload.error?.message).toBe("지금 비밀번호와 다르게 해 주세요.");
+    expect((await change(first.session!, "sun2026!!", "short1")).status).toBe(400);
+    expect((await postAuth("/password", { current: "sun2026!!", next: "new2026??" }, {}, "PUT")).status).toBe(401);
+    expect((await change(first.session!, "sun2026!!", "new2026??")).status).toBe(200);
+    expect((await me(first.session)).member).not.toBeNull();
+    expect((await me(second.session)).member).toBeNull();
+    expect((await loginLocal("haetsal01", "sun2026!!")).status).toBe(401);
+    expect((await loginLocal("haetsal01", "new2026??")).status).toBe(200);
+
+    expect((await app.request(`/api/seller-auth/admin/members/${memberId}/temp-password`, { method: "POST", headers: { host: HOST } })).status).toBe(401);
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}`, host: HOST };
+    const issued = (await (await app.request(`/api/seller-auth/admin/members/${memberId}/temp-password`, { method: "POST", headers: auth })).json()) as AuthPayload;
+    expect(issued.data).toMatchObject({ username: "haetsal01" });
+    expect(issued.data?.password).toMatch(/^(?=.*[a-z])(?=.*\d)[a-hjkmnp-z2-9]{10}$/);
+    expect((await me(first.session)).member).toBeNull();
+    const temp = await loginLocal("haetsal01", issued.data!.password!);
+    expect(temp.status).toBe(200);
+    expect(temp.payload.data).toMatchObject({ temp: true });
+    expect((await me(temp.session)).member).toMatchObject({ tempPassword: true });
+    expect((await change(temp.session!, issued.data!.password!, "fresh2026##")).status).toBe(200);
+    expect((await me(temp.session)).member).toMatchObject({ tempPassword: false });
+
+    const list = (await (await app.request(`/api/seller-auth/admin/members?q=${encodeURIComponent("HAETSAL")}`, { headers: auth })).json()) as { data: { members: Array<{ username: string | null; provider: string; name: string | null }> } };
+    expect(list.data.members).toEqual([expect.objectContaining({ username: "haetsal01", provider: "local", name: "김햇살" })]);
+    const kakao = await kakaoLogin({ id: 5001, nickname: "카카오회원" });
+    await consent(kakao.session!, false);
+    const kakaoId = String((await executeSql("SELECT id FROM seller_members WHERE provider = 'kakao'")).rows[0].id);
+    expect((await app.request(`/api/seller-auth/admin/members/${kakaoId}/temp-password`, { method: "POST", headers: auth })).status).toBe(400);
+    expect((await change(kakao.session!, "x", "fresh2026##")).payload.error).toMatchObject({ code: "NOT_LOCAL" });
+
+    const withdrawn = await app.request("/api/seller-auth/withdraw", { method: "POST", headers: { host: HOST, origin: `https://${HOST}`, cookie: temp.session! } });
+    expect(withdrawn.status).toBe(200);
+    expect(await passwordRecord(memberId)).toBeNull();
+    expect(await checkId("haetsal01")).toMatchObject({ available: true });
+    expect((await loginLocal("haetsal01", "fresh2026##")).status).toBe(401);
+    const again = await signupLocal();
+    expect(again.status).toBe(200);
+    expect((await me(again.session)).member?.id).not.toBe(memberId);
   });
 });

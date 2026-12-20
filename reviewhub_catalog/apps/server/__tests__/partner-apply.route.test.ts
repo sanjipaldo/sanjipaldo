@@ -5,7 +5,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import app from "../_core/create-app";
 import { executeSql } from "../_core/db";
-import { applyMigrations } from "../_test/helpers";
+import { applyMigrations, openSellerGates } from "../_test/helpers";
 
 const MAIL_ENV = ["RESEND_API_KEY", "SMTP_USER", "SMTP_PASS", "MAIL_NOTIFY_TO"] as const;
 
@@ -17,6 +17,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   await executeSql("DELETE FROM partner_deals");
   await executeSql("DELETE FROM sourcing_requests");
+  // 입점 신청을 회원만 하게 하는 잠금은 seller-auth.route.test.ts에서 봅니다(여기는 신청서 자체).
+  await openSellerGates();
 });
 
 let counter = 0;

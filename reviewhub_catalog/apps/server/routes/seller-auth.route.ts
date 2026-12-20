@@ -1,11 +1,16 @@
-// 위탁셀러 카카오 1초 회원가입·로그인 API(/api/seller-auth, 2026-12-19).
-//   GET  /kakao/start?return=/keyword    카카오 로그인 화면으로(로그인 뒤 돌아올 경로는 이 사이트 안만)
+// 위탁셀러 회원가입·로그인 API(/api/seller-auth). 2026-12-19 카카오 1초 회원가입 → 2026-12-20 아이디·비밀번호 일반 회원가입이 기본.
+//   GET  /check-id?u=아이디               아이디를 쓸 수 있는지(모양 · 이미 있는지)
+//   POST /signup {username, password, name, email, phone, age14, terms, privacy, marketing}  일반 회원가입 → 바로 로그인(쿠키)
+//   POST /login {username, password}     아이디 로그인(5번 잇달아 틀리면 10분 동안 그 아이디 막음)
+//   PUT  /password {current, next}       내 정보 > 비밀번호 바꾸기(다른 기기 로그인은 끝냄)
+//   GET  /kakao/start?return=/keyword    카카오 간편 가입·로그인 화면으로(키가 있을 때만, 로그인 뒤 돌아올 경로는 이 사이트 안만)
 //   GET  /kakao/callback                 카카오가 돌려보내는 곳 → 회원 찾기·만들기 → 쿠키 → 돌아갈 경로#seller-login=결과
 //   GET  /me                             로그인 상태·잠금 설정·카카오 준비 여부(화면 위 줄·가격·키워드 분석이 씀)
 //   POST /consent {terms, privacy, marketing}  처음 가입 마무리(필수 2개 + 선택 마케팅)
 //   PUT  /marketing {agreed}             마케팅 수신 켜고 끄기(내 정보)
 //   POST /logout · POST /withdraw        로그아웃 · 회원 탈퇴
-//   관리자: GET /admin/members · PUT /admin/members/:id {status, memo} · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword, encyclopedia, partner}
+//   관리자: GET /admin/members · PUT /admin/members/:id {status, memo} · POST /admin/members/:id/temp-password(임시 비밀번호, 한 번만 보임)
+//          · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword, encyclopedia, partner}
 // 관리자 로그인(Better Auth, _core)은 그대로 두고 셀러는 이 경로의 쿠키(doogo_seller, HttpOnly · SameSite=Lax)로만 로그인합니다.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
@@ -13,6 +18,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { apiFailure, apiSuccess } from "@repo/shared/http";
 import { safeReturnPath, type SellerStatusView } from "@repo/shared/keyword-analysis";
+import { cleanSellerUsername, sellerUsernameProblem } from "@repo/shared/seller-account";
 import { adminRoute } from "../_core/route-helpers";
 import { bumpCatalogRevision } from "../services/catalog-version";
 import { env } from "../_core/env";
@@ -32,9 +38,13 @@ import {
   SELLER_COOKIE,
   SELLER_LIST_FILTERS,
   SELLER_SESSION_DAYS,
+  changeLocalPassword,
   createSellerSession,
   deleteSellerSession,
+  issueTempPassword,
   listSellerMembers,
+  localPasswordIsTemp,
+  loginLocalMember,
   memberConsented,
   readSellerGate,
   saveSellerConsent,
@@ -45,11 +55,16 @@ import {
   sellerMeView,
   sellerTablesReady,
   sellerTokenOf,
+  sellerUsernameTaken,
+  sessionIdOf,
+  signupLocalMember,
   updateSellerMember,
   upsertKakaoMember,
   withdrawSellerMember,
+  type SellerAuthFailure,
   type SellerListFilter
 } from "../services/seller-members";
+import { takeSignupSlot } from "../services/seller-passwords";
 
 export const sellerAuthRouter = new Hono();
 
@@ -125,6 +140,89 @@ function clearSessionCookie(c: Context) {
   deleteCookie(c, SELLER_COOKIE, { path: "/", secure: secureCookie(c) });
 }
 
+// 접속한 곳(가입이 너무 많이 들어오는 곳 막기에만 — 해시 앞자리만 저장)
+function clientIp(c: Context) {
+  return c.req.header("x-forwarded-for")?.split(",")[0].trim() || c.req.header("x-real-ip")?.trim() || null;
+}
+
+// 실패 응답(어느 칸인지 field를 함께 — 가입 창이 그 칸 아래에 글을 보여 줌)
+function authFailure(c: Context, failure: SellerAuthFailure) {
+  return c.json({ ok: false as const, error: { code: failure.code, message: failure.message, ...(failure.field ? { field: failure.field } : {}) } }, failure.status);
+}
+
+const UNREADY_MESSAGE = "회원가입 준비 중이에요. 잠시 뒤 다시 시도해 주세요.";
+
+sellerAuthRouter.get("/check-id", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const username = cleanSellerUsername(c.req.query("u"));
+  const problem = sellerUsernameProblem(username);
+  if (problem) return c.json(apiSuccess({ username, available: false, message: problem }));
+  if (!(await sellerTablesReady())) return c.json(apiSuccess({ username, available: false, message: UNREADY_MESSAGE }));
+  const taken = await sellerUsernameTaken(username);
+  return c.json(apiSuccess({ username, available: !taken, message: taken ? "이미 쓰는 아이디예요. 다른 아이디로 해 주세요." : "쓸 수 있는 아이디예요." }));
+});
+
+const SignupSchema = z.object({
+  username: z.string().max(60),
+  password: z.string().max(200),
+  name: z.string().max(80),
+  email: z.string().max(200),
+  phone: z.string().max(30),
+  age14: z.boolean(),
+  terms: z.boolean(),
+  privacy: z.boolean(),
+  marketing: z.boolean().optional().default(false),
+  // 사람에게는 보이지 않는 칸(자동 가입 프로그램이 채우면 막음)
+  website: z.string().max(200).optional()
+});
+
+sellerAuthRouter.post("/signup", async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
+  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", UNREADY_MESSAGE), 503);
+  const parsed = SignupSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "가입 칸을 다시 확인해 주세요."), 400);
+  if (parsed.data.website?.trim()) {
+    console.warn("[seller-auth] signup blocked (hidden field)");
+    return c.json(apiFailure("INVALID_INPUT", "가입하지 못했어요. 잠시 뒤 다시 시도해 주세요."), 400);
+  }
+  if (!(await takeSignupSlot(clientIp(c)))) return c.json(apiFailure("TOO_MANY_REQUESTS", "같은 곳에서 가입이 너무 많아요. 1시간쯤 뒤에 다시 시도해 주세요."), 429);
+  const result = await signupLocalMember(parsed.data);
+  if (!result.ok) return authFailure(c, result);
+  await deleteSellerSession(sellerTokenOf(c)).catch(() => undefined);
+  const session = await createSellerSession(result.member.id);
+  setSessionCookie(c, session.token);
+  return c.json(apiSuccess({ member: sellerMeView(result.member) }));
+});
+
+sellerAuthRouter.post("/login", async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
+  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", UNREADY_MESSAGE), 503);
+  const parsed = z.object({ username: z.string().max(60), password: z.string().max(200) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success || !parsed.data.username.trim() || !parsed.data.password) return c.json(apiFailure("INVALID_INPUT", "아이디와 비밀번호를 써 주세요."), 400);
+  const result = await loginLocalMember(parsed.data.username, parsed.data.password);
+  if (!result.ok) return authFailure(c, result);
+  // 이미 다른 회원으로 로그인해 있던 쿠키는 끝내고 새로(로그인할 때마다 새 쿠키 값)
+  await deleteSellerSession(sellerTokenOf(c)).catch(() => undefined);
+  const session = await createSellerSession(result.member.id);
+  setSessionCookie(c, session.token);
+  return c.json(apiSuccess({ member: sellerMeView(result.member, { tempPassword: result.temp }), temp: result.temp }));
+});
+
+sellerAuthRouter.put("/password", async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
+  const access = await sellerAccess(c);
+  if (!access.member) return c.json(apiFailure("UNAUTHORIZED", "로그인이 필요해요."), 401);
+  const parsed = z.object({ current: z.string().max(200), next: z.string().max(200) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "지금 비밀번호와 새 비밀번호를 써 주세요."), 400);
+  const token = sellerTokenOf(c);
+  const result = await changeLocalPassword(access.member, parsed.data.current, parsed.data.next, token ? sessionIdOf(token) : null);
+  if (!result.ok) return authFailure(c, result);
+  return c.json(apiSuccess({ ok: true }));
+});
+
 sellerAuthRouter.get("/kakao/start", async (c) => {
   const returnPath = safeReturnPath(c.req.query("return"));
   const config = kakaoConfig();
@@ -169,11 +267,12 @@ sellerAuthRouter.get("/me", async (c) => {
   c.header("Cache-Control", "no-store");
   const access = await sellerAccess(c);
   const config = kakaoConfig();
-  const ready = await sellerTablesReady().catch(() => false);
+  const tempPassword = access.member ? await localPasswordIsTemp(access.member).catch(() => false) : false;
   const view: SellerStatusView = {
-    kakaoReady: config.ready && ready,
+    signupReady: access.signupReady,
+    kakaoReady: access.kakaoReady,
     gate: access.gate,
-    member: access.member ? sellerMeView(access.member) : null,
+    member: access.member ? sellerMeView(access.member, { tempPassword }) : null,
     staff: access.staff,
     channelUrl: kakaoChannelUrl(config),
     canSeePrices: access.canSeePrices,
@@ -263,6 +362,14 @@ sellerAuthRouter.put("/admin/members/:id", adminRoute, async (c) => {
   if (!result) return c.json(apiFailure("NOT_FOUND", "회원을 찾지 못했어요."), 404);
   if (!result.ok) return c.json(apiFailure("INVALID_INPUT", result.error), 400);
   return c.json(apiSuccess({ member: result.member }));
+});
+
+sellerAuthRouter.post("/admin/members/:id/temp-password", adminRoute, async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", "운영 배포 뒤에 쓸 수 있어요(셀러 회원 표가 아직 없음)."), 503);
+  const result = await issueTempPassword(c.req.param("id") ?? "", c.var.currentUser?.username || c.var.currentUser?.email || "admin");
+  if (!result.ok) return c.json(apiFailure(result.status === 404 ? "NOT_FOUND" : "INVALID_INPUT", result.message), result.status);
+  return c.json(apiSuccess({ password: result.password, username: result.username }));
 });
 
 sellerAuthRouter.get("/admin/export", adminRoute, async (c) => {

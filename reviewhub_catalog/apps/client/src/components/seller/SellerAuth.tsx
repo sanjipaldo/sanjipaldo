@@ -1,19 +1,54 @@
-// 위탁셀러 카카오 1초 회원가입·로그인 화면(2026-12-19).
-// - SellerHeaderChip: 공개 화면 위 줄 '로그인'(카카오) · 가입 마무리 · 내 정보(닉네임)
-// - SellerAuthHost: 공개 화면 틀(PageFrame)에 한 번 — 로그인 창 · 가입 마무리(동의) 창 · 내 정보 창 · 카카오에서 돌아온 결과 알림
-// - PriceLockedBlock: 가격 잠금일 때 가격 자리에 '로그인하고 가격 보기'
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+// 위탁셀러 로그인·회원가입 화면(2026-12-19 카카오 1초 회원가입 → 2026-12-20 관리자 요청 "카카오 대신 일반 회원가입 — 아이디·비밀번호 /
+// 이메일 / 성함 / 핸드폰 번호만" → 같은 날 두 번째 요청 "탭 말고 로그인이 바로 보이고, 회원가입은 밑의 '회원가입하기' 버튼으로,
+// 그 위에 카카오 1초 회원가입(보내 준 KeepGrow 레이아웃) — 일단은 카카오만"):
+// 로그인 창 = 로고 · 로그인 · 노란 '카카오 1초 로그인 / 회원가입'(서버에 카카오 키가 없으면 누를 때 '준비 중' 안내만) · 가입 혜택 배너 ·
+// 또는 · 기존 회원이신가요?(아이디·비밀번호 로그인) · '회원가입하기' → 회원가입 화면(뒤로 · 카카오로 1초 회원가입 · 아이디 가입 칸 · 동의).
+// - SellerHeaderChip: 공개 화면 위 줄 '로그인' · (카카오) 가입 마무리 · 내 정보(성함)
+// - SellerAuthHost: 공개 화면 틀(PageFrame)에 한 번 — 로그인·회원가입 창 · (카카오) 가입 마무리 창 · 내 정보 창 · 결과 알림
+// - PriceLockedBlock: 가격 잠금일 때 가격 자리에 '로그인하고 가격 보기' · SellerJoinActions: 잠금 화면 '로그인 / 회원가입' 버튼
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, ChevronDown, FileText, Handshake, LineChart, Lock, LogOut, Megaphone, MessageCircle, ShieldCheck, Wallet, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  LogOut,
+  ShieldCheck,
+  UserPlus,
+  UserRound,
+  X
+} from "lucide-react";
 import { toast } from "sonner";
+import {
+  cleanSellerUsername,
+  formatPhoneTyping,
+  sellerDisplayName,
+  sellerPasswordProblem,
+  sellerSignupProblem,
+  sellerUsernameProblem
+} from "@repo/shared/seller-account";
+import type { SellerStatusView } from "@repo/shared/keyword-analysis";
 import {
   SELLER_ACCOUNT_EVENT,
   SELLER_LOGIN_EVENT,
+  SellerAuthError,
+  afterSellerAuth,
+  changeSellerPassword,
+  checkSellerUsername,
   openSellerAccount,
   openSellerLogin,
   partnerReturnPath,
   reloadForSellerChange,
+  rememberSellerId,
+  rememberedSellerId,
+  sellerLogin,
+  sellerLoginRequestOf,
   sellerLogout,
+  sellerSignup,
   sellerStatusNow,
   sellerWithdraw,
   startKakaoLogin,
@@ -22,10 +57,13 @@ import {
   takeSellerNote,
   updateSellerMarketing,
   useSellerStatus,
+  type SellerAuthTab,
   type SellerLoginReason
 } from "@/lib/seller-session";
-import type { SellerStatusView } from "@repo/shared/keyword-analysis";
-import { SELLER_TERMS } from "./seller-terms";
+import { PUBLIC_TALK_URL } from "@/lib/public-menu";
+import { useBrandLogoSrc } from "@/lib/brand-logo";
+import { Public3D, type Public3DName } from "@/components/public-nav/Public3D";
+import { SELLER_TERMS, type SellerTermBlock } from "./seller-terms";
 import "./seller-auth.css";
 
 export function KakaoSymbol({ size = 18 }: { size?: number }) {
@@ -67,86 +105,443 @@ function SellerSheet({ titleId, onClose, className, children }: { titleId: strin
 }
 
 const REASON_TEXT: Record<SellerLoginReason, string> = {
-  price: "공급가는 로그인한 셀러에게만 보여 드려요.",
-  keyword: "키워드 분석은 로그인한 셀러만 쓸 수 있어요.",
-  encyclopedia: "백과사전은 카카오 회원만 볼 수 있어요.",
-  partner: "입점 신청은 카카오 회원가입 뒤에 할 수 있어요. 가입을 마치면 신청서가 바로 열려요.",
-  menu: "가입하면 이런 걸 바로 쓸 수 있어요."
+  price: "공급가는 회원에게만 보여 드려요.",
+  keyword: "키워드 분석은 회원만 쓸 수 있어요.",
+  encyclopedia: "백과사전은 회원만 볼 수 있어요.",
+  partner: "입점 신청은 회원가입 뒤에 할 수 있어요. 가입을 마치면 신청서가 바로 열려요.",
+  menu: "가입하면 공급가·키워드 분석·백과사전을 바로 볼 수 있어요."
 };
 
-type Benefit = { key: string; icon: ReactNode; tone: string; title: string; text: string };
-
-// 셀러(위탁 판매)용 혜택 — 공급가 · 키워드 분석 · 백과사전 · 소식(선택)
-const SELLER_BENEFITS: Benefit[] = [
-  { key: "price", icon: <Wallet size={18} aria-hidden="true" />, tone: "is-price", title: "공급가 확인", text: "일반공급가·수강생 단가·최근 7일 가격 흐름" },
-  { key: "keyword", icon: <LineChart size={18} aria-hidden="true" />, tone: "is-keyword", title: "키워드 분석", text: "네이버 검색량·잘 팔리는 달·경쟁강도·성별·연령" },
-  { key: "encyclopedia", icon: <BookOpen size={18} aria-hidden="true" />, tone: "is-book", title: "농축수산·건강식품 백과사전", text: "제철 달력·산지·보관법·고민별 원료와 판매 문구" },
-  { key: "news", icon: <Megaphone size={18} aria-hidden="true" />, tone: "is-news", title: "신상품·특가 소식", text: "원하면 카카오톡으로 먼저 받아요(선택)" }
+// 로그인 창 가입 혜택 배너(KeepGrow '지금 가입하면' 자리) — 회원이 되면 열리는 것. 창을 연 까닭의 것을 맨 앞에(백과사전에서 열면 백과사전부터).
+type Perk = { key: string; art: Public3DName; label: string };
+const SELLER_PERKS: Perk[] = [
+  { key: "price", art: "clipboard", label: "공급가" },
+  { key: "keyword", art: "chart-increasing", label: "키워드 분석" },
+  { key: "encyclopedia", art: "books", label: "백과사전" }
 ];
-
 // 입점 신청(공급사)용 — 가입 → 신청서 → 제안서 → 상담
-const PARTNER_BENEFITS: Benefit[] = [
-  { key: "apply", icon: <Handshake size={18} aria-hidden="true" />, tone: "is-price", title: "입점 신청서 바로 열기", text: "가입을 마치면 이 화면에서 신청서가 바로 열려요" },
-  { key: "proposal", icon: <FileText size={18} aria-hidden="true" />, tone: "is-keyword", title: "입점 제안서(PDF)", text: "주문 처리·정산 방법을 정리한 제안서를 이메일로 받아요" },
-  { key: "talk", icon: <MessageCircle size={18} aria-hidden="true" />, tone: "is-news", title: "담당 MD 상담", text: "검토 뒤 카카오톡·전화로 연락드려요" }
+const PARTNER_PERKS: Perk[] = [
+  { key: "apply", art: "handshake", label: "입점 신청서" },
+  { key: "proposal", art: "package", label: "입점 제안서" },
+  { key: "talk", art: "speech-balloon", label: "담당 MD 상담" }
 ];
 
-// 로그인 창을 연 까닭의 혜택을 맨 위에(백과사전에서 열면 백과사전 줄부터)
-function benefitsFor(reason: SellerLoginReason): Benefit[] {
-  if (reason === "partner") return PARTNER_BENEFITS;
-  const first = SELLER_BENEFITS.find((item) => item.key === reason);
-  return first ? [first, ...SELLER_BENEFITS.filter((item) => item !== first)] : SELLER_BENEFITS;
+function perksFor(reason: SellerLoginReason): Perk[] {
+  if (reason === "partner") return PARTNER_PERKS;
+  const first = SELLER_PERKS.find((item) => item.key === reason);
+  return first ? [first, ...SELLER_PERKS.filter((item) => item !== first)] : SELLER_PERKS;
 }
 
-function SellerLoginSheet({ reason, status, onClose }: { reason: SellerLoginReason; status: SellerStatusView | null; onClose: () => void }) {
-  const titleId = useId();
-  const ready = Boolean(status?.kakaoReady);
-  const [going, setGoing] = useState(false);
+function SellerPerkBanner({ reason }: { reason: SellerLoginReason }) {
+  const perks = perksFor(reason);
   return (
-    <SellerSheet titleId={titleId} onClose={onClose} className={`seller-login-sheet is-${reason}`}>
-      <span className="seller-sheet-eyebrow">{reason === "partner" ? "두고푸드 입점 신청" : "두고푸드 셀러 회원"}</span>
-      <h2 id={titleId}>카카오로 1초 만에 가입하고<br />바로 시작하세요</h2>
-      <p className="seller-sheet-lead">{REASON_TEXT[reason]}</p>
-      <ul className="seller-benefits">
-        {benefitsFor(reason).map((item) => (
-          <li key={item.key}><span className={`seller-benefit-icon ${item.tone}`}>{item.icon}</span><span><b>{item.title}</b><small>{item.text}</small></span></li>
-        ))}
-      </ul>
+    <div className="seller-perk-banner">
+      <div className="seller-perk-copy">
+        <small>{reason === "partner" ? "가입하면 바로" : "지금 가입하면"}</small>
+        <b>{perks.map((item) => item.label).join(" · ")}</b>
+        <span>{reason === "partner" ? "입점 신청서가 바로 열려요" : "모두 바로 볼 수 있어요"}</span>
+      </div>
+      <div className="seller-perk-art" aria-hidden="true">
+        {perks.map((item, index) => <Public3D key={item.key} name={item.art} size={44} className={`is-${index + 1}`} />)}
+      </div>
+    </div>
+  );
+}
+
+// 노란 '카카오 1초 로그인 / 회원가입'(카카오 디자인 가이드: 말풍선은 왼쪽 끝 · 글자는 가운데). 처음이면 카카오에서 가입 → 가입 마무리(동의),
+// 이미 가입했으면 바로 로그인. 서버에 카카오 키가 없으면(kakaoReady false) 카카오로 보내지 않고 '준비 중' 안내만 보여 줍니다.
+function KakaoQuickButton({ reason, ready, label, compact = false, fallback }: { reason: SellerLoginReason; ready: boolean; label: string; compact?: boolean; fallback: string }) {
+  const noteId = useId();
+  const [going, setGoing] = useState(false);
+  const [note, setNote] = useState(false);
+  return (
+    <div className="seller-kakao-block">
       <button
         type="button"
-        className="kakao-login-button"
-        disabled={!ready || going}
+        className={`kakao-login-button seller-kakao-quick${compact ? " is-compact" : ""}`}
+        disabled={going}
+        aria-describedby={note ? noteId : undefined}
         onClick={() => {
+          if (!ready) {
+            setNote(true);
+            return;
+          }
           setGoing(true);
           // 입점 신청에서 열었으면 돌아왔을 때 신청서가 바로 열리게(?open=partner)
           startKakaoLogin(reason === "partner" ? partnerReturnPath() : undefined);
         }}
       >
         <KakaoSymbol size={20} />
-        <span>{!ready ? "카카오 로그인 준비 중이에요" : going ? "카카오로 이동하는 중…" : "카카오로 1초 회원가입·로그인"}</span>
+        <span>{going ? "카카오로 이동하는 중…" : label}</span>
       </button>
-      <p className="seller-sheet-note">
-        {ready ? "처음이면 가입, 이미 가입했으면 바로 로그인돼요. 따로 아이디·비밀번호를 만들지 않아요." : "곧 열려요. 급하면 두고푸드 카카오톡 채널로 문의해 주세요."}
-      </p>
+      {note && <p className="seller-kakao-note" id={noteId} role="status">카카오 1초 로그인은 준비 중이에요. {fallback}</p>}
+    </div>
+  );
+}
+
+function errorMessage(error: unknown, fallback = "잠시 뒤 다시 시도해 주세요.") {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+// 칸 하나(이름 · 입력 · 아래 안내/오류)
+function SellerField({ id, label, hint, error, ok, children }: { id: string; label: string; hint?: ReactNode; error?: string | null; ok?: string | null; children: ReactNode }) {
+  return (
+    <div className={`seller-field${error ? " is-error" : ok ? " is-ok" : ""}`}>
+      <label htmlFor={id}>{label}</label>
+      {children}
+      {error ? <p className="seller-field-note is-error" id={`${id}-note`} role="alert">{error}</p>
+        : ok ? <p className="seller-field-note is-ok" id={`${id}-note`}><Check size={13} aria-hidden="true" /> {ok}</p>
+          : hint ? <p className="seller-field-note" id={`${id}-note`}>{hint}</p> : null}
+    </div>
+  );
+}
+
+function PasswordInput({ id, value, onChange, autoComplete, placeholder, invalid, inputRef }: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: string;
+  placeholder?: string;
+  invalid?: boolean;
+  inputRef?: (element: HTMLInputElement | null) => void;
+}) {
+  const [shown, setShown] = useState(false);
+  return (
+    <span className="seller-password">
+      <input
+        ref={inputRef}
+        id={id}
+        type={shown ? "text" : "password"}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        autoComplete={autoComplete}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        maxLength={64}
+        placeholder={placeholder}
+        aria-invalid={invalid || undefined}
+        aria-describedby={`${id}-note`}
+      />
+      <button type="button" className="seller-password-toggle" onClick={() => setShown((current) => !current)} aria-label={shown ? "비밀번호 숨기기" : "비밀번호 보기"} aria-pressed={shown}>
+        {shown ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+      </button>
+    </span>
+  );
+}
+
+type ConsentKey = SellerTermBlock["key"];
+type ConsentState = Record<ConsentKey, boolean>;
+const NO_CONSENT: ConsentState = { age14: false, terms: false, privacy: false, marketing: false };
+
+// 동의 칸(모두 동의 + 한 줄씩 · '보기'를 누르면 내용)
+function SellerConsents({ checked, onChange, error }: { checked: ConsentState; onChange: (next: ConsentState) => void; error?: string | null }) {
+  const [open, setOpen] = useState<ConsentKey | null>(null);
+  const allChecked = SELLER_TERMS.every((term) => checked[term.key]);
+  return (
+    <div className={`seller-consents${error ? " is-error" : ""}`}>
+      <label className="seller-consent-all">
+        <input type="checkbox" checked={allChecked} onChange={(event) => onChange(Object.fromEntries(SELLER_TERMS.map((term) => [term.key, event.target.checked])) as ConsentState)} />
+        <span>모두 동의합니다 <small>(선택 항목 포함)</small></span>
+      </label>
+      <ul className="seller-consent-list">
+        {SELLER_TERMS.map((term) => (
+          <li key={term.key} className={open === term.key ? "is-open" : ""}>
+            <div className="seller-consent-row">
+              <label>
+                <input type="checkbox" checked={checked[term.key]} onChange={(event) => onChange({ ...checked, [term.key]: event.target.checked })} />
+                <span><span className="seller-consent-title"><em className={term.required ? "is-required" : "is-optional"}>{term.required ? "[필수]" : "[선택]"}</em> {term.title}</span><small>{term.summary}</small></span>
+              </label>
+              {term.lines.length > 0 && (
+                <button type="button" className="seller-consent-more" aria-expanded={open === term.key} onClick={() => setOpen(open === term.key ? null : term.key)}>
+                  보기 <ChevronDown size={14} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {open === term.key && <ul className="seller-consent-detail">{term.lines.map((line) => <li key={line}>{line}</li>)}</ul>}
+          </li>
+        ))}
+      </ul>
+      {error && <p className="seller-field-note is-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+type IdState = { status: "idle" | "checking" | "ok" | "taken" | "invalid"; message: string | null };
+type JoinField = "username" | "password" | "password2" | "name" | "phone" | "email" | "consent";
+
+// 간편 회원가입(한 화면): 아이디 · 비밀번호(확인) · 성함 · 휴대폰 번호 · 이메일 · 동의
+function SellerJoinForm({ reason }: { reason: SellerLoginReason }) {
+  const base = useId();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [password2, setPassword2] = useState("");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [website, setWebsite] = useState("");
+  const [consent, setConsent] = useState<ConsentState>(NO_CONSENT);
+  const [errors, setErrors] = useState<Partial<Record<JoinField, string>>>({});
+  const [idState, setIdState] = useState<IdState>({ status: "idle", message: null });
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const inputs = useRef<Partial<Record<JoinField, HTMLInputElement | null>>>({});
+  const checkSeq = useRef(0);
+  const fieldId = (field: JoinField) => `${base}-${field}`;
+
+  // 아이디: 쓰기를 멈추면 0.45초 뒤 쓸 수 있는지 확인
+  useEffect(() => {
+    const value = cleanSellerUsername(username);
+    if (!value) {
+      setIdState({ status: "idle", message: null });
+      return;
+    }
+    const problem = sellerUsernameProblem(value);
+    if (problem) {
+      setIdState({ status: "invalid", message: problem });
+      return;
+    }
+    const seq = ++checkSeq.current;
+    setIdState({ status: "checking", message: "아이디를 확인하는 중이에요…" });
+    const timer = window.setTimeout(() => {
+      checkSellerUsername(value)
+        .then((result) => {
+          if (seq !== checkSeq.current) return;
+          setIdState(result.available ? { status: "ok", message: result.message } : { status: "taken", message: result.message });
+        })
+        .catch(() => {
+          if (seq === checkSeq.current) setIdState({ status: "idle", message: null });
+        });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [username]);
+
+  const clearError = (field: JoinField) => setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
+
+  const focusField = (field: JoinField) => {
+    const element = field === "consent" ? document.getElementById(`${base}-consents`) : inputs.current[field];
+    element?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (element instanceof HTMLInputElement) element.focus({ preventScroll: true });
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setFormError(null);
+    const input = {
+      username: cleanSellerUsername(username),
+      password,
+      name,
+      email,
+      phone,
+      age14: consent.age14,
+      terms: consent.terms,
+      privacy: consent.privacy,
+      marketing: consent.marketing
+    };
+    const problem = sellerSignupProblem(input);
+    let field: JoinField | null = problem ? problem.field : null;
+    let message = problem?.message ?? null;
+    if (!problem && idState.status === "taken") {
+      field = "username";
+      message = idState.message;
+    } else if (!problem && password2 !== password) {
+      field = "password2";
+      message = "비밀번호가 서로 달라요. 한 번 더 확인해 주세요.";
+    }
+    if (field && message) {
+      setErrors({ [field]: message });
+      focusField(field);
+      return;
+    }
+    setErrors({});
+    setBusy(true);
+    try {
+      await sellerSignup({ ...input, website });
+      rememberSellerId(input.username);
+      afterSellerAuth(reason, "joined");
+    } catch (error) {
+      const failure = error instanceof SellerAuthError ? error : null;
+      const target = failure?.field as JoinField | undefined;
+      if (target && target !== "consent" && inputs.current[target]) {
+        setErrors({ [target]: failure!.message });
+        if (target === "username") setIdState({ status: "taken", message: failure!.message });
+        focusField(target);
+      } else if (target === "consent") {
+        setErrors({ consent: failure!.message });
+        focusField("consent");
+      } else {
+        setFormError(errorMessage(error, "가입하지 못했어요. 잠시 뒤 다시 시도해 주세요."));
+      }
+      setBusy(false);
+    }
+  };
+
+  const idError = errors.username ?? (idState.status === "invalid" || idState.status === "taken" ? idState.message : null);
+  const idOk = !errors.username && idState.status === "ok" ? idState.message : null;
+  const idHint = idState.status === "checking" ? idState.message : "영문 소문자·숫자·밑줄(_) 4~20자";
+  const register = (field: JoinField) => (element: HTMLInputElement | null) => { inputs.current[field] = element; };
+
+  return (
+    <form className="seller-auth-form is-join" onSubmit={(event) => void submit(event)} noValidate>
+      <SellerField id={fieldId("username")} label="아이디" hint={idHint} error={idError} ok={idOk}>
+        <input
+          ref={register("username")}
+          id={fieldId("username")}
+          name="username"
+          value={username}
+          onChange={(event) => { setUsername(event.target.value.replace(/\s/g, "")); clearError("username"); }}
+          autoComplete="username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          maxLength={20}
+          placeholder="예: doogoseller"
+          aria-invalid={Boolean(idError) || undefined}
+          aria-describedby={`${fieldId("username")}-note`}
+        />
+      </SellerField>
+      <SellerField id={fieldId("password")} label="비밀번호" hint="영문·숫자·특수문자 중 두 가지 이상, 8자 이상" error={errors.password}>
+        <PasswordInput id={fieldId("password")} inputRef={register("password")} value={password} onChange={(value) => { setPassword(value); clearError("password"); }} autoComplete="new-password" placeholder="8자 이상" invalid={Boolean(errors.password)} />
+      </SellerField>
+      <SellerField id={fieldId("password2")} label="비밀번호 확인" error={errors.password2} ok={password2 && password2 === password && !errors.password2 ? "비밀번호가 같아요" : null}>
+        <PasswordInput id={fieldId("password2")} inputRef={register("password2")} value={password2} onChange={(value) => { setPassword2(value); clearError("password2"); }} autoComplete="new-password" placeholder="한 번 더 써 주세요" invalid={Boolean(errors.password2)} />
+      </SellerField>
+      <div className="seller-field-pair">
+        <SellerField id={fieldId("name")} label="성함" error={errors.name}>
+          <input ref={register("name")} id={fieldId("name")} name="name" value={name} onChange={(event) => { setName(event.target.value); clearError("name"); }} autoComplete="name" maxLength={30} placeholder="홍길동" aria-invalid={Boolean(errors.name) || undefined} aria-describedby={`${fieldId("name")}-note`} />
+        </SellerField>
+        <SellerField id={fieldId("phone")} label="휴대폰 번호" error={errors.phone}>
+          <input ref={register("phone")} id={fieldId("phone")} name="phone" type="tel" inputMode="numeric" value={phone} onChange={(event) => { setPhone(formatPhoneTyping(event.target.value)); clearError("phone"); }} autoComplete="tel" maxLength={13} placeholder="010-1234-5678" aria-invalid={Boolean(errors.phone) || undefined} aria-describedby={`${fieldId("phone")}-note`} />
+        </SellerField>
+      </div>
+      <SellerField id={fieldId("email")} label="이메일" error={errors.email}>
+        <input ref={register("email")} id={fieldId("email")} name="email" type="email" inputMode="email" value={email} onChange={(event) => { setEmail(event.target.value.trim()); clearError("email"); }} autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={100} placeholder="name@example.com" aria-invalid={Boolean(errors.email) || undefined} aria-describedby={`${fieldId("email")}-note`} />
+      </SellerField>
+      {/* 사람에게는 보이지 않는 칸(자동 가입 프로그램 막기) */}
+      <div className="seller-hp" aria-hidden="true">
+        <label>홈페이지<input tabIndex={-1} autoComplete="off" value={website} onChange={(event) => setWebsite(event.target.value)} /></label>
+      </div>
+      <div id={`${base}-consents`}>
+        <SellerConsents checked={consent} onChange={(next) => { setConsent(next); clearError("consent"); }} error={errors.consent} />
+      </div>
+      {formError && <p className="seller-form-error" role="alert">{formError}</p>}
+      <button type="submit" className="seller-primary-button" disabled={busy}>
+        {busy ? "가입하는 중…" : reason === "partner" ? "가입하고 입점 신청하기" : "가입하고 바로 시작하기"}
+      </button>
+    </form>
+  );
+}
+
+// 로그인: 아이디 · 비밀번호(이 기기에서 쓴 아이디는 채워 둠)
+function SellerLoginForm({ reason }: { reason: SellerLoginReason }) {
+  const base = useId();
+  const [username, setUsername] = useState(() => rememberedSellerId());
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    if (!username.trim() || !password) {
+      setError("아이디와 비밀번호를 써 주세요.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await sellerLogin(username.trim(), password);
+      rememberSellerId(username);
+      afterSellerAuth(reason, result.temp ? "temp" : "ok");
+    } catch (failure) {
+      setError(errorMessage(failure, "로그인하지 못했어요. 잠시 뒤 다시 시도해 주세요."));
+      setPassword("");
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="seller-auth-form is-login" onSubmit={(event) => void submit(event)} noValidate>
+      <SellerField id={`${base}-username`} label="아이디">
+        <input id={`${base}-username`} name="username" value={username} onChange={(event) => { setUsername(event.target.value.replace(/\s/g, "")); setError(null); }} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={20} placeholder="아이디" aria-describedby={`${base}-username-note`} />
+      </SellerField>
+      <SellerField id={`${base}-password`} label="비밀번호">
+        <PasswordInput id={`${base}-password`} value={password} onChange={(value) => { setPassword(value); setError(null); }} autoComplete="current-password" placeholder="비밀번호" />
+      </SellerField>
+      {error && <p className="seller-form-error" role="alert">{error}</p>}
+      <button type="submit" className="seller-primary-button" disabled={busy}>{busy ? "로그인하는 중…" : reason === "partner" ? "로그인하고 입점 신청하기" : "로그인"}</button>
+    </form>
+  );
+}
+
+// 로그인 창(위 줄 '로그인' · 가격 잠금 · 키워드 분석 · 백과사전 · 입점 신청이 엶). 처음에는 늘 로그인 화면, '회원가입하기'를 누르면 회원가입 화면.
+function SellerLoginSheet({ reason, initialTab, status, onClose }: { reason: SellerLoginReason; initialTab?: SellerAuthTab; status: SellerStatusView | null; onClose: () => void }) {
+  const titleId = useId();
+  const logo = useBrandLogoSrc();
+  const [view, setView] = useState<SellerAuthTab>(initialTab ?? "login");
+  const signupReady = status?.signupReady !== false;
+  const kakaoReady = Boolean(status?.kakaoReady);
+  // 로그인 ↔ 회원가입을 바꾸면 창 맨 위부터
+  useEffect(() => {
+    const sheet = document.getElementById(titleId)?.closest(".seller-sheet");
+    if (sheet) sheet.scrollTop = 0;
+  }, [view, titleId]);
+  const notice = reason !== "menu" ? <p className="seller-reason"><Lock size={13} aria-hidden="true" /> {REASON_TEXT[reason]}</p> : null;
+  const wait = <p className="seller-auth-wait" role="status">회원가입 준비 중이에요. 잠시 뒤 다시 시도해 주세요.</p>;
+  return (
+    <SellerSheet titleId={titleId} onClose={onClose} className={`seller-login-sheet is-${reason} is-${view}`}>
+      {view === "login" ? (
+        <>
+          <img className="seller-sheet-logo" src={logo} alt="두고푸드" width={86} height={30} />
+          {notice}
+          <h2 id={titleId}>로그인</h2>
+          <p className="seller-sheet-lead">아이디와 비밀번호 입력하기 귀찮으시죠?<br />1초 회원가입으로 입력 없이 간편하게 로그인하세요.</p>
+          <KakaoQuickButton reason={reason} ready={kakaoReady} label="카카오 1초 로그인 / 회원가입" fallback="지금은 아래에서 아이디로 로그인하거나 회원가입해 주세요." />
+          <SellerPerkBanner reason={reason} />
+          <span className="seller-auth-or"><span>또는</span></span>
+          <div className="seller-login-block">
+            <span className="seller-member-pill">기존 회원이신가요?</span>
+            {signupReady ? <SellerLoginForm key="login" reason={reason} /> : wait}
+          </div>
+          <div className="seller-join-cta">
+            <span>아직 회원이 아니신가요?</span>
+            <button type="button" className="seller-outline-button" onClick={() => setView("join")} disabled={!signupReady}>
+              <UserPlus size={17} aria-hidden="true" /> 회원가입하기
+            </button>
+          </div>
+          <p className="seller-auth-help">
+            아이디·비밀번호가 생각나지 않으면 <a href={PUBLIC_TALK_URL} target="_blank" rel="noreferrer">1:1 톡상담</a>으로 알려 주세요. 확인 뒤 임시 비밀번호를 드려요.
+          </p>
+        </>
+      ) : (
+        <>
+          <button type="button" className="seller-back" onClick={() => setView("login")}><ChevronLeft size={18} aria-hidden="true" /> 로그인으로</button>
+          {notice}
+          <h2 id={titleId}>회원가입</h2>
+          <p className="seller-sheet-lead">아이디·비밀번호 · 성함 · 휴대폰 번호 · 이메일만 받아요.</p>
+          <KakaoQuickButton reason={reason} ready={kakaoReady} label="카카오로 1초 회원가입" compact fallback="지금은 아래 칸을 채워 회원가입해 주세요." />
+          <span className="seller-auth-or"><span>또는 아이디로 가입</span></span>
+          {signupReady ? <SellerJoinForm key="join" reason={reason} /> : wait}
+          <p className="seller-join-login">이미 회원이세요? <button type="button" onClick={() => setView("login")}>로그인</button></p>
+        </>
+      )}
     </SellerSheet>
   );
 }
 
+// 카카오로 처음 가입한 회원의 가입 마무리(동의)
 function SellerConsentSheet({ status, onClose }: { status: SellerStatusView; onClose: () => void }) {
   const titleId = useId();
-  const [checked, setChecked] = useState<Record<string, boolean>>({ terms: false, privacy: false, marketing: false });
-  const [open, setOpen] = useState<string | null>(null);
+  const [checked, setChecked] = useState<ConsentState>(NO_CONSENT);
   const [saving, setSaving] = useState(false);
-  const allChecked = SELLER_TERMS.every((term) => checked[term.key]);
   const requiredOk = SELLER_TERMS.filter((term) => term.required).every((term) => checked[term.key]);
-  const name = status.member?.nickname || "셀러";
+  const name = sellerDisplayName(status.member);
   const save = async () => {
     setSaving(true);
     try {
       await submitSellerConsent(Boolean(checked.marketing));
       reloadForSellerChange("consented");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "가입을 마치지 못했어요. 다시 눌러 주세요.");
+      toast.error(errorMessage(error, "가입을 마치지 못했어요. 다시 눌러 주세요."));
       setSaving(false);
     }
   };
@@ -155,31 +550,72 @@ function SellerConsentSheet({ status, onClose }: { status: SellerStatusView; onC
       <span className="seller-sheet-eyebrow">거의 다 됐어요</span>
       <h2 id={titleId}>가입을 마무리해 주세요</h2>
       <p className="seller-sheet-lead"><b>{name}</b>님, 아래 동의만 하면 끝나요.</p>
-      <label className="seller-consent-all">
-        <input type="checkbox" checked={allChecked} onChange={(event) => setChecked(Object.fromEntries(SELLER_TERMS.map((term) => [term.key, event.target.checked])))} />
-        <span>모두 동의합니다 <small>(선택 항목 포함)</small></span>
-      </label>
-      <ul className="seller-consent-list">
-        {SELLER_TERMS.map((term) => (
-          <li key={term.key} className={open === term.key ? "is-open" : ""}>
-            <div className="seller-consent-row">
-              <label>
-                <input type="checkbox" checked={Boolean(checked[term.key])} onChange={(event) => setChecked((current) => ({ ...current, [term.key]: event.target.checked }))} />
-                <span><em className={term.required ? "is-required" : "is-optional"}>{term.required ? "[필수]" : "[선택]"}</em> {term.title}<small>{term.summary}</small></span>
-              </label>
-              <button type="button" className="seller-consent-more" aria-expanded={open === term.key} onClick={() => setOpen(open === term.key ? null : term.key)}>
-                보기 <ChevronDown size={14} aria-hidden="true" />
-              </button>
-            </div>
-            {open === term.key && <ul className="seller-consent-detail">{term.lines.map((line) => <li key={line}>{line}</li>)}</ul>}
-          </li>
-        ))}
-      </ul>
+      <SellerConsents checked={checked} onChange={setChecked} />
       <button type="button" className="seller-primary-button" disabled={!requiredOk || saving} onClick={() => void save()}>
-        {saving ? "마무리하는 중…" : requiredOk ? "동의하고 시작하기" : "[필수] 두 가지에 동의해 주세요"}
+        {saving ? "마무리하는 중…" : requiredOk ? "동의하고 시작하기" : "[필수] 항목에 동의해 주세요"}
       </button>
       <button type="button" className="seller-text-button" onClick={onClose}>나중에 할게요</button>
     </SellerSheet>
+  );
+}
+
+// 내 정보 > 비밀번호 바꾸기(아이디 가입 회원만) — 임시 비밀번호로 들어왔으면 처음부터 펼침
+function PasswordChangeBox({ username, temp }: { username: string; temp: boolean }) {
+  const base = useId();
+  const [open, setOpen] = useState(temp);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [next2, setNext2] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const problem = !current ? "지금 비밀번호를 써 주세요." : sellerPasswordProblem(next, username) ?? (next !== next2 ? "새 비밀번호가 서로 달라요." : next === current ? "지금 비밀번호와 다르게 해 주세요." : null);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await changeSellerPassword(current, next);
+      toast.success("비밀번호를 바꿨어요. 다른 기기의 로그인은 끝냈어요.");
+      setCurrent("");
+      setNext("");
+      setNext2("");
+      setOpen(false);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open) {
+    return (
+      <button type="button" className="seller-outline-button" onClick={() => setOpen(true)}>
+        <KeyRound size={16} aria-hidden="true" /> 비밀번호 바꾸기
+      </button>
+    );
+  }
+  return (
+    <form className="seller-password-box" onSubmit={(event) => void submit(event)} noValidate>
+      <b>{temp ? "새 비밀번호로 바꿔 주세요" : "비밀번호 바꾸기"}</b>
+      <SellerField id={`${base}-current`} label={temp ? "받은 임시 비밀번호" : "지금 비밀번호"}>
+        <PasswordInput id={`${base}-current`} value={current} onChange={(value) => { setCurrent(value); setError(null); }} autoComplete="current-password" />
+      </SellerField>
+      <SellerField id={`${base}-next`} label="새 비밀번호" hint="영문·숫자·특수문자 중 두 가지 이상, 8자 이상">
+        <PasswordInput id={`${base}-next`} value={next} onChange={(value) => { setNext(value); setError(null); }} autoComplete="new-password" />
+      </SellerField>
+      <SellerField id={`${base}-next2`} label="새 비밀번호 확인">
+        <PasswordInput id={`${base}-next2`} value={next2} onChange={(value) => { setNext2(value); setError(null); }} autoComplete="new-password" />
+      </SellerField>
+      {error && <p className="seller-form-error" role="alert">{error}</p>}
+      <div className="seller-password-actions">
+        {!temp && <button type="button" className="seller-text-button" onClick={() => { setOpen(false); setError(null); }}>그만두기</button>}
+        <button type="submit" className="seller-primary-button" disabled={busy}>{busy ? "바꾸는 중…" : "비밀번호 바꾸기"}</button>
+      </div>
+    </form>
   );
 }
 
@@ -188,12 +624,13 @@ function SellerAccountSheet({ status, onClose }: { status: SellerStatusView; onC
   const member = status.member!;
   const [busy, setBusy] = useState<null | "marketing" | "logout" | "withdraw">(null);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  const local = member.provider === "local";
   const run = async (kind: "marketing" | "logout" | "withdraw", task: () => Promise<void>) => {
     setBusy(kind);
     try {
       await task();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "잠시 뒤 다시 시도해 주세요.");
+      toast.error(errorMessage(error));
     } finally {
       setBusy(null);
     }
@@ -204,12 +641,21 @@ function SellerAccountSheet({ status, onClose }: { status: SellerStatusView; onC
       <div className="seller-account-head">
         <SellerAvatar status={status} size={52} />
         <div>
-          <h2 id={titleId}>{member.nickname || "셀러 회원"}</h2>
-          <p>{member.email || "카카오 계정으로 로그인"}{joined && <small> · {joined} 가입</small>}</p>
+          <h2 id={titleId}>{sellerDisplayName(member)}</h2>
+          <p>{local && member.username ? `아이디 ${member.username}` : "카카오로 가입"}{joined && <small> · {joined} 가입</small>}</p>
         </div>
       </div>
+      {member.tempPassword && (
+        <p className="seller-temp-note" role="note"><ShieldCheck size={16} aria-hidden="true" /> 임시 비밀번호로 로그인했어요. 아래에서 새 비밀번호로 바꿔 주세요.</p>
+      )}
+      {(member.email || member.phone) && (
+        <dl className="seller-account-info">
+          {member.phone && <div><dt>휴대폰</dt><dd>{member.phone}</dd></div>}
+          {member.email && <div><dt>이메일</dt><dd>{member.email}</dd></div>}
+        </dl>
+      )}
       <div className="seller-account-row">
-        <span><b>신상품·특가 소식 받기</b><small>카카오톡·문자·이메일 · 언제든 끌 수 있어요</small></span>
+        <span><b>신상품·특가 소식 받기</b><small>문자·이메일 · 언제든 끌 수 있어요</small></span>
         <button
           type="button"
           role="switch"
@@ -224,6 +670,7 @@ function SellerAccountSheet({ status, onClose }: { status: SellerStatusView; onC
           <span aria-hidden="true" />
         </button>
       </div>
+      {local && member.username && <PasswordChangeBox username={member.username} temp={member.tempPassword} />}
       {status.channelUrl && member.channelRelation !== "ADDED" && (
         <a className="seller-channel-link" href={status.channelUrl} target="_blank" rel="noopener noreferrer"><span className="kakao-badge"><KakaoSymbol size={16} /></span> 두고푸드 카카오톡 채널 친구 추가</a>
       )}
@@ -237,7 +684,7 @@ function SellerAccountSheet({ status, onClose }: { status: SellerStatusView; onC
         <button type="button" className="seller-text-button is-danger" onClick={() => setConfirmWithdraw(true)}>회원 탈퇴</button>
       ) : (
         <div className="seller-withdraw-confirm" role="alert">
-          <p>정말 탈퇴할까요? 가입 정보(닉네임·이메일·전화번호 등)가 바로 지워지고 되돌릴 수 없어요.</p>
+          <p>정말 탈퇴할까요? 가입 정보(성함·이메일·휴대폰 번호 등)가 바로 지워지고 되돌릴 수 없어요.</p>
           <div>
             <button type="button" className="seller-text-button" onClick={() => setConfirmWithdraw(false)}>그만두기</button>
             <button type="button" className="seller-danger-button" disabled={busy !== null} onClick={() => void run("withdraw", async () => {
@@ -254,35 +701,35 @@ function SellerAccountSheet({ status, onClose }: { status: SellerStatusView; onC
 function SellerAvatar({ status, size = 28 }: { status: SellerStatusView; size?: number }) {
   const [broken, setBroken] = useState(false);
   const image = status.member?.profileImage;
-  const initial = (status.member?.nickname || "셀").slice(0, 1);
+  const initial = sellerDisplayName(status.member).slice(0, 1);
   return image && !broken
     ? <img className="seller-avatar" src={image} alt="" width={size} height={size} referrerPolicy="no-referrer" onError={() => setBroken(true)} />
     : <span className="seller-avatar is-initial" style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }} aria-hidden="true">{initial}</span>;
 }
 
-// 위 줄 칩(2026-12-19 네 번째 요청 "로그인하는 게 없더라 — 카카오 로그인만"): 로그인 전이면 늘 노란 '로그인'(카카오 키가 아직 없으면
-// 눌렀을 때 '준비 중' 안내) · 가입 마무리 · 내 정보. 관리자·공급사 계정은 그대로 둡니다(가격·메뉴를 다 봄).
-// 상태를 받기 전에는 같은 크기의 빈칸(위 줄이 흔들리지 않게), 받지 못했으면 로그인 칩.
+// 위 줄 칩: 로그인 전이면 늘 '로그인'(누르면 로그인·간편 회원가입 창) · (카카오) 가입 마무리 · 내 정보.
+// 관리자·공급사 계정은 그대로 둡니다(가격·메뉴를 다 봄). 상태를 받기 전에는 같은 크기의 빈칸(위 줄이 흔들리지 않게), 받지 못했으면 로그인 칩.
 export function SellerHeaderChip() {
   const { status, failed } = useSellerStatus();
-  if (!status && !failed) return <span className="seller-chip is-login is-placeholder" aria-hidden="true"><KakaoSymbol size={16} /> <span>로그인</span></span>;
+  if (!status && !failed) return <span className="seller-chip is-login is-placeholder" aria-hidden="true"><UserRound size={16} /> <span>로그인</span></span>;
   if (status?.staff) return null;
   if (status?.member && !status.member.consented) {
-    return <button type="button" className="seller-chip is-pending" onClick={() => openSellerLogin("menu")} aria-label="가입 마무리" title="카카오 회원가입 마무리"><ShieldCheck size={15} aria-hidden="true" /> <span className="seller-chip-text">가입 마무리</span></button>;
+    return <button type="button" className="seller-chip is-pending" onClick={() => openSellerLogin("menu")} aria-label="가입 마무리" title="회원가입 마무리"><ShieldCheck size={15} aria-hidden="true" /> <span className="seller-chip-text">가입 마무리</span></button>;
   }
   if (status?.member) {
+    const name = sellerDisplayName(status.member);
     return (
-      <button type="button" className="seller-chip is-member" onClick={openSellerAccount} aria-label={`${status.member.nickname || "셀러 회원"} 내 정보`} title={`${status.member.nickname || "셀러 회원"} 내 정보`}>
+      <button type="button" className="seller-chip is-member" onClick={openSellerAccount} aria-label={`${name} 내 정보`} title={`${name} 내 정보`}>
         <SellerAvatar status={status} size={24} />
-        <span className="seller-chip-name">{status.member.nickname || "내 정보"}</span>
+        <span className="seller-chip-name">{name}</span>
         <span className="seller-chip-short" aria-hidden="true">내 정보</span>
       </button>
     );
   }
-  return <button type="button" className="seller-chip is-login" onClick={() => openSellerLogin("menu")} aria-label="카카오로 로그인" title="카카오로 1초 회원가입·로그인"><KakaoSymbol size={16} /> <span>로그인</span></button>;
+  return <button type="button" className="seller-chip is-login" onClick={() => openSellerLogin("menu")} aria-label="로그인 · 회원가입" title="로그인 · 카카오 1초 회원가입"><UserRound size={16} aria-hidden="true" /> <span>로그인</span></button>;
 }
 
-// 휴대폰 더보기 칸 맨 위 회원 칸: 로그인 전 = 카카오 1초 가입·로그인 · 가입 마무리 전 = 가입 마무리 · 회원 = 얼굴·닉네임·내 정보
+// 휴대폰 더보기 칸 맨 위 회원 칸: 로그인 전 = 로그인 · 회원가입 · (카카오) 가입 마무리 전 = 가입 마무리 · 회원 = 성함·내 정보
 export function SellerMenuCard({ onPick }: { onPick: () => void }) {
   const { status, failed } = useSellerStatus();
   if (status?.staff || (!status && !failed)) return null;
@@ -295,7 +742,7 @@ export function SellerMenuCard({ onPick }: { onPick: () => void }) {
       <div className="seller-menu-card is-member">
         <SellerAvatar status={status} size={40} />
         <span className="seller-menu-text">
-          <b>{status.member.nickname || "셀러 회원"}님</b>
+          <b>{sellerDisplayName(status.member)}님</b>
           <small>두고푸드 셀러 회원 · 공급가·키워드 분석·백과사전을 모두 볼 수 있어요</small>
         </span>
         <button type="button" className="seller-menu-button is-outline" onClick={pick(openSellerAccount)}>내 정보</button>
@@ -317,23 +764,28 @@ export function SellerMenuCard({ onPick }: { onPick: () => void }) {
   return (
     <div className="seller-menu-card is-guest">
       <span className="seller-menu-text">
-        <b>카카오로 1초 가입·로그인</b>
-        <small>공급가 · 키워드 분석 · 백과사전은 카카오 회원이면 바로 볼 수 있어요</small>
+        <b>로그인 · 회원가입</b>
+        <small>공급가 · 키워드 분석 · 백과사전은 회원이면 바로 볼 수 있어요</small>
       </span>
-      <button type="button" className="seller-menu-button is-kakao" onClick={pick(() => openSellerLogin("menu"))}>
-        <KakaoSymbol size={18} /> 카카오로 시작하기
-      </button>
+      <div className="seller-menu-actions">
+        <button type="button" className="seller-menu-button is-join" onClick={pick(() => openSellerLogin("menu", "login"))}>
+          <UserRound size={17} aria-hidden="true" /> 로그인
+        </button>
+        <button type="button" className="seller-menu-button is-outline" onClick={pick(() => openSellerLogin("menu", "join"))}>회원가입</button>
+      </div>
     </div>
   );
 }
 
 const RESULT_TOASTS: Record<string, { kind: "success" | "info" | "error"; text: string }> = {
   ok: { kind: "success", text: "로그인했어요. 공급가·키워드 분석·백과사전을 모두 볼 수 있어요." },
+  joined: { kind: "success", text: "가입을 마쳤어요! 이제 공급가·키워드 분석·백과사전을 볼 수 있어요." },
+  temp: { kind: "info", text: "임시 비밀번호로 로그인했어요. 위 '내 정보'에서 새 비밀번호로 바꿔 주세요." },
   cancel: { kind: "info", text: "카카오 로그인을 그만뒀어요." },
   blocked: { kind: "error", text: "이용이 막힌 계정이에요. 두고푸드에 문의해 주세요." },
   expired: { kind: "error", text: "로그인 시간이 지났어요. 한 번 더 눌러 주세요." },
   error: { kind: "error", text: "카카오 로그인을 마치지 못했어요. 잠시 뒤 다시 시도해 주세요." },
-  unready: { kind: "info", text: "카카오 로그인 준비 중이에요. 조금만 기다려 주세요." },
+  unready: { kind: "info", text: "카카오 1초 로그인은 아직 준비 중이에요. 아이디로 로그인하거나 회원가입해 주세요." },
   consented: { kind: "success", text: "가입을 마쳤어요! 이제 공급가·키워드 분석·백과사전을 볼 수 있어요." },
   logout: { kind: "info", text: "로그아웃했어요." },
   withdrawn: { kind: "info", text: "탈퇴했어요. 그동안 고마웠어요." }
@@ -349,19 +801,20 @@ function showResultToast(key: string) {
 
 export function SellerAuthHost() {
   const { status } = useSellerStatus();
-  const [login, setLogin] = useState<SellerLoginReason | null>(null);
+  const [login, setLogin] = useState<{ reason: SellerLoginReason; tab?: SellerAuthTab } | null>(null);
   const [consentOpen, setConsentOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const welcome = useRef(false);
+  const tempNote = useRef(false);
 
   useEffect(() => {
     const onLogin = (event: Event) => {
-      const reason = ((event as CustomEvent<SellerLoginReason>).detail ?? "menu") as SellerLoginReason;
+      const request = sellerLoginRequestOf((event as CustomEvent<unknown>).detail);
       // 화면을 다시 그리기 전에도 맞게(입점 신청이 상태를 새로 받은 바로 뒤에 부를 때) 가게의 지금 값을 읽습니다.
       const current = sellerStatusNow();
       if (current?.member && !current.member.consented) setConsentOpen(true);
       else if (current?.member) setAccountOpen(true);
-      else setLogin(reason);
+      else setLogin(request);
     };
     const onAccount = () => setAccountOpen(true);
     window.addEventListener(SELLER_LOGIN_EVENT, onLogin);
@@ -371,26 +824,50 @@ export function SellerAuthHost() {
     else if (result) showResultToast(result);
     const note = takeSellerNote();
     if (note) showResultToast(note);
+    if (note === "temp") tempNote.current = true;
     return () => {
       window.removeEventListener(SELLER_LOGIN_EVENT, onLogin);
       window.removeEventListener(SELLER_ACCOUNT_EVENT, onAccount);
     };
   }, []);
 
-  // 카카오에서 처음 가입하고 돌아오면 가입 마무리 창을 바로 엽니다.
+  // 카카오에서 처음 가입하고 돌아오면 가입 마무리 창을 바로 엽니다. 임시 비밀번호로 들어왔으면 내 정보(비밀번호 바꾸기)를 엽니다.
   useEffect(() => {
-    if (!welcome.current || !status) return;
-    welcome.current = false;
-    if (status.member && !status.member.consented) setConsentOpen(true);
-    else if (status.member) showResultToast("ok");
+    if (!status) return;
+    if (welcome.current) {
+      welcome.current = false;
+      if (status.member && !status.member.consented) setConsentOpen(true);
+      else if (status.member) showResultToast("ok");
+    }
+    if (tempNote.current) {
+      tempNote.current = false;
+      if (status.member?.tempPassword) setAccountOpen(true);
+    }
   }, [status]);
 
   return (
     <>
-      {login && <SellerLoginSheet reason={login} status={status} onClose={() => setLogin(null)} />}
+      {login && <SellerLoginSheet reason={login.reason} initialTab={login.tab} status={status} onClose={() => setLogin(null)} />}
       {consentOpen && status?.member && <SellerConsentSheet status={status} onClose={() => setConsentOpen(false)} />}
       {accountOpen && status?.member?.consented && <SellerAccountSheet status={status} onClose={() => setAccountOpen(false)} />}
     </>
+  );
+}
+
+// 잠금 화면(백과사전 · 키워드 분석) 아래 버튼: '로그인 / 회원가입'(로그인 창 — 맨 위 카카오 1초 로그인) + 처음이면 '회원가입하기'(회원가입 화면).
+// ready가 false면(회원 표가 아직 없는 DB) 누를 수 없게 '회원가입 준비 중'.
+export function SellerJoinActions({ reason, ready = true, className }: { reason: SellerLoginReason; ready?: boolean; className?: string }) {
+  return (
+    <div className={`seller-join-actions${className ? ` ${className}` : ""}`}>
+      <button type="button" className="seller-join-button" onClick={() => openSellerLogin(reason, "login")} disabled={!ready}>
+        <UserRound size={20} aria-hidden="true" /> <span>{ready ? "로그인 / 회원가입" : "회원가입 준비 중이에요"}</span>
+      </button>
+      {ready && (
+        <p className="seller-join-login">
+          처음이세요? <button type="button" onClick={() => openSellerLogin(reason, "join")}>회원가입하기</button>
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -403,10 +880,10 @@ export function PriceLockedBlock({ variant = "card", label }: { variant?: "card"
       <span className="price-locked-icon" aria-hidden="true"><Lock size={variant === "inline" ? 13 : 15} /></span>
       <span className="price-locked-text">
         <b>{label ?? (pending ? "가입 마무리 후 가격이 보여요" : "공급가는 로그인 후 보여요")}</b>
-        {variant !== "inline" && <small>카카오로 1초 회원가입하면 바로 보여요</small>}
+        {variant !== "inline" && <small>로그인·회원가입하면 바로 보여요</small>}
       </span>
       <button type="button" className="price-locked-button" onClick={() => openSellerLogin("price")}>
-        <KakaoSymbol size={14} /> {pending ? "가입 마무리" : "가격 보기"}
+        <UserRound size={14} aria-hidden="true" /> {pending ? "가입 마무리" : "가격 보기"}
       </button>
     </div>
   );

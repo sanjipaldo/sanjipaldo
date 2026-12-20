@@ -21,7 +21,7 @@ process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "suppl
 for (const key of ["RESEND_API_KEY", "SMTP_USER", "SMTP_PASS", "SMTP_HOST", "SMTP_PORT", "MAIL_NOTIFY_TO", "MAIL_FROM"]) delete process.env[key];
 const { default: app } = await import("../_core/create-app");
 const { executeSql } = await import("../_core/db");
-const { applyMigrations, fetchWithAuth, resetDatabase, signUpAndGetToken } = await import("../_test/helpers");
+const { applyMigrations, fetchWithAuth, openSellerGates, resetDatabase, signUpAndGetToken } = await import("../_test/helpers");
 const { startFakeSmtp, decodeMailSubject } = await import("../_test/fake-smtp");
 const onboarding = await import("../services/supplier-onboarding");
 
@@ -59,6 +59,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetDatabase();
+  // 셀러 회원 잠금(가격·입점 신청)은 seller-auth.route.test.ts에서 봅니다.
+  await openSellerGates();
   await executeSql("DELETE FROM partner_deals");
   await executeSql("DELETE FROM sourcing_requests");
   await executeSql("DELETE FROM supplier_accounts");

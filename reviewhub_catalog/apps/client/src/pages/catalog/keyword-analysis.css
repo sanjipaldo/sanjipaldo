@@ -81,6 +81,7 @@
 .kw-locked-body p { margin: 0; color: var(--w-body); font-size: 14.5px; line-height: 1.6; }
 .kw-locked-body p b { color: var(--w-ink); }
 .kw-locked-button { max-width: 360px; margin-top: 6px; }
+.kw-locked-actions { margin-top: 6px; }
 
 .kw-source-notes { display: flex; align-items: flex-start; gap: 10px; padding: 12px 16px; border-radius: 14px; color: var(--w-warning-content); background: var(--w-warning-pale); font-size: 13.5px; line-height: 1.5; }
 .kw-source-notes > svg { flex: none; margin-top: 2px; }

@@ -466,7 +466,7 @@ export function PageFrame({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("doogo:sourcing-open", open);
   }, []);
   const [partnerOpen, setPartnerOpen] = useState(false);
-  // 입점 신청(2026-12-19 네 번째 요청 "입점하는 것조차 회원가입을 하고 신청"): 카카오 키가 있으면 카카오 회원만 —
+  // 입점 신청(2026-12-19 네 번째 요청 "입점하는 것조차 회원가입을 하고 신청"): 회원만(2026-12-20부터 아이디·비밀번호 간편 회원가입) —
   // 로그인 전이면 신청서 대신 로그인 창(가입·로그인하고 돌아오면 주소의 ?open=partner로 신청서가 바로 열림). 서버도 POST /catalog/partner에서 한 번 더 막습니다.
   const { status: sellerStatus } = useSellerStatus();
   const openPartner = useCallback(() => {
@@ -483,7 +483,7 @@ export function PageFrame({ children }: { children: ReactNode }) {
     if (!sellerStatus) return;
     const rest = searchWithoutPartnerOpen(location.search);
     if (rest === null) return;
-    // 카카오에서 처음 가입하고 돌아왔으면 가입 마무리(동의)가 먼저 — 마치면 화면을 새로 열어 다시 여기로 옵니다.
+    // (카카오 키가 있을 때) 카카오에서 처음 가입하고 돌아왔으면 가입 마무리(동의)가 먼저 — 마치면 화면을 새로 열어 다시 여기로 옵니다.
     if (sellerStatus.member && !sellerStatus.member.consented) return;
     if (sellerStatus.canApplyPartner !== false) setPartnerOpen(true);
     // 표시만 지웁니다. # 뒤는 지금 주소창 값(카카오 결과 #seller-login=…은 SellerAuthHost가 이미 지웠음 — 라우터가 기억한 옛 값을 되살리지 않게)
@@ -508,7 +508,7 @@ export function PageFrame({ children }: { children: ReactNode }) {
       {children}
       {/* 팝업(2026-12-14): 관리자 > 팝업 관리에서 '공개 단가표(위탁셀러)'를 고른 게시 중인 팝업 — 첫 화면 뒤에 묻고, 있을 때만 팝업 파일을 받음 */}
       <SitePopupHost audience="public" />
-      {/* 위탁셀러 카카오 1초 회원가입·로그인 창(2026-12-19) */}
+      {/* 위탁셀러 회원가입·로그인 창(2026-12-19 카카오 → 2026-12-20 아이디·비밀번호 간편 회원가입) */}
       <SellerAuthHost />
       <footer className="public-footer">
         <div className="footer-top footer-compact-row">
@@ -816,9 +816,9 @@ function PartnerModal({ onClose, onLoginRequired }: { onClose: () => void; onLog
         body: JSON.stringify(body)
       });
       const payload = (await response.json().catch(() => null)) as { ok?: boolean; data?: { request?: { emailStatus?: string | null } }; error?: { code?: string; message?: string } } | null;
-      // 카카오 회원만 신청할 수 있는데 로그인이 풀렸으면(서버 401) 신청서 대신 로그인 창
+      // 회원만 신청할 수 있는데 로그인이 풀렸으면(서버 401) 신청서 대신 로그인 창
       if (response.status === 401 && payload?.error?.code === "SELLER_LOGIN_REQUIRED") {
-        toast(payload.error.message || "입점 신청은 카카오로 1초 회원가입·로그인한 뒤에 할 수 있어요.");
+        toast(payload.error.message || "입점 신청은 회원가입·로그인한 뒤에 할 수 있어요.");
         onLoginRequired();
         return;
       }

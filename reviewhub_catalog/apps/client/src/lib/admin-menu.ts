@@ -74,7 +74,7 @@ export const ADMIN_MENUS: readonly AdminMenu[] = [
       { section: "purchaseReconcile", label: "출금 대조" }
     ]
   },
-  // 셀러 회원(2026-12-19 관리자 요청 "위탁셀러 관리하는 회원 메뉴를 따로"): 카카오 1초 회원가입 회원 · 가격/키워드 분석 잠금 · 마케팅 동의 엑셀
+  // 셀러 회원(2026-12-19 관리자 요청 "위탁셀러 관리하는 회원 메뉴를 따로"): 간편 회원가입(아이디·비밀번호, 2026-12-20) 회원 · 가격/키워드 분석 잠금 · 마케팅 동의 엑셀
   { key: "members", label: "셀러 회원", group: "operations", pages: [{ section: "members", label: "셀러 회원" }] },
   {
     key: "notices",

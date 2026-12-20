@@ -112,7 +112,7 @@ describe("위 줄 화면(PublicHeader)", () => {
     expect(mall.getAttribute("target")).toBe("_blank");
     // 예전 위 줄 '공식홈페이지' 버튼은 공급사 ▾ 안으로
     expect(screen.queryByRole("link", { name: /공식홈페이지/ })).toBeNull();
-    expect(await screen.findByRole("button", { name: "카카오로 로그인" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "로그인 · 회원가입" })).toBeTruthy();
   });
 
   it("판매 도구 ▾: 펼치면 네 메뉴 · Esc로 닫고 버튼으로 돌아감 · 바깥을 누르면 닫힘", async () => {

@@ -1,57 +1,126 @@
-/* 위탁셀러 카카오 1초 회원가입·로그인(2026-12-19): 위 줄 칩 · 로그인/가입 마무리/내 정보 창 · 가격 잠금 칸 */
+/* 위탁셀러 회원가입·로그인(2026-12-19 카카오 1초 회원가입 → 2026-12-20 아이디·비밀번호 간편 회원가입):
+   위 줄 칩 · 로그인/간편 회원가입 창 · (카카오) 가입 마무리 창 · 내 정보 · 가격 잠금 칸.
+   다크 모드 색은 postcss-doogo-dark가 저절로 만들고, 아래 html[data-theme="dark"] 규칙만 손으로 정했습니다. */
 
 /* 위 줄 칩 */
 .seller-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 6px 12px; border: 1px solid #d8dcd5; border-radius: 999px; color: #0e0f0c; background: #ffffff; font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
 .seller-chip:hover { border-color: #b8beb3; background: #f2f4f1; }
 .seller-chip:focus-visible { outline: 3px solid #9fe870; outline-offset: 2px; }
-.seller-chip.is-login { border-color: #f5d800; color: #191600; background: #fee500; }
-.seller-chip.is-login:hover { background: #f8dc00; }
+/* 로그인: 옆 '도매몰'(연두)과 나란히 보여 짙은 초록 */
+.seller-chip.is-login { border-color: #163300; color: #ffffff; background: #163300; }
+.seller-chip.is-login:hover { border-color: #0d2100; background: #0d2100; }
 .seller-chip.is-pending { border-color: #f0c64a; color: #4a3b1c; background: #fff4c2; }
 .seller-chip.is-member { padding: 4px 12px 4px 4px; }
 .seller-chip-name { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
 .seller-avatar { display: inline-block; flex: 0 0 auto; border-radius: 50%; object-fit: cover; background: #e2f6d5; }
 .seller-avatar.is-initial { display: inline-flex; align-items: center; justify-content: center; color: #163300; font-weight: 800; }
 .kakao-symbol { flex: 0 0 auto; }
+html[data-theme="dark"] .seller-chip.is-login { border-color: #9fe870; color: #9fe870; background: transparent; }
+html[data-theme="dark"] .seller-chip.is-login:hover { border-color: #b8f08f; color: #b8f08f; background: rgba(159, 232, 112, .12); }
 
 /* 창(PC 가운데 · 휴대폰 아래에서 올라오는 시트) */
 .seller-sheet-backdrop { position: fixed; z-index: 1200; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(14, 15, 12, .48); }
-.seller-sheet { position: relative; display: flex; flex-direction: column; gap: 14px; width: min(440px, 100%); max-height: calc(100dvh - 40px); overflow-y: auto; padding: 30px 26px 24px; border-radius: 24px; color: #0e0f0c; background: #ffffff; box-shadow: 0 24px 60px rgba(14, 15, 12, .25); overscroll-behavior: contain; }
+.seller-sheet { position: relative; display: flex; flex-direction: column; gap: 14px; width: min(460px, 100%); max-height: calc(100dvh - 40px); overflow-y: auto; padding: 30px 26px 24px; border-radius: 24px; color: #0e0f0c; background: #ffffff; box-shadow: 0 24px 60px rgba(14, 15, 12, .25); overscroll-behavior: contain; }
 .seller-sheet:focus { outline: none; }
-.seller-sheet-close { position: absolute; top: 14px; right: 14px; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border: 0; border-radius: 999px; color: #454745; background: #f2f4f1; cursor: pointer; }
+/* 창 안 칸은 줄어들지 않고 창이 스크롤(휴대폰에서 내 정보·간편 회원가입이 화면보다 길 때 칸이 눌려 잘리지 않게) */
+.seller-sheet > * { flex-shrink: 0; }
+/* 한글은 띄어쓰기에서만 줄바꿈(긴 이메일 등은 그래도 칸 안에서 줄바꿈) */
+.seller-sheet { word-break: keep-all; overflow-wrap: break-word; }
+.seller-sheet-close { position: absolute; top: 14px; right: 14px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border: 0; border-radius: 999px; color: #454745; background: #f2f4f1; cursor: pointer; }
 .seller-sheet-close:hover { background: #e8ebe6; }
 .seller-sheet-eyebrow { align-self: flex-start; padding: 4px 10px; border-radius: 999px; color: #163300; background: #e2f6d5; font-size: 12px; font-weight: 800; }
 .seller-sheet h2 { margin: 0; padding-right: 36px; font-size: 23px; font-weight: 800; line-height: 1.35; letter-spacing: -.02em; }
 .seller-sheet-lead { margin: -4px 0 0; color: #454745; font-size: 14.5px; line-height: 1.55; }
-.seller-sheet-note { margin: -4px 0 0; color: #868685; font-size: 12.5px; line-height: 1.55; text-align: center; }
 
-.seller-benefits { display: grid; gap: 10px; margin: 2px 0 4px; padding: 14px; border-radius: 16px; list-style: none; background: #f2f4f1; }
-.seller-benefits li { display: flex; align-items: center; gap: 12px; }
-.seller-benefits li > span:last-child { display: grid; gap: 2px; }
-.seller-benefits b { font-size: 14.5px; }
-.seller-benefits small { color: #454745; font-size: 12.5px; line-height: 1.45; }
-.seller-benefit-icon { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 12px; }
-.seller-benefit-icon.is-keyword { color: #0b5cad; background: #dcebfb; }
-.seller-benefit-icon.is-price { color: #054d28; background: #d9f2dc; }
-.seller-benefit-icon.is-news { color: #8a4b00; background: #ffecc7; }
-.seller-benefit-icon.is-book { color: #5b34a6; background: #ece4fb; }
+/* 로그인 창(2026-12-20 두 번째 요청 — KeepGrow 레이아웃): 로고 · 까닭 알림 · 카카오 1초 · 가입 혜택 배너 · 또는 · 기존 회원 로그인 · 회원가입하기 */
+.seller-sheet-logo { align-self: center; width: auto; height: 30px; margin: -8px 0 0; }
+.seller-reason { display: inline-flex; align-self: flex-start; align-items: center; gap: 6px; margin: 0; padding: 6px 12px; border-radius: 999px; color: #163300; background: #eef8e6; font-size: 12.5px; font-weight: 800; line-height: 1.4; }
+.seller-reason svg { flex: 0 0 auto; }
+.seller-kakao-block { display: grid; gap: 8px; }
+.seller-kakao-note { margin: 0; padding: 10px 12px; border-radius: 10px; color: #4a3b1c; background: #fff7d6; font-size: 13px; font-weight: 700; line-height: 1.5; }
+.seller-perk-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 16px; background: linear-gradient(120deg, #e9f7df 0%, #f4fbee 55%, #e5f2ff 100%); }
+.seller-perk-copy { display: grid; gap: 2px; min-width: 0; }
+.seller-perk-copy small { color: #2c6a0a; font-size: 12px; font-weight: 800; }
+.seller-perk-copy b { color: #0e0f0c; font-size: 16px; font-weight: 900; line-height: 1.35; letter-spacing: -.02em; }
+.seller-perk-copy span { color: #5c5f58; font-size: 12.5px; font-weight: 600; }
+.seller-perk-art { position: relative; flex: 0 0 auto; width: 106px; height: 56px; }
+.seller-perk-art .p3d { position: absolute; width: 44px; height: 44px; }
+.seller-perk-art .is-1 { top: 10px; left: 0; }
+.seller-perk-art .is-2 { top: 0; left: 31px; }
+.seller-perk-art .is-3 { top: 12px; left: 62px; }
+.seller-login-block { display: grid; gap: 12px; }
+.seller-member-pill { justify-self: start; display: inline-flex; align-items: center; min-height: 32px; padding: 6px 14px; border-radius: 999px; color: #ffffff; background: #0e0f0c; font-size: 13px; font-weight: 800; }
+.seller-join-cta { display: grid; gap: 8px; padding-top: 14px; border-top: 1px dashed #dfe3db; }
+.seller-join-cta > span { color: #686b66; font-size: 13px; font-weight: 700; text-align: center; }
+.seller-join-cta .seller-outline-button { min-height: 50px; font-size: 15.5px; font-weight: 800; }
+.seller-back { align-self: flex-start; display: inline-flex; align-items: center; gap: 2px; margin: -10px 0 -4px -8px; padding: 6px 10px 6px 4px; border: 0; border-radius: 10px; color: #454745; background: transparent; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; }
+.seller-back:hover { background: #f2f4f1; }
+.seller-back:focus-visible { outline: 3px solid #9fe870; outline-offset: 1px; }
+.seller-login-sheet .seller-join-login { text-align: center; }
+html[data-theme="dark"] .seller-reason { color: #c6f6a3; background: #1b2a1c; }
+html[data-theme="dark"] .seller-kakao-note { color: #f3d58a; background: #2b2412; }
+html[data-theme="dark"] .seller-perk-banner { background: linear-gradient(120deg, #18251a 0%, #172131 100%); }
+html[data-theme="dark"] .seller-perk-copy small { color: #9fe870; }
+html[data-theme="dark"] .seller-perk-copy b { color: #f1f4f8; }
+html[data-theme="dark"] .seller-perk-copy span { color: #a9b4c3; }
+html[data-theme="dark"] .seller-member-pill { color: #0e0f0c; background: #e7ecf3; }
+html[data-theme="dark"] .seller-join-cta { border-top-color: #2a3446; }
+html[data-theme="dark"] .seller-back { color: #c3cbd6; }
+html[data-theme="dark"] .seller-back:hover { background: #1a2331; }
+.seller-auth-wait { margin: 0; padding: 14px; border-radius: 12px; color: #4a3b1c; background: #fff4c2; font-size: 14px; font-weight: 700; line-height: 1.5; text-align: center; }
+
+/* 입력 칸 */
+.seller-auth-form { display: grid; gap: 12px; }
+.seller-field { display: grid; gap: 5px; min-width: 0; }
+.seller-field > label { color: #0e0f0c; font-size: 13px; font-weight: 800; }
+.seller-field input { box-sizing: border-box; width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid #cfd4ca; border-radius: 12px; color: #0e0f0c; background: #ffffff; font: inherit; font-size: 16px; line-height: 1.3; transition: border-color .15s ease, box-shadow .15s ease; }
+.seller-field input::placeholder { color: #a3a7a0; }
+.seller-field input:focus { border-color: #163300; outline: none; box-shadow: 0 0 0 3px rgba(159, 232, 112, .5); }
+.seller-field.is-error input { border-color: #d03238; }
+.seller-field.is-error input:focus { box-shadow: 0 0 0 3px rgba(208, 50, 56, .18); }
+.seller-field.is-ok input { border-color: #2ead4b; }
+.seller-field-note { margin: 0; color: #868685; font-size: 12.5px; line-height: 1.45; }
+.seller-field-note.is-error { color: #c4262e; font-weight: 700; }
+.seller-field-note.is-ok { display: flex; align-items: center; gap: 4px; color: #1f7a37; font-weight: 700; }
+.seller-field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.seller-password { position: relative; display: block; }
+.seller-password input { padding-right: 50px; }
+.seller-password-toggle { position: absolute; top: 50%; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 40px; border: 0; border-radius: 10px; color: #686b66; background: transparent; cursor: pointer; transform: translateY(-50%); }
+.seller-password-toggle:hover { color: #0e0f0c; background: #f2f4f1; }
+.seller-password-toggle:focus-visible { outline: 3px solid #9fe870; outline-offset: 0; }
+/* 사람에게는 보이지 않는 칸(자동 가입 프로그램 막기) */
+.seller-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.seller-form-error { margin: 0; padding: 10px 12px; border-radius: 10px; color: #a72027; background: #fde8e8; font-size: 13.5px; font-weight: 700; line-height: 1.5; }
+.seller-auth-help { margin: 0; color: #686b66; font-size: 12.5px; line-height: 1.6; text-align: center; }
+.seller-auth-help a { color: #163300; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+
+/* 카카오(키가 있을 때만) */
+.seller-auth-or { display: flex; align-items: center; gap: 10px; color: #868685; font-size: 12px; font-weight: 600; }
+.seller-auth-or::before, .seller-auth-or::after { content: ""; flex: 1 1 auto; height: 1px; background: #e2e5df; }
 
 /* 카카오 버튼(카카오 디자인 가이드: 노란 바탕 #FEE500 · 검은 말풍선 · 85% 검은 글자) */
 .kakao-login-button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 54px; padding: 12px 18px; border: 0; border-radius: 12px; color: rgba(0, 0, 0, .85); background: #fee500; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; transition: filter .15s ease; }
+.kakao-login-button.is-compact { min-height: 48px; font-size: 15px; }
+/* 로그인 창 카카오 버튼: 말풍선은 왼쪽 끝, 글자는 가운데(아주 좁은 화면은 말풍선을 글자 옆으로) */
+.seller-kakao-quick { position: relative; padding-right: 46px; padding-left: 46px; }
+.seller-kakao-quick .kakao-symbol { position: absolute; top: 50%; left: 18px; transform: translateY(-50%); }
 .kakao-login-button:hover:not(:disabled) { filter: brightness(.97); }
 .kakao-login-button:disabled { cursor: default; opacity: .6; }
 .kakao-login-button .kakao-symbol { color: #000000; }
 html[data-theme="dark"] .kakao-login-button { color: rgba(0, 0, 0, .85); background: #fee500; }
 html[data-theme="dark"] .kakao-login-button .kakao-symbol { color: #000000; }
-html[data-theme="dark"] .seller-chip.is-login { border-color: #f5d800; color: #191600; background: #fee500; }
 
-/* 가입 마무리(동의) */
-.seller-consent-all { display: flex; align-items: center; gap: 10px; padding: 14px; border: 1px solid #d8dcd5; border-radius: 14px; font-size: 15px; font-weight: 800; cursor: pointer; }
+/* 동의(간편 회원가입 · 카카오 가입 마무리) */
+.seller-consents { display: grid; gap: 4px; }
+.seller-consent-all { display: flex; align-items: center; gap: 10px; padding: 13px 14px; border: 1px solid #d8dcd5; border-radius: 14px; font-size: 15px; font-weight: 800; cursor: pointer; }
+.seller-consents.is-error .seller-consent-all { border-color: #d03238; }
 .seller-consent-all small { color: #868685; font-size: 12.5px; font-weight: 600; }
 .seller-consent-all input, .seller-consent-row input { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; accent-color: #163300; }
-.seller-consent-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.seller-consent-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 4px; }
+.seller-consent-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.seller-consent-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 4px; }
 .seller-consent-row label { display: flex; flex: 1 1 auto; align-items: flex-start; gap: 10px; min-width: 0; font-size: 14px; font-weight: 700; line-height: 1.4; cursor: pointer; }
 .seller-consent-row label > span { display: grid; gap: 2px; min-width: 0; }
+.seller-consent-title { display: block; }
 .seller-consent-row label small { color: #868685; font-size: 12px; font-weight: 500; }
 .seller-consent-row em { font-style: normal; }
 .seller-consent-row em.is-required { color: #0b5cad; }
@@ -61,7 +130,8 @@ html[data-theme="dark"] .seller-chip.is-login { border-color: #f5d800; color: #1
 .is-open .seller-consent-more svg { transform: rotate(180deg); }
 .seller-consent-detail { display: grid; gap: 6px; margin: 0 4px 8px 34px; padding: 12px 14px; border-radius: 12px; color: #454745; background: #f2f4f1; font-size: 12.5px; line-height: 1.55; list-style: disc inside; }
 
-.seller-primary-button { min-height: 52px; padding: 12px 18px; border: 0; border-radius: 12px; color: #163300; background: #9fe870; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; }
+.seller-primary-button { min-height: 52px; padding: 12px 18px; border: 0; border-radius: 12px; color: #163300; background: #9fe870; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; transition: filter .15s ease; }
+.seller-primary-button:hover:not(:disabled) { filter: brightness(.97); }
 .seller-primary-button:disabled { cursor: default; color: #868685; background: #e8ebe6; }
 .seller-text-button { align-self: center; padding: 8px 12px; border: 0; border-radius: 8px; color: #454745; background: transparent; font: inherit; font-size: 13.5px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .seller-text-button.is-danger { color: #a72027; }
@@ -74,6 +144,13 @@ html[data-theme="dark"] .seller-chip.is-login { border-color: #f5d800; color: #1
 .seller-account-head h2 { padding-right: 0; font-size: 20px; }
 .seller-account-head p { margin: 2px 0 0; color: #454745; font-size: 13.5px; word-break: break-all; }
 .seller-account-head p small { color: #868685; font-size: 12.5px; }
+.seller-temp-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 12px 14px; border-radius: 12px; color: #4a3b1c; background: #fff4c2; font-size: 13.5px; font-weight: 700; line-height: 1.5; }
+.seller-temp-note svg { flex: 0 0 auto; margin-top: 2px; }
+.seller-account-info { display: grid; margin: 0; border: 1px solid #e2e5df; border-radius: 14px; overflow: hidden; }
+.seller-account-info > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 11px 14px; }
+.seller-account-info > div + div { border-top: 1px solid #eef0ec; }
+.seller-account-info dt { flex: 0 0 auto; color: #686b66; font-size: 13px; font-weight: 700; }
+.seller-account-info dd { min-width: 0; margin: 0; font-size: 14px; font-weight: 700; text-align: right; word-break: break-all; }
 .seller-account-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid #d8dcd5; border-radius: 14px; }
 .seller-account-row > span { display: grid; gap: 2px; }
 .seller-account-row b { font-size: 14.5px; }
@@ -83,11 +160,29 @@ html[data-theme="dark"] .seller-chip.is-login { border-color: #f5d800; color: #1
 .seller-switch.is-on { background: #2ead4b; }
 .seller-switch.is-on > span { transform: translateX(22px); }
 .seller-switch:disabled { opacity: .6; }
+.seller-password-box { display: grid; gap: 10px; padding: 14px; border: 1px solid #d8dcd5; border-radius: 14px; }
+.seller-password-box > b { font-size: 14.5px; }
+.seller-password-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.seller-password-actions .seller-primary-button { min-height: 46px; padding: 10px 18px; font-size: 15px; }
 .seller-channel-link { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border-radius: 12px; color: #191600; background: #fff7b3; font-size: 14.5px; font-weight: 800; text-decoration: none; }
 .kakao-badge { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 8px; color: #000000; background: #fee500; }
 .seller-withdraw-confirm { display: grid; gap: 10px; padding: 14px; border-radius: 14px; color: #a72027; background: #fde8e8; font-size: 13.5px; line-height: 1.5; }
 .seller-withdraw-confirm p { margin: 0; }
 .seller-withdraw-confirm div { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+/* 잠금 화면(백과사전 · 키워드 분석) 버튼: 간편 회원가입 + 이미 회원이면 로그인 */
+.seller-join-actions { display: grid; justify-items: center; gap: 8px; width: 100%; }
+.seller-join-button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; max-width: 380px; min-height: 54px; padding: 12px 18px; border: 0; border-radius: 12px; color: #ffffff; background: #163300; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; transition: background .15s ease; }
+.seller-join-button:hover:not(:disabled) { background: #0d2100; }
+.seller-join-button:focus-visible { outline: 3px solid #9fe870; outline-offset: 2px; }
+.seller-join-button:disabled { cursor: default; color: #868685; background: #e8ebe6; }
+.seller-join-login { margin: 0; color: #686b66; font-size: 13.5px; }
+.seller-join-login button { padding: 4px 4px; border: 0; color: #163300; background: transparent; font: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+html[data-theme="dark"] .seller-join-button { color: #163300; background: #9fe870; }
+html[data-theme="dark"] .seller-join-button:hover:not(:disabled) { background: #b8f08f; }
+html[data-theme="dark"] .seller-join-button:disabled { color: #8b95a3; background: #232d3c; }
+html[data-theme="dark"] .seller-join-login { color: #a9b4c3; }
+html[data-theme="dark"] .seller-join-login button { color: #c6f6a3; }
 
 /* 가격 잠금 칸 */
 .price-locked { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px dashed #c5cbc0; border-radius: 14px; color: #0e0f0c; background: #f7f8f6; }
@@ -95,9 +190,9 @@ html[data-theme="dark"] .seller-chip.is-login { border-color: #f5d800; color: #1
 .price-locked-text { display: grid; flex: 1 1 auto; gap: 1px; min-width: 0; }
 .price-locked-text b { font-size: 13.5px; font-weight: 800; }
 .price-locked-text small { color: #868685; font-size: 11.5px; line-height: 1.4; }
-.price-locked-button { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; min-height: 36px; padding: 6px 12px; border: 0; border-radius: 999px; color: rgba(0, 0, 0, .85); background: #fee500; font: inherit; font-size: 12.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
-.price-locked-button .kakao-symbol { color: #000000; }
-html[data-theme="dark"] .price-locked-button { color: rgba(0, 0, 0, .85); background: #fee500; }
+.price-locked-button { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; min-height: 36px; padding: 6px 12px; border: 0; border-radius: 999px; color: #163300; background: #9fe870; font: inherit; font-size: 12.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.price-locked-button:hover { filter: brightness(.97); }
+html[data-theme="dark"] .price-locked-button { color: #163300; background: #9fe870; }
 .price-locked.is-inline { padding: 6px 8px; border-style: solid; border-radius: 10px; }
 .price-locked.is-inline .price-locked-icon { width: 24px; height: 24px; border-radius: 7px; }
 .price-locked.is-inline .price-locked-text b { font-size: 12.5px; }
@@ -108,27 +203,36 @@ html[data-theme="dark"] .price-locked-button { color: rgba(0, 0, 0, .85); backgr
   .seller-chip { min-height: 34px; padding: 5px 10px; font-size: 12px; }
   .seller-chip.is-member { padding: 3px 10px 3px 3px; }
   .seller-chip-name { max-width: 5.5em; }
-  /* 휴대폰 위 줄(로고 · 공급사 · 도매몰 · 로그인): 2026-12-19 네 번째 요청부터 로그인은 카카오 말풍선 + '로그인' 글자(다크 모드 버튼은 더보기 칸으로) —
-     얼굴·가입 마무리는 동그란 칸만. 아주 좁은 화면(~340px)은 로그인도 말풍선만 */
+  /* 휴대폰 위 줄(로고 · 공급사 · 도매몰 · 로그인): 로그인은 사람 그림 + '로그인' 글자 — 얼굴·가입 마무리는 동그란 칸만.
+     아주 좁은 화면(~340px)은 로그인도 그림만 */
   .public-header .seller-chip.is-login { gap: 4px; height: 34px; min-height: 34px; padding: 0 10px 0 9px; }
   .public-header .seller-chip.is-member { padding: 2px; }
   .public-header .seller-chip.is-member .seller-chip-name { display: none; }
   .public-header .seller-chip.is-pending { justify-content: center; width: 34px; padding: 0; }
   .public-header .seller-chip.is-pending .seller-chip-text { display: none; }
   .seller-sheet-backdrop { align-items: flex-end; padding: 0; }
-  .seller-sheet { width: 100%; max-height: calc(100dvh - 24px); padding: 26px 18px calc(20px + env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; }
+  .seller-sheet { width: 100%; max-height: calc(100dvh - 24px); padding: 24px 18px calc(20px + env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; }
   .seller-sheet h2 { font-size: 21px; }
-  /* 혜택 네 줄(공급가·키워드·백과사전·소식)도 휴대폰 한 화면에 */
   .seller-login-sheet { gap: 12px; }
-  .seller-login-sheet .seller-benefits { gap: 8px; padding: 12px; }
-  .seller-login-sheet .seller-benefit-icon { width: 34px; height: 34px; border-radius: 11px; }
-  .seller-login-sheet .seller-benefits b { font-size: 14px; }
+  .seller-login-sheet .seller-sheet-lead { font-size: 14px; }
   .price-locked { padding: 10px; }
   .price-locked-text small { display: none; }
 }
 
+@media (max-width: 400px) {
+  .seller-field-pair { grid-template-columns: 1fr; }
+}
 @media (max-width: 380px) {
   .price-locked-button { padding: 6px 10px; }
+  .seller-perk-art { width: 88px; }
+  .seller-perk-art .p3d { width: 38px; height: 38px; }
+  .seller-perk-art .is-2 { left: 25px; }
+  .seller-perk-art .is-3 { left: 50px; }
+  .seller-perk-copy b { font-size: 15px; }
+}
+@media (max-width: 360px) {
+  .seller-kakao-quick { padding-right: 14px; padding-left: 14px; }
+  .seller-kakao-quick .kakao-symbol { position: static; transform: none; }
 }
 @media (max-width: 340px) {
   .public-header .seller-chip.is-login { justify-content: center; width: 34px; padding: 0; }
@@ -139,23 +243,23 @@ html[data-theme="dark"] .price-locked-button { color: rgba(0, 0, 0, .85); backgr
 
 /* 휴대폰 더보기 칸 맨 위 회원 칸(SellerMenuCard) */
 .seller-menu-card { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 16px; color: #0e0f0c; background: #f2f4f1; }
-.seller-menu-card.is-guest { flex-wrap: wrap; border: 1px solid #f3dc3a; background: #fff8c9; }
+.seller-menu-card.is-guest { flex-wrap: wrap; border: 1px solid #cfe9bd; background: #f1fae9; }
 .seller-menu-card.is-pending { border: 1px solid #f0c64a; background: #fff4c2; }
 .seller-menu-text { display: grid; flex: 1 1 180px; gap: 2px; min-width: 0; }
 .seller-menu-text b { font-size: 14.5px; font-weight: 800; letter-spacing: -.02em; }
 .seller-menu-text small { color: #5c5f58; font-size: 12px; font-weight: 500; line-height: 1.4; }
 .seller-menu-icon { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; color: #4a3b1c; background: #ffe9a3; }
+.seller-menu-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; width: 100%; }
 .seller-menu-button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 8px 14px; border: 0; border-radius: 12px; font: inherit; font-size: 13.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
-.seller-menu-button.is-kakao { width: 100%; min-height: 46px; color: rgba(0, 0, 0, .85); background: #fee500; font-size: 15px; }
-.seller-menu-button.is-kakao .kakao-symbol { color: #000000; }
+.seller-menu-actions .seller-menu-button { min-height: 46px; }
+.seller-menu-button.is-join { color: #ffffff; background: #163300; font-size: 15px; }
 .seller-menu-button.is-pending { color: #4a3b1c; background: #ffd75e; }
 .seller-menu-button.is-outline { border: 1px solid #d8dcd5; color: #0e0f0c; background: #ffffff; }
 html[data-theme="dark"] .seller-menu-card { color: #e7ecf3; background: #172131; }
-html[data-theme="dark"] .seller-menu-card.is-guest { border-color: #6b5f12; background: #2a2710; }
+html[data-theme="dark"] .seller-menu-card.is-guest { border-color: #2f4a1f; background: #18251a; }
 html[data-theme="dark"] .seller-menu-card.is-pending { border-color: #6b5a1c; background: #2a2412; }
 html[data-theme="dark"] .seller-menu-text small { color: #a9b4c3; }
-html[data-theme="dark"] .seller-menu-button.is-kakao { color: rgba(0, 0, 0, .85); background: #fee500; }
-html[data-theme="dark"] .seller-menu-button.is-kakao .kakao-symbol { color: #000000; }
+html[data-theme="dark"] .seller-menu-button.is-join { color: #163300; background: #9fe870; }
 html[data-theme="dark"] .seller-menu-button.is-pending { color: #2a2412; background: #ffd75e; }
 html[data-theme="dark"] .seller-menu-button.is-outline { border-color: #33415a; color: #e7ecf3; background: #1a2331; }
 
@@ -164,7 +268,7 @@ html[data-theme="dark"] .seller-menu-button.is-outline { border-color: #33415a; 
 .product-card .price-locked { margin: 2px 0 2px; }
 .product-options-section .price-locked.is-panel { margin-top: 10px; }
 
-/* 공개 위 줄 로그인 칩(2026-12-19): PC(1051px~)에서는 로그인한 셀러를 첫 글자 동그라미 + '내 정보'로(닉네임은 누르면 보이는 창에).
+/* 공개 위 줄 로그인 칩(2026-12-19): PC(1051px~)에서는 로그인한 셀러를 첫 글자 동그라미 + '내 정보'로(성함은 누르면 보이는 창에).
    위 메뉴 · 공급사 · 도매몰 버튼 크기는 components/public-nav/public-nav.css(2026-12-19 위 메뉴 정리).
    CSS 불러오는 순서와 상관없이 이기도록 .public-header 를 앞에 붙입니다. */
 .seller-chip-short { display: none; }

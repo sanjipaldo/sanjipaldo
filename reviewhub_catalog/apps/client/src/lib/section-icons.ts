@@ -36,7 +36,7 @@ export const ADMIN_SECTION_ICONS = {
   bankAccount: { name: "inbox-tray", tone: "violet" },
   supplierRequests: { name: "clipboard", tone: "violet" },
   sourcing: { name: "handshake", tone: "violet" },
-  // 셀러 회원(2026-12-19): 카카오로 가입한 위탁셀러 회원이라 신분증 그림
+  // 셀러 회원(2026-12-19): 가입한 위탁셀러 회원이라 신분증 그림
   members: { name: "id-card", tone: "teal" },
   notices: { name: "loudspeaker", tone: "teal" },
   // 팝업 관리(2026-12-14): 화면 위에 뜨는 팝업이라 휴대폰 그림

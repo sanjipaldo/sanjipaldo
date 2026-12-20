@@ -16,7 +16,7 @@ keywordRouter.get("/analyze", async (c) => {
   if (!access.canUseKeyword) {
     return c.json(apiFailure("SELLER_LOGIN_REQUIRED", access.member && !access.loggedIn
       ? "가입 마무리(약관 동의)를 하면 바로 쓸 수 있어요."
-      : "카카오로 1초 회원가입·로그인하면 키워드 분석을 쓸 수 있어요."), 401);
+      : "회원가입·로그인하면 키워드 분석을 쓸 수 있어요."), 401);
   }
   const keyword = cleanKeyword(c.req.query("q"));
   if (!keywordKeyOf(keyword)) return c.json(apiFailure("INVALID_INPUT", "분석할 검색어를 넣어 주세요."), 400);
