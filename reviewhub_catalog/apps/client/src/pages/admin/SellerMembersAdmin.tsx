@@ -229,7 +229,7 @@ export function SellerMembersAdmin() {
     if (!view) return;
     // 가격·백과사전·입점 신청 잠금은 회원 표가 있을 때만 실제로 걸려요(서버 sellerAccess — 046 전 DB면 아무도 가입할 수 없어서) — 표가 없으면 켜 두기만 하고 묻지 않음
     if (patch.prices && view.ready && !window.confirm("가격을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 공급가·가격변동·엑셀 받기가 '로그인 후'로 바뀌어요.")) return;
-    if (patch.encyclopedia && view.ready && !window.confirm("백과사전을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 백과사전 대신 '1분 간편 회원가입' 안내가 보여요.")) return;
+    if (patch.encyclopedia && view.ready && !window.confirm("백과사전을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 백과사전 대신 '회원만 볼 수 있어요' 안내와 '로그인 / 회원가입' 버튼이 보여요.")) return;
     setGateBusy(true);
     try {
       const data = await readData<{ gate: SellerGateSettings }>(await apiFetch("/seller-auth/admin/settings", {
@@ -324,7 +324,7 @@ export function SellerMembersAdmin() {
               checked={view.gate.encyclopedia}
               busy={gateBusy}
               title="백과사전은 로그인한 셀러만"
-              description="농축수산·건강식품 백과사전 전체예요. 켜면 로그인하지 않은 사람에게는 '1분 간편 회원가입' 안내가 보여요(검색엔진도 백과사전 글을 볼 수 없어요)."
+              description="농축수산·건강식품 백과사전 전체예요. 켜면 로그인하지 않은 사람에게는 '회원만 볼 수 있어요' 안내와 '로그인 / 회원가입' 버튼이 보여요(검색엔진도 백과사전 글을 볼 수 없어요)."
               onChange={(value) => void saveGate({ encyclopedia: value })}
             />
             <GateSwitch
