@@ -1,12 +1,22 @@
 // 카카오 1초 회원가입·로그인(2026-12-19) — 카카오 로그인 REST API(인가 코드 → 토큰 → 사용자 정보).
 // 관리자 로그인(apps/server/_core/auth.ts, Better Auth)은 건드리지 않고 이 파일과 routes/seller-auth.route.ts가 따로 합니다.
 // 키는 Vercel 환경 변수에만 둡니다(코드·문서·로그·DB에 넣지 않음):
-//   KAKAO_REST_API_KEY(필수) · KAKAO_CLIENT_SECRET(카카오 디벨로퍼스 > 보안에서 '사용함'이면) ·
+//   KAKAO_REST_API_KEY(필수, [앱] > [플랫폼 키] > [REST API 키]) ·
+//   KAKAO_CLIENT_SECRET(필수, 같은 화면 [클라이언트 시크릿] — 카카오가 REST API 키마다 기본으로 켜 두어 토큰을 받을 때 꼭 보내야 함) ·
 //   KAKAO_REDIRECT_URI(선택, 없으면 접속한 주소 + /api/seller-auth/kakao/callback) ·
-//   KAKAO_CHANNEL_ID(선택, 두고푸드 카카오톡 채널 공개 ID '_abcd' — 친구 추가 링크·친구 관계 확인) ·
-//   KAKAO_ADMIN_KEY(선택, 회원 탈퇴 때 카카오 연결 끊기)
+//   KAKAO_CHANNEL_ID(선택, 두고푸드 카카오톡 채널 프로필 ID '_abcd' — 친구 추가 링크·친구 관계 확인) ·
+//   KAKAO_ADMIN_KEY(선택, [앱] > [어드민 키]의 대표 키 — 회원 탈퇴 때 카카오 연결 끊기 · 채널 웹훅 확인 · 채널 친구 다시 확인)
 // 카카오가 넘겨 주는 값(닉네임·이메일·이름·전화번호·성별·연령대)은 카카오 디벨로퍼스 [동의항목]에 켠 것만 옵니다 —
 // 그래서 scope를 따로 보내지 않고(설정하지 않은 항목을 보내면 카카오가 KOE205로 거절), 받은 값만 저장합니다.
+//
+// 가입 순간 두고푸드 채널 친구(2026-12-20 관리자 요청 "1초 회원가입을 하는 순간 두고푸드 카카오 채널 친구가 자동으로"):
+// 카카오 디벨로퍼스에서 앱에 두고푸드 채널(비즈니스 채널)을 연결하고 [카카오 로그인] > [동의항목] > [대표 채널]로 고르면
+// 카카오 동의 화면에 '카카오톡 채널 추가' 항목이 나오고, 사용자가 동의하면 가입과 함께 채널 친구가 됩니다(카카오 공식 문서
+// '카카오톡 채널 > 이해하기'). 채널 추가는 사용자가 고르는 항목이라 서버가 대신 친구로 만들 수는 없습니다.
+// 서버는 ① 가입·로그인 때 친구 관계를 읽어 저장하고(fetchKakaoChannelRelation — [카카오톡 채널 추가 상태 및 내역(plusfriends)] 동의 필요)
+// ② 나중에 채널을 추가·차단하면 카카오가 보내는 '카카오톡 채널 웹훅'으로 바로 고치고(parseKakaoChannelWebhook)
+// ③ 관리자가 '채널 친구 다시 확인'을 누르면 어드민 키로 여러 회원을 한 번에 다시 읽습니다(fetchKakaoChannelRelations).
+import { createHash, timingSafeEqual } from "node:crypto";
 import { koreanPhone } from "@repo/shared/keyword-analysis";
 
 type Env = Record<string, string | undefined>;
@@ -20,10 +30,12 @@ const KAKAO_TIMEOUT_MS = 8_000;
 export function kakaoConfig(env: Env = process.env) {
   const read = (name: string) => env[name]?.trim() ?? "";
   const restKey = read("KAKAO_REST_API_KEY");
+  const clientSecret = read("KAKAO_CLIENT_SECRET");
   return {
-    ready: Boolean(restKey),
+    // 카카오가 클라이언트 시크릿을 기본으로 켜 두어(끄지 않으면 토큰을 받을 때 꼭 필요) 두 키가 모두 있어야 버튼을 켭니다.
+    ready: Boolean(restKey && clientSecret),
     restKey,
-    clientSecret: read("KAKAO_CLIENT_SECRET"),
+    clientSecret,
     redirectUri: read("KAKAO_REDIRECT_URI"),
     channelId: read("KAKAO_CHANNEL_ID"),
     adminKey: read("KAKAO_ADMIN_KEY")
@@ -32,14 +44,26 @@ export function kakaoConfig(env: Env = process.env) {
 export type KakaoConfig = ReturnType<typeof kakaoConfig>;
 
 // 비어 있는 필수 환경 변수 이름(값은 보여 주지 않음)
+export const KAKAO_REQUIRED_ENV = ["KAKAO_REST_API_KEY", "KAKAO_CLIENT_SECRET"] as const;
 export function missingKakaoEnv(env: Env = process.env) {
-  return ["KAKAO_REST_API_KEY"].filter((name) => !env[name]?.trim());
+  return KAKAO_REQUIRED_ENV.filter((name) => !env[name]?.trim());
+}
+
+// 두고푸드 채널 프로필 ID('_abcd' — 채널 URL https://pf.kakao.com/_abcd 의 뒷자리)만 남김
+export function kakaoChannelPublicId(config: KakaoConfig) {
+  return config.channelId.replace(/[^A-Za-z0-9_]/g, "");
 }
 
 // 두고푸드 카카오톡 채널 친구 추가 주소(채널 공개 ID가 있을 때만)
 export function kakaoChannelUrl(config: KakaoConfig) {
-  const id = config.channelId.replace(/[^A-Za-z0-9_]/g, "");
+  const id = kakaoChannelPublicId(config);
   return id ? `https://pf.kakao.com/${id}/friend` : null;
+}
+
+// 카카오톡 채널 웹훅을 받을 주소([앱] > [웹훅] > [카카오톡 채널 웹훅]에 넣는 값) — 카카오는 https·443만 받습니다.
+export const KAKAO_CHANNEL_WEBHOOK_PATH = "/api/seller-auth/kakao/channel-webhook";
+export function kakaoChannelWebhookUrl(origin: string) {
+  return `${origin.replace(/\/+$/, "")}${KAKAO_CHANNEL_WEBHOOK_PATH}`;
 }
 
 // 카카오가 돌려보낼 주소: 환경 변수가 있으면 그것, 없으면 지금 접속한 주소(https)
@@ -146,19 +170,111 @@ export async function fetchKakaoProfile(accessToken: string, fetcher: Fetcher = 
   return profile;
 }
 
-// 두고푸드 카카오톡 채널 친구 관계(ADDED·BLOCKED·NONE). 채널 ID가 없거나 확인할 수 없으면 null(로그인은 그대로).
+export const KAKAO_CHANNEL_RELATIONS = ["ADDED", "BLOCKED", "NONE"] as const;
+export type KakaoChannelRelation = (typeof KAKAO_CHANNEL_RELATIONS)[number];
+const isRelation = (value: unknown): value is KakaoChannelRelation => typeof value === "string" && (KAKAO_CHANNEL_RELATIONS as readonly string[]).includes(value);
+
+type ChannelRelationItem = { channel_public_id?: unknown; relation?: unknown };
+
+// 응답의 채널 목록에서 두고푸드 채널을 고릅니다: 채널 ID를 넣었으면 그 채널(목록에 없으면 친구 아님 NONE),
+// 아직 넣지 않았으면 앱에 연결된 첫 채널(두고푸드 앱에는 두고푸드 채널 하나만 연결).
+function relationFromChannels(channels: unknown, channelId: string): KakaoChannelRelation | null {
+  const list = Array.isArray(channels) ? (channels as ChannelRelationItem[]) : [];
+  const found = channelId ? list.find((channel) => channel?.channel_public_id === channelId) : list[0];
+  if (!found) return channelId ? "NONE" : null;
+  return isRelation(found.relation) ? found.relation : null;
+}
+
+function channelQuery(config: KakaoConfig): Record<string, string> {
+  const id = kakaoChannelPublicId(config);
+  return id ? { channel_ids: id, channel_id_type: "channel_public_id" } : {};
+}
+
+// 두고푸드 카카오톡 채널 친구 관계(ADDED·BLOCKED·NONE) — 로그인한 사용자의 토큰으로 읽습니다(GET /v2/api/talk/channels).
+// 앱에 채널이 연결되지 않았거나 사용자가 [카카오톡 채널 추가 상태 및 내역]에 동의하지 않았으면 카카오가 오류를 주므로 null(로그인은 그대로).
 export async function fetchKakaoChannelRelation(config: KakaoConfig, accessToken: string, fetcher: Fetcher = fetch) {
-  if (!config.channelId) return null;
   try {
-    const response = await callKakao(fetcher, `${KAKAO_API_HOST}/v2/api/talk/channels`, { headers: { Authorization: `Bearer ${accessToken}` } });
+    const query = new URLSearchParams(channelQuery(config)).toString();
+    const response = await callKakao(fetcher, `${KAKAO_API_HOST}/v2/api/talk/channels${query ? `?${query}` : ""}`, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!response.ok) return null;
-    const body = (await response.json().catch(() => ({}))) as { channels?: Array<{ channel_public_id?: string; relation?: string }> };
-    const found = (body.channels ?? []).find((channel) => channel.channel_public_id === config.channelId);
-    const relation = found?.relation ?? "NONE";
-    return ["ADDED", "BLOCKED", "NONE"].includes(relation) ? relation : null;
+    const body = (await response.json().catch(() => ({}))) as { channels?: unknown };
+    return relationFromChannels(body.channels, kakaoChannelPublicId(config));
   } catch {
     return null;
   }
+}
+
+// 여러 회원의 채널 친구 관계를 어드민 키로 한 번에(GET /v2/api/talk/channels/multi, 한 번에 200명).
+// 카카오가 확인하지 못한 회원(채널 상태 동의를 하지 않은 회원 등)은 결과에 없습니다.
+export const KAKAO_MULTI_RELATION_LIMIT = 200;
+export async function fetchKakaoChannelRelations(config: KakaoConfig, kakaoIds: string[], fetcher: Fetcher = fetch) {
+  if (!config.adminKey) throw new KakaoLoginError("어드민 키(KAKAO_ADMIN_KEY)가 없어 카카오에 물어볼 수 없어요.", "KAKAO_ADMIN_KEY_MISSING");
+  const ids = [...new Set(kakaoIds.filter((id) => /^\d{1,30}$/.test(id)))];
+  const result = new Map<string, KakaoChannelRelation>();
+  for (let start = 0; start < ids.length; start += KAKAO_MULTI_RELATION_LIMIT) {
+    const chunk = ids.slice(start, start + KAKAO_MULTI_RELATION_LIMIT);
+    const query = new URLSearchParams({ target_id_type: "user_id", target_ids: chunk.join(","), ...channelQuery(config) }).toString();
+    const response = await callKakao(fetcher, `${KAKAO_API_HOST}/v2/api/talk/channels/multi?${query}`, {
+      headers: { Authorization: `KakaoAK ${config.adminKey}`, "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" }
+    });
+    if (!response.ok) {
+      const code = await kakaoErrorCode(response);
+      const hint = code === "-3"
+        ? "어드민 키의 [사용 가능 API]에 카카오톡 채널 관계 조회가 빠져 있어요"
+        : code === "-401"
+          ? "어드민 키가 맞지 않아요([앱] > [어드민 키]의 대표 키인지 확인)"
+          : "앱에 두고푸드 채널이 연결됐는지·[카카오톡 채널 추가 상태 및 내역] 동의항목을 켰는지 확인해 주세요";
+      throw new KakaoLoginError(`카카오가 채널 친구 관계를 알려 주지 않았어요(${code}) — ${hint}.`, `KAKAO_CHANNELS_${code}`);
+    }
+    const body = (await response.json().catch(() => [])) as unknown;
+    for (const item of Array.isArray(body) ? (body as Array<{ user_id?: unknown; channels?: unknown }>) : []) {
+      const userId = typeof item?.user_id === "number" || typeof item?.user_id === "string" ? String(item.user_id) : "";
+      const relation = relationFromChannels(item?.channels, kakaoChannelPublicId(config));
+      if (userId && relation) result.set(userId, relation);
+    }
+  }
+  return result;
+}
+
+// 카카오톡 채널 웹훅이 맞는지: 카카오는 Authorization 머리에 'KakaoAK {대표 어드민 키}'를 넣어 보냅니다.
+// 길이가 달라도 같은 시간에 비교하도록 SHA-256끼리 견줍니다(키 값은 기록하지 않음).
+export function kakaoWebhookAuthorized(config: KakaoConfig, header: string | undefined | null) {
+  if (!config.adminKey || !header) return false;
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(header.trim()), digest(`KakaoAK ${config.adminKey}`));
+}
+
+export type KakaoChannelWebhookEvent = {
+  event: "added" | "blocked";
+  relation: "ADDED" | "BLOCKED";
+  // 카카오 회원 번호 — [카카오톡 채널 추가 상태 및 내역]에 동의한 회원만(id_type app_user_id). 동의하지 않은 회원(open_id)은 누군지 알 수 없어 null.
+  kakaoId: string | null;
+  idType: "app_user_id" | "open_id";
+  channelPublicId: string;
+  // 관계가 바뀐 시각(ISO, UTC)
+  at: string;
+};
+
+// 카카오톡 채널 웹훅 본문 { event: added|blocked, id, id_type, channel_public_id, channel_uuid, updated_at } → 쓸 값(모양이 다르면 null).
+// 예전 칸(plus_friend_public_id · timestamp ms)도 받습니다.
+export function parseKakaoChannelWebhook(data: unknown, now = new Date()): KakaoChannelWebhookEvent | null {
+  const body = (data && typeof data === "object" ? data : null) as Record<string, unknown> | null;
+  if (!body) return null;
+  const event = body.event === "added" || body.event === "blocked" ? body.event : null;
+  const idType = body.id_type === "app_user_id" || body.id_type === "open_id" ? body.id_type : null;
+  const rawId = typeof body.id === "number" || typeof body.id === "string" ? String(body.id).trim() : "";
+  const channelPublicId = String(body.channel_public_id ?? body.plus_friend_public_id ?? "").trim();
+  if (!event || !idType || !rawId || rawId.length > 120 || !/^_?[A-Za-z0-9_]{1,40}$/.test(channelPublicId)) return null;
+  const stamp = typeof body.updated_at === "string" ? Date.parse(body.updated_at) : typeof body.timestamp === "number" ? body.timestamp : Number.NaN;
+  const at = Number.isFinite(stamp) && stamp > 0 ? new Date(Math.min(stamp, now.getTime())).toISOString() : now.toISOString();
+  return {
+    event,
+    relation: event === "added" ? "ADDED" : "BLOCKED",
+    kakaoId: idType === "app_user_id" && /^\d{1,30}$/.test(rawId) ? rawId : null,
+    idType,
+    channelPublicId,
+    at
+  };
 }
 
 // 회원 탈퇴: 어드민 키가 있으면 카카오와 두고푸드 연결도 끊습니다(없거나 실패해도 두고푸드 쪽 탈퇴는 그대로).

@@ -4,13 +4,15 @@
 //   POST /login {username, password}     아이디 로그인(5번 잇달아 틀리면 10분 동안 그 아이디 막음)
 //   PUT  /password {current, next}       내 정보 > 비밀번호 바꾸기(다른 기기 로그인은 끝냄)
 //   GET  /kakao/start?return=/keyword    카카오 간편 가입·로그인 화면으로(키가 있을 때만, 로그인 뒤 돌아올 경로는 이 사이트 안만)
-//   GET  /kakao/callback                 카카오가 돌려보내는 곳 → 회원 찾기·만들기 → 쿠키 → 돌아갈 경로#seller-login=결과
+//   GET  /kakao/callback                 카카오가 돌려보내는 곳 → 회원 찾기·만들기(두고푸드 채널 친구 관계도) → 쿠키 → 돌아갈 경로#seller-login=결과
+//   POST /kakao/channel-webhook          카카오톡 채널 웹훅(2026-12-20) — 회원이 두고푸드 채널을 추가·차단하면 카카오가 보냄(대표 어드민 키로 확인)
 //   GET  /me                             로그인 상태·잠금 설정·카카오 준비 여부(화면 위 줄·가격·키워드 분석이 씀)
 //   POST /consent {terms, privacy, marketing}  처음 가입 마무리(필수 2개 + 선택 마케팅)
 //   PUT  /marketing {agreed}             마케팅 수신 켜고 끄기(내 정보)
 //   POST /logout · POST /withdraw        로그아웃 · 회원 탈퇴
 //   관리자: GET /admin/members · PUT /admin/members/:id {status, memo} · POST /admin/members/:id/temp-password(임시 비밀번호, 한 번만 보임)
 //          · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword, encyclopedia, partner}
+//          · POST /admin/channel-refresh(카카오 회원의 채널 친구 관계를 어드민 키로 다시 확인, 2026-12-20)
 // 관리자 로그인(Better Auth, _core)은 그대로 두고 셀러는 이 경로의 쿠키(doogo_seller, HttpOnly · SameSite=Lax)로만 로그인합니다.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
@@ -28,10 +30,14 @@ import {
   fetchKakaoChannelRelation,
   fetchKakaoProfile,
   kakaoAuthorizeUrl,
+  kakaoChannelPublicId,
   kakaoChannelUrl,
+  kakaoChannelWebhookUrl,
   kakaoConfig,
   kakaoRedirectUri,
+  kakaoWebhookAuthorized,
   missingKakaoEnv,
+  parseKakaoChannelWebhook,
   unlinkKakaoUser
 } from "../services/kakao-login";
 import {
@@ -57,6 +63,10 @@ import {
   sellerTokenOf,
   sellerUsernameTaken,
   sessionIdOf,
+  applyKakaoChannelEvent,
+  readChannelWebhookStatus,
+  recordChannelWebhook,
+  refreshKakaoChannelRelations,
   signupLocalMember,
   updateSellerMember,
   upsertKakaoMember,
@@ -263,6 +273,43 @@ sellerAuthRouter.get("/kakao/callback", async (c) => {
   }
 });
 
+// 카카오톡 채널 웹훅(2026-12-20 관리자 요청 "1초 회원가입을 하는 순간 두고푸드 카카오 채널 친구가 자동으로" — 친구 수를 늘 맞게).
+// 카카오 디벨로퍼스 [앱] > [웹훅] > [카카오톡 채널 웹훅]에 이 주소를 넣으면, 회원이 두고푸드 채널을 추가하거나 차단할 때 카카오가 보냅니다.
+// - 카카오는 3초 안에 2xx를 받아야 하고, 오류가 잦으면 웹훅을 멈춥니다 → 모양이 맞으면 회원을 못 찾아도 200, 우리 쪽 저장 실패도 기록만 하고 200.
+// - Authorization 'KakaoAK {대표 어드민 키}'가 KAKAO_ADMIN_KEY와 다르면 401(아무 것도 바꾸지 않음).
+// - 회원 번호·키 값은 서버 기록에 남기지 않습니다.
+const WEBHOOK_MAX_BYTES = 8_000;
+
+sellerAuthRouter.post("/kakao/channel-webhook", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const config = kakaoConfig();
+  if (!kakaoWebhookAuthorized(config, c.req.header("authorization"))) {
+    console.warn(`[seller-auth] channel webhook rejected ${JSON.stringify({ reason: config.adminKey ? "auth" : "no-admin-key" })}`);
+    return c.json(apiFailure("UNAUTHORIZED", "카카오 웹훅 확인 키가 맞지 않아요."), 401);
+  }
+  const text = await c.req.text().catch(() => "");
+  if (text.length > WEBHOOK_MAX_BYTES) return c.json(apiFailure("INVALID_INPUT", "웹훅 본문이 너무 커요."), 413);
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = null;
+  }
+  const event = parseKakaoChannelWebhook(body);
+  if (!event) return c.json(apiFailure("INVALID_INPUT", "카카오톡 채널 웹훅 모양이 아니에요."), 400);
+  const channelId = kakaoChannelPublicId(config);
+  const ours = !channelId || event.channelPublicId === channelId;
+  let matched = false;
+  try {
+    if (ours && event.kakaoId && (await sellerTablesReady())) matched = await applyKakaoChannelEvent({ kakaoId: event.kakaoId, relation: event.relation, at: event.at });
+    if (ours) await recordChannelWebhook({ event: event.event, matched });
+  } catch (failure) {
+    console.warn(`[seller-auth] channel webhook save failed ${JSON.stringify({ error: failure instanceof Error ? failure.name : "UNKNOWN" })}`);
+  }
+  console.info(`[seller-auth] channel webhook ${JSON.stringify({ event: event.event, idType: event.idType, ours, matched })}`);
+  return c.json(apiSuccess({ received: true, matched }));
+});
+
 sellerAuthRouter.get("/me", async (c) => {
   c.header("Cache-Control", "no-store");
   const access = await sellerAccess(c);
@@ -326,14 +373,19 @@ sellerAuthRouter.post("/withdraw", async (c) => {
 
 // 관리자 > 셀러 회원
 
-function kakaoAdminStatus(c: Context) {
+async function kakaoAdminStatus(c: Context) {
   const config = kakaoConfig();
+  const channelId = kakaoChannelPublicId(config);
+  const webhook = (await sellerTablesReady()) ? await readChannelWebhookStatus().catch(() => null) : null;
   return {
     ready: config.ready,
     missing: missingKakaoEnv(),
     redirectUri: kakaoRedirectUri(config, requestOrigin(c)),
-    channel: Boolean(config.channelId),
-    adminKey: Boolean(config.adminKey)
+    channel: Boolean(channelId),
+    channelId: channelId || null,
+    adminKey: Boolean(config.adminKey),
+    webhookUrl: kakaoChannelWebhookUrl(requestOrigin(c)),
+    webhook
   };
 }
 
@@ -345,8 +397,24 @@ sellerAuthRouter.get("/admin/members", adminRoute, async (c) => {
     query: c.req.query("q") ?? "",
     page: Number(c.req.query("page") ?? 1) || 1,
     size: Number(c.req.query("size") ?? 20) || 20
-  }, { kakao: kakaoAdminStatus(c) });
+  }, { kakao: await kakaoAdminStatus(c) });
   return c.json(apiSuccess(view));
+});
+
+// 카카오 회원의 두고푸드 채널 친구 관계를 어드민 키로 다시 확인(웹훅을 넣기 전에 가입한 회원·웹훅이 멈춘 동안 바뀐 회원까지 맞춤)
+sellerAuthRouter.post("/admin/channel-refresh", adminRoute, async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", "운영 배포 뒤에 쓸 수 있어요(셀러 회원 표가 아직 없음)."), 503);
+  const config = kakaoConfig();
+  if (!config.adminKey) return c.json(apiFailure("INVALID_INPUT", "카카오 어드민 키(KAKAO_ADMIN_KEY)를 Vercel에 넣으면 다시 확인할 수 있어요."), 400);
+  try {
+    const view = await refreshKakaoChannelRelations();
+    return c.json(apiSuccess(view));
+  } catch (failure) {
+    const message = failure instanceof KakaoLoginError ? failure.message : "카카오에 채널 친구 관계를 묻지 못했어요. 잠시 뒤 다시 눌러 주세요.";
+    console.warn(`[seller-auth] channel refresh failed ${JSON.stringify({ code: failure instanceof KakaoLoginError ? failure.code : failure instanceof Error ? failure.name : "UNKNOWN" })}`);
+    return c.json(apiFailure("BAD_GATEWAY", message), 502);
+  }
 });
 
 const MemberUpdateSchema = z.object({
@@ -387,7 +455,7 @@ const GateSchema = z.object({ prices: z.boolean().optional(), keyword: z.boolean
 
 sellerAuthRouter.get("/admin/settings", adminRoute, async (c) => {
   c.header("Cache-Control", "no-store");
-  return c.json(apiSuccess({ gate: await readSellerGate(), kakao: kakaoAdminStatus(c), ready: await sellerTablesReady() }));
+  return c.json(apiSuccess({ gate: await readSellerGate(), kakao: await kakaoAdminStatus(c), ready: await sellerTablesReady() }));
 });
 
 sellerAuthRouter.put("/admin/settings", adminRoute, async (c) => {

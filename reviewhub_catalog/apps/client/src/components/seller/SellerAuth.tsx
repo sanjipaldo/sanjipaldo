@@ -613,6 +613,24 @@ function SellerLoginSheet({ reason, initialTab, status, onClose }: { reason: Sel
   );
 }
 
+// 두고푸드 카카오톡 채널 친구(2026-12-20 관리자 요청 "1초 회원가입을 하는 순간 두고푸드 카카오 채널 친구가 자동으로"):
+// 카카오 동의 화면에서 '채널 추가'에 동의해 이미 친구면 "친구가 되었어요", 아니면 채널 추가 링크(채널 ID를 넣었을 때만).
+// 아이디 가입 회원은 카카오 관계를 모르니 링크만 보여요.
+function SellerChannelLine({ status }: { status: SellerStatusView }) {
+  const member = status.member;
+  if (!member) return null;
+  if (member.channelRelation === "ADDED") {
+    return (
+      <p className="seller-channel-done" role="note">
+        <span className="kakao-badge"><KakaoSymbol size={16} /></span>
+        <span><b><Check size={15} aria-hidden="true" /> 두고푸드 카카오톡 채널 친구가 되었어요</b><small>신상품·특가 소식을 카카오톡으로 받아요</small></span>
+      </p>
+    );
+  }
+  if (!status.channelUrl) return null;
+  return <a className="seller-channel-link" href={status.channelUrl} target="_blank" rel="noopener noreferrer"><span className="kakao-badge"><KakaoSymbol size={16} /></span> 두고푸드 카카오톡 채널 친구 추가</a>;
+}
+
 // 카카오로 처음 가입한 회원의 가입 마무리(동의)
 function SellerConsentSheet({ status, onClose }: { status: SellerStatusView; onClose: () => void }) {
   const titleId = useId();
@@ -635,6 +653,7 @@ function SellerConsentSheet({ status, onClose }: { status: SellerStatusView; onC
       <span className="seller-sheet-eyebrow">거의 다 됐어요</span>
       <h2 id={titleId}>가입을 마무리해 주세요</h2>
       <p className="seller-sheet-lead"><b>{name}</b>님, 아래 동의만 하면 끝나요.</p>
+      <SellerChannelLine status={status} />
       <SellerConsents checked={checked} onChange={setChecked} />
       <button type="button" className="seller-primary-button" disabled={!requiredOk || saving} onClick={() => void save()}>
         {saving ? "마무리하는 중…" : requiredOk ? "동의하고 시작하기" : "[필수] 항목에 동의해 주세요"}
@@ -756,9 +775,7 @@ function SellerAccountSheet({ status, onClose }: { status: SellerStatusView; onC
         </button>
       </div>
       {local && member.username && <PasswordChangeBox username={member.username} temp={member.tempPassword} />}
-      {status.channelUrl && member.channelRelation !== "ADDED" && (
-        <a className="seller-channel-link" href={status.channelUrl} target="_blank" rel="noopener noreferrer"><span className="kakao-badge"><KakaoSymbol size={16} /></span> 두고푸드 카카오톡 채널 친구 추가</a>
-      )}
+      <SellerChannelLine status={status} />
       <button type="button" className="seller-outline-button" disabled={busy !== null} onClick={() => void run("logout", async () => {
         await sellerLogout();
         reloadForSellerChange("logout");

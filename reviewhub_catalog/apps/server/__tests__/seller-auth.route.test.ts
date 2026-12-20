@@ -46,7 +46,7 @@ function json(body: unknown, status = 200) {
 type KakaoUser = { id: number; nickname?: string; email?: string; phone?: string; name?: string; gender?: string };
 const kakaoCalls: Array<{ url: string; body?: string; auth?: string }> = [];
 
-function fakeKakao(user: KakaoUser, options: { tokenStatus?: number; relation?: string } = {}) {
+function fakeKakao(user: KakaoUser, options: { tokenStatus?: number; relation?: string; channelsStatus?: number; channels?: Array<{ channel_public_id: string; relation: string }> } = {}) {
   kakaoCalls.length = 0;
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input);
@@ -73,7 +73,9 @@ function fakeKakao(user: KakaoUser, options: { tokenStatus?: number; relation?: 
       });
     }
     if (url.startsWith("https://kapi.kakao.com/v2/api/talk/channels")) {
-      return json({ user_id: user.id, channels: [{ channel_public_id: "_doogo", relation: options.relation ?? "ADDED" }] });
+      // 채널 상태 동의를 하지 않았거나 앱에 채널이 연결되지 않으면 카카오가 오류를 줌
+      if (options.channelsStatus) return json({ msg: "insufficient scopes.", code: -402 }, options.channelsStatus);
+      return json({ user_id: user.id, channels: options.channels ?? [{ channel_public_id: "_doogo", relation: options.relation ?? "ADDED" }] });
     }
     if (url.startsWith("https://kapi.kakao.com/v1/user/unlink")) return json({ id: user.id });
     return json({ message: "not found" }, 404);
@@ -85,7 +87,7 @@ const cookieOf = (response: Response, name: string) => {
   return line ? line.split(";")[0] : null;
 };
 
-async function kakaoLogin(user: KakaoUser, returnPath = "/keyword?q=고구마", options: { relation?: string } = {}) {
+async function kakaoLogin(user: KakaoUser, returnPath = "/keyword?q=고구마", options: { relation?: string; channelsStatus?: number; channels?: Array<{ channel_public_id: string; relation: string }> } = {}) {
   fakeKakao(user, options);
   const start = await app.request(`/api/seller-auth/kakao/start?return=${encodeURIComponent(returnPath)}`, { headers: { host: HOST, "x-forwarded-proto": "https" } });
   expect(start.status).toBe(302);
@@ -310,6 +312,149 @@ describe("관리자 > 셀러 회원", () => {
     expect(sheet.getRow(2).getCell(1).value).toBe("카카오");
     expect(sheet.getRow(2).getCell(4).value).toBe("마케팅동의");
     expect(sheet.getRow(2).getCell(5).value).toBe("010-5555-6666");
+  });
+});
+
+describe("가입 순간 두고푸드 카카오톡 채널 친구(2026-12-20 관리자 요청 \"1초 회원가입을 하는 순간 두고푸드 카카오 채널 친구가 자동으로\")", () => {
+  const WEBHOOK = "/api/seller-auth/kakao/channel-webhook";
+  const kakaoHeaders = (key = "test-admin-key") => ({ host: HOST, "x-forwarded-proto": "https", Authorization: `KakaoAK ${key}`, "User-Agent": "KakaoOpenAPI/1.0", "X-Kakao-Resource-ID": "res-1", "Content-Type": "application/json" });
+  const webhook = (body: unknown, headers: Record<string, string> = kakaoHeaders()) => app.request(WEBHOOK, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
+  const relationOf = async (kakaoId: string) => (await executeSql("SELECT channelRelation, channelCheckedAt FROM seller_members WHERE provider = 'kakao' AND providerId = ?", [kakaoId])).rows[0] as { channelRelation: string | null; channelCheckedAt: string | null } | undefined;
+
+  it("키: 카카오가 클라이언트 시크릿을 기본으로 켜 두어 REST API 키 + 클라이언트 시크릿이 모두 있어야 버튼이 켜짐", async () => {
+    delete process.env.KAKAO_CLIENT_SECRET;
+    expect((await me(null)).kakaoReady).toBe(false);
+    const unready = await app.request("/api/seller-auth/kakao/start?return=/keyword", { headers: { host: HOST } });
+    expect(unready.headers.get("location")).toContain("#seller-login=unready");
+    const token = await adminToken();
+    const list = (await (await app.request("/api/seller-auth/admin/members", { headers: { Authorization: `Bearer ${token}`, host: HOST, "x-forwarded-proto": "https" } })).json()) as { data: { kakao: { ready: boolean; missing: string[] } } };
+    expect(list.data.kakao).toMatchObject({ ready: false, missing: ["KAKAO_CLIENT_SECRET"] });
+    process.env.KAKAO_CLIENT_SECRET = "test-client-secret";
+    expect((await me(null)).kakaoReady).toBe(true);
+  });
+
+  it("가입할 때 친구 관계를 읽어 저장: 채널 ID가 있으면 그 채널만 묻고(channel_ids) · 없으면 앱에 연결된 첫 채널 · 채널 상태 동의가 없어 카카오가 오류면 비워 둠", async () => {
+    await kakaoLogin({ id: 3001, nickname: "채널친구" });
+    const asked = kakaoCalls.find((call) => call.url.includes("/v2/api/talk/channels"))!;
+    expect(new URL(asked.url).searchParams.get("channel_ids")).toBe("_doogo");
+    expect(new URL(asked.url).searchParams.get("channel_id_type")).toBe("channel_public_id");
+    expect(asked.auth).toBe("Bearer kakao-access-3001");
+    expect((await relationOf("3001"))?.channelRelation).toBe("ADDED");
+
+    delete process.env.KAKAO_CHANNEL_ID;
+    await kakaoLogin({ id: 3002, nickname: "채널아이디없음" }, "/", { channels: [{ channel_public_id: "_firstChannel", relation: "NONE" }] });
+    const plain = kakaoCalls.find((call) => call.url.includes("/v2/api/talk/channels"))!;
+    expect(new URL(plain.url).searchParams.get("channel_ids")).toBeNull();
+    expect((await relationOf("3002"))?.channelRelation).toBe("NONE");
+    // 채널 ID가 없으면 친구 추가 링크는 없음(관계는 기록)
+    expect((await me(null)).channelUrl).toBeNull();
+
+    process.env.KAKAO_CHANNEL_ID = "_doogo";
+    const refused = await kakaoLogin({ id: 3003, nickname: "동의안함" }, "/", { channelsStatus: 403 });
+    expect(refused.callback.headers.get("location")).toContain("#seller-login=welcome");
+    expect(await relationOf("3003")).toMatchObject({ channelRelation: null, channelCheckedAt: null });
+  });
+
+  it("카카오톡 채널 웹훅: 대표 어드민 키로만 받음 · 추가·차단이 회원 관계에 바로 · 늦게 온 예전 알림 무시 · 동의 안 한 회원·다른 채널은 회원을 바꾸지 않음", async () => {
+    await kakaoLogin({ id: 3101, nickname: "나중에추가" }, "/", { relation: "NONE" });
+    expect((await relationOf("3101"))?.channelRelation).toBe("NONE");
+    const added = { event: "added", id: "3101", id_type: "app_user_id", channel_public_id: "_doogo", channel_uuid: "@두고푸드", updated_at: new Date().toISOString() };
+
+    // 어드민 키가 없거나 다르면 401, 아무것도 바꾸지 않음
+    expect((await webhook(added)).status).toBe(401);
+    process.env.KAKAO_ADMIN_KEY = "test-admin-key";
+    expect((await webhook(added, kakaoHeaders("wrong-key"))).status).toBe(401);
+    expect((await webhook(added, { ...kakaoHeaders(), Authorization: "" })).status).toBe(401);
+    expect((await relationOf("3101"))?.channelRelation).toBe("NONE");
+
+    const ok = await webhook(added);
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { data: { matched: boolean } }).data.matched).toBe(true);
+    expect(await relationOf("3101")).toMatchObject({ channelRelation: "ADDED", channelCheckedAt: added.updated_at });
+
+    // 더 앞선 시각의 차단 알림이 늦게 오면 무시
+    const stale = await webhook({ ...added, event: "blocked", updated_at: "2026-01-01T00:00:00Z" });
+    expect(((await stale.json()) as { data: { matched: boolean } }).data.matched).toBe(false);
+    expect((await relationOf("3101"))?.channelRelation).toBe("ADDED");
+    // 그 뒤의 차단은 반영(예전 칸 이름 plus_friend_public_id · timestamp도 받음)
+    const blocked = await webhook({ event: "blocked", id: 3101, id_type: "app_user_id", plus_friend_public_id: "_doogo", timestamp: Date.now() + 2000 });
+    expect(blocked.status).toBe(200);
+    expect((await relationOf("3101"))?.channelRelation).toBe("BLOCKED");
+
+    // 채널 상태에 동의하지 않은 사용자(open_id) · 다른 채널 · 모르는 회원: 200(카카오가 웹훅을 멈추지 않게) · 회원은 그대로
+    for (const body of [
+      { ...added, id: "open-abc", id_type: "open_id", updated_at: new Date(Date.now() + 3000).toISOString() },
+      { ...added, channel_public_id: "_other", updated_at: new Date(Date.now() + 3000).toISOString() },
+      { ...added, id: "999999", updated_at: new Date(Date.now() + 3000).toISOString() }
+    ]) {
+      const response = await webhook(body);
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as { data: { matched: boolean } }).data.matched).toBe(false);
+    }
+    expect((await relationOf("3101"))?.channelRelation).toBe("BLOCKED");
+
+    // 모양이 다르면 400 · 너무 크면 413
+    expect((await webhook({ event: "deleted", id: "3101", id_type: "app_user_id", channel_public_id: "_doogo" })).status).toBe(400);
+    expect((await webhook("not json")).status).toBe(400);
+    expect((await webhook({ ...added, padding: "x".repeat(9000) })).status).toBe(413);
+
+    // 관리자 화면: 웹훅 주소 · 채널 ID · 받은 기록(두고푸드 채널 알림만 셈)
+    const token = await adminToken();
+    const list = (await (await app.request("/api/seller-auth/admin/members", { headers: { Authorization: `Bearer ${token}`, host: HOST, "x-forwarded-proto": "https" } })).json()) as { data: { kakao: { webhookUrl: string; channelId: string; adminKey: boolean; webhook: { count: number; added: number; blocked: number; matched: number; lastEvent: string; lastAt: string } } } };
+    expect(list.data.kakao).toMatchObject({ webhookUrl: `https://${HOST}/api/seller-auth/kakao/channel-webhook`, channelId: "_doogo", adminKey: true });
+    expect(list.data.kakao.webhook).toMatchObject({ count: 5, added: 3, blocked: 2, matched: 2, lastEvent: "added" });
+    expect(typeof list.data.kakao.webhook.lastAt).toBe("string");
+  });
+
+  it("관리자: 채널 친구 수·'채널 친구' 탭 · '채널 친구 다시 확인'(어드민 키로 여러 회원 한 번에 · 카카오 오류는 까닭과 함께)", async () => {
+    await kakaoLogin({ id: 3201, nickname: "가입때추가" }, "/", { relation: "ADDED" });
+    await kakaoLogin({ id: 3202, nickname: "추가안함" }, "/", { relation: "NONE" });
+    await kakaoLogin({ id: 3203, nickname: "동의없음" }, "/", { channelsStatus: 403 });
+    const local = await signupLocal({ username: "localseller", email: "local@example.com", phone: "01077778888" });
+    expect(local.status).toBe(200);
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}`, host: HOST, "x-forwarded-proto": "https" };
+    type ListBody = { data: { counts: Record<string, number>; members: Array<{ nickname: string | null; channelRelation: string | null }> } };
+    const listOf = async (query = "") => ((await (await app.request(`/api/seller-auth/admin/members${query}`, { headers: auth })).json()) as ListBody).data;
+    let list = await listOf();
+    expect(list.counts).toMatchObject({ all: 4, active: 4, kakao: 3, channel: 1 });
+    expect((await listOf("?filter=channel")).members.map((member) => member.nickname)).toEqual(["가입때추가"]);
+
+    // 어드민 키가 없으면 400 · 관리자가 아니면 401
+    expect((await app.request("/api/seller-auth/admin/channel-refresh", { method: "POST", headers: auth })).status).toBe(400);
+    expect((await app.request("/api/seller-auth/admin/channel-refresh", { method: "POST", headers: { host: HOST } })).status).toBe(401);
+
+    process.env.KAKAO_ADMIN_KEY = "test-admin-key";
+    const multiCalls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      multiCalls.push(`${(init?.headers as Record<string, string>)?.Authorization} ${url}`);
+      if (url.startsWith("https://kapi.kakao.com/v2/api/talk/channels/multi")) {
+        return json([
+          { user_id: 3201, channels: [{ channel_public_id: "_doogo", channel_uuid: "@두고푸드", relation: "ADDED" }] },
+          { user_id: 3202, channels: [{ channel_public_id: "_doogo", channel_uuid: "@두고푸드", relation: "ADDED" }] }
+        ]);
+      }
+      return json({ message: "not found" }, 404);
+    }));
+    const refreshed = await app.request("/api/seller-auth/admin/channel-refresh", { method: "POST", headers: auth });
+    expect(refreshed.status).toBe(200);
+    expect(((await refreshed.json()) as { data: Record<string, unknown> }).data).toMatchObject({ members: 3, checked: 2, added: 2, blocked: 0, none: 0, changed: 1, unknown: 1 });
+    expect(multiCalls).toHaveLength(1);
+    const asked = new URL(multiCalls[0].split(" ")[2]);
+    expect(multiCalls[0].startsWith("KakaoAK test-admin-key ")).toBe(true);
+    expect(asked.searchParams.get("target_id_type")).toBe("user_id");
+    expect(asked.searchParams.get("target_ids")?.split(",").sort()).toEqual(["3201", "3202", "3203"]);
+    expect(asked.searchParams.get("channel_ids")).toBe("_doogo");
+    list = await listOf();
+    expect(list.counts.channel).toBe(2);
+    expect((await relationOf("3203"))?.channelRelation).toBeNull();
+
+    // 어드민 키에 채널 관계 조회가 허용되지 않음(-3) → 502 + 고칠 곳
+    vi.stubGlobal("fetch", vi.fn(async () => json({ msg: "This api is not allowed by using app_key", code: -3 }, 403)));
+    const denied = await app.request("/api/seller-auth/admin/channel-refresh", { method: "POST", headers: auth });
+    expect(denied.status).toBe(502);
+    expect(((await denied.json()) as { error: { message: string } }).error.message).toContain("사용 가능 API");
   });
 });
 

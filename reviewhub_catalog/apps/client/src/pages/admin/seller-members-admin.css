@@ -8,14 +8,17 @@
 .smb-warn { color: #8a4b00; background: #fff7e8; }
 .smb-error { color: #c92a2a; background: #fff1f1; }
 
-.smb-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.smb-card { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 14px 16px; border: 1px solid var(--w-line); border-radius: 16px; background: #ffffff; }
+/* 숫자 카드 5개(2026-12-20 '카카오톡 채널 친구' 더함): PC는 한 줄에 다 들어가면 한 줄, 좁으면 줄을 바꿔 남은 칸을 채움 */
+.smb-cards { display: flex; flex-wrap: wrap; gap: 10px; }
+.smb-card { display: flex; flex: 1 1 170px; align-items: center; gap: 12px; min-width: 0; padding: 14px 16px; border: 1px solid var(--w-line); border-radius: 16px; background: #ffffff; }
 .smb-card > div { display: grid; gap: 2px; min-width: 0; }
 .smb-card span { color: var(--w-body); font-size: 13px; font-weight: 800; }
 .smb-card b { color: var(--w-ink); font-size: 21px; letter-spacing: -.02em; }
 .smb-card small { color: var(--w-mute); font-size: 12px; word-break: keep-all; }
 .smb-card.is-good { border-color: #cfe8d6; background: #f6fcf7; }
 .smb-card.is-warn b { color: #a35a00; }
+.smb-card.is-kakao { border-color: #f3e08a; background: #fffbe0; }
+.smb-card.is-kakao b { color: #4a3b00; }
 
 .smb-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .smb-grid .admin-card, .smb-list, .smb-popular { min-width: 0; }
@@ -48,6 +51,10 @@
 .smb-ok { display: inline-flex; align-items: center; gap: 4px; color: #17703f; font-weight: 700; }
 .smb-page .is-mute { color: var(--w-mute); }
 .smb-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; color: #0b5cad; font-size: 13px; font-weight: 800; text-decoration: none; }
+/* 카카오 칸 아래 버튼 줄('채널 친구 다시 확인' · 카카오 디벨로퍼스 열기) · 웹훅 마지막 알림 */
+.smb-kakao-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px; }
+.smb-kakao-actions .smb-link { margin-top: 0; }
+.smb-webhook-state { display: inline-flex; align-items: center; gap: 4px; color: #17703f; font-size: 12.5px; font-weight: 700; }
 .smb-link:hover { text-decoration: underline; }
 
 .smb-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
@@ -113,7 +120,9 @@
 }
 @media (max-width: 960px) {
   .smb-grid { grid-template-columns: minmax(0, 1fr); }
-  .smb-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .smb-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 카드 수가 홀수면 마지막 카드는 한 줄을 다 씀(빈칸 없이) */
+  .smb-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 720px) {
   .smb-head-actions { display: grid; grid-template-columns: auto minmax(0, 1fr); align-self: stretch; width: 100%; }
@@ -147,7 +156,9 @@ html[data-theme="dark"] .smb-chip.is-good { color: #8cc2ff; background: #182c47;
 html[data-theme="dark"] .smb-chip.is-warn, html[data-theme="dark"] .smb-state.is-warn { color: #ffc978; background: #3d2a0c; }
 html[data-theme="dark"] .smb-avatar { color: #3a2f00; background: #fee500; }
 html[data-theme="dark"] .smb-switch input:checked + .smb-switch-track { background: #3fc46a; }
-html[data-theme="dark"] .smb-ok { color: #6fd79a; }
+html[data-theme="dark"] .smb-ok, html[data-theme="dark"] .smb-webhook-state { color: #6fd79a; }
+html[data-theme="dark"] .smb-card.is-kakao { border-color: #4d4413; background: #2b2611; }
+html[data-theme="dark"] .smb-card.is-kakao b { color: #fde68a; }
 html[data-theme="dark"] .smb-link, html[data-theme="dark"] .smb-popular a:hover { color: #8cc2ff; }
 
 /* 카카오 키가 없을 때 잠금 안내(2026-12-19 네 번째 요청 — 가격·백과사전·입점 신청 잠금은 키가 있을 때만 실제로 걸림) */

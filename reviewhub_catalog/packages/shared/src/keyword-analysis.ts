@@ -349,15 +349,52 @@ export type SellerAdminMember = {
   createdAt: string;
 };
 
+// 카카오톡 채널 웹훅을 받은 기록(2026-12-20 — 관리자 '셀러 회원' 카카오 칸의 '마지막 알림'). 회원 번호는 남기지 않습니다.
+export type KakaoChannelWebhookStatus = {
+  count: number;
+  added: number;
+  blocked: number;
+  // 그중 두고푸드 회원과 이어진 알림 수(채널 상태 동의를 한 카카오 회원)
+  matched: number;
+  lastAt: string | null;
+  lastEvent: "added" | "blocked" | null;
+};
+
+// 관리자 '채널 친구 다시 확인'(어드민 키로 카카오에 다시 물음) 결과
+export type SellerChannelRefreshView = {
+  // 카카오로 가입한 회원(탈퇴 제외) 수 · 카카오가 관계를 알려 준 회원 수
+  members: number;
+  checked: number;
+  added: number;
+  blocked: number;
+  none: number;
+  // 예전에 적어 둔 관계와 달라 고친 회원 수 · 카카오가 알려 주지 않은 회원 수(채널 상태 동의를 하지 않은 회원 등)
+  changed: number;
+  unknown: number;
+  checkedAt: string;
+};
+
 export type SellerAdminListView = {
   ready: boolean;
   members: SellerAdminMember[];
   total: number;
   page: number;
   size: number;
-  counts: { all: number; active: number; blocked: number; withdrawn: number; marketing: number; today: number; pending: number };
+  // kakao = 이용 중인 카카오 가입 회원 · channel = 이용 중이면서 두고푸드 카카오톡 채널 친구(가입할 때 동의 화면에서 추가 · 나중에 추가)
+  counts: { all: number; active: number; blocked: number; withdrawn: number; marketing: number; today: number; pending: number; kakao: number; channel: number };
   gate: SellerGateSettings;
-  kakao: { ready: boolean; missing: string[]; redirectUri: string | null; channel: boolean; adminKey: boolean };
+  kakao: {
+    ready: boolean;
+    missing: string[];
+    redirectUri: string | null;
+    // 채널 프로필 ID를 넣었는지 · 그 값(공개 값 '_abcd' — 채널 URL에 그대로 보임)
+    channel: boolean;
+    channelId: string | null;
+    adminKey: boolean;
+    // 카카오톡 채널 웹훅 주소([앱] > [웹훅] > [카카오톡 채널 웹훅]에 넣을 값)와 받은 기록
+    webhookUrl: string | null;
+    webhook: KakaoChannelWebhookStatus | null;
+  };
   popular: Array<{ keyword: string; count: number }>;
 };
 

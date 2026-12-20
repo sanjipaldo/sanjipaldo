@@ -184,7 +184,16 @@ html[data-theme="dark"] .kakao-login-button .kakao-symbol { color: #000000; }
 .seller-password-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .seller-password-actions .seller-primary-button { min-height: 46px; padding: 10px 18px; font-size: 15px; }
 .seller-channel-link { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border-radius: 12px; color: #191600; background: #fff7b3; font-size: 14.5px; font-weight: 800; text-decoration: none; }
-.kakao-badge { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 8px; color: #000000; background: #fee500; }
+.kakao-badge { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 8px; color: #000000; background: #fee500; }
+/* 가입하는 순간 두고푸드 카카오톡 채널 친구가 된 회원(2026-12-20) — 가입 마무리 창·내 정보 */
+.seller-channel-done { display: flex; align-items: center; gap: 10px; margin: 0; padding: 11px 14px; border: 1px solid #f3e08a; border-radius: 12px; color: #3a2f00; background: #fffbe0; }
+.seller-channel-done > span:last-child { display: grid; gap: 2px; min-width: 0; }
+.seller-channel-done b { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 800; word-break: keep-all; }
+.seller-channel-done b svg { flex: none; color: #1f7a3a; }
+.seller-channel-done small { color: #6b5a14; font-size: 12.5px; word-break: keep-all; }
+html[data-theme="dark"] .seller-channel-done { border-color: #4d4413; color: #fde68a; background: #2b2611; }
+html[data-theme="dark"] .seller-channel-done b svg { color: #9fe870; }
+html[data-theme="dark"] .seller-channel-done small { color: #d9c77a; }
 .seller-withdraw-confirm { display: grid; gap: 10px; padding: 14px; border-radius: 14px; color: #a72027; background: #fde8e8; font-size: 13.5px; line-height: 1.5; }
 .seller-withdraw-confirm p { margin: 0; }
 .seller-withdraw-confirm div { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }

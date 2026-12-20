@@ -3,15 +3,19 @@
 // 2026-12-20 "카카오 대신 일반 회원가입 — 아이디·비밀번호 / 이메일 / 성함 / 핸드폰 번호"):
 // ① 공개 화면 잠금(가격·백과사전·입점 신청·키워드 분석은 회원만) ② 회원 목록(검색·상태 탭·이용 막기/풀기·메모 · 아이디 가입 회원은
 // 임시 비밀번호 — 한 번만 보임) ③ 마케팅 수신 동의 회원 엑셀 ④ 최근 7일 셀러들이 많이 본 키워드 ⑤ 카카오 1초 로그인 연결(같은 날 두 번째 요청 —
-// 로그인 창 맨 위 '카카오 1초 로그인 / 회원가입' 버튼이 이 키로 작동, 키 전에는 누르면 '준비 중' 안내).
-// 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/members/:id/temp-password · /admin/export · /admin/settings(관리자만).
+// 로그인 창 맨 위 '카카오 1초 로그인 / 회원가입' 버튼이 이 키로 작동, 키 전에는 누르면 '준비 중' 안내)
+// ⑥ 두고푸드 카카오톡 채널 친구(같은 날 다음 요청 "1초 회원가입을 하는 순간 두고푸드 카카오 채널 친구가 자동으로" — 숫자 카드·'채널 친구' 탭 ·
+// 카카오 칸의 채널 웹훅 주소·마지막 알림 · '채널 친구 다시 확인').
+// 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/members/:id/temp-password · /admin/export · /admin/settings ·
+// /admin/channel-refresh(관리자만).
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Ban, CheckCircle2, ClipboardCopy, Download, ExternalLink, KeyRound, Lock, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, X } from "lucide-react";
+import { Ban, BellRing, CheckCircle2, ClipboardCopy, Download, ExternalLink, KeyRound, Lock, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   SELLER_MEMBER_STATUS_LABELS,
   type SellerAdminListView,
   type SellerAdminMember,
+  type SellerChannelRefreshView,
   type SellerGateSettings
 } from "@repo/shared/keyword-analysis";
 import { apiFetch } from "@/lib/api";
@@ -19,12 +23,13 @@ import { Icon3D } from "@/components/icon3d/Icon3D";
 import { ListPager } from "@/components/list-paging";
 import "./seller-members-admin.css";
 
-type Filter = "all" | "active" | "pending" | "marketing" | "blocked" | "withdrawn";
+type Filter = "all" | "active" | "pending" | "marketing" | "channel" | "blocked" | "withdrawn";
 const FILTERS: Array<{ key: Filter; label: string; count: keyof SellerAdminListView["counts"] }> = [
   { key: "all", label: "전체", count: "all" },
   { key: "active", label: "이용 중", count: "active" },
   { key: "pending", label: "가입 마무리 전", count: "pending" },
   { key: "marketing", label: "마케팅 동의", count: "marketing" },
+  { key: "channel", label: "채널 친구", count: "channel" },
   { key: "blocked", label: "이용 막음", count: "blocked" },
   { key: "withdrawn", label: "탈퇴", count: "withdrawn" }
 ];
@@ -43,6 +48,13 @@ function dateText(value: string | null, withTime = false) {
   if (Number.isNaN(date.getTime())) return value.slice(0, 10);
   const day = `${date.getFullYear()}.${date.getMonth() + 1}.${date.getDate()}`;
   return withTime ? `${day} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}` : day;
+}
+// 웹훅 마지막 알림: "12월 21일 10:12"
+function shortTime(value: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 const genderText = (value: string | null) => (value === "female" ? "여성" : value === "male" ? "남성" : null);
 // 카카오 연령대 "20~29" → "20대", "15~19" → "10대"
@@ -203,6 +215,7 @@ export function SellerMembersAdmin() {
   const [page, setPage] = useState(1);
   const [gateBusy, setGateBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -273,6 +286,21 @@ export function SellerMembersAdmin() {
     }
   };
 
+  // 카카오 회원의 두고푸드 채널 친구 관계를 어드민 키로 다시 확인(웹훅을 넣기 전에 가입한 회원까지 맞춤)
+  const refreshChannel = async () => {
+    setRefreshing(true);
+    try {
+      const data = await readData<SellerChannelRefreshView>(await apiFetch("/seller-auth/admin/channel-refresh", { method: "POST", cache: "no-store" }));
+      const unknown = data.unknown > 0 ? ` · 카카오가 알려 주지 않은 회원 ${count(data.unknown)}명(채널 상태 동의 안 함)` : "";
+      toast.success(`카카오 회원 ${count(data.members)}명 중 ${count(data.checked)}명을 확인했어요 · 채널 친구 ${count(data.added)}명 · 바뀐 회원 ${count(data.changed)}명${unknown}`);
+      void load();
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "채널 친구를 다시 확인하지 못했습니다.");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const replaceMember = (next: SellerAdminMember) => {
     setView((current) => (current ? { ...current, members: current.members.map((member) => (member.id === next.id ? next : member)) } : current));
     void load();
@@ -300,6 +328,7 @@ export function SellerMembersAdmin() {
       {counts && (
         <div className="smb-cards">
           <article className="smb-card"><Icon3D name="id-card" tone="teal" size="sm" /><div><span>이용 중 회원</span><b>{count(counts.active)}명</b><small>전체 {count(counts.all)}명 · 오늘 가입 {count(counts.today)}명</small></div></article>
+          <article className="smb-card is-kakao"><Icon3D name="loudspeaker" tone="amber" size="sm" /><div><span>카카오톡 채널 친구</span><b>{count(counts.channel)}명</b><small>{counts.kakao > 0 ? `카카오로 가입한 회원 ${count(counts.kakao)}명 중` : "카카오 1초 가입 때 채널 추가에 동의하면 늘어요"}</small></div></article>
           <article className="smb-card is-good"><Icon3D name="e-mail" tone="green" size="sm" /><div><span>마케팅 수신 동의</span><b>{count(counts.marketing)}명</b><small>{counts.active > 0 ? `이용 중 회원의 ${Math.round((counts.marketing / counts.active) * 100)}%` : "홍보 연락처로 쓸 수 있는 회원"}</small></div></article>
           <article className="smb-card is-warn"><Icon3D name="hourglass" tone="amber" size="sm" /><div><span>가입 마무리 전</span><b>{count(counts.pending)}명</b><small>카카오로 로그인만 하고 약관 동의 전</small></div></article>
           <article className="smb-card is-mute"><Icon3D name="cross-mark" tone="slate" size="sm" /><div><span>이용 막음 · 탈퇴</span><b>{count(counts.blocked + counts.withdrawn)}명</b><small>이용 막음 {count(counts.blocked)} · 탈퇴 {count(counts.withdrawn)}</small></div></article>
@@ -345,7 +374,7 @@ export function SellerMembersAdmin() {
 
           <section className="admin-card smb-kakao" aria-labelledby="smb-kakao-title">
             <div className="card-heading">
-              <div><h2 id="smb-kakao-title"><MessageCircle size={16} aria-hidden="true" /> 카카오 1초 로그인 연결</h2><p>로그인 창 맨 위 '카카오 1초 로그인 / 회원가입' 버튼이 이 연결로 작동해요. 카카오 Developers 앱 키를 Vercel 환경 변수에 넣으면 연결돼요.</p></div>
+              <div><h2 id="smb-kakao-title"><MessageCircle size={16} aria-hidden="true" /> 카카오 1초 로그인 연결</h2><p>로그인 창 맨 위 '카카오 1초 로그인 / 회원가입' 버튼이 이 연결로 작동해요. 카카오 디벨로퍼스 앱 키를 Vercel 환경 변수에 넣으면 연결되고, 두고푸드 채널을 대표 채널로 고르면 가입하는 순간 채널 친구가 돼요.</p></div>
               <span className={`smb-state ${view.kakao.ready ? "is-good" : "is-warn"}`}>{view.kakao.ready ? <><CheckCircle2 size={14} aria-hidden="true" /> 연결됨</> : <><KeyRound size={14} aria-hidden="true" /> 키가 없어요</>}</span>
             </div>
             {!view.kakao.ready && view.kakao.missing.length > 0 && (
@@ -359,13 +388,36 @@ export function SellerMembersAdmin() {
                 <dt>Redirect URI</dt>
                 <dd>
                   {view.kakao.redirectUri ? <><code>{view.kakao.redirectUri}</code><button type="button" className="smb-mini" onClick={() => void copy(view.kakao.redirectUri ?? "", "Redirect URI")}><ClipboardCopy size={13} aria-hidden="true" /> 복사</button></> : "-"}
-                  <small>카카오 Developers › 앱 › 카카오 로그인 › Redirect URI에 그대로 넣어 주세요.</small>
+                  <small>카카오 디벨로퍼스 › 앱 › 플랫폼 키 › REST API 키 › 리다이렉트 URI에 그대로 넣어 주세요.</small>
                 </dd>
               </div>
-              <div><dt>채널 친구 추가</dt><dd>{view.kakao.channel ? <span className="smb-ok"><CheckCircle2 size={14} aria-hidden="true" /> 연결됨(가입 뒤 채널 추가 안내)</span> : <span className="is-mute">없음 · KAKAO_CHANNEL_ID를 넣으면 가입 뒤 채널 친구 추가를 안내해요</span>}</dd></div>
-              <div><dt>탈퇴 때 연결 끊기</dt><dd>{view.kakao.adminKey ? <span className="smb-ok"><ShieldCheck size={14} aria-hidden="true" /> 켜짐(Admin 키 있음)</span> : <span className="is-mute">없음 · KAKAO_ADMIN_KEY가 있으면 탈퇴 때 카카오 연결도 끊어요</span>}</dd></div>
+              <div>
+                <dt>가입 때 채널 추가</dt>
+                <dd>
+                  {view.kakao.channel
+                    ? <span className="smb-ok"><CheckCircle2 size={14} aria-hidden="true" /> 두고푸드 채널 <code>{view.kakao.channelId}</code></span>
+                    : <span className="is-mute">채널 ID 없음 · KAKAO_CHANNEL_ID(채널 URL pf.kakao.com/ 뒤 _로 시작하는 값)를 넣어 주세요</span>}
+                  <small>카카오 디벨로퍼스 › 카카오 로그인 › 동의항목 › 대표 채널을 두고푸드로 고르고 '카카오톡 채널 추가 상태 및 내역'을 켜면, 동의 화면의 '채널 추가'에 동의한 회원은 가입하는 순간 친구가 돼요.</small>
+                </dd>
+              </div>
+              <div>
+                <dt>채널 웹훅</dt>
+                <dd>
+                  {view.kakao.webhookUrl ? <><code>{view.kakao.webhookUrl}</code><button type="button" className="smb-mini" onClick={() => void copy(view.kakao.webhookUrl ?? "", "채널 웹훅 주소")}><ClipboardCopy size={13} aria-hidden="true" /> 복사</button></> : "-"}
+                  {view.kakao.webhook && view.kakao.webhook.count > 0
+                    ? <span className="smb-webhook-state"><BellRing size={13} aria-hidden="true" /> 마지막 알림 {shortTime(view.kakao.webhook.lastAt)}({view.kakao.webhook.lastEvent === "blocked" ? "차단" : "추가"}) · 추가 {count(view.kakao.webhook.added)} · 차단 {count(view.kakao.webhook.blocked)}</span>
+                    : <span className="is-mute">아직 받은 알림이 없어요</span>}
+                  <small>카카오 디벨로퍼스 › 앱 › 웹훅 › 카카오톡 채널 웹훅에 넣으면, 회원이 나중에 채널을 추가·차단해도 바로 반영돼요(어드민 키가 있어야 받아요).</small>
+                </dd>
+              </div>
+              <div><dt>어드민 키</dt><dd>{view.kakao.adminKey ? <span className="smb-ok"><ShieldCheck size={14} aria-hidden="true" /> 있음 · 채널 웹훅 확인 · 채널 친구 다시 확인 · 탈퇴 때 연결 끊기</span> : <span className="is-mute">없음 · KAKAO_ADMIN_KEY(앱 › 어드민 키의 대표 키)를 넣으면 채널 웹훅을 받고 탈퇴 때 카카오 연결도 끊어요</span>}</dd></div>
             </dl>
-            <a className="smb-link" href="https://developers.kakao.com/console/app" target="_blank" rel="noopener noreferrer">카카오 Developers 열기 <ExternalLink size={13} aria-hidden="true" /></a>
+            <div className="smb-kakao-actions">
+              <button type="button" className="smb-mini" onClick={() => void refreshChannel()} disabled={refreshing || !view.ready || !view.kakao.adminKey || view.counts.kakao === 0} title={view.kakao.adminKey ? undefined : "어드민 키(KAKAO_ADMIN_KEY)를 넣으면 쓸 수 있어요"}>
+                <RefreshCw size={14} aria-hidden="true" /> {refreshing ? "확인하는 중…" : "채널 친구 다시 확인"}
+              </button>
+              <a className="smb-link" href="https://developers.kakao.com/console/app" target="_blank" rel="noopener noreferrer">카카오 디벨로퍼스 열기 <ExternalLink size={13} aria-hidden="true" /></a>
+            </div>
           </section>
         </div>
       )}

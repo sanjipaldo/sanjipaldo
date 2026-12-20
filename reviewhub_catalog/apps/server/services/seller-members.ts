@@ -18,8 +18,10 @@ import {
   cleanSellerGate,
   seoulDayStart,
   storedSellerGate,
+  type KakaoChannelWebhookStatus,
   type SellerAdminListView,
   type SellerAdminMember,
+  type SellerChannelRefreshView,
   type SellerGateSettings,
   type SellerMeView,
   type SellerMemberStatus
@@ -39,9 +41,9 @@ import {
 } from "@repo/shared/seller-account";
 import { getDb } from "../_core/db";
 import type { AuthUser } from "../_core/auth";
-import { contentSettings, keywordSearchLogs, sellerMembers, sellerSessions, type SellerMemberRow } from "../db/schema";
+import { baljuoraSyncStore, contentSettings, keywordSearchLogs, sellerMembers, sellerSessions, type SellerMemberRow } from "../db/schema";
 import { getSupplierContext } from "./supplier-portal";
-import { kakaoConfig, type KakaoProfile } from "./kakao-login";
+import { fetchKakaoChannelRelations, kakaoConfig, type KakaoChannelRelation, type KakaoProfile } from "./kakao-login";
 import {
   deletePasswordRecord,
   dummySellerPasswordHash,
@@ -331,6 +333,94 @@ export async function upsertKakaoMember(profile: KakaoProfile, channelRelation: 
   return { member, created: true };
 }
 
+// 두고푸드 카카오톡 채널 친구 관계(2026-12-20 관리자 요청 "1초 회원가입을 하는 순간 두고푸드 카카오 채널 친구가 자동으로").
+// 친구가 되는 일 자체는 카카오 동의 화면에서 일어나고(대표 채널), 여기서는 그 결과를 회원 줄에 적습니다.
+
+// 카카오톡 채널 웹훅 한 건(added·blocked) → 그 카카오 회원의 관계를 바꿈. 늦게 도착한 예전 알림(이미 더 나중 시각으로 확인한 회원)은 건너뜀.
+export async function applyKakaoChannelEvent(input: { kakaoId: string; relation: KakaoChannelRelation; at: string }, now = new Date()) {
+  const result = await getDb().update(sellerMembers).set({ channelRelation: input.relation, channelCheckedAt: input.at, updatedAt: now.toISOString() }).where(and(
+    eq(sellerMembers.provider, "kakao"),
+    eq(sellerMembers.providerId, input.kakaoId),
+    ne(sellerMembers.status, "withdrawn"),
+    or(sql`${sellerMembers.channelCheckedAt} IS NULL`, sql`${sellerMembers.channelCheckedAt} <= ${input.at}`)
+  ));
+  return Number((result as { rowsAffected?: number }).rowsAffected ?? 0) > 0;
+}
+
+// 관리자 '채널 친구 다시 확인': 카카오로 가입한 회원(탈퇴 제외) 모두를 어드민 키로 다시 읽어 바뀐 관계만 고칩니다.
+export const CHANNEL_REFRESH_MAX = 5000;
+export async function refreshKakaoChannelRelations(fetchRelations: (kakaoIds: string[]) => Promise<Map<string, KakaoChannelRelation>> = (ids) => fetchKakaoChannelRelations(kakaoConfig(), ids), now = new Date()): Promise<SellerChannelRefreshView> {
+  const db = getDb();
+  const rows = await db.select({ id: sellerMembers.id, providerId: sellerMembers.providerId, channelRelation: sellerMembers.channelRelation })
+    .from(sellerMembers)
+    .where(and(eq(sellerMembers.provider, "kakao"), ne(sellerMembers.status, "withdrawn")))
+    .orderBy(desc(sellerMembers.createdAt))
+    .limit(CHANNEL_REFRESH_MAX);
+  const relations = await fetchRelations(rows.map((row) => row.providerId));
+  const at = now.toISOString();
+  const view: SellerChannelRefreshView = { members: rows.length, checked: 0, added: 0, blocked: 0, none: 0, changed: 0, unknown: 0, checkedAt: at };
+  const updates = [];
+  for (const row of rows) {
+    const relation = relations.get(row.providerId);
+    if (!relation) {
+      view.unknown += 1;
+      continue;
+    }
+    view.checked += 1;
+    if (relation === "ADDED") view.added += 1;
+    else if (relation === "BLOCKED") view.blocked += 1;
+    else view.none += 1;
+    if (relation !== row.channelRelation) view.changed += 1;
+    updates.push(db.update(sellerMembers).set({ channelRelation: relation, channelCheckedAt: at, ...(relation !== row.channelRelation ? { updatedAt: at } : {}) }).where(eq(sellerMembers.id, row.id)));
+  }
+  for (let start = 0; start < updates.length; start += 100) {
+    const chunk = updates.slice(start, start + 100);
+    if (chunk.length > 0) await db.batch(chunk as unknown as Parameters<typeof db.batch>[0]);
+  }
+  console.info(`[seller-members] channel refresh ${JSON.stringify(view)}`);
+  return view;
+}
+
+// 카카오톡 채널 웹훅을 받은 기록(관리자 화면 '채널 웹훅 · 마지막 알림'): 건수·마지막 시각·마지막 종류만(회원 번호는 남기지 않음)
+export const CHANNEL_WEBHOOK_KEY = "seller_channel_webhook";
+const EMPTY_WEBHOOK_STATUS: KakaoChannelWebhookStatus = { count: 0, added: 0, blocked: 0, matched: 0, lastAt: null, lastEvent: null };
+
+export async function readChannelWebhookStatus(): Promise<KakaoChannelWebhookStatus> {
+  const row = (await getDb().select({ value: baljuoraSyncStore.value }).from(baljuoraSyncStore).where(eq(baljuoraSyncStore.key, CHANNEL_WEBHOOK_KEY)).limit(1))[0];
+  if (!row?.value) return { ...EMPTY_WEBHOOK_STATUS };
+  try {
+    const parsed = JSON.parse(row.value) as Partial<KakaoChannelWebhookStatus>;
+    const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0);
+    return {
+      count: count(parsed.count),
+      added: count(parsed.added),
+      blocked: count(parsed.blocked),
+      matched: count(parsed.matched),
+      lastAt: typeof parsed.lastAt === "string" ? parsed.lastAt : null,
+      lastEvent: parsed.lastEvent === "added" || parsed.lastEvent === "blocked" ? parsed.lastEvent : null
+    };
+  } catch {
+    return { ...EMPTY_WEBHOOK_STATUS };
+  }
+}
+
+export async function recordChannelWebhook(input: { event: "added" | "blocked"; matched: boolean }, now = new Date()) {
+  const current = await readChannelWebhookStatus();
+  const next: KakaoChannelWebhookStatus = {
+    count: current.count + 1,
+    added: current.added + (input.event === "added" ? 1 : 0),
+    blocked: current.blocked + (input.event === "blocked" ? 1 : 0),
+    matched: current.matched + (input.matched ? 1 : 0),
+    lastAt: now.toISOString(),
+    lastEvent: input.event
+  };
+  const value = JSON.stringify(next);
+  const updatedAt = now.toISOString();
+  await getDb().insert(baljuoraSyncStore).values({ key: CHANNEL_WEBHOOK_KEY, value, updatedAt })
+    .onConflictDoUpdate({ target: baljuoraSyncStore.key, set: { value, updatedAt } });
+  return next;
+}
+
 // 가입 마무리(필수 동의 두 가지 + 선택 마케팅)
 export async function saveSellerConsent(memberId: string, input: { terms: boolean; privacy: boolean; marketing: boolean }, now = new Date()) {
   const at = now.toISOString();
@@ -567,8 +657,8 @@ function adminMemberOf(member: SellerMemberRow): SellerAdminMember {
   };
 }
 
-export type SellerListFilter = "all" | "active" | "blocked" | "withdrawn" | "marketing" | "pending";
-export const SELLER_LIST_FILTERS: SellerListFilter[] = ["all", "active", "blocked", "withdrawn", "marketing", "pending"];
+export type SellerListFilter = "all" | "active" | "blocked" | "withdrawn" | "marketing" | "pending" | "channel";
+export const SELLER_LIST_FILTERS: SellerListFilter[] = ["all", "active", "blocked", "withdrawn", "marketing", "pending", "channel"];
 
 function filterWhere(filter: SellerListFilter, query: string) {
   const parts = [];
@@ -577,6 +667,8 @@ function filterWhere(filter: SellerListFilter, query: string) {
   if (filter === "withdrawn") parts.push(eq(sellerMembers.status, "withdrawn"));
   if (filter === "marketing") parts.push(and(eq(sellerMembers.status, "active"), eq(sellerMembers.marketingAgreed, 1)));
   if (filter === "pending") parts.push(and(eq(sellerMembers.status, "active"), sql`${sellerMembers.termsAgreedAt} IS NULL`));
+  // 두고푸드 카카오톡 채널 친구(2026-12-20) — 이용 중이고 마지막으로 확인한 관계가 '추가'
+  if (filter === "channel") parts.push(and(eq(sellerMembers.status, "active"), eq(sellerMembers.channelRelation, "ADDED")));
   const text = query.trim().slice(0, 60);
   if (text) {
     const pattern = `%${text.replace(/[%_]/g, "")}%`;
@@ -603,7 +695,7 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
     total: 0,
     page,
     size,
-    counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0 },
+    counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0, kakao: 0, channel: 0 },
     gate,
     kakao: extras.kakao,
     popular: []
@@ -623,7 +715,9 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
       withdrawn: sql<number>`sum(case when ${sellerMembers.status} = 'withdrawn' then 1 else 0 end)`,
       marketing: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.marketingAgreed} = 1 then 1 else 0 end)`,
       today: sql<number>`sum(case when ${sellerMembers.createdAt} >= ${startIso} then 1 else 0 end)`,
-      pending: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.termsAgreedAt} IS NULL then 1 else 0 end)`
+      pending: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.termsAgreedAt} IS NULL then 1 else 0 end)`,
+      kakao: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.provider} = 'kakao' then 1 else 0 end)`,
+      channel: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.channelRelation} = 'ADDED' then 1 else 0 end)`
     }).from(sellerMembers),
     popularKeywords(7, 12)
   ]);
@@ -642,7 +736,9 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
       withdrawn: number(counts.withdrawn),
       marketing: number(counts.marketing),
       today: number(counts.today),
-      pending: number(counts.pending)
+      pending: number(counts.pending),
+      kakao: number(counts.kakao),
+      channel: number(counts.channel)
     },
     gate,
     kakao: extras.kakao,

@@ -96,9 +96,9 @@ const listView = (patch: Partial<SellerAdminListView> = {}): SellerAdminListView
   total: 4,
   page: 1,
   size: 20,
-  counts: { all: 4, active: 3, blocked: 1, withdrawn: 0, marketing: 1, today: 1, pending: 1 },
+  counts: { all: 4, active: 3, blocked: 1, withdrawn: 0, marketing: 1, today: 1, pending: 1, kakao: 2, channel: 1 },
   gate: { prices: false, keyword: true, encyclopedia: true, partner: true },
-  kakao: { ready: true, missing: [], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, adminKey: false },
+  kakao: { ready: true, missing: [], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, channelId: null, adminKey: false, webhookUrl: "https://doogofood.site/api/seller-auth/kakao/channel-webhook", webhook: null },
   popular: [{ keyword: "고구마", count: 9 }, { keyword: "샤인머스캣", count: 4 }],
   ...patch
 });
@@ -138,6 +138,9 @@ beforeEach(() => {
     if (url.includes("/seller-auth/login") && method === "POST") return loginAnswer(body);
     if (url.includes("/seller-auth/password") && method === "PUT") return ok({ changed: true });
     if (url.includes("/temp-password") && method === "POST") return ok({ password: "kmnpqr2345", username: "haetsal01" });
+    if (url.includes("/seller-auth/admin/channel-refresh") && method === "POST") {
+      return ok({ members: 2, checked: 2, added: 2, blocked: 0, none: 0, changed: 1, unknown: 0, checkedAt: "2026-12-19T03:00:00.000Z" });
+    }
     if (url.includes("/seller-auth/admin/members/") && method === "PUT") {
       const id = decodeURIComponent(url.split("/seller-auth/admin/members/")[1]);
       const current = adminList.members.find((member) => member.id === id)!;
@@ -571,6 +574,35 @@ describe("로그인 · 회원가입 창(공개 화면)", () => {
     expect(window.sessionStorage.getItem("doogo:seller-note")).toBe("consented");
   });
 
+  it("가입 마무리(카카오 회원): 카카오 동의 화면에서 두고푸드 채널을 추가했으면 '채널 친구가 되었어요'(2026-12-20)", async () => {
+    status = baseStatus({ member: kakaoMemberOf({ consented: false, nickname: "채널친구", channelRelation: "ADDED" }), channelUrl: "https://pf.kakao.com/_doogo/friend" });
+    const { session } = await renderShell();
+    act(() => session.openSellerLogin("menu"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("note").textContent).toContain("두고푸드 카카오톡 채널 친구가 되었어요");
+    expect(within(dialog).queryByRole("link", { name: /채널 친구 추가/ })).toBeNull();
+  });
+
+  it("가입 마무리(카카오 회원): 채널을 추가하지 않았으면 '두고푸드 카카오톡 채널 친구 추가' 링크(새 창)", async () => {
+    status = baseStatus({ member: kakaoMemberOf({ consented: false, nickname: "추가안함", channelRelation: "NONE" }), channelUrl: "https://pf.kakao.com/_doogo/friend" });
+    const { session } = await renderShell();
+    act(() => session.openSellerLogin("menu"));
+    const dialog = await screen.findByRole("dialog");
+    const link = within(dialog).getByRole("link", { name: /두고푸드 카카오톡 채널 친구 추가/ }) as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe("https://pf.kakao.com/_doogo/friend");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(within(dialog).queryByText(/채널 친구가 되었어요/)).toBeNull();
+  });
+
+  it("가입 마무리(카카오 회원): 채널 ID(KAKAO_CHANNEL_ID)가 없으면 채널 줄을 보이지 않음", async () => {
+    status = baseStatus({ member: kakaoMemberOf({ consented: false, nickname: "채널없음", channelRelation: null }), channelUrl: null });
+    const { session } = await renderShell();
+    act(() => session.openSellerLogin("menu"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("link", { name: /채널 친구 추가/ })).toBeNull();
+    expect(within(dialog).queryByText(/채널 친구가 되었어요/)).toBeNull();
+  });
+
   it("내 정보(아이디 회원): 성함·아이디·휴대폰·이메일 · 비밀번호 바꾸기 → PUT /seller-auth/password(규칙은 화면에서 먼저)", async () => {
     status = baseStatus({ member: memberOf(), canUseKeyword: true });
     const { session } = await renderShell();
@@ -720,7 +752,7 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
   });
 
   it("카카오 키가 없으면: '키가 없어요' · 넣을 환경 변수 이름 · '준비 중' 안내 — 잠금은 그대로(아이디로 가입되니 확인을 물음)", async () => {
-    adminList = listView({ kakao: { ready: false, missing: ["KAKAO_REST_API_KEY", "KAKAO_CLIENT_SECRET"], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, adminKey: false } });
+    adminList = listView({ kakao: { ready: false, missing: ["KAKAO_REST_API_KEY", "KAKAO_CLIENT_SECRET"], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, channelId: null, adminKey: false, webhookUrl: "https://doogofood.site/api/seller-auth/kakao/channel-webhook", webhook: null } });
     const confirm = vi.fn<(message?: string) => boolean>(() => false);
     vi.stubGlobal("confirm", confirm);
     await renderAdmin();
@@ -754,6 +786,36 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
     await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ partner: false }));
   });
 
+  it("카카오톡 채널 친구(2026-12-20): 숫자 카드 · '채널 친구' 탭 · 채널 웹훅 주소(복사) · 어드민 키가 없으면 '채널 친구 다시 확인' 막힘", async () => {
+    await renderAdmin();
+    await screen.findByText("김셀러");
+    const card = document.querySelector(".smb-card.is-kakao") as HTMLElement;
+    expect(card.textContent).toContain("카카오톡 채널 친구1명");
+    expect(card.textContent).toContain("카카오로 가입한 회원 2명 중");
+    expect(screen.getByText("https://doogofood.site/api/seller-auth/kakao/channel-webhook")).toBeTruthy();
+    const kakao = document.querySelector(".smb-kakao") as HTMLElement;
+    expect(kakao.textContent).toContain("아직 받은 알림이 없어요");
+    expect(kakao.textContent).toContain("채널 ID 없음");
+    expect((within(kakao).getByRole("button", { name: "채널 친구 다시 확인" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("tab", { name: /채널 친구/ }));
+    await waitFor(() => expect(calls.at(-1)?.url).toContain("filter=channel"));
+  });
+
+  it("어드민 키·채널 ID·웹훅 알림이 있으면: 두고푸드 채널 ID · 마지막 알림(추가·차단 수) · '채널 친구 다시 확인' → POST /seller-auth/admin/channel-refresh → 목록 새로", async () => {
+    adminList = listView({ kakao: { ready: true, missing: [], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: true, channelId: "_doogo", adminKey: true, webhookUrl: "https://doogofood.site/api/seller-auth/kakao/channel-webhook", webhook: { count: 3, added: 2, blocked: 1, matched: 3, lastAt: "2026-12-19T02:05:00.000Z", lastEvent: "added" } } });
+    await renderAdmin();
+    await screen.findByText("김셀러");
+    const kakao = document.querySelector(".smb-kakao") as HTMLElement;
+    expect(kakao.textContent).toContain("두고푸드 채널 _doogo");
+    expect(kakao.querySelector(".smb-webhook-state")?.textContent).toContain("마지막 알림 12월 19일");
+    expect(kakao.querySelector(".smb-webhook-state")?.textContent).toContain("추가 2 · 차단 1");
+    expect(kakao.textContent).toContain("채널 웹훅 확인 · 채널 친구 다시 확인");
+    const loads = calls.filter((call) => call.url.includes("/seller-auth/admin/members")).length;
+    fireEvent.click(within(kakao).getByRole("button", { name: "채널 친구 다시 확인" }));
+    await waitFor(() => expect(calls.find((call) => call.url.includes("/seller-auth/admin/channel-refresh"))?.method).toBe("POST"));
+    await waitFor(() => expect(calls.filter((call) => call.url.includes("/seller-auth/admin/members")).length).toBeGreaterThan(loads));
+  });
+
   it("탭·찾기 → filter·q로 다시 부름 · 마케팅 동의 엑셀은 서버 파일 이름으로 받음", async () => {
     const createObjectURL = vi.fn(() => "blob:members");
     Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
@@ -773,7 +835,7 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
   });
 
   it("표가 아직 없으면(운영 배포 전) 안내 · 엑셀 버튼 막힘 · 잠금은 묻지 않고 켜 둠(표가 생기면 걸림)", async () => {
-    adminList = listView({ ready: false, members: [], total: 0, counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0 }, popular: [] });
+    adminList = listView({ ready: false, members: [], total: 0, counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0, kakao: 0, channel: 0 }, popular: [] });
     const confirm = vi.fn<(message?: string) => boolean>(() => false);
     vi.stubGlobal("confirm", confirm);
     await renderAdmin();
