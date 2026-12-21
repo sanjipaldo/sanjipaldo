@@ -458,6 +458,138 @@ describe("가입 순간 두고푸드 카카오톡 채널 친구(2026-12-20 관�
   });
 });
 
+describe("연결 해제 웹훅(2026-12-21 관리자 요청 \"카카오 1초 회원가입은 최대한 여기서 마무리\")", () => {
+  const UNLINK = "/api/seller-auth/kakao/unlink-webhook";
+  const kakaoAuth = (key = "test-admin-key") => ({ host: HOST, "x-forwarded-proto": "https", Authorization: `KakaoAK ${key}`, "User-Agent": "KakaoOpenAPI/1.0" });
+  const memberRow = async (memberId: string) => (await executeSql("SELECT provider, providerId, status, nickname, email, withdrawnAt FROM seller_members WHERE id = ?", [memberId])).rows[0] as { provider: string; providerId: string; status: string; nickname: string | null; email: string | null; withdrawnAt: string | null } | undefined;
+  const memberIdOf = async (kakaoId: string) => String((await executeSql("SELECT id FROM seller_members WHERE provider = 'kakao' AND providerId = ?", [kakaoId])).rows[0]?.id ?? "");
+  const lookups: Array<{ url: string; auth?: string }> = [];
+
+  // 카카오에 "이 회원 아직 이어져 있나?"를 물을 때의 가짜 응답: linked → 200 · unlinked → -101 · gone → -103 · error → 500 · slow → 응답 없음(시간 초과)
+  function fakeLinkState(states: Record<string, "linked" | "unlinked" | "gone" | "error" | "slow">) {
+    lookups.length = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      lookups.push({ url, auth: (init?.headers as Record<string, string>)?.Authorization });
+      if (url.startsWith("https://kapi.kakao.com/v2/user/me")) {
+        const id = new URL(url).searchParams.get("target_id") ?? "";
+        const state = states[id] ?? "unlinked";
+        if (state === "linked") return json({ id: Number(id), connected_at: "2026-12-21T00:00:00Z" });
+        if (state === "unlinked") return json({ msg: "NotRegisteredUserException", code: -101 }, 400);
+        if (state === "gone") return json({ msg: "not exist kakao account", code: -103 }, 400);
+        if (state === "slow") {
+          return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+        }
+        return json({ msg: "internal error", code: -1 }, 500);
+      }
+      return json({ message: "not found" }, 404);
+    }));
+  }
+
+  it("대표 어드민 키로만 받음(GET·POST 모두) · 계정 상태 변경 웹훅(SET)이 잘못 오면 서버 기록에 그 종류가 보임", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // 어드민 키가 없거나 다르면 401
+    expect((await app.request(`${UNLINK}?user_id=1&referrer_type=UNLINK_FROM_APPS`, { headers: kakaoAuth() })).status).toBe(401);
+    process.env.KAKAO_ADMIN_KEY = "test-admin-key";
+    expect((await app.request(`${UNLINK}?user_id=1&referrer_type=UNLINK_FROM_APPS`, { headers: kakaoAuth("wrong-key") })).status).toBe(401);
+    expect((await app.request(UNLINK, { method: "POST", headers: { host: HOST, "Content-Type": "application/x-www-form-urlencoded" }, body: "user_id=1" })).status).toBe(401);
+    // 채널 웹훅 주소에 계정 상태 변경 웹훅(SET)이 오면: 401 + 기록에 type·hint(값·키는 없음)
+    const set = await app.request("/api/seller-auth/kakao/channel-webhook", { method: "POST", headers: { host: HOST, "Content-Type": "application/secevent+jwt", Accept: "application/json" }, body: "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln" });
+    expect(set.status).toBe(401);
+    const lines = warn.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes("channel webhook rejected") && line.includes("\"type\":\"secevent+jwt\"") && line.includes("\"hint\":\"account-status-webhook\"") && line.includes("\"scheme\":\"none\""))).toBe(true);
+    expect(lines.some((line) => line.includes("unlink webhook rejected") && line.includes("\"scheme\":\"KakaoAK\""))).toBe(true);
+    expect(lines.join("\n")).not.toContain("wrong-key");
+    expect(lines.join("\n")).not.toContain("test-admin-key");
+    warn.mockRestore();
+  });
+
+  it("카카오에서 정말 끊긴 회원만 탈퇴 처리(개인 정보 비움 · 로그인 끝 · 카카오 연결 끊기 API는 다시 부르지 않음) · 웹훅 테스트처럼 아직 이어져 있으면 그대로", async () => {
+    process.env.KAKAO_ADMIN_KEY = "test-admin-key";
+    const gone = await kakaoLogin({ id: 4101, nickname: "연결끊은셀러", email: "gone@example.com" }, "/");
+    const stay = await kakaoLogin({ id: 4102, nickname: "테스트대상", email: "stay@example.com" }, "/");
+    expect((await me(gone.session)).member).not.toBeNull();
+    fakeLinkState({ "4101": "unlinked", "4102": "linked" });
+
+    // GET(쿼리) — 카카오계정 페이지에서 연결 끊기
+    const first = await app.request(`${UNLINK}?app_id=1704140&user_id=4101&referrer_type=UNLINK_FROM_APPS`, { headers: kakaoAuth() });
+    expect(first.status).toBe(200);
+    expect(((await first.json()) as { data: { result: string } }).data.result).toBe("withdrawn");
+    const goneId = (await executeSql("SELECT id FROM seller_members WHERE nickname IS NULL AND status = 'withdrawn'")).rows.map((row) => String(row.id));
+    expect(goneId).toHaveLength(1);
+    expect(await memberRow(goneId[0])).toMatchObject({ provider: "kakao", status: "withdrawn", nickname: null, email: null });
+    expect((await memberRow(goneId[0]))?.providerId.startsWith("withdrawn:")).toBe(true);
+    expect((await me(gone.session)).member).toBeNull();
+    // 카카오에 다시 물은 것: 어드민 키 · target_id_type=user_id · 그 회원 번호 / 연결 끊기 API는 부르지 않음
+    expect(lookups).toHaveLength(1);
+    expect(lookups[0].auth).toBe("KakaoAK test-admin-key");
+    expect(new URL(lookups[0].url).searchParams.get("target_id_type")).toBe("user_id");
+    expect(new URL(lookups[0].url).searchParams.get("target_id")).toBe("4101");
+    expect(lookups.some((call) => call.url.includes("/v1/user/unlink"))).toBe(false);
+
+    // POST(폼) — 카카오가 '아직 이어져 있다'고 하면(웹훅 테스트) 회원·로그인 그대로
+    const test = await app.request(UNLINK, { method: "POST", headers: { ...kakaoAuth(), "Content-Type": "application/x-www-form-urlencoded" }, body: "app_id=1704140&user_id=4102&referrer_type=UNLINK_FROM_APPS" });
+    expect(((await test.json()) as { data: { result: string } }).data.result).toBe("linked");
+    expect(await memberRow(await memberIdOf("4102"))).toMatchObject({ status: "active", nickname: "테스트대상", email: "stay@example.com" });
+    expect((await me(stay.session)).member).not.toBeNull();
+
+    // 다시 같은 회원 알림이 와도(이미 탈퇴) 두고푸드 회원이 아님 → 카카오에 묻지 않음
+    lookups.length = 0;
+    const again = await app.request(`${UNLINK}?user_id=4101&referrer_type=ACCOUNT_DELETE`, { headers: kakaoAuth() });
+    expect(((await again.json()) as { data: { result: string } }).data.result).toBe("no-member");
+    expect(lookups).toHaveLength(0);
+  });
+
+  it("카카오계정 탈퇴(-103)도 탈퇴 처리 · 카카오에 묻지 못하면(오류·시간 초과) 로그인만 끝내고 회원 정보는 그대로 · 모양이 다르면 200으로 무시 · 관리자 화면 기록", async () => {
+    process.env.KAKAO_ADMIN_KEY = "test-admin-key";
+    await kakaoLogin({ id: 4201, nickname: "계정탈퇴" }, "/");
+    const errored = await kakaoLogin({ id: 4202, nickname: "확인못함" }, "/");
+    const slow = await kakaoLogin({ id: 4203, nickname: "느린응답" }, "/");
+    fakeLinkState({ "4201": "gone", "4202": "error", "4203": "slow" });
+
+    const deleted = await app.request(UNLINK, { method: "POST", headers: { ...kakaoAuth(), "Content-Type": "application/x-www-form-urlencoded" }, body: "user_id=4201&referrer_type=ACCOUNT_DELETE" });
+    expect(((await deleted.json()) as { data: { result: string } }).data.result).toBe("withdrawn");
+
+    const unverified = await app.request(`${UNLINK}?user_id=4202&referrer_type=UNLINK_FROM_APPS`, { headers: kakaoAuth() });
+    expect(((await unverified.json()) as { data: { result: string } }).data.result).toBe("unverified");
+    expect(await memberRow(await memberIdOf("4202"))).toMatchObject({ status: "active", nickname: "확인못함" });
+    expect((await me(errored.session)).member).toBeNull();
+
+    // 카카오가 2초 안에 답하지 않으면 확인 못 함(웹훅은 3초 안에 답해야 함)
+    const startedAt = Date.now();
+    const timedOut = await app.request(`${UNLINK}?user_id=4203&referrer_type=UNLINK_FROM_APPS`, { headers: kakaoAuth() });
+    expect(Date.now() - startedAt).toBeLessThan(2_900);
+    expect(((await timedOut.json()) as { data: { result: string } }).data.result).toBe("unverified");
+    expect((await me(slow.session)).member).toBeNull();
+
+    // 회원 번호가 없거나 숫자가 아니면 200 + ignored(카카오가 웹훅을 멈추지 않게)
+    for (const query of ["referrer_type=UNLINK_FROM_APPS", "user_id=abc", "user_id="]) {
+      const response = await app.request(`${UNLINK}?${query}`, { headers: kakaoAuth() });
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as { data: { result: string } }).data.result).toBe("ignored");
+    }
+    // 모르는 회원 → no-member
+    const unknown = await app.request(`${UNLINK}?user_id=99999999`, { headers: kakaoAuth() });
+    expect(((await unknown.json()) as { data: { result: string } }).data.result).toBe("no-member");
+
+    const token = await adminToken();
+    const list = (await (await app.request("/api/seller-auth/admin/members", { headers: { Authorization: `Bearer ${token}`, host: HOST, "x-forwarded-proto": "https" } })).json()) as { data: { counts: Record<string, number>; kakao: { unlinkWebhookUrl: string; unlinkWebhook: Record<string, unknown> } } };
+    expect(list.data.kakao.unlinkWebhookUrl).toBe(`https://${HOST}/api/seller-auth/kakao/unlink-webhook`);
+    expect(list.data.kakao.unlinkWebhook).toMatchObject({ count: 4, withdrawn: 1, linked: 0, noMember: 1, unverified: 2, lastResult: "no-member" });
+    expect(list.data.counts).toMatchObject({ kakao: 2, withdrawn: 1 });
+  });
+
+  it("관리자 숫자: 카카오 회원 중 채널 관계를 읽은 회원(channelKnown) — 0이면 앱에 채널이 아직 연결되지 않은 것", async () => {
+    await kakaoLogin({ id: 4301, nickname: "관계모름" }, "/", { channelsStatus: 403 });
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}`, host: HOST, "x-forwarded-proto": "https" };
+    const countsOf = async () => ((await (await app.request("/api/seller-auth/admin/members", { headers: auth })).json()) as { data: { counts: Record<string, number> } }).data.counts;
+    expect(await countsOf()).toMatchObject({ kakao: 1, channel: 0, channelKnown: 0 });
+    await kakaoLogin({ id: 4302, nickname: "친구아님" }, "/", { relation: "NONE" });
+    expect(await countsOf()).toMatchObject({ kakao: 2, channel: 0, channelKnown: 1 });
+  });
+});
+
 describe("가격 잠금", () => {
   async function seedProduct() {
     await executeSql("INSERT INTO categories (id, name, shippingType, sortOrder, isActive) VALUES ('cat-farm', '🥕 농산', 'domestic', 20, 1) ON CONFLICT(id) DO NOTHING");

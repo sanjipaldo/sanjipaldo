@@ -19,6 +19,8 @@ import {
   seoulDayStart,
   storedSellerGate,
   type KakaoChannelWebhookStatus,
+  type KakaoUnlinkResult,
+  type KakaoUnlinkWebhookStatus,
   type SellerAdminListView,
   type SellerAdminMember,
   type SellerChannelRefreshView,
@@ -43,7 +45,7 @@ import { getDb } from "../_core/db";
 import type { AuthUser } from "../_core/auth";
 import { baljuoraSyncStore, contentSettings, keywordSearchLogs, sellerMembers, sellerSessions, type SellerMemberRow } from "../db/schema";
 import { getSupplierContext } from "./supplier-portal";
-import { fetchKakaoChannelRelations, kakaoConfig, type KakaoChannelRelation, type KakaoProfile } from "./kakao-login";
+import { fetchKakaoChannelRelations, kakaoConfig, type KakaoChannelRelation, type KakaoLinkState, type KakaoProfile } from "./kakao-login";
 import {
   deletePasswordRecord,
   dummySellerPasswordHash,
@@ -421,6 +423,71 @@ export async function recordChannelWebhook(input: { event: "added" | "blocked"; 
   return next;
 }
 
+// 연결 해제 웹훅(2026-12-21) — 회원이 카카오에서 두고푸드 연결을 끊었거나 카카오계정을 탈퇴했다는 알림.
+// 카카오 공식 문서의 권장 조치("카카오 로그인으로만 이용 가능한 경우에는 회원 탈퇴 처리")대로, 카카오로 가입한 회원은 두고푸드에서도 탈퇴 처리합니다
+// (아이디·비밀번호로 가입한 회원은 카카오와 이어져 있지 않아 이 알림과 상관없음).
+// 다만 [도구] > [웹훅 테스트]는 실제로 끊지 않고 알림만 보내므로, 바꾸기 전에 카카오에 정말 끊겼는지 다시 묻습니다(verify):
+//   unlinked → 탈퇴 처리(개인 정보 칸 비움 · 로그인 끝) · linked → 그대로(웹훅 테스트 등) · unknown → 로그인만 끝냄(다시 카카오로 로그인하면 그대로 이어짐)
+export async function handleKakaoUnlink(input: { kakaoId: string }, verify: (kakaoId: string) => Promise<KakaoLinkState>): Promise<KakaoUnlinkResult> {
+  const member = (await getDb().select().from(sellerMembers).where(and(
+    eq(sellerMembers.provider, "kakao"),
+    eq(sellerMembers.providerId, input.kakaoId),
+    ne(sellerMembers.status, "withdrawn")
+  )).limit(1))[0];
+  if (!member) return "no-member";
+  const state = await verify(input.kakaoId);
+  if (state === "linked") return "linked";
+  if (state === "unlinked") {
+    await withdrawSellerMember(member.id);
+    return "withdrawn";
+  }
+  await revokeMemberSessions(member.id);
+  return "unverified";
+}
+
+// 연결 해제 웹훅을 받은 기록(관리자 화면 '연결 해제 웹훅 · 마지막 알림'): 건수·결과·마지막 시각만(회원 번호는 남기지 않음)
+export const UNLINK_WEBHOOK_KEY = "seller_unlink_webhook";
+const EMPTY_UNLINK_STATUS: KakaoUnlinkWebhookStatus = { count: 0, withdrawn: 0, linked: 0, noMember: 0, unverified: 0, lastAt: null, lastResult: null };
+const UNLINK_RESULTS: KakaoUnlinkResult[] = ["withdrawn", "linked", "no-member", "unverified"];
+
+export async function readUnlinkWebhookStatus(): Promise<KakaoUnlinkWebhookStatus> {
+  const row = (await getDb().select({ value: baljuoraSyncStore.value }).from(baljuoraSyncStore).where(eq(baljuoraSyncStore.key, UNLINK_WEBHOOK_KEY)).limit(1))[0];
+  if (!row?.value) return { ...EMPTY_UNLINK_STATUS };
+  try {
+    const parsed = JSON.parse(row.value) as Partial<KakaoUnlinkWebhookStatus>;
+    const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0);
+    return {
+      count: count(parsed.count),
+      withdrawn: count(parsed.withdrawn),
+      linked: count(parsed.linked),
+      noMember: count(parsed.noMember),
+      unverified: count(parsed.unverified),
+      lastAt: typeof parsed.lastAt === "string" ? parsed.lastAt : null,
+      lastResult: UNLINK_RESULTS.includes(parsed.lastResult as KakaoUnlinkResult) ? (parsed.lastResult as KakaoUnlinkResult) : null
+    };
+  } catch {
+    return { ...EMPTY_UNLINK_STATUS };
+  }
+}
+
+export async function recordUnlinkWebhook(result: KakaoUnlinkResult, now = new Date()) {
+  const current = await readUnlinkWebhookStatus();
+  const next: KakaoUnlinkWebhookStatus = {
+    count: current.count + 1,
+    withdrawn: current.withdrawn + (result === "withdrawn" ? 1 : 0),
+    linked: current.linked + (result === "linked" ? 1 : 0),
+    noMember: current.noMember + (result === "no-member" ? 1 : 0),
+    unverified: current.unverified + (result === "unverified" ? 1 : 0),
+    lastAt: now.toISOString(),
+    lastResult: result
+  };
+  const value = JSON.stringify(next);
+  const updatedAt = now.toISOString();
+  await getDb().insert(baljuoraSyncStore).values({ key: UNLINK_WEBHOOK_KEY, value, updatedAt })
+    .onConflictDoUpdate({ target: baljuoraSyncStore.key, set: { value, updatedAt } });
+  return next;
+}
+
 // 가입 마무리(필수 동의 두 가지 + 선택 마케팅)
 export async function saveSellerConsent(memberId: string, input: { terms: boolean; privacy: boolean; marketing: boolean }, now = new Date()) {
   const at = now.toISOString();
@@ -695,7 +762,7 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
     total: 0,
     page,
     size,
-    counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0, kakao: 0, channel: 0 },
+    counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0, kakao: 0, channel: 0, channelKnown: 0 },
     gate,
     kakao: extras.kakao,
     popular: []
@@ -717,7 +784,8 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
       today: sql<number>`sum(case when ${sellerMembers.createdAt} >= ${startIso} then 1 else 0 end)`,
       pending: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.termsAgreedAt} IS NULL then 1 else 0 end)`,
       kakao: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.provider} = 'kakao' then 1 else 0 end)`,
-      channel: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.channelRelation} = 'ADDED' then 1 else 0 end)`
+      channel: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.channelRelation} = 'ADDED' then 1 else 0 end)`,
+      channelKnown: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.provider} = 'kakao' and ${sellerMembers.channelRelation} IS NOT NULL then 1 else 0 end)`
     }).from(sellerMembers),
     popularKeywords(7, 12)
   ]);
@@ -738,7 +806,8 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
       today: number(counts.today),
       pending: number(counts.pending),
       kakao: number(counts.kakao),
-      channel: number(counts.channel)
+      channel: number(counts.channel),
+      channelKnown: number(counts.channelKnown)
     },
     gate,
     kakao: extras.kakao,

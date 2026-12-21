@@ -96,9 +96,9 @@ const listView = (patch: Partial<SellerAdminListView> = {}): SellerAdminListView
   total: 4,
   page: 1,
   size: 20,
-  counts: { all: 4, active: 3, blocked: 1, withdrawn: 0, marketing: 1, today: 1, pending: 1, kakao: 2, channel: 1 },
+  counts: { all: 4, active: 3, blocked: 1, withdrawn: 0, marketing: 1, today: 1, pending: 1, kakao: 2, channel: 1, channelKnown: 1 },
   gate: { prices: false, keyword: true, encyclopedia: true, partner: true },
-  kakao: { ready: true, missing: [], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, channelId: null, adminKey: false, webhookUrl: "https://doogofood.site/api/seller-auth/kakao/channel-webhook", webhook: null },
+  kakao: { ready: true, missing: [], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, channelId: null, adminKey: false, webhookUrl: "https://doogofood.site/api/seller-auth/kakao/channel-webhook", webhook: null, unlinkWebhookUrl: "https://doogofood.site/api/seller-auth/kakao/unlink-webhook", unlinkWebhook: null },
   popular: [{ keyword: "고구마", count: 9 }, { keyword: "샤인머스캣", count: 4 }],
   ...patch
 });
@@ -752,7 +752,7 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
   });
 
   it("카카오 키가 없으면: '키가 없어요' · 넣을 환경 변수 이름 · '준비 중' 안내 — 잠금은 그대로(아이디로 가입되니 확인을 물음)", async () => {
-    adminList = listView({ kakao: { ready: false, missing: ["KAKAO_REST_API_KEY", "KAKAO_CLIENT_SECRET"], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, channelId: null, adminKey: false, webhookUrl: "https://doogofood.site/api/seller-auth/kakao/channel-webhook", webhook: null } });
+    adminList = listView({ kakao: { ready: false, missing: ["KAKAO_REST_API_KEY", "KAKAO_CLIENT_SECRET"], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, channelId: null, adminKey: false, webhookUrl: "https://doogofood.site/api/seller-auth/kakao/channel-webhook", webhook: null, unlinkWebhookUrl: "https://doogofood.site/api/seller-auth/kakao/unlink-webhook", unlinkWebhook: null } });
     const confirm = vi.fn<(message?: string) => boolean>(() => false);
     vi.stubGlobal("confirm", confirm);
     await renderAdmin();
@@ -802,18 +802,42 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
   });
 
   it("어드민 키·채널 ID·웹훅 알림이 있으면: 두고푸드 채널 ID · 마지막 알림(추가·차단 수) · '채널 친구 다시 확인' → POST /seller-auth/admin/channel-refresh → 목록 새로", async () => {
-    adminList = listView({ kakao: { ready: true, missing: [], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: true, channelId: "_doogo", adminKey: true, webhookUrl: "https://doogofood.site/api/seller-auth/kakao/channel-webhook", webhook: { count: 3, added: 2, blocked: 1, matched: 3, lastAt: "2026-12-19T02:05:00.000Z", lastEvent: "added" } } });
+    adminList = listView({ kakao: { ready: true, missing: [], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: true, channelId: "_doogo", adminKey: true, webhookUrl: "https://doogofood.site/api/seller-auth/kakao/channel-webhook", webhook: { count: 3, added: 2, blocked: 1, matched: 3, lastAt: "2026-12-19T02:05:00.000Z", lastEvent: "added" }, unlinkWebhookUrl: "https://doogofood.site/api/seller-auth/kakao/unlink-webhook", unlinkWebhook: { count: 2, withdrawn: 1, linked: 1, noMember: 0, unverified: 0, lastAt: "2026-12-21T01:10:00.000Z", lastResult: "linked" } } });
     await renderAdmin();
     await screen.findByText("김셀러");
     const kakao = document.querySelector(".smb-kakao") as HTMLElement;
     expect(kakao.textContent).toContain("두고푸드 채널 _doogo");
-    expect(kakao.querySelector(".smb-webhook-state")?.textContent).toContain("마지막 알림 12월 19일");
-    expect(kakao.querySelector(".smb-webhook-state")?.textContent).toContain("추가 2 · 차단 1");
+    const [channelState, unlinkState] = Array.from(kakao.querySelectorAll(".smb-webhook-state"));
+    expect(channelState?.textContent).toContain("마지막 알림 12월 19일");
+    expect(channelState?.textContent).toContain("추가 2 · 차단 1");
+    // 연결 해제 웹훅(2026-12-21): 마지막 알림을 어떻게 처리했는지 · 탈퇴 처리 수
+    expect(unlinkState?.textContent).toContain("마지막 알림 12월 21일");
+    expect(unlinkState?.textContent).toContain("카카오에서는 아직 연결됨(웹훅 테스트 등) · 그대로 둠");
+    expect(unlinkState?.textContent).toContain("탈퇴 처리 1명");
+    // 채널 관계를 읽은 회원이 있으면 '앱에 채널 연결부터' 경고는 없음
+    expect(kakao.querySelector(".smb-kakao-warn")).toBeNull();
     expect(kakao.textContent).toContain("채널 웹훅 확인 · 채널 친구 다시 확인");
     const loads = calls.filter((call) => call.url.includes("/seller-auth/admin/members")).length;
     fireEvent.click(within(kakao).getByRole("button", { name: "채널 친구 다시 확인" }));
     await waitFor(() => expect(calls.find((call) => call.url.includes("/seller-auth/admin/channel-refresh"))?.method).toBe("POST"));
     await waitFor(() => expect(calls.filter((call) => call.url.includes("/seller-auth/admin/members")).length).toBeGreaterThan(loads));
+  });
+
+  it("카카오 회원의 채널 관계를 한 명도 못 읽었으면(앱에 채널 연결 전) 경고 · 연결 해제 웹훅 주소 복사(2026-12-21)", async () => {
+    adminList = listView({ counts: { all: 4, active: 3, blocked: 1, withdrawn: 0, marketing: 1, today: 1, pending: 1, kakao: 2, channel: 0, channelKnown: 0 } });
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await renderAdmin();
+    await screen.findByText("김셀러");
+    const kakao = document.querySelector(".smb-kakao") as HTMLElement;
+    expect(kakao.querySelector(".smb-kakao-warn")?.textContent).toContain("카카오로 가입한 회원 2명 모두 채널 친구 관계를 읽지 못했어요");
+    expect(kakao.textContent).toContain("두고푸드 채널 연결 신청(비즈니스 채널이어야 하고 카카오 심사 3~5일)");
+    expect(kakao.textContent).toContain("계정 상태 변경·카카오톡 공유 웹훅 칸에는 넣지 마세요");
+    expect(kakao.textContent).toContain("https://doogofood.site/api/seller-auth/kakao/unlink-webhook");
+    const unlinkRow = within(kakao).getByText("연결 해제 웹훅", { selector: "dt" }).closest("div") as HTMLElement;
+    expect(unlinkRow.textContent).toContain("아직 받은 알림이 없어요");
+    fireEvent.click(within(unlinkRow).getByRole("button", { name: /복사/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://doogofood.site/api/seller-auth/kakao/unlink-webhook"));
   });
 
   it("탭·찾기 → filter·q로 다시 부름 · 마케팅 동의 엑셀은 서버 파일 이름으로 받음", async () => {
@@ -835,7 +859,7 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
   });
 
   it("표가 아직 없으면(운영 배포 전) 안내 · 엑셀 버튼 막힘 · 잠금은 묻지 않고 켜 둠(표가 생기면 걸림)", async () => {
-    adminList = listView({ ready: false, members: [], total: 0, counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0, kakao: 0, channel: 0 }, popular: [] });
+    adminList = listView({ ready: false, members: [], total: 0, counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0, kakao: 0, channel: 0, channelKnown: 0 }, popular: [] });
     const confirm = vi.fn<(message?: string) => boolean>(() => false);
     vi.stubGlobal("confirm", confirm);
     await renderAdmin();

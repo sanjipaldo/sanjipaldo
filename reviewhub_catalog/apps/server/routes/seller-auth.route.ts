@@ -6,6 +6,8 @@
 //   GET  /kakao/start?return=/keyword    카카오 간편 가입·로그인 화면으로(키가 있을 때만, 로그인 뒤 돌아올 경로는 이 사이트 안만)
 //   GET  /kakao/callback                 카카오가 돌려보내는 곳 → 회원 찾기·만들기(두고푸드 채널 친구 관계도) → 쿠키 → 돌아갈 경로#seller-login=결과
 //   POST /kakao/channel-webhook          카카오톡 채널 웹훅(2026-12-20) — 회원이 두고푸드 채널을 추가·차단하면 카카오가 보냄(대표 어드민 키로 확인)
+//   GET·POST /kakao/unlink-webhook       연결 해제 웹훅(2026-12-21) — 회원이 카카오에서 두고푸드 연결을 끊거나 카카오계정을 탈퇴하면 카카오가 보냄
+//                                        (대표 어드민 키로 확인 · 카카오에 다시 물어 정말 끊긴 회원만 탈퇴 처리 · 늘 200)
 //   GET  /me                             로그인 상태·잠금 설정·카카오 준비 여부(화면 위 줄·가격·키워드 분석이 씀)
 //   POST /consent {terms, privacy, marketing}  처음 가입 마무리(필수 2개 + 선택 마케팅)
 //   PUT  /marketing {agreed}             마케팅 수신 켜고 끄기(내 정보)
@@ -35,10 +37,14 @@ import {
   kakaoChannelWebhookUrl,
   kakaoConfig,
   kakaoRedirectUri,
+  kakaoUnlinkWebhookUrl,
+  kakaoUserLinkState,
   kakaoWebhookAuthorized,
   missingKakaoEnv,
   parseKakaoChannelWebhook,
-  unlinkKakaoUser
+  parseKakaoUnlinkWebhook,
+  unlinkKakaoUser,
+  webhookRequestKind
 } from "../services/kakao-login";
 import {
   SELLER_COOKIE,
@@ -64,8 +70,11 @@ import {
   sellerUsernameTaken,
   sessionIdOf,
   applyKakaoChannelEvent,
+  handleKakaoUnlink,
   readChannelWebhookStatus,
+  readUnlinkWebhookStatus,
   recordChannelWebhook,
+  recordUnlinkWebhook,
   refreshKakaoChannelRelations,
   signupLocalMember,
   updateSellerMember,
@@ -284,7 +293,8 @@ sellerAuthRouter.post("/kakao/channel-webhook", async (c) => {
   c.header("Cache-Control", "no-store");
   const config = kakaoConfig();
   if (!kakaoWebhookAuthorized(config, c.req.header("authorization"))) {
-    console.warn(`[seller-auth] channel webhook rejected ${JSON.stringify({ reason: config.adminKey ? "auth" : "no-admin-key" })}`);
+    // 요청 모양(방법·본문 종류·인증 방식)만 남김 — 계정 상태 변경 웹훅(SET)이 잘못 들어오면 hint로 바로 보임
+    console.warn(`[seller-auth] channel webhook rejected ${JSON.stringify({ reason: config.adminKey ? "auth" : "no-admin-key", ...webhookRequestKind(c.req.method, c.req.header("content-type"), c.req.header("authorization")) })}`);
     return c.json(apiFailure("UNAUTHORIZED", "카카오 웹훅 확인 키가 맞지 않아요."), 401);
   }
   const text = await c.req.text().catch(() => "");
@@ -308,6 +318,54 @@ sellerAuthRouter.post("/kakao/channel-webhook", async (c) => {
   }
   console.info(`[seller-auth] channel webhook ${JSON.stringify({ event: event.event, idType: event.idType, ours, matched })}`);
   return c.json(apiSuccess({ received: true, matched }));
+});
+
+// 연결 해제 웹훅(2026-12-21 관리자 요청 "카카오 1초 회원가입은 최대한 여기서 마무리") — 카카오 디벨로퍼스 [앱] > [웹훅] > [연결 해제 웹훅]에
+// 이 주소를 넣으면, 회원이 카카오계정 › 연결된 서비스 관리에서 두고푸드 연결을 끊거나 카카오계정을 탈퇴할 때 카카오가 알려 줍니다.
+// - 카카오 문서: GET(쿼리) 또는 POST(폼) · Authorization 'KakaoAK {대표 어드민 키}' · app_id·user_id·referrer_type · 3초 안에 200,
+//   회원이 없거나 오류가 나도 200(안 그러면 카카오가 웹훅을 '일시 중지'로 바꿈) → 키가 다를 때만 401.
+// - [도구] > [웹훅 테스트]는 실제로 끊지 않으므로, 카카오에 정말 끊겼는지 다시 물어(2초까지) 끊긴 회원만 두고푸드에서도 탈퇴 처리합니다.
+// - 회원 번호·키 값은 서버 기록에 남기지 않습니다.
+async function unlinkWebhookParams(c: Context): Promise<Record<string, unknown>> {
+  if (c.req.method === "GET") return c.req.query();
+  const text = (await c.req.text().catch(() => "")).slice(0, WEBHOOK_MAX_BYTES);
+  const params: Record<string, unknown> = { ...c.req.query() };
+  if (!text) return params;
+  if ((c.req.header("content-type") ?? "").includes("json")) {
+    try {
+      const body = JSON.parse(text) as unknown;
+      return body && typeof body === "object" ? { ...params, ...(body as Record<string, unknown>) } : params;
+    } catch {
+      return params;
+    }
+  }
+  for (const [name, value] of new URLSearchParams(text)) params[name] = value;
+  return params;
+}
+
+sellerAuthRouter.on(["GET", "POST"], "/kakao/unlink-webhook", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const config = kakaoConfig();
+  if (!kakaoWebhookAuthorized(config, c.req.header("authorization"))) {
+    console.warn(`[seller-auth] unlink webhook rejected ${JSON.stringify({ reason: config.adminKey ? "auth" : "no-admin-key", ...webhookRequestKind(c.req.method, c.req.header("content-type"), c.req.header("authorization")) })}`);
+    return c.json(apiFailure("UNAUTHORIZED", "카카오 웹훅 확인 키가 맞지 않아요."), 401);
+  }
+  const event = parseKakaoUnlinkWebhook(await unlinkWebhookParams(c));
+  if (!event) {
+    console.warn(`[seller-auth] unlink webhook ignored ${JSON.stringify({ reason: "shape", method: c.req.method })}`);
+    return c.json(apiSuccess({ received: true, result: "ignored" }));
+  }
+  let result: Awaited<ReturnType<typeof handleKakaoUnlink>> | "skipped" = "skipped";
+  try {
+    if (await sellerTablesReady()) {
+      result = await handleKakaoUnlink({ kakaoId: event.kakaoId }, (kakaoId) => kakaoUserLinkState(config, kakaoId));
+      await recordUnlinkWebhook(result);
+    }
+  } catch (failure) {
+    console.warn(`[seller-auth] unlink webhook save failed ${JSON.stringify({ error: failure instanceof Error ? failure.name : "UNKNOWN" })}`);
+  }
+  console.info(`[seller-auth] unlink webhook ${JSON.stringify({ referrer: event.referrer, result })}`);
+  return c.json(apiSuccess({ received: true, result }));
 });
 
 sellerAuthRouter.get("/me", async (c) => {
@@ -376,7 +434,9 @@ sellerAuthRouter.post("/withdraw", async (c) => {
 async function kakaoAdminStatus(c: Context) {
   const config = kakaoConfig();
   const channelId = kakaoChannelPublicId(config);
-  const webhook = (await sellerTablesReady()) ? await readChannelWebhookStatus().catch(() => null) : null;
+  const tablesReady = await sellerTablesReady();
+  const webhook = tablesReady ? await readChannelWebhookStatus().catch(() => null) : null;
+  const unlinkWebhook = tablesReady ? await readUnlinkWebhookStatus().catch(() => null) : null;
   return {
     ready: config.ready,
     missing: missingKakaoEnv(),
@@ -385,7 +445,9 @@ async function kakaoAdminStatus(c: Context) {
     channelId: channelId || null,
     adminKey: Boolean(config.adminKey),
     webhookUrl: kakaoChannelWebhookUrl(requestOrigin(c)),
-    webhook
+    webhook,
+    unlinkWebhookUrl: kakaoUnlinkWebhookUrl(requestOrigin(c)),
+    unlinkWebhook
   };
 }
 

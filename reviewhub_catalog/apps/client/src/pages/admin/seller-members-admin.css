@@ -55,6 +55,10 @@
 .smb-kakao-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px; }
 .smb-kakao-actions .smb-link { margin-top: 0; }
 .smb-webhook-state { display: inline-flex; align-items: center; gap: 4px; color: #17703f; font-size: 12.5px; font-weight: 700; }
+/* 채널 관계를 한 명도 못 읽음(앱에 채널 연결 전, 2026-12-21) */
+.smb-kakao-warn { display: inline-flex; align-items: flex-start; gap: 5px; padding: 6px 9px; border-radius: 9px; color: #8a4b00; background: #fff4df; font-size: 12.5px; font-weight: 700; line-height: 1.45; }
+.smb-kakao-warn svg { flex: 0 0 auto; margin-top: 2px; }
+.smb-kakao-facts dd small b { color: var(--w-body); font-weight: 800; }
 .smb-link:hover { text-decoration: underline; }
 
 .smb-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
@@ -157,6 +161,7 @@ html[data-theme="dark"] .smb-chip.is-warn, html[data-theme="dark"] .smb-state.is
 html[data-theme="dark"] .smb-avatar { color: #3a2f00; background: #fee500; }
 html[data-theme="dark"] .smb-switch input:checked + .smb-switch-track { background: #3fc46a; }
 html[data-theme="dark"] .smb-ok, html[data-theme="dark"] .smb-webhook-state { color: #6fd79a; }
+html[data-theme="dark"] .smb-kakao-warn { color: #ffd08a; background: rgba(255, 176, 64, .14); }
 html[data-theme="dark"] .smb-card.is-kakao { border-color: #4d4413; background: #2b2611; }
 html[data-theme="dark"] .smb-card.is-kakao b { color: #fde68a; }
 html[data-theme="dark"] .smb-link, html[data-theme="dark"] .smb-popular a:hover { color: #8cc2ff; }

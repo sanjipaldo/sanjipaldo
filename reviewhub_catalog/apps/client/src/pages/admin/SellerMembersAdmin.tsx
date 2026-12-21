@@ -5,11 +5,12 @@
 // 임시 비밀번호 — 한 번만 보임) ③ 마케팅 수신 동의 회원 엑셀 ④ 최근 7일 셀러들이 많이 본 키워드 ⑤ 카카오 1초 로그인 연결(같은 날 두 번째 요청 —
 // 로그인 창 맨 위 '카카오 1초 로그인 / 회원가입' 버튼이 이 키로 작동, 키 전에는 누르면 '준비 중' 안내)
 // ⑥ 두고푸드 카카오톡 채널 친구(같은 날 다음 요청 "1초 회원가입을 하는 순간 두고푸드 카카오 채널 친구가 자동으로" — 숫자 카드·'채널 친구' 탭 ·
-// 카카오 칸의 채널 웹훅 주소·마지막 알림 · '채널 친구 다시 확인').
+// 카카오 칸의 채널 웹훅 주소·마지막 알림 · '채널 친구 다시 확인')
+// ⑦ 연결 해제 웹훅 주소·마지막 알림 · 채널 관계를 한 명도 못 읽었으면 '앱에 채널 연결부터' 경고(2026-12-21 "카카오 1초 회원가입은 최대한 여기서 마무리").
 // 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/members/:id/temp-password · /admin/export · /admin/settings ·
 // /admin/channel-refresh(관리자만).
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Ban, BellRing, CheckCircle2, ClipboardCopy, Download, ExternalLink, KeyRound, Lock, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, X } from "lucide-react";
+import { AlertTriangle, Ban, BellRing, CheckCircle2, ClipboardCopy, Download, ExternalLink, KeyRound, Lock, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   SELLER_MEMBER_STATUS_LABELS,
@@ -63,6 +64,13 @@ function ageText(value: string | null) {
   if (!Number.isFinite(start) || start <= 0) return null;
   return `${Math.floor(start / 10) * 10}대`;
 }
+// 연결 해제 웹훅 마지막 알림을 어떻게 처리했는지
+const UNLINK_RESULT_TEXT: Record<string, string> = {
+  withdrawn: "카카오에서 끊긴 것을 확인하고 탈퇴 처리",
+  linked: "카카오에서는 아직 연결됨(웹훅 테스트 등) · 그대로 둠",
+  "no-member": "두고푸드 회원이 아님 · 바꾼 것 없음",
+  unverified: "카카오에 확인하지 못해 로그인만 끝냄"
+};
 const CHANNEL_TEXT: Record<string, { label: string; tone: string }> = {
   ADDED: { label: "채널 친구", tone: "good" },
   BLOCKED: { label: "채널 차단", tone: "bad" },
@@ -397,7 +405,10 @@ export function SellerMembersAdmin() {
                   {view.kakao.channel
                     ? <span className="smb-ok"><CheckCircle2 size={14} aria-hidden="true" /> 두고푸드 채널 <code>{view.kakao.channelId}</code></span>
                     : <span className="is-mute">채널 ID 없음 · KAKAO_CHANNEL_ID(채널 URL pf.kakao.com/ 뒤 _로 시작하는 값)를 넣어 주세요</span>}
-                  <small>카카오 디벨로퍼스 › 카카오 로그인 › 동의항목 › 대표 채널을 두고푸드로 고르고 '카카오톡 채널 추가 상태 및 내역'을 켜면, 동의 화면의 '채널 추가'에 동의한 회원은 가입하는 순간 친구가 돼요.</small>
+                  {view.counts.kakao > 0 && (view.counts.channelKnown ?? 0) === 0 && (
+                    <span className="smb-kakao-warn"><AlertTriangle size={13} aria-hidden="true" /> 카카오로 가입한 회원 {count(view.counts.kakao)}명 모두 채널 친구 관계를 읽지 못했어요 · 앱에 두고푸드 채널이 아직 연결되지 않은 것 같아요</span>
+                  )}
+                  <small>순서: ① 카카오 디벨로퍼스 › 앱 › 카카오톡 채널에서 두고푸드 채널 연결 신청(비즈니스 채널이어야 하고 카카오 심사 3~5일) ② 카카오 로그인 › 동의항목 › 대표 채널을 두고푸드로 · '카카오톡 채널 추가 상태 및 내역' 켜기 → 동의 화면의 '채널 추가'에 동의한 회원은 가입하는 순간 친구가 돼요.</small>
                 </dd>
               </div>
               <div>
@@ -407,7 +418,17 @@ export function SellerMembersAdmin() {
                   {view.kakao.webhook && view.kakao.webhook.count > 0
                     ? <span className="smb-webhook-state"><BellRing size={13} aria-hidden="true" /> 마지막 알림 {shortTime(view.kakao.webhook.lastAt)}({view.kakao.webhook.lastEvent === "blocked" ? "차단" : "추가"}) · 추가 {count(view.kakao.webhook.added)} · 차단 {count(view.kakao.webhook.blocked)}</span>
                     : <span className="is-mute">아직 받은 알림이 없어요</span>}
-                  <small>카카오 디벨로퍼스 › 앱 › 웹훅 › 카카오톡 채널 웹훅에 넣으면, 회원이 나중에 채널을 추가·차단해도 바로 반영돼요(어드민 키가 있어야 받아요).</small>
+                  <small>카카오 디벨로퍼스 › 앱 › 웹훅 › <b>카카오톡 채널 웹훅</b> 칸에 넣으면(앱에 채널을 연결해야 칸이 열려요), 회원이 나중에 채널을 추가·차단해도 바로 반영돼요(어드민 키가 있어야 받아요). 계정 상태 변경·카카오톡 공유 웹훅 칸에는 넣지 마세요.</small>
+                </dd>
+              </div>
+              <div>
+                <dt>연결 해제 웹훅</dt>
+                <dd>
+                  {view.kakao.unlinkWebhookUrl ? <><code>{view.kakao.unlinkWebhookUrl}</code><button type="button" className="smb-mini" onClick={() => void copy(view.kakao.unlinkWebhookUrl ?? "", "연결 해제 웹훅 주소")}><ClipboardCopy size={13} aria-hidden="true" /> 복사</button></> : "-"}
+                  {view.kakao.unlinkWebhook && view.kakao.unlinkWebhook.count > 0
+                    ? <span className="smb-webhook-state"><BellRing size={13} aria-hidden="true" /> 마지막 알림 {shortTime(view.kakao.unlinkWebhook.lastAt)} · {UNLINK_RESULT_TEXT[view.kakao.unlinkWebhook.lastResult ?? ""] ?? "받음"} · 탈퇴 처리 {count(view.kakao.unlinkWebhook.withdrawn)}명</span>
+                    : <span className="is-mute">아직 받은 알림이 없어요</span>}
+                  <small>카카오 디벨로퍼스 › 앱 › 웹훅 › <b>연결 해제 웹훅</b> 칸에 넣으면(메서드 POST), 회원이 카카오에서 두고푸드 연결을 끊거나 카카오계정을 탈퇴할 때 두고푸드에서도 탈퇴 처리돼요. 웹훅 테스트로 보낸 알림은 카카오에 다시 확인해 회원을 바꾸지 않아요.</small>
                 </dd>
               </div>
               <div><dt>어드민 키</dt><dd>{view.kakao.adminKey ? <span className="smb-ok"><ShieldCheck size={14} aria-hidden="true" /> 있음 · 채널 웹훅 확인 · 채널 친구 다시 확인 · 탈퇴 때 연결 끊기</span> : <span className="is-mute">없음 · KAKAO_ADMIN_KEY(앱 › 어드민 키의 대표 키)를 넣으면 채널 웹훅을 받고 탈퇴 때 카카오 연결도 끊어요</span>}</dd></div>

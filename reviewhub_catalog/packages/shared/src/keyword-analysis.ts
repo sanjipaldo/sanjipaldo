@@ -360,6 +360,20 @@ export type KakaoChannelWebhookStatus = {
   lastEvent: "added" | "blocked" | null;
 };
 
+// 연결 해제 웹훅(2026-12-21) 한 건을 어떻게 처리했는지:
+//   withdrawn = 카카오에 다시 물어 정말 끊긴 것을 확인하고 두고푸드에서도 탈퇴 처리 · linked = 카카오에서는 아직 이어져 있음(웹훅 테스트 등 — 그대로 둠)
+//   no-member = 그 카카오 회원이 두고푸드 회원이 아님(또는 이미 탈퇴) · unverified = 카카오에 확인하지 못해 로그인만 끝냄
+export type KakaoUnlinkResult = "withdrawn" | "linked" | "no-member" | "unverified";
+export type KakaoUnlinkWebhookStatus = {
+  count: number;
+  withdrawn: number;
+  linked: number;
+  noMember: number;
+  unverified: number;
+  lastAt: string | null;
+  lastResult: KakaoUnlinkResult | null;
+};
+
 // 관리자 '채널 친구 다시 확인'(어드민 키로 카카오에 다시 물음) 결과
 export type SellerChannelRefreshView = {
   // 카카오로 가입한 회원(탈퇴 제외) 수 · 카카오가 관계를 알려 준 회원 수
@@ -381,7 +395,8 @@ export type SellerAdminListView = {
   page: number;
   size: number;
   // kakao = 이용 중인 카카오 가입 회원 · channel = 이용 중이면서 두고푸드 카카오톡 채널 친구(가입할 때 동의 화면에서 추가 · 나중에 추가)
-  counts: { all: number; active: number; blocked: number; withdrawn: number; marketing: number; today: number; pending: number; kakao: number; channel: number };
+  // channelKnown = 이용 중인 카카오 회원 중 채널 관계(친구·차단·아님)를 카카오에서 읽은 회원 — 0이면 앱에 채널이 아직 연결되지 않은 것(2026-12-21)
+  counts: { all: number; active: number; blocked: number; withdrawn: number; marketing: number; today: number; pending: number; kakao: number; channel: number; channelKnown: number };
   gate: SellerGateSettings;
   kakao: {
     ready: boolean;
@@ -394,6 +409,9 @@ export type SellerAdminListView = {
     // 카카오톡 채널 웹훅 주소([앱] > [웹훅] > [카카오톡 채널 웹훅]에 넣을 값)와 받은 기록
     webhookUrl: string | null;
     webhook: KakaoChannelWebhookStatus | null;
+    // 연결 해제 웹훅 주소([앱] > [웹훅] > [연결 해제 웹훅]에 넣을 값)와 받은 기록(2026-12-21)
+    unlinkWebhookUrl: string | null;
+    unlinkWebhook: KakaoUnlinkWebhookStatus | null;
   };
   popular: Array<{ keyword: string; count: number }>;
 };
