@@ -3,6 +3,8 @@
 // 서버(apps/server/services/keyword-analysis.ts)가 네이버에서 받은 자료 모양과, 화면(KeywordAnalysis.tsx)이 쓰는 계산(시즌·경쟁강도)을
 // 한곳에 둡니다. 계산은 모두 순수 함수라 서버·화면·테스트가 같은 결과를 냅니다.
 
+import type { SellerGeoSummary, SellerMemberGeo } from "./seller-geo";
+
 export const KEYWORD_MAX_LENGTH = 30;
 // 회원 한 명이 하루(한국 날짜)에 분석할 수 있는 검색어 수(같은 검색어를 다시 보면 세지 않음). 관리자는 제한 없음.
 export const KEYWORD_DAILY_LIMIT = 50;
@@ -347,6 +349,8 @@ export type SellerAdminMember = {
   keywordCount: number;
   lastKeywordAt: string | null;
   createdAt: string;
+  // 가입·최근 접속 지역(접속 IP·Vercel 위치 머리글, 2026-12-21) — 예전 응답·이 기능 전 가입 회원은 비어 있음
+  geo?: SellerMemberGeo;
 };
 
 // 카카오톡 채널 웹훅을 받은 기록(2026-12-20 — 관리자 '셀러 회원' 카카오 칸의 '마지막 알림'). 회원 번호는 남기지 않습니다.
@@ -414,6 +418,8 @@ export type SellerAdminListView = {
     unlinkWebhook: KakaoUnlinkWebhookStatus | null;
   };
   popular: Array<{ keyword: string; count: number }>;
+  // 가입 지역별 회원 수(2026-12-21) — unknown = 가입 지역 기록이 없는 회원
+  geo?: SellerGeoSummary;
 };
 
 // 전화번호 모양: 카카오는 "+82 10-1234-5678"로 줌 → "010-1234-5678"

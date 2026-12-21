@@ -858,6 +858,61 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
     expect(calls.some((call) => call.url.includes("/seller-auth/admin/export"))).toBe(true);
   });
 
+  it("가입 지역 칸(IP로 짐작한 곳·가입 IP·최근 접속·같은 IP 가입 → 그 IP로 찾기) · 목록 위 지역별 회원 수(시·도 칩 → 그 지역 회원)", async () => {
+    const at = "2026-12-18T00:30:00.000Z";
+    const place = (patch: Record<string, unknown> = {}) => ({ ip: "211.234.10.20", country: "KR", region: "41", city: "Seongnam-si", at, label: "경기 성남시", domestic: true, ...patch });
+    const busan = place({ ip: "175.223.10.11", region: "26", city: "Haeundae-gu", label: "부산 해운대구" });
+    const geos: Record<string, SellerAdminMember["geo"]> = {
+      m1: { signup: place(), last: place({ ip: "8.8.4.4", country: "US", region: "CA", city: "Mountain View", label: "미국", domestic: false }), sameIp: 1 },
+      m2: { signup: null, last: null, sameIp: 0 },
+      m3: { signup: busan, last: busan, sameIp: 0 },
+      m4: { signup: null, last: place({ ip: "1.2.3.4", region: "11", city: "Gangnam-gu", label: "서울 강남구" }), sameIp: 0 }
+    };
+    const base = listView();
+    adminList = {
+      ...base,
+      members: base.members.map((member) => ({ ...member, geo: geos[member.id] })),
+      geo: { items: [{ key: "KR-경기", label: "경기", count: 1 }, { key: "KR-부산", label: "부산", count: 1 }, { key: "US", label: "미국", count: 1 }], unknown: 2 }
+    };
+    await renderAdmin();
+    await screen.findByText("김셀러");
+    const first = memberRow("김셀러");
+    const fact = first.querySelector(".smb-geo") as HTMLElement;
+    expect(fact.querySelector("dt")?.textContent).toBe("가입 지역");
+    expect(fact.textContent).toContain("경기 성남시");
+    expect(fact.textContent).toContain("IP 211.234.10.20");
+    expect(fact.textContent).toContain("최근 접속 미국IP 8.8.4.4");
+    // 마우스를 올리면 Vercel이 준 값 그대로
+    expect(fact.querySelector(".smb-geo-place")?.getAttribute("title")).toContain("KR · 41 · Seongnam-si");
+    expect(memberRow("새셀러").querySelector(".smb-geo")?.textContent).toContain("기록 없음이 기능 전 가입");
+    const blocked = memberRow("막힌셀러").querySelector(".smb-geo") as HTMLElement;
+    expect(blocked.textContent).toContain("부산 해운대구");
+    expect(blocked.textContent).not.toContain("최근 접속");
+    expect(within(blocked).queryByRole("button")).toBeNull();
+    expect(memberRow("김햇살").querySelector(".smb-geo")?.textContent).toContain("가입 기록 없음최근 접속 서울 강남구IP 1.2.3.4");
+
+    const summary = document.querySelector(".smb-geo-summary") as HTMLElement;
+    expect(summary.textContent).toContain("기록 있는 회원 3명");
+    expect(summary.textContent).toContain("기록 없음 2명");
+    expect(summary.textContent).toContain("IP로 짐작한 지역");
+    // 해외(나라)는 칩만, 시·도는 누르면 그 지역 회원
+    expect(within(summary).queryByRole("button", { name: /미국/ })).toBeNull();
+    expect(summary.textContent).toContain("미국 1명");
+
+    // 같은 IP 가입 2명 → 전체 탭에서 그 IP로 찾기
+    fireEvent.click(within(fact).getByRole("button", { name: /같은 IP 가입 2명/ }));
+    await waitFor(() => expect(calls.at(-1)?.url).toContain("q=211.234.10.20"));
+    expect(calls.at(-1)?.url).toContain("filter=all");
+    expect((screen.getByRole("searchbox", { name: "회원 찾기" }) as HTMLInputElement).value).toBe("211.234.10.20");
+
+    // 시·도 칩 → 그 지역 · 다시 누르면 풀기
+    fireEvent.click(within(document.querySelector(".smb-geo-summary") as HTMLElement).getByRole("button", { name: /경기 1명/ }));
+    await waitFor(() => expect(calls.at(-1)?.url).toContain(`q=${encodeURIComponent("경기")}`));
+    await waitFor(() => expect(within(document.querySelector(".smb-geo-summary") as HTMLElement).getByRole("button", { name: /경기 1명/ }).getAttribute("aria-pressed")).toBe("true"));
+    fireEvent.click(within(document.querySelector(".smb-geo-summary") as HTMLElement).getByRole("button", { name: /경기 1명/ }));
+    await waitFor(() => expect(new URL(calls.at(-1)!.url, "http://local").searchParams.get("q")).toBe(""));
+  });
+
   it("표가 아직 없으면(운영 배포 전) 안내 · 엑셀 버튼 막힘 · 잠금은 묻지 않고 켜 둠(표가 생기면 걸림)", async () => {
     adminList = listView({ ready: false, members: [], total: 0, counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0, kakao: 0, channel: 0, channelKnown: 0 }, popular: [] });
     const confirm = vi.fn<(message?: string) => boolean>(() => false);

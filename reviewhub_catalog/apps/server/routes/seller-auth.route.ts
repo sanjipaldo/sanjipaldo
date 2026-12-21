@@ -84,6 +84,7 @@ import {
   type SellerListFilter
 } from "../services/seller-members";
 import { takeSignupSlot } from "../services/seller-passwords";
+import { recordSellerGeo, requestGeo } from "../services/seller-geo";
 
 export const sellerAuthRouter = new Hono();
 
@@ -208,6 +209,8 @@ sellerAuthRouter.post("/signup", async (c) => {
   if (!(await takeSignupSlot(clientIp(c)))) return c.json(apiFailure("TOO_MANY_REQUESTS", "같은 곳에서 가입이 너무 많아요. 1시간쯤 뒤에 다시 시도해 주세요."), 429);
   const result = await signupLocalMember(parsed.data);
   if (!result.ok) return authFailure(c, result);
+  // 가입한 곳(접속 IP·추정 지역, 2026-12-21) — 관리자 '셀러 회원' 가입 지역 칸
+  await recordSellerGeo(result.member.id, requestGeo((name) => c.req.header(name)), "signup");
   await deleteSellerSession(sellerTokenOf(c)).catch(() => undefined);
   const session = await createSellerSession(result.member.id);
   setSessionCookie(c, session.token);
@@ -222,6 +225,7 @@ sellerAuthRouter.post("/login", async (c) => {
   if (!parsed.success || !parsed.data.username.trim() || !parsed.data.password) return c.json(apiFailure("INVALID_INPUT", "아이디와 비밀번호를 써 주세요."), 400);
   const result = await loginLocalMember(parsed.data.username, parsed.data.password);
   if (!result.ok) return authFailure(c, result);
+  await recordSellerGeo(result.member.id, requestGeo((name) => c.req.header(name)), "login");
   // 이미 다른 회원으로 로그인해 있던 쿠키는 끝내고 새로(로그인할 때마다 새 쿠키 값)
   await deleteSellerSession(sellerTokenOf(c)).catch(() => undefined);
   const session = await createSellerSession(result.member.id);
@@ -272,6 +276,7 @@ sellerAuthRouter.get("/kakao/callback", async (c) => {
     const channel = await fetchKakaoChannelRelation(config, accessToken);
     const result = await upsertKakaoMember(profile, channel);
     if ("blocked" in result) return backTo(c, returnPath, "blocked");
+    await recordSellerGeo(result.member.id, requestGeo((name) => c.req.header(name)), result.created ? "signup" : "login");
     const session = await createSellerSession(result.member.id);
     setSessionCookie(c, session.token);
     return backTo(c, returnPath, memberConsented(result.member) ? "ok" : "welcome");

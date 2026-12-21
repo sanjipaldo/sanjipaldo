@@ -87,7 +87,7 @@ const cookieOf = (response: Response, name: string) => {
   return line ? line.split(";")[0] : null;
 };
 
-async function kakaoLogin(user: KakaoUser, returnPath = "/keyword?q=고구마", options: { relation?: string; channelsStatus?: number; channels?: Array<{ channel_public_id: string; relation: string }> } = {}) {
+async function kakaoLogin(user: KakaoUser, returnPath = "/keyword?q=고구마", options: { relation?: string; channelsStatus?: number; channels?: Array<{ channel_public_id: string; relation: string }>; headers?: Record<string, string> } = {}) {
   fakeKakao(user, options);
   const start = await app.request(`/api/seller-auth/kakao/start?return=${encodeURIComponent(returnPath)}`, { headers: { host: HOST, "x-forwarded-proto": "https" } });
   expect(start.status).toBe(302);
@@ -95,7 +95,7 @@ async function kakaoLogin(user: KakaoUser, returnPath = "/keyword?q=고구마", 
   const oauthCookie = cookieOf(start, "doogo_seller_oauth");
   const state = authorize.searchParams.get("state") ?? "";
   const callback = await app.request(`/api/seller-auth/kakao/callback?code=code-${user.id}&state=${encodeURIComponent(state)}`, {
-    headers: { host: HOST, "x-forwarded-proto": "https", cookie: oauthCookie ?? "" }
+    headers: { host: HOST, "x-forwarded-proto": "https", cookie: oauthCookie ?? "", ...(options.headers ?? {}) }
   });
   return { start, authorize, callback, session: cookieOf(callback, "doogo_seller") };
 }
@@ -587,6 +587,102 @@ describe("연결 해제 웹훅(2026-12-21 관리자 요청 \"카카오 1초 회�
     expect(await countsOf()).toMatchObject({ kakao: 1, channel: 0, channelKnown: 0 });
     await kakaoLogin({ id: 4302, nickname: "친구아님" }, "/", { relation: "NONE" });
     expect(await countsOf()).toMatchObject({ kakao: 2, channel: 0, channelKnown: 1 });
+  });
+});
+
+describe("가입·접속 지역(IP) — 2026-12-21 관리자 요청 \"IP 추적 기능을 넣어서 어느 지역에 가입했는지 볼 수 있게\"", () => {
+  type GeoView = { ip: string | null; label: string; domestic: boolean; country: string | null; region: string | null; city: string | null; at: string };
+  type ListMember = { id: string; username: string | null; geo?: { signup: GeoView | null; last: GeoView | null; sameIp: number } };
+  const where = (ip: string, country: string, region: string, city: string) => ({ "x-forwarded-for": ip, "x-vercel-ip-country": country, "x-vercel-ip-country-region": region, "x-vercel-ip-city": city });
+
+  async function adminList(token: string, query = "") {
+    const response = await app.request(`/api/seller-auth/admin/members${query ? `?q=${encodeURIComponent(query)}` : ""}`, { headers: { Authorization: `Bearer ${token}`, host: HOST, "x-forwarded-proto": "https" } });
+    return ((await response.json()) as { data: { members: ListMember[]; geo: { items: Array<{ key: string; label: string; count: number }>; unknown: number } } }).data;
+  }
+
+  it("가입할 때 IP·지역(경기 성남시)을 적고, 같은 IP 가입 수 · 로그인하면 최근 접속만 바뀌고 · 기록 없는 회원은 '지역 모름' 수에", async () => {
+    const logs: string[] = [];
+    const keep = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
+    vi.spyOn(console, "info").mockImplementation(keep);
+    vi.spyOn(console, "warn").mockImplementation(keep);
+    vi.spyOn(console, "log").mockImplementation(keep);
+    const first = await signupLocal({}, where("211.234.10.20", "KR", "41", "Seongnam-si"));
+    expect(first.status).toBe(200);
+    const second = await signupLocal({ username: "dalbit02", email: "moon@example.com", phone: "01044445555" }, where("211.234.10.20", "KR", "11", "Gangnam-gu"));
+    expect(second.status).toBe(200);
+    // 머리글이 없는 곳(로컬·시험 환경)에서 가입 → 기록 없음
+    const third = await signupLocal({ username: "byeol03", email: "star@example.com", phone: "01066667777" });
+    expect(third.status).toBe(200);
+    const token = await adminToken();
+    let list = await adminList(token);
+    const byName = (username: string) => list.members.find((member) => member.username === username)!;
+    expect(byName("haetsal01").geo?.signup).toMatchObject({ ip: "211.234.10.20", country: "KR", region: "41", city: "Seongnam-si", label: "경기 성남시", domestic: true });
+    expect(byName("haetsal01").geo?.last?.label).toBe("경기 성남시");
+    expect(byName("dalbit02").geo?.signup?.label).toBe("서울 강남구");
+    // 가입 IP가 같은 다른 회원 1명씩
+    expect(byName("haetsal01").geo?.sameIp).toBe(1);
+    expect(byName("dalbit02").geo?.sameIp).toBe(1);
+    expect(byName("byeol03").geo).toEqual({ signup: null, last: null, sameIp: 0 });
+    expect(list.geo).toEqual({ items: [{ key: "KR-경기", label: "경기", count: 1 }, { key: "KR-서울", label: "서울", count: 1 }], unknown: 1 });
+    // 회원 찾기에 IP를 넣으면 그 IP로 가입·접속한 회원(같은 IP 가입 칩을 누를 때)
+    expect((await adminList(token, "211.234.10.20")).members.map((member) => member.username).sort()).toEqual(["dalbit02", "haetsal01"]);
+    expect((await adminList(token, "211.234.10.21")).members).toHaveLength(0);
+    // 시·도 이름으로 찾으면 그 지역에서 가입한 회원(가입 지역 줄의 칩을 누를 때) · '서울특별시'·'경기도'도 같게
+    expect((await adminList(token, "경기")).members.map((member) => member.username)).toEqual(["haetsal01"]);
+    expect((await adminList(token, "경기도")).members.map((member) => member.username)).toEqual(["haetsal01"]);
+    expect((await adminList(token, "서울특별시")).members.map((member) => member.username)).toEqual(["dalbit02"]);
+    expect((await adminList(token, "부산")).members).toHaveLength(0);
+
+    // 해외에서 로그인 → 최근 접속만 '미국', 가입 지역은 그대로
+    const login = await loginLocal("haetsal01", "sun2026!!", where("8.8.4.4", "US", "CA", "Mountain%20View"));
+    expect(login.status).toBe(200);
+    // 기록 없던 회원이 로그인하면 최근 접속만 생김(가입 지역은 계속 없음)
+    expect((await loginLocal("byeol03", "sun2026!!", where("175.223.1.2", "KR", "26", "Haeundae-gu"))).status).toBe(200);
+    list = await adminList(token);
+    expect(byName("haetsal01").geo?.signup?.label).toBe("경기 성남시");
+    expect(byName("haetsal01").geo?.last).toMatchObject({ ip: "8.8.4.4", label: "미국", domestic: false, city: "Mountain View" });
+    expect(byName("byeol03").geo?.signup).toBeNull();
+    expect(byName("byeol03").geo?.last?.label).toBe("부산 해운대구");
+    expect(list.geo?.unknown).toBe(1);
+    // 마지막 접속 IP로도 찾음
+    expect((await adminList(token, "8.8.4.4")).members.map((member) => member.username)).toEqual(["haetsal01"]);
+
+    // 메모를 고쳐도 응답에 지역이 그대로(화면이 줄을 바꿔 끼움)
+    const memo = await app.request(`/api/seller-auth/admin/members/${byName("dalbit02").id}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, host: HOST, "x-forwarded-proto": "https", "Content-Type": "application/json" },
+      body: JSON.stringify({ memo: "같은 IP 확인" })
+    });
+    const updated = ((await memo.json()) as { data: { member: ListMember } }).data.member;
+    expect(updated.geo?.signup?.label).toBe("서울 강남구");
+    expect(updated.geo?.sameIp).toBe(1);
+
+    // 탈퇴하면 IP·지역 기록을 지우고, 같은 IP 수에서도 빠짐
+    const withdraw = await app.request("/api/seller-auth/withdraw", { method: "POST", headers: { host: HOST, origin: `https://${HOST}`, cookie: second.session! } });
+    expect(withdraw.status).toBe(200);
+    expect((await executeSql("SELECT key FROM baljuora_sync_store WHERE key = ?", [`seller_geo:${byName("dalbit02").id}`])).rows).toHaveLength(0);
+    list = await adminList(token);
+    expect(byName("haetsal01").geo?.sameIp).toBe(0);
+    expect(list.geo).toEqual({ items: [{ key: "KR-경기", label: "경기", count: 1 }], unknown: 1 });
+
+    // 서버 기록(로그)에는 IP·지역을 남기지 않음
+    expect(logs.join("\n")).not.toMatch(/211\.234|8\.8\.4\.4|175\.223|Seongnam|Haeundae|Mountain/);
+  });
+
+  it("카카오로 처음 가입하면 가입 지역, 다시 로그인하면 최근 접속만 · 이상한 머리글 값은 버림", async () => {
+    const joined = await kakaoLogin({ id: 4101, nickname: "해운대 셀러" }, "/keyword", { headers: where("175.223.10.11", "KR", "26", "Haeundae-gu") });
+    expect(joined.callback.status).toBe(302);
+    const token = await adminToken();
+    // IP·나라가 모두 이상하면 아무것도 적지 않음(최근 접속은 가입 때 그대로)
+    await kakaoLogin({ id: 4101, nickname: "해운대 셀러" }, "/keyword", { headers: { "x-forwarded-for": "<script>", "x-vercel-ip-country": "XX", "x-vercel-ip-country-region": "$$", "x-vercel-ip-city": "Seoul" } });
+    let member = (await adminList(token)).members[0];
+    expect(member.geo?.signup).toMatchObject({ ip: "175.223.10.11", label: "부산 해운대구" });
+    expect(member.geo?.last).toMatchObject({ ip: "175.223.10.11", label: "부산 해운대구" });
+    // IP는 맞고 지역만 이상하면 지역은 버리고, 도시 이름은 꺾쇠를 빼고 적음 → '국내(지역 모름)'
+    await kakaoLogin({ id: 4101, nickname: "해운대 셀러" }, "/keyword", { headers: { "x-forwarded-for": "175.223.10.12, 10.0.0.1", "x-vercel-ip-country": "kr", "x-vercel-ip-country-region": "$$", "x-vercel-ip-city": "%3Cb%3E%EC%A0%9C%EC%A3%BC" } });
+    member = (await adminList(token)).members[0];
+    expect(member.geo?.signup).toMatchObject({ ip: "175.223.10.11", label: "부산 해운대구" });
+    expect(member.geo?.last).toMatchObject({ ip: "175.223.10.12", country: "KR", region: null, city: "b제주", label: "국내(지역 모름)", domestic: true });
   });
 });
 

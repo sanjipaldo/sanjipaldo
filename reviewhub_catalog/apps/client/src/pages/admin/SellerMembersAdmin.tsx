@@ -7,10 +7,12 @@
 // ⑥ 두고푸드 카카오톡 채널 친구(같은 날 다음 요청 "1초 회원가입을 하는 순간 두고푸드 카카오 채널 친구가 자동으로" — 숫자 카드·'채널 친구' 탭 ·
 // 카카오 칸의 채널 웹훅 주소·마지막 알림 · '채널 친구 다시 확인')
 // ⑦ 연결 해제 웹훅 주소·마지막 알림 · 채널 관계를 한 명도 못 읽었으면 '앱에 채널 연결부터' 경고(2026-12-21 "카카오 1초 회원가입은 최대한 여기서 마무리").
+// ⑧ 가입 지역(2026-12-21 "IP 추적 기능을 넣어서, 어느 지역에 가입했는지 볼 수 있게"): 회원 줄 '가입 지역' 칸(IP로 짐작한 시·도·시군구 · 가입 IP ·
+// 최근 접속이 다르면 그 지역 · 같은 IP로 가입한 회원 수 → 누르면 그 IP로 찾기) + 목록 위 지역별 회원 수(시·도 칩 → 누르면 그 지역 회원).
 // 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/members/:id/temp-password · /admin/export · /admin/settings ·
 // /admin/channel-refresh(관리자만).
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Ban, BellRing, CheckCircle2, ClipboardCopy, Download, ExternalLink, KeyRound, Lock, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, X } from "lucide-react";
+import { AlertTriangle, Ban, BellRing, CheckCircle2, ClipboardCopy, Download, ExternalLink, Globe2, KeyRound, Lock, MapPin, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   SELLER_MEMBER_STATUS_LABELS,
@@ -19,6 +21,7 @@ import {
   type SellerChannelRefreshView,
   type SellerGateSettings
 } from "@repo/shared/keyword-analysis";
+import type { SellerGeoSummary, SellerGeoView, SellerMemberGeo } from "@repo/shared/seller-geo";
 import { apiFetch } from "@/lib/api";
 import { Icon3D } from "@/components/icon3d/Icon3D";
 import { ListPager } from "@/components/list-paging";
@@ -122,7 +125,85 @@ function TempPasswordBox({ temp, onClose }: { temp: { password: string; username
   );
 }
 
-function MemberRow({ member, onChanged }: { member: SellerAdminMember; onChanged: (member: SellerAdminMember) => void }) {
+// 칸에 마우스를 올리면 Vercel이 준 값 그대로(나라·지역 번호·영어 도시 이름·시각)
+function geoTitle(entry: SellerGeoView, kind: string) {
+  return [`${kind} ${dateText(entry.at, true)}`, [entry.country, entry.region, entry.city].filter(Boolean).join(" · ") || "위치 머리글 없음", entry.ip ? `IP ${entry.ip}` : ""].filter(Boolean).join("\n");
+}
+
+// 회원 줄 '가입 지역' 칸: 가입 때 IP로 짐작한 지역 · 가입 IP · 최근 접속이 다른 곳이면 그 지역 · 같은 IP로 가입한 회원 수
+function GeoFact({ geo, withdrawn, onFind }: { geo: SellerMemberGeo | undefined; withdrawn: boolean; onFind: (query: string) => void }) {
+  const signup = geo?.signup ?? null;
+  const last = geo?.last ?? null;
+  const lastDiffers = Boolean(last && (!signup || last.label !== signup.label || last.ip !== signup.ip));
+  return (
+    <div className="smb-geo">
+      <dt>가입 지역</dt>
+      <dd>
+        {signup ? (
+          <>
+            <span className={`smb-geo-place${signup.domestic ? "" : " is-abroad"}`} title={geoTitle(signup, "가입")}>
+              {signup.domestic ? <MapPin size={13} aria-hidden="true" /> : <Globe2 size={13} aria-hidden="true" />}
+              <b>{signup.label}</b>
+            </span>
+            {signup.ip && <span className="smb-geo-ip">IP {signup.ip}</span>}
+          </>
+        ) : (
+          <span className="is-mute">{withdrawn ? "탈퇴(기록 지움)" : last ? "가입 기록 없음" : "기록 없음"}</span>
+        )}
+        {last && lastDiffers && (
+          <>
+            <span className="smb-geo-last" title={geoTitle(last, "최근 접속")}>최근 접속 <b>{last.label}</b></span>
+            {last.ip && last.ip !== signup?.ip && <span className="smb-geo-ip">IP {last.ip}</span>}
+          </>
+        )}
+        {!signup && !last && !withdrawn && <small className="smb-geo-note">이 기능 전 가입 · 다음 로그인부터 보여요</small>}
+        {signup?.ip && geo && geo.sameIp > 0 && (
+          <button type="button" className="smb-chip is-warn smb-geo-same" onClick={() => onFind(signup.ip ?? "")} title={`가입 IP ${signup.ip}로 가입·접속한 회원 찾기`}>
+            <Users size={12} aria-hidden="true" /> 같은 IP 가입 {count(geo.sameIp + 1)}명
+          </button>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+// 목록 위 '가입 지역' 줄: 시·도(해외는 나라)별 회원 수 — 시·도 칩을 누르면 그 지역에서 가입한 회원만
+const GEO_SUMMARY_LIMIT = 10;
+function GeoSummary({ geo, active, onFind }: { geo: SellerGeoSummary; active: string; onFind: (query: string) => void }) {
+  const shown = geo.items.slice(0, GEO_SUMMARY_LIMIT);
+  const more = geo.items.slice(GEO_SUMMARY_LIMIT).reduce((sum, item) => sum + item.count, 0);
+  const known = geo.items.reduce((sum, item) => sum + item.count, 0);
+  return (
+    <div className="smb-geo-summary">
+      <div className="smb-geo-summary-head">
+        <span><MapPin size={14} aria-hidden="true" /> 가입 지역</span>
+        <small>{known > 0 ? `기록 있는 회원 ${count(known)}명` : "아직 가입 지역 기록이 없어요"}</small>
+      </div>
+      <ul aria-label="가입 지역별 회원 수">
+        {shown.map((item) => {
+          const domestic = item.key.startsWith("KR-");
+          const on = domestic && active === item.label;
+          return (
+            <li key={item.key}>
+              {domestic ? (
+                <button type="button" className={on ? "is-on" : ""} aria-pressed={on} onClick={() => onFind(on ? "" : item.label)} title={on ? "찾기 풀기" : `${item.label}에서 가입한 회원만 보기`}>
+                  <b>{item.label}</b> {count(item.count)}명
+                </button>
+              ) : (
+                <span className={item.key === "KR" ? "" : "is-abroad"}><b>{item.label}</b> {count(item.count)}명</span>
+              )}
+            </li>
+          );
+        })}
+        {more > 0 && <li><span><b>그 밖</b> {count(more)}명</span></li>}
+        {geo.unknown > 0 && <li><span className="is-unknown"><b>기록 없음</b> {count(geo.unknown)}명</span></li>}
+      </ul>
+      <small className="smb-geo-help">가입할 때 접속한 IP로 짐작한 지역이에요. 휴대폰 데이터·회사망·VPN은 실제 위치와 다를 수 있어요(통신사 장비가 있는 서울·경기로 나오는 일이 많아요). 이 기능 전에 가입한 회원은 '기록 없음'이에요.</small>
+    </div>
+  );
+}
+
+function MemberRow({ member, onChanged, onFind }: { member: SellerAdminMember; onChanged: (member: SellerAdminMember) => void; onFind: (query: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [memo, setMemo] = useState(member.memo ?? "");
   const [busy, setBusy] = useState(false);
@@ -191,6 +272,7 @@ function MemberRow({ member, onChanged }: { member: SellerAdminMember; onChanged
         )}
         <div><dt>활동</dt><dd><span>로그인 {count(member.loginCount)}회 · {dateText(member.lastLoginAt, true)}</span><span>키워드 분석 {count(member.keywordCount)}회</span></dd></div>
         <div><dt>가입</dt><dd>{dateText(member.createdAt, true)}</dd></div>
+        <GeoFact geo={member.geo} withdrawn={member.status === "withdrawn"} onFind={onFind} />
       </dl>
       {temp && <TempPasswordBox temp={temp} onClose={() => setTemp(null)} />}
       {member.memo && !editing && <p className="smb-memo"><Pencil size={13} aria-hidden="true" /> {member.memo}</p>}
@@ -244,6 +326,18 @@ export function SellerMembersAdmin() {
     event.preventDefault();
     setPage(1);
     setQuery(input.trim());
+  };
+  // 같은 IP 가입 칩 · 가입 지역 칩: 그 IP·지역으로 찾기(전체 탭에서, 목록 맨 위로)
+  const findBy = (value: string) => {
+    setFilter("all");
+    setPage(1);
+    setInput(value);
+    setQuery(value);
+    if (!value) return;
+    window.setTimeout(() => {
+      const title = document.getElementById("smb-list-title");
+      if (title && typeof title.scrollIntoView === "function") title.scrollIntoView({ block: "start", behavior: "smooth" });
+    }, 0);
   };
 
   const saveGate = async (patch: Partial<SellerGateSettings>) => {
@@ -445,7 +539,7 @@ export function SellerMembersAdmin() {
 
       {view && (
         <section className="admin-card smb-list" aria-labelledby="smb-list-title">
-          <div className="card-heading"><div><h2 id="smb-list-title"><UserRound size={16} aria-hidden="true" /> 회원 목록</h2><p>새로 가입한 순서예요. 아이디 가입 회원은 가입 때 성함·휴대폰 번호·이메일을 받고, 카카오 회원은 카카오에서 동의한 것만 들어와요.</p></div></div>
+          <div className="card-heading"><div><h2 id="smb-list-title"><UserRound size={16} aria-hidden="true" /> 회원 목록</h2><p>새로 가입한 순서예요. 아이디 가입 회원은 가입 때 성함·휴대폰 번호·이메일을 받고, 카카오 회원은 카카오에서 동의한 것만 들어와요. 가입 지역은 가입할 때 접속한 IP로 짐작한 곳이에요.</p></div></div>
           <div className="smb-toolbar">
             <div className="smb-tabs" role="tablist" aria-label="회원 상태">
               {FILTERS.map((item) => (
@@ -456,10 +550,11 @@ export function SellerMembersAdmin() {
             </div>
             <form className="smb-search" role="search" onSubmit={search}>
               <Search size={15} aria-hidden="true" />
-              <input type="search" value={input} onChange={(event) => setInput(event.target.value)} placeholder="아이디·성함·닉네임·전화번호·이메일·메모" aria-label="회원 찾기" />
+              <input type="search" value={input} onChange={(event) => setInput(event.target.value)} placeholder="성함·아이디·전화·이메일·IP·지역" aria-label="회원 찾기" />
               <button type="submit">찾기</button>
             </form>
           </div>
+          {view.geo && (view.geo.items.length > 0 || view.geo.unknown > 0) && <GeoSummary geo={view.geo} active={query} onFind={findBy} />}
           {query && <p className="smb-query">‘{query}’ 찾은 회원 {count(view.total)}명 <button type="button" className="smb-mini" onClick={() => { setQuery(""); setInput(""); setPage(1); }}>찾기 풀기</button></p>}
           {view.members.length === 0 ? (
             <div className="empty-state smb-empty">
@@ -469,7 +564,7 @@ export function SellerMembersAdmin() {
             </div>
           ) : (
             <ul className="smb-members">
-              {view.members.map((member) => <MemberRow key={member.id} member={member} onChanged={replaceMember} />)}
+              {view.members.map((member) => <MemberRow key={member.id} member={member} onChanged={replaceMember} onFind={findBy} />)}
             </ul>
           )}
           <ListPager paging={{ page: view.page, pageCount, pageSize: PAGE_SIZE, total: view.total, goPage: (next) => setPage(Math.min(pageCount, Math.max(1, next))) }} label="셀러 회원 쪽" unit="명" />

@@ -75,7 +75,8 @@
 .smb-query { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--w-body); font-size: 13px; font-weight: 700; }
 
 .smb-members { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
-.smb-member { display: grid; grid-template-columns: minmax(220px, 1.1fr) minmax(0, 2fr) auto; align-items: center; gap: 8px 16px; padding: 12px 14px; border: 1px solid var(--w-line); border-radius: 14px; background: #ffffff; }
+/* 이름 칸을 조금 줄이고 정보 칸(5개)을 넓게(2026-12-21 '가입 지역' 칸) */
+.smb-member { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 2.5fr) auto; align-items: center; gap: 8px 16px; padding: 12px 14px; border: 1px solid var(--w-line); border-radius: 14px; background: #ffffff; }
 .smb-member.is-blocked, .smb-member.is-withdrawn { background: #f7f8f6; }
 .smb-member.is-withdrawn .smb-member-name b { color: var(--w-mute); }
 .smb-member-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -93,8 +94,10 @@
 .smb-chip.is-warn { color: #8a4b00; background: #fff1d6; }
 .smb-chip.is-bad { color: #951b23; background: #fadadc; }
 .smb-chip.is-mute { color: var(--w-mute); }
-.smb-member-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 12px; margin: 0; min-width: 0; }
-.smb-member-facts > div { display: grid; gap: 2px; min-width: 0; }
+/* 칸 5개(2026-12-21 '가입 지역' 더함): 연락처 · 가입 방법(성별·연령) · 활동 · 가입 · 가입 지역 */
+.smb-member-facts { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, .95fr) minmax(0, 1.15fr) minmax(0, .75fr) minmax(0, 1.3fr); gap: 6px 12px; margin: 0; min-width: 0; }
+/* 칸 글자는 위에 붙여요(가입 지역 칸이 길어도 다른 칸 글자가 가운데로 내려가지 않게) */
+.smb-member-facts > div { display: grid; align-content: start; gap: 2px; min-width: 0; }
 .smb-member-facts dt { color: var(--w-mute); font-size: 11.5px; font-weight: 800; }
 .smb-member-facts dd { display: grid; gap: 1px; margin: 0; color: var(--w-ink); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .smb-member-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
@@ -117,13 +120,15 @@
 .smb-popular a:hover { color: #0b5cad; text-decoration: underline; }
 .smb-popular small { color: var(--w-mute); font-size: 12px; font-weight: 700; }
 
-@media (max-width: 1180px) {
+/* 1360px 이하(왼쪽 메뉴를 뺀 본문이 좁을 때 — 2026-12-21 정보 칸이 5개가 되어 1180 → 1360): 정보 칸은 이름 아래 한 줄 전체 */
+@media (max-width: 1360px) {
   .smb-member { grid-template-columns: minmax(0, 1fr) auto; }
   .smb-member-facts { grid-column: 1 / -1; grid-row: 2; }
   .smb-member-actions { grid-column: 2; grid-row: 1; }
 }
 @media (max-width: 960px) {
   .smb-grid { grid-template-columns: minmax(0, 1fr); }
+  .smb-member-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .smb-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* 카드 수가 홀수면 마지막 카드는 한 줄을 다 씀(빈칸 없이) */
   .smb-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
@@ -140,6 +145,7 @@
   .smb-search { flex: 0 0 auto; width: 100%; height: 42px; box-sizing: border-box; }
   .smb-member { grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .smb-member-facts { grid-column: auto; grid-row: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .smb-member-facts > .smb-geo { grid-column: 1 / -1; }
   .smb-member-actions { grid-column: auto; grid-row: auto; justify-content: flex-start; }
   .smb-mini { height: 36px; }
   .smb-kakao-facts > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
@@ -191,8 +197,54 @@ html[data-theme="dark"] .smb-temp { border-color: #2f4a1f; background: #18251a; 
 html[data-theme="dark"] .smb-temp-head > svg { color: #9fe870; }
 html[data-theme="dark"] .smb-temp-code { border-color: #4d7a2f; color: #c6f6a3; background: #0f1a12; }
 html[data-theme="dark"] .smb-temp-close:hover { background: #22331d; }
-/* PC(1181px~): 버튼(메모 · 이용 막기 · 임시 비밀번호)은 늘 첫 줄 오른쪽 — 메모·임시 비밀번호 칸은 그 아래 줄 전체 */
-@media (min-width: 1181px) {
+/* 넓은 PC(1361px~): 버튼(메모 · 이용 막기 · 임시 비밀번호)은 늘 첫 줄 오른쪽 — 메모·임시 비밀번호 칸은 그 아래 줄 전체 */
+@media (min-width: 1361px) {
   .smb-member-actions { grid-column: 3; grid-row: 1; max-width: 240px; }
 }
 .smb-kakao-wait { margin: 6px 0 0; color: var(--w-body); font-size: 12.5px; line-height: 1.5; }
+
+/* 가입 지역(2026-12-21 "IP 추적 기능 — 어느 지역에 가입했는지"): 회원 줄 칸 · 목록 위 지역별 회원 수.
+   초록 핀 = 국내 · 보라 지구 = 해외(차트 팔레트 검사를 거친 두 색), 같은 IP 가입은 주황 칩(누르면 그 IP로 찾기). */
+.smb-geo-place { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--w-ink); }
+.smb-geo-place > svg { flex: none; color: #2f7d1e; }
+.smb-geo-place b { font-weight: 800; }
+.smb-geo-place.is-abroad > svg { color: #7c3aed; }
+.smb-geo-ip { color: var(--w-mute); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.smb-geo-last { color: var(--w-body); font-size: 11.5px; }
+.smb-geo-last b { color: var(--w-ink); font-weight: 700; }
+.smb-geo-note { color: var(--w-mute); font-size: 11px; line-height: 1.4; word-break: keep-all; }
+.smb-geo-same { justify-self: start; gap: 3px; margin-top: 2px; border: 0; font-family: inherit; cursor: pointer; }
+.smb-geo-same:hover { text-decoration: underline; }
+.smb-geo-same:focus-visible { outline: 2px solid #f0a33a; outline-offset: 1px; }
+
+.smb-geo-summary { display: grid; gap: 8px; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--w-line); border-radius: 14px; background: #fbfcfa; }
+.smb-geo-summary-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+.smb-geo-summary-head > span { display: inline-flex; align-items: center; gap: 5px; color: var(--w-ink); font-size: 13.5px; font-weight: 800; }
+.smb-geo-summary-head > span > svg { color: #2f7d1e; }
+.smb-geo-summary-head small { color: var(--w-mute); font-size: 12px; font-weight: 700; }
+.smb-geo-summary ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.smb-geo-summary li > button, .smb-geo-summary li > span { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 11px; border: 1px solid var(--w-line); border-radius: 999px; color: var(--w-body); background: #ffffff; font: inherit; font-size: 12.5px; font-weight: 700; white-space: nowrap; box-sizing: border-box; }
+.smb-geo-summary li > button { cursor: pointer; }
+.smb-geo-summary li > button:hover { border-color: #9fd07f; }
+.smb-geo-summary li > button:focus-visible { outline: 2px solid #2ead4b; outline-offset: 1px; }
+.smb-geo-summary li b { color: var(--w-ink); font-weight: 800; }
+.smb-geo-summary li > button.is-on { border-color: var(--w-ink); color: #ffffff; background: var(--w-ink); }
+.smb-geo-summary li > button.is-on b { color: #ffffff; }
+.smb-geo-summary li > span.is-abroad b { color: #6d28d9; }
+.smb-geo-summary li > span.is-unknown { border-style: dashed; color: var(--w-mute); background: transparent; }
+.smb-geo-summary li > span.is-unknown b { color: var(--w-body); }
+.smb-geo-help { color: var(--w-mute); font-size: 12px; line-height: 1.5; word-break: keep-all; }
+@media (max-width: 720px) {
+  .smb-geo-summary { padding: 11px 12px; }
+}
+html[data-theme="dark"] .smb-page .smb-geo-place > svg, html[data-theme="dark"] .smb-page .smb-geo-summary-head > span > svg { color: #58b03a; }
+html[data-theme="dark"] .smb-page .smb-geo-place.is-abroad > svg { color: #8f6ff0; }
+html[data-theme="dark"] .smb-page .smb-geo-summary li > span.is-abroad b { color: #b9a4ff; }
+html[data-theme="dark"] .smb-page .smb-geo-summary li > button.is-on { border-color: #9fe870; color: #163300; background: #9fe870; }
+html[data-theme="dark"] .smb-page .smb-geo-summary li > button.is-on b { color: #163300; }
+html[data-theme="dark"] .smb-page .smb-geo-summary li > span.is-unknown { background: transparent; }
+/* 다크 모드: 고른 상태 탭 · 찾기 버튼 · 많이 본 키워드 순위는 밝은 바탕(--w-ink)이라 글자를 어둡게(흰 글자가 묻히던 것) */
+html[data-theme="dark"] .smb-page .smb-tabs button.is-on, html[data-theme="dark"] .smb-page .smb-search button, html[data-theme="dark"] .smb-page .smb-rank { color: #0f1a12; }
+html[data-theme="dark"] .smb-page .smb-tabs button.is-on small { color: rgba(15, 26, 18, .72); }
+/* '같은 IP 가입'·지역 칩을 누르면 회원 목록 제목으로 올라감 — 위에 붙은 관리자 위 줄에 가리지 않게 */
+#smb-list-title { scroll-margin-top: 112px; }

@@ -44,6 +44,8 @@ import {
 import { getDb } from "../_core/db";
 import type { AuthUser } from "../_core/auth";
 import { baljuoraSyncStore, contentSettings, keywordSearchLogs, sellerMembers, sellerSessions, type SellerMemberRow } from "../db/schema";
+import { deleteSellerGeo, geoSearchCondition, sellerGeoSummary, sellerGeosFor } from "./seller-geo";
+import { geoIpQuery, type SellerMemberGeo } from "@repo/shared/seller-geo";
 import { getSupplierContext } from "./supplier-portal";
 import { fetchKakaoChannelRelations, kakaoConfig, type KakaoChannelRelation, type KakaoLinkState, type KakaoProfile } from "./kakao-login";
 import {
@@ -693,6 +695,8 @@ export async function withdrawSellerMember(memberId: string, now = new Date()) {
   }).where(eq(sellerMembers.id, memberId));
   await revokeMemberSessions(memberId);
   if (current.provider === SELLER_LOCAL_PROVIDER) await deletePasswordRecord(memberId);
+  // 접속 IP·지역 기록도 함께 지움(2026-12-21)
+  await deleteSellerGeo(memberId);
   console.info(`[seller-members] withdrawn ${JSON.stringify({ member: memberId.slice(0, 8), provider: current.provider })}`);
   return { kakaoId: current.provider === "kakao" ? current.providerId : null };
 }
@@ -739,14 +743,17 @@ function filterWhere(filter: SellerListFilter, query: string) {
   const text = query.trim().slice(0, 60);
   if (text) {
     const pattern = `%${text.replace(/[%_]/g, "")}%`;
-    const digits = text.replace(/\D/g, "");
+    // IP로 찾을 때는 전화번호 숫자 비교를 하지 않음(211.234… 숫자가 전화번호에 걸리지 않게)
+    const digits = geoIpQuery(text) ? "" : text.replace(/\D/g, "");
     parts.push(or(
       and(eq(sellerMembers.provider, SELLER_LOCAL_PROVIDER), like(sellerMembers.providerId, pattern.toLowerCase())),
       like(sellerMembers.nickname, pattern),
       like(sellerMembers.name, pattern),
       like(sellerMembers.email, pattern),
       like(sellerMembers.memo, pattern),
-      ...(digits.length >= 3 ? [like(sql`replace(${sellerMembers.phone}, '-', '')`, `%${digits}%`)] : [])
+      ...(digits.length >= 3 ? [like(sql`replace(${sellerMembers.phone}, '-', '')`, `%${digits}%`)] : []),
+      // IP(가입·마지막 접속) · 시·도 이름(가입 지역)으로도 찾음(2026-12-21)
+      ...[geoSearchCondition(text)].filter((condition): condition is NonNullable<typeof condition> => condition !== null)
     ));
   }
   return parts.length ? and(...parts) : undefined;
@@ -765,7 +772,8 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
     counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0, kakao: 0, channel: 0, channelKnown: 0 },
     gate,
     kakao: extras.kakao,
-    popular: []
+    popular: [],
+    geo: { items: [], unknown: 0 }
   };
   if (!(await sellerTablesReady())) return empty;
   const filter = SELLER_LIST_FILTERS.includes(input.filter ?? "all") ? (input.filter ?? "all") : "all";
@@ -791,9 +799,15 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
   ]);
   const counts = countRows[0] ?? {};
   const number = (value: unknown) => Number(value ?? 0) || 0;
+  // 가입·최근 접속 지역(2026-12-21) — 읽지 못해도 목록은 그대로
+  const [geos, geoSummary] = await Promise.all([
+    sellerGeosFor(rows.map((row) => row.id)).catch(() => new Map<string, SellerMemberGeo>()),
+    sellerGeoSummary(number(counts.all) - number(counts.withdrawn)).catch(() => ({ items: [], unknown: number(counts.all) - number(counts.withdrawn) }))
+  ]);
   return {
     ready: true,
-    members: rows.map(adminMemberOf),
+    members: rows.map((row) => ({ ...adminMemberOf(row), geo: geos.get(row.id) })),
+    geo: geoSummary,
     total: number(totalRows[0]?.count),
     page,
     size,
@@ -828,7 +842,8 @@ export async function updateSellerMember(id: string, input: { status?: "active" 
   sessionCache.clear();
   if (input.status) console.info(`[seller-members] status ${JSON.stringify({ member: id.slice(0, 8), status: input.status, by })}`);
   const member = (await getDb().select().from(sellerMembers).where(eq(sellerMembers.id, id)).limit(1))[0];
-  return { ok: true as const, member: adminMemberOf(member) };
+  const geo = (await sellerGeosFor([id]).catch(() => new Map<string, SellerMemberGeo>())).get(id);
+  return { ok: true as const, member: { ...adminMemberOf(member), geo } };
 }
 
 // 마케팅 수신에 동의한 이용 중 회원만(홍보용 연락처) — 동의하지 않은 회원은 넣지 않습니다.
