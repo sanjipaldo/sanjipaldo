@@ -147,16 +147,16 @@
 }
 
 /* ── 옵션 팝업 아래쪽 — 두고푸드 카드(2026-12-21 관리자 요청 "참고했던 사이트와 너무 똑같아 두고푸드식으로") ─────
-   상품 안내·배송 안내는 아이콘 칸이 달린 둥근 카드(PC 두 칸) · 배송 안내는 칸(타일) · 가격 흐름은 같은 날 두 번째 요청으로
-   '최근 7일 시세판'(옵션 넘기기 · 숲초록 오늘 시세 칸 · 같은 가격 구간 띠 — 축 그래프·범례·날짜별 표 없음).
-   오름 빨강 ▲ · 내림 파랑 ▼는 글자·기호도 함께 보이고, 다크 모드 값은 맨 아래 html[data-theme="dark"]에서 따로 고릅니다. */
+   상품 안내·배송 안내는 아이콘 칸이 달린 둥근 카드(PC 두 칸) · 배송 안내는 칸(타일) · 가격 흐름은 지금 가격 표(티켓) +
+   하루 마감 가격 계단 그래프. 그래프 두 색(일반공급가 초록 · 수강생 단가 보라)은 색약 구분 검사를 통과한 값이고
+   다크 모드 값은 맨 아래 html[data-theme="dark"]에서 따로 고릅니다(수강생 단가는 점선으로도 구분). */
 .pox {
+  --pox-general: #2f7d1e;
+  --pox-student: #7c3aed;
   --pox-up: #c2343f;
   --pox-up-bg: #fdeced;
   --pox-down: #1d5fb8;
   --pox-down-bg: #e9f1fc;
-  --pox-mixed: #7a5200;
-  --pox-mixed-bg: #fff1c7;
   --pox-ticket-line: #cfe6bf;
   display: grid;
   gap: 14px;
@@ -193,100 +193,92 @@
 .pox-materials-text small { color: var(--w-mute); font-size: 12px; font-weight: 600; word-break: keep-all; }
 .pox-materials-arrow { flex: 0 0 auto; }
 
-/* 옵션 넘기기(‹ 옵션 이름 1/3 ›): 연두 동그라미 단추 + 숲초록 테두리 알약 — 옵션 이름을 누르면 목록 */
-.pox-picker { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; }
-.pox-picker-step { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--w-ink-deep); border-radius: 50%; color: var(--w-ink-deep); background: var(--w-primary); cursor: pointer; }
-.pox-picker-step:hover, .pox-picker-step:focus-visible { background: #b4f08c; }
-.pox-picker-step:focus-visible { outline: 2px solid var(--w-ink-deep); outline-offset: 2px; }
-.pox-picker-step[aria-disabled="true"] { border-color: var(--w-line); color: var(--w-mute); background: var(--w-soft-2); cursor: default; }
-.pox-picker-field { position: relative; display: block; flex: 1; min-width: 0; }
-.pox-picker-field select { width: 100%; height: 40px; padding: 0 80px 0 16px; border: 1.5px solid var(--w-ink-deep); border-radius: 999px; color: var(--w-ink); background: var(--w-canvas); font-size: 14px; font-weight: 800; text-overflow: ellipsis; -webkit-appearance: none; appearance: none; cursor: pointer; }
-.pox-picker-field select:focus-visible { outline: 2px solid var(--w-ink-deep); outline-offset: 2px; }
-.pox-picker-count { position: absolute; top: 50%; right: 34px; padding: 2px 8px; border-radius: 999px; color: var(--w-ink-deep); background: var(--w-primary-pale); font-size: 11.5px; font-weight: 800; line-height: 1.4; transform: translateY(-50%); pointer-events: none; font-variant-numeric: tabular-nums; }
-.pox-picker-field > svg { position: absolute; top: 50%; right: 12px; color: var(--w-ink-deep); transform: translateY(-50%); pointer-events: none; }
+.pox-option { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; padding: 6px 6px 6px 12px; border-radius: 14px; background: var(--w-soft-2); }
+.pox-option > span:first-child { flex: 0 0 auto; color: var(--w-body); font-size: 12px; font-weight: 800; }
+.pox-option-field { position: relative; display: block; flex: 1; min-width: 0; }
+.pox-option-field select { width: 100%; padding: 9px 34px 9px 12px; border: 1px solid var(--w-line); border-radius: 10px; color: var(--w-ink); background: var(--w-canvas); font-size: 14px; font-weight: 700; text-overflow: ellipsis; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.pox-option-field select:focus-visible { outline: 2px solid var(--w-ink-deep); outline-offset: 1px; }
+.pox-option-field svg { position: absolute; top: 50%; right: 10px; color: var(--w-mute); transform: translateY(-50%); pointer-events: none; }
 .pox-trend .price-locked.is-panel { margin-top: 14px; word-break: keep-all; }
-.pox-trend .pox-head-title small { gap: 0; }
-.pox-trend-basis { white-space: pre; }
 .pox-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0 0; padding: 12px 14px; border-radius: 12px; color: var(--w-negative-deep); background: var(--w-negative-row); font-size: 13px; font-weight: 700; }
 .pox-error button { display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border: 1px solid currentColor; border-radius: 999px; color: inherit; background: var(--w-canvas); font-size: 12px; font-weight: 800; cursor: pointer; }
 
-/* 오늘 시세: 두고푸드 숲초록 칸 + 연두 숫자. 칸 안 색은 칸 변수(--pox-hero-*)로 — 다크 모드 값은 맨 아래에서 따로 고름 */
-.pox-today {
-  --pox-hero-bg: #163300;
-  --pox-hero-ink: #ffffff;
-  --pox-hero-lime: #9fe870;
-  --pox-hero-soft: #b8d9a3;
-  --pox-hero-note: #e2f5d3;
-  --pox-hero-line: rgba(233, 247, 220, .2);
-  margin: 14px 0 0;
-  padding: 14px 18px 13px;
-  border-radius: 18px;
-  color: var(--pox-hero-note);
-  background: var(--pox-hero-bg);
-}
-.pox-today-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
-.pox-today-tag { display: inline-flex; align-items: center; gap: 7px; color: var(--pox-hero-soft); font-size: 12.5px; font-weight: 800; }
-.pox-today-tag i { width: 8px; height: 8px; border-radius: 50%; background: var(--pox-hero-lime); box-shadow: 0 0 0 3px var(--pox-hero-line); }
-.pox-status { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px 4px 8px; border-radius: 999px; font-size: 12px; font-weight: 800; line-height: 1.35; white-space: nowrap; }
-.pox-status svg { flex: 0 0 auto; }
-.pox-status.is-steady { color: var(--pox-hero-bg); background: var(--pox-hero-lime); }
-.pox-status.is-up { color: var(--pox-up); background: var(--pox-up-bg); }
-.pox-status.is-down { color: var(--pox-down); background: var(--pox-down-bg); }
-.pox-status.is-mixed { color: var(--pox-mixed); background: var(--pox-mixed-bg); }
-.pox-today-prices { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; margin-top: 10px; }
-.pox-today-price { display: grid; align-content: start; gap: 3px; min-width: 0; }
-.pox-today-price + .pox-today-price { padding-left: 14px; border-left: 1px solid var(--pox-hero-line); }
-.pox-today-label { color: var(--pox-hero-soft); font-size: 12px; font-weight: 700; }
-.pox-today-price strong { color: var(--pox-hero-ink); font-size: 22px; font-weight: 900; line-height: 1.15; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pox-today-price.is-general strong { color: var(--pox-hero-lime); font-size: 32px; }
-.pox-today-move { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 3px; font-size: 12px; font-weight: 700; }
-.pox-delta { display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 999px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pox-delta.is-up { color: var(--pox-up); background: var(--pox-up-bg); }
-.pox-delta.is-down { color: var(--pox-down); background: var(--pox-down-bg); }
-.pox-today-rate { color: var(--pox-hero-ink); font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pox-today-was { color: var(--pox-hero-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pox-today-note { display: flex; align-items: flex-start; gap: 6px; margin: 12px 0 0; padding-top: 10px; border-top: 1px dashed var(--pox-hero-line); color: var(--pox-hero-note); font-size: 12.5px; font-weight: 700; line-height: 1.45; word-break: keep-all; }
-.pox-today-note svg { flex: 0 0 auto; margin-top: 1px; color: var(--pox-hero-lime); }
+/* 지금 가격 표(티켓): 가운데 점선 + 위아래 반원 홈 */
+.pox-now { margin: 14px 0 0; }
+.pox-ticket { position: relative; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); overflow: hidden; border: 1px solid var(--pox-ticket-line); border-radius: 16px; background: linear-gradient(120deg, #f1faea 0%, #fbfdf8 62%, #ffffff 100%); }
+.pox-ticket-price { position: relative; display: grid; align-content: start; gap: 3px; min-width: 0; padding: 14px 16px 13px; }
+.pox-ticket-price + .pox-ticket-price { border-left: 2px dashed var(--pox-ticket-line); }
+.pox-ticket-price + .pox-ticket-price::before, .pox-ticket-price + .pox-ticket-price::after { content: ""; position: absolute; left: -10px; width: 18px; height: 18px; border: 1px solid var(--pox-ticket-line); border-radius: 50%; background: var(--w-canvas); }
+.pox-ticket-price + .pox-ticket-price::before { top: -10px; }
+.pox-ticket-price + .pox-ticket-price::after { bottom: -10px; }
+.pox-ticket-label { display: flex; align-items: center; gap: 6px; color: var(--w-body); font-size: 12px; font-weight: 800; white-space: nowrap; }
+.pox-swatch { flex: 0 0 auto; }
+.pox-ticket-price strong { color: var(--w-ink); font-size: 26px; font-weight: 900; line-height: 1.15; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pox-ticket-price.is-student strong { font-size: 19px; font-weight: 800; }
+.pox-ticket-was { color: var(--w-mute); font-size: 12px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pox-ticket-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 0; }
+.pox-ticket-when { display: inline-flex; align-items: center; gap: 4px; color: var(--w-body); font-size: 12px; font-weight: 700; }
+.pox-move { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 800; line-height: 1.35; word-break: keep-all; }
+.pox-move svg { flex: 0 0 auto; }
+.pox-move.is-up { color: var(--pox-up); background: var(--pox-up-bg); }
+.pox-move.is-down { color: var(--pox-down); background: var(--pox-down-bg); }
+.pox-move.is-flat { color: var(--w-body); background: var(--w-soft-2); font-weight: 700; }
 
-/* 가격 구간 띠: 같은 가격이 이어진 날 = 한 칸, 지금 구간은 연두, 바뀐 칸 위에 ▲/▼ 바뀐 폭 */
-.pox-runs { margin: 14px 0 0; }
-.pox-runs-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
-.pox-runs-days span { display: grid; justify-items: center; gap: 1px; padding: 5px 0 6px; border-radius: 12px; color: var(--w-body); background: var(--w-soft-2); }
-.pox-runs-days b { font-size: 12.5px; font-weight: 800; line-height: 1.3; }
-.pox-runs-days small { color: var(--w-mute); font-size: 11px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
-.pox-runs-days .is-today { color: var(--w-ink-deep); background: var(--w-primary); }
-.pox-runs-days .is-today small { color: var(--w-ink-deep); }
-.pox-runs-list { margin: 0; padding: 0; list-style: none; }
-.pox-run { position: relative; min-width: 0; padding: 11px 12px 10px; border: 1px solid var(--w-line); border-radius: 14px; background: var(--w-canvas); }
-.pox-run.is-now { border: 1.5px solid var(--w-ink-deep); background: var(--w-primary-pale); }
-.pox-run-when { display: block; color: var(--w-body); font-size: 12px; font-weight: 800; }
-.pox-run-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
-.pox-run-price strong { color: var(--w-ink); font-size: 17px; font-weight: 900; letter-spacing: -.01em; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pox-run-student { display: inline-flex; flex-wrap: wrap; column-gap: 4px; color: var(--w-body); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.pox-run-student em { color: var(--w-mute); font-style: normal; font-weight: 700; }
-.pox-run-student b { font-weight: 800; white-space: nowrap; }
-.pox-run-meta { display: block; margin-top: 3px; color: var(--w-mute); font-size: 11.5px; font-weight: 700; }
-.pox-run.is-now .pox-run-meta { color: var(--w-ink-deep); font-weight: 800; }
-.pox-run-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 800; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pox-run-badge.is-up { color: var(--pox-up); background: var(--pox-up-bg); }
-.pox-run-badge.is-down { color: var(--pox-down); background: var(--pox-down-bg); }
+/* 계단 그래프 */
+.pox-chart { margin: 16px 0 0; }
+.pox-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--w-body); font-size: 12px; font-weight: 700; }
+.pox-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.pox-legend-item.is-change i { display: inline-block; width: 22px; height: 12px; border-radius: 6px; background: var(--w-primary); }
+.pox-legend small { margin-left: auto; color: var(--w-mute); font-size: 11px; font-weight: 600; }
+.pox-plot { position: relative; margin-top: 4px; }
+.pox-plot svg { display: block; max-width: 100%; touch-action: pan-y; }
+.pox-plot > svg:focus-visible { border-radius: 8px; outline: 2px solid var(--w-ink-deep); outline-offset: 2px; }
+.pox-chart-grid { stroke: var(--w-soft); stroke-width: 1; shape-rendering: crispEdges; }
+.pox-chart-tick { fill: var(--w-mute); font-size: 11px; font-variant-numeric: tabular-nums; }
+.pox-chart-tick.is-today { fill: var(--w-ink-deep); font-weight: 800; }
+.pox-chart-today { fill: var(--w-primary-pale); opacity: .6; }
+.pox-chart-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pox-chart-line.is-general { stroke: var(--pox-general); }
+.pox-chart-line.is-student { stroke: var(--pox-student); stroke-dasharray: 6 4; }
+.pox-chart-area { stroke: none; }
+.pox-chart-dot { stroke: var(--w-canvas); stroke-width: 2; }
+.pox-chart-dot.is-general { fill: var(--pox-general); }
+.pox-chart-dot.is-student { fill: var(--pox-student); }
+.pox-chart-crosshair { stroke: var(--w-mute); stroke-width: 1; stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.pox-chart-change line { stroke: var(--w-ink-deep); stroke-width: 1; stroke-dasharray: 3 3; opacity: .4; shape-rendering: crispEdges; }
+.pox-chart-change rect { fill: var(--w-primary); }
+.pox-chart-change text { fill: var(--w-ink-deep); font-size: 10.5px; font-weight: 800; }
+.pox-tip { position: absolute; top: 0; z-index: 2; display: grid; gap: 5px; padding: 9px 11px; border: 1px solid var(--w-line); border-radius: 12px; background: var(--w-canvas); box-shadow: 0 10px 26px rgba(14, 15, 12, .14); font-size: 12px; pointer-events: none; }
+.pox-tip strong { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--w-ink); font-size: 12.5px; font-weight: 800; }
+.pox-tip-badge { padding: 1px 7px; border-radius: 999px; color: var(--w-ink-deep); background: var(--w-primary); font-size: 10.5px; font-weight: 800; }
+.pox-tip-row { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pox-tip-row em { color: var(--w-mute); font-style: normal; font-weight: 600; }
+.pox-tip-row b { margin-left: auto; color: var(--w-ink); font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pox-tip-move { margin-right: 3px; font-size: 10px; font-style: normal; }
+.pox-tip-move.is-up { color: var(--pox-up); }
+.pox-tip-move.is-down { color: var(--pox-down); }
 
-/* 넓은 화면: 요일 칸 아래 날 수만큼 넓은 칸 + 계단(비싼 구간이 위, 가장 싼 구간이 14px 아래) */
-.pox-runs.is-board .pox-runs-list { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; align-items: start; padding-top: 12px; }
-.pox-runs.is-board .pox-run { margin-top: var(--pox-drop, 0px); }
-.pox-runs.is-board .pox-run-when { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.pox-runs.is-board .pox-run-badge { position: absolute; top: -12px; left: 10px; box-shadow: 0 0 0 2px var(--w-canvas); }
-.pox-runs.is-board .pox-run.is-wide { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding-top: 13px; padding-bottom: 12px; }
-.pox-runs.is-board .pox-run.is-wide .pox-run-meta { margin: 0; }
-.pox-runs.is-board .pox-run:not(.is-wide) .pox-run-price { flex-direction: column; align-items: flex-start; gap: 1px; }
-
-/* 좁은 화면: 위에서 아래로 구간 목록(날짜 · 바뀐 폭 / 가격 · 날 수) */
-.pox-runs.is-list .pox-runs-list { display: grid; gap: 8px; }
-.pox-runs.is-list .pox-run { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; }
-.pox-runs.is-list .pox-run-when { grid-column: 1; grid-row: 1; }
-.pox-runs.is-list .pox-run-badge { grid-column: 2; grid-row: 1; justify-self: end; }
-.pox-runs.is-list .pox-run-price { grid-column: 1; grid-row: 2; }
-.pox-runs.is-list .pox-run-meta { grid-column: 2; grid-row: 2; justify-self: end; margin: 0; }
+/* 날짜별 표(접어 둠) */
+.pox-table { margin-top: 10px; }
+.pox-table summary { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--w-line); border-radius: 999px; color: var(--w-body); background: var(--w-canvas); font-size: 12.5px; font-weight: 800; list-style: none; cursor: pointer; }
+.pox-table summary::-webkit-details-marker { display: none; }
+.pox-table summary:hover, .pox-table summary:focus-visible { border-color: var(--w-ink); }
+.pox-table-chevron { transition: transform .15s ease; }
+.pox-table[open] .pox-table-chevron { transform: rotate(180deg); }
+.pox-table-scroll { margin-top: 10px; overflow-x: auto; border: 1px solid var(--w-line); border-radius: 12px; }
+.pox-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pox-table th, .pox-table td { padding: 8px 10px; border-bottom: 1px solid var(--w-soft); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pox-table thead th { color: var(--w-body); background: var(--w-soft-2); font-size: 12px; font-weight: 800; }
+.pox-table th:first-child { text-align: left; }
+.pox-table tbody tr:last-child th, .pox-table tbody tr:last-child td { border-bottom: 0; }
+.pox-table tbody th { color: var(--w-body); font-weight: 700; }
+.pox-table tbody td { color: var(--w-ink); font-weight: 700; }
+.pox-table tr.is-today { background: #f5fbf0; }
+.pox-table tr.is-today th { color: var(--w-ink-deep); font-weight: 800; }
+.pox-today-tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; color: var(--w-ink-deep); background: var(--w-primary); font-size: 10.5px; font-style: normal; font-weight: 800; vertical-align: 1px; }
+.pox-table-move { margin-left: 4px; font-size: 10px; }
+.pox-table-move.is-up { color: var(--pox-up); }
+.pox-table-move.is-down { color: var(--pox-down); }
 .pox-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .pox-footnote { margin: 10px 0 0; color: var(--w-mute); font-size: 12px; line-height: 1.6; word-break: keep-all; }
 
@@ -296,17 +288,11 @@
 @media (max-width: 640px) {
   .pox { gap: 12px; padding-top: 16px; }
   .pox-card { padding: 14px 12px; border-radius: 16px; }
+  .pox-ticket-price { padding: 12px 12px 11px; }
+  .pox-ticket-price strong { font-size: 22px; }
+  .pox-ticket-price.is-student strong { font-size: 17px; }
+  .pox-option-field select { font-size: 16px; }
   .pox-materials { padding: 11px 12px; }
-  .pox-picker-field select { font-size: 16px; }
-  .pox-today { padding: 13px 14px 12px; border-radius: 16px; }
-  .pox-today-prices { gap: 12px; }
-  .pox-today-price + .pox-today-price { padding-left: 12px; }
-  .pox-today-price strong { font-size: 19px; }
-  .pox-today-price.is-general strong { font-size: 27px; }
-}
-@media (max-width: 400px) {
-  /* 달을 넘는 기간("11월 28일(토) ~ 12월 4일(금)")도 한 줄에 들어가게 — '하루 마감 가격'은 아래 글에도 있음 */
-  .pox-trend-basis { display: none; }
 }
 @media (max-width: 360px) {
   .pox-card { padding: 12px 10px; }
@@ -314,50 +300,36 @@
   .pox-icon { width: 30px; height: 30px; border-radius: 10px; }
   .pox-ship-grid { gap: 6px; }
   .pox-ship-tile { padding: 9px 10px; }
-  .pox-picker { gap: 6px; }
-  .pox-picker-step { width: 36px; height: 36px; }
-  .pox-picker-field select { height: 38px; padding: 0 34px 0 12px; }
-  .pox-picker-count { display: none; }
-  .pox-today { padding: 12px 12px 11px; }
-  .pox-today-prices { gap: 10px; }
-  .pox-today-price + .pox-today-price { padding-left: 10px; }
-  .pox-today-price strong { font-size: 17px; }
-  .pox-today-price.is-general strong { font-size: 23px; }
-  .pox-today-move { gap: 3px 6px; font-size: 11.5px; }
-  .pox-run { padding: 10px; }
-  .pox-run-price strong { font-size: 16px; }
+  .pox-ticket-price { padding: 11px 10px 10px; }
+  .pox-ticket-price strong { font-size: 19px; }
+  .pox-ticket-price.is-student strong { font-size: 15px; }
+  .pox-ticket-label { gap: 4px; font-size: 11px; }
+  .pox-option { flex-wrap: wrap; gap: 6px; padding: 8px; }
+  .pox-option > span:first-child { padding-left: 4px; }
+  .pox-option-field { flex-basis: 100%; }
+  .pox-table table { font-size: 12px; }
+  .pox-table th, .pox-table td { padding: 7px 6px; }
+  .pox-today-tag { display: table; margin: 2px 0 0; padding: 1px 6px; font-size: 10px; }
 }
 
-/* 다크 모드: 오늘 시세 칸은 한 단계 밝은 숲초록, 옵션 넘기기·지금 구간은 어두운 연두. 오름·내림 색은 어두운 바탕(#141b26)에서 다시 고른 값 */
+/* 다크 모드: 그래프 두 색은 어두운 바탕(#141b26)에서 다시 검사한 값 */
 html[data-theme="dark"] .product-options-modal .pox {
+  --pox-general: #58b03a;
+  --pox-student: #8f6ff0;
   --pox-up: #ff8f95;
   --pox-up-bg: #3d1d22;
   --pox-down: #84b6ff;
   --pox-down-bg: #172a47;
-  --pox-mixed: #ffd27a;
-  --pox-mixed-bg: #3a2c0c;
   --pox-ticket-line: #2c4a21;
 }
-html[data-theme="dark"] .product-options-modal .pox-today {
-  --pox-hero-bg: #1a3a10;
-  --pox-hero-ink: #f4fbef;
-  --pox-hero-lime: #a7ee7c;
-  --pox-hero-soft: #a9cd93;
-  --pox-hero-note: #d9efc9;
-  --pox-hero-line: rgba(214, 245, 191, .16);
-  box-shadow: inset 0 0 0 1px #2f5a1f;
-}
-html[data-theme="dark"] .product-options-modal .pox-status.is-steady { color: #10260a; }
+html[data-theme="dark"] .product-options-modal .pox-ticket { background: linear-gradient(120deg, #172718 0%, #151f1e 62%, #141b26 100%); }
 html[data-theme="dark"] .product-options-modal .pox-materials { color: #d6f5bf; background: #16251a; }
 html[data-theme="dark"] .product-options-modal .pox-materials:hover, html[data-theme="dark"] .product-options-modal .pox-materials:focus-visible { background: #1c3020; }
 html[data-theme="dark"] .product-options-modal .pox-ship-note { color: #f5d98a; background: #36290d; }
-html[data-theme="dark"] .product-options-modal .pox-picker-step { border-color: #58b03a; color: #d2f5b8; background: #2e5a1e; }
-html[data-theme="dark"] .product-options-modal .pox-picker-step:hover, html[data-theme="dark"] .product-options-modal .pox-picker-step:focus-visible { background: #386b25; }
-html[data-theme="dark"] .product-options-modal .pox-picker-step[aria-disabled="true"] { border-color: var(--w-line); color: var(--w-mute); background: var(--w-soft-2); }
-html[data-theme="dark"] .product-options-modal .pox-picker-field select { border-color: #58b03a; }
-html[data-theme="dark"] .product-options-modal .pox-picker-count { color: #d2f5b8; background: #24401b; }
-html[data-theme="dark"] .product-options-modal .pox-picker-field > svg { color: #9fd67f; }
-html[data-theme="dark"] .product-options-modal .pox-runs-days .is-today { color: #d2f5b8; background: #2e5a1e; }
-html[data-theme="dark"] .product-options-modal .pox-runs-days .is-today small { color: #b9e39c; }
-html[data-theme="dark"] .product-options-modal .pox-run.is-now { border-color: #58b03a; background: #18291a; }
-html[data-theme="dark"] .product-options-modal .pox-run.is-now .pox-run-meta { color: #b9e39c; }
+html[data-theme="dark"] .product-options-modal .pox-table tr.is-today { background: #16251a; }
+html[data-theme="dark"] .product-options-modal .pox-chart-today { fill: #1b2a1d; opacity: 1; }
+html[data-theme="dark"] .product-options-modal .pox-chart-change rect, html[data-theme="dark"] .product-options-modal .pox-tip-badge, html[data-theme="dark"] .product-options-modal .pox-legend-item.is-change i { fill: #2e5a1e; background: #2e5a1e; }
+html[data-theme="dark"] .product-options-modal .pox-chart-change text { fill: #d2f5b8; }
+html[data-theme="dark"] .product-options-modal .pox-tip-badge, html[data-theme="dark"] .product-options-modal .pox-today-tag { color: #d2f5b8; }
+html[data-theme="dark"] .product-options-modal .pox-today-tag { background: #2e5a1e; }
+html[data-theme="dark"] .product-options-modal .pox-chart-change line { stroke: #9fd67f; }

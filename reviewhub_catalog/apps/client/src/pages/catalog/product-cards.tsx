@@ -1,11 +1,11 @@
 // 공개 단가표 상품 카드 + 옵션 팝업(2026-11-21 관리자 요청).
 // 두고푸드는 사이즈·등급마다 상품을 따로 등록하고(발주오라 상품코드 1:1), 관리자 "옵션 묶음"으로 묶은 상품은
 // 카드 하나로 보여 줍니다. 카드를 누르면 팝업에서 전체 옵션(일반공급가·수강생 단가·상태), 상품 안내, 배송 안내,
-// 상세페이지·사진 자료, 최근 7일 시세판(오늘 시세 + 같은 가격 구간 띠), 이 상품 엑셀 다운로드를 봅니다.
+// 상세페이지·사진 자료, 최근 7일 가격 흐름(이전·현재 공급가 + 그래프), 이 상품 엑셀 다운로드를 봅니다.
 // 묶지 않은 상품은 옵션 1개짜리 카드입니다. 원가·매입처는 다루지 않습니다.
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, ArrowUpDown, ArrowUpRight, Ban, CalendarClock, CalendarRange, Calculator, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock, Download, FileImage, Info, Layers, Lock, NotebookText, Package, Plane, Receipt, RefreshCw, ShieldCheck, Ship, TrendingDown, TrendingUp, Truck, Undo2, X, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, ArrowUpRight, Ban, CalendarDays, CalendarRange, Calculator, ChartLine, ChevronDown, ChevronRight, CircleHelp, Clock, Download, FileImage, Info, Layers, Lock, Minus, NotebookText, Package, Plane, Receipt, RefreshCw, Ship, Table2, TrendingDown, TrendingUp, Truck, Undo2, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { SUPPLY_STATUS_LABELS, supplyStatus, type SupplyStatus } from "@/lib/supply-status";
@@ -203,6 +203,10 @@ function seoulDay(value: string) {
   const normalized = value.length === 10 ? `${value}T00:00:00+09:00` : value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
   const time = new Date(normalized).getTime();
   return Number.isNaN(time) ? "" : new Date(time + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function shortDay(day: string) {
+  return day ? `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}` : "";
 }
 
 function downloadName(header: string | null, fallback: string) {
@@ -409,18 +413,22 @@ export function ProductOptionsModal({ card, categories, policyById, currentMonth
 
             <section className="pox-card pox-trend" aria-labelledby={`${titleId}-trend`}>
               <header className="pox-head">
-                <span className="pox-icon" aria-hidden="true"><CalendarRange size={17} /></span>
+                <span className="pox-icon" aria-hidden="true"><ChartLine size={17} /></span>
                 <div className="pox-head-title">
-                  <h3 id={`${titleId}-trend`}>최근 7일 시세판</h3>
-                  {days.length > 0 && <small>{rangeText(days[0], days[days.length - 1])}<span className="pox-trend-basis"> · 하루 마감 가격</span></small>}
+                  <h3 id={`${titleId}-trend`}>최근 7일 가격 흐름</h3>
+                  {days.length > 0 && <small><CalendarDays size={12} aria-hidden="true" />{weekdayDay(days[0])} ~ {weekdayDay(days[days.length - 1])}</small>}
                 </div>
               </header>
               {card.options.length > 1 && (
-                <OptionStepper
-                  options={summary.options.map((option) => ({ id: option.product.id, label: option.label }))}
-                  selectedId={selected.product.id}
-                  onSelect={setSelectedId}
-                />
+                <label className="pox-option">
+                  <span>확인할 옵션</span>
+                  <span className="pox-option-field">
+                    <select value={selected.product.id} onChange={(event) => setSelectedId(event.target.value)}>
+                      {summary.options.map((option) => <option key={option.product.id} value={option.product.id}>{option.label}</option>)}
+                    </select>
+                    <ChevronDown size={16} aria-hidden="true" />
+                  </span>
+                </label>
               )}
               {pricesLocked ? (
                 <PriceLockedBlock variant="panel" label="가격 흐름은 로그인 후 보여요" />
@@ -433,9 +441,15 @@ export function ProductOptionsModal({ card, categories, policyById, currentMonth
                 <p className="pox-muted">가격 흐름을 불러오는 중…</p>
               ) : (
                 <>
-                  <TodayPrice trend={trend} today={detail?.today || days[days.length - 1] || ""} />
-                  <PriceRunBoard days={days} trend={trend} />
-                  <p className="pox-footnote">칸마다 그날 마감 때 적용된 공급가예요. 같은 가격이 이어진 날은 한 칸으로 묶었어요.</p>
+                  <PriceTicket trend={trend} />
+                  <PriceTrendChart
+                    days={days}
+                    series={[
+                      { key: "general", label: GENERAL_PRICE_LABEL, values: trend.general },
+                      { key: "student", label: STUDENT_PRICE_LABEL, values: trend.student }
+                    ]}
+                  />
+                  <p className="pox-footnote">계단 그래프는 날마다 실제로 적용된 마감 가격이에요. 이전 가격은 마지막으로 바뀌기 직전 가격입니다.</p>
                 </>
               )}
             </section>
@@ -474,15 +488,10 @@ function shippingIconOf(label: string): LucideIcon {
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
-// "2026-12-15" → "화"
-function weekdayOf(day: string) {
-  return day ? WEEKDAYS[new Date(`${day}T12:00:00+09:00`).getUTCDay()] ?? "" : "";
-}
-
-// "2026-12-15" → "12.15(화)"
+// "2026-12-15" → "12.15(월)"
 function weekdayDay(day: string) {
   if (!day) return "";
-  const weekday = weekdayOf(day);
+  const weekday = WEEKDAYS[new Date(`${day}T12:00:00+09:00`).getUTCDay()] ?? "";
   return `${Number(day.slice(5, 7))}.${Number(day.slice(8, 10))}${weekday ? `(${weekday})` : ""}`;
 }
 
@@ -510,220 +519,247 @@ export function rateText(rate: number) {
   return `${rate > 0 ? "+" : "−"}${Math.abs(rate).toFixed(1)}%`;
 }
 
-// ── 최근 7일 시세판(2026-12-21 두 번째 요청 "가격 흐름이 참고했던 사이트와 너무 비슷하니 두고푸드식으로") ──
-// 축 있는 선 그래프·범례·날짜별 표 대신 ① 옵션 넘기기(‹ 옵션 이름 1/3 ›) ② 오늘 시세(진한 숲초록 칸: 지금 가격·마지막 변경 폭·
-// 이전 가격·며칠째 같은 가격·7일 상태 칩) ③ 가격 구간 띠(하루 마감 가격이 같은 날을 한 칸으로 묶어 계산 — 넓은 화면은 요일 칸에
-// 맞춘 띠이고 비싼 구간이 조금 위로 올라간 계단, 좁은 화면은 위에서 아래로 구간 목록)로 보여 줍니다.
-
-export type PriceRun = { start: number; end: number; general: number; student: number };
-
-// 하루 마감 가격(일반공급가·수강생 단가)이 같은 날을 이어 한 구간으로 묶습니다(둘 중 하나라도 바뀌면 새 구간).
-export function priceRuns(general: number[], student: number[]): PriceRun[] {
-  const runs: PriceRun[] = [];
-  general.forEach((value, index) => {
-    const studentValue = student[index] ?? value;
-    const last = runs[runs.length - 1];
-    if (last && last.general === value && last.student === studentValue) last.end = index;
-    else runs.push({ start: index, end: index, general: value, student: studentValue });
-  });
-  return runs;
+// 선 견본(범례·가격 표·툴팁): 일반공급가 실선 · 수강생 단가 점선 — 색만으로 나누지 않음
+function LineSwatch({ seriesKey, width = 20 }: { seriesKey: PriceKey; width?: number }) {
+  return <svg className="pox-swatch" width={width} height="8" viewBox={`0 0 ${width} 8`} aria-hidden="true"><line className={`pox-chart-line is-${seriesKey}`} x1="1" y1="4" x2={width - 1} y2="4" /></svg>;
 }
 
-export type TrendTone = "steady" | "up" | "down" | "mixed";
-
-// 7일 상태: 바뀐 적 없음 = 가격 안정 · 첫 구간보다 지금이 비싸면 올랐어요(일반공급가가 같으면 수강생 단가로) · 다시 같아졌으면 오르내렸어요
-export function trendStatus(runs: PriceRun[]): { tone: TrendTone; label: string; changes: number } {
-  const changes = Math.max(0, runs.length - 1);
-  if (changes === 0) return { tone: "steady", label: "가격 안정", changes };
-  const first = runs[0];
-  const last = runs[runs.length - 1];
-  const net = last.general - first.general || last.student - first.student;
-  if (net > 0) return { tone: "up", label: "일주일 새 올랐어요", changes };
-  if (net < 0) return { tone: "down", label: "일주일 새 내렸어요", changes };
-  return { tone: "mixed", label: "일주일 새 오르내렸어요", changes };
+function MoveIcon({ diff, size = 14 }: { diff: number; size?: number }) {
+  return diff > 0 ? <TrendingUp size={size} aria-hidden="true" /> : <TrendingDown size={size} aria-hidden="true" />;
 }
 
-const STATUS_ICONS: Record<TrendTone, LucideIcon> = { steady: ShieldCheck, up: TrendingUp, down: TrendingDown, mixed: ArrowUpDown };
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-// 두 한국 날짜("YYYY-MM-DD") 사이 날 수
-function dayDiff(from: string, to: string) {
-  const start = Date.parse(`${from}T12:00:00+09:00`);
-  const end = Date.parse(`${to}T12:00:00+09:00`);
-  return Number.isFinite(start) && Number.isFinite(end) ? Math.round((end - start) / DAY_MS) : 0;
-}
-
-// "2026-12-15" → "12.15"
-function dotDay(day: string) {
-  return day ? `${Number(day.slice(5, 7))}.${Number(day.slice(8, 10))}` : "";
-}
-
-// 머리 기간: "12월 15일(화) ~ 21일(월)" · 달이 바뀌면 "11월 28일(토) ~ 12월 4일(금)"
-function rangeText(first: string, last: string) {
-  if (!first || !last) return "";
-  const end = first.slice(0, 7) === last.slice(0, 7) ? `${Number(last.slice(8, 10))}일` : longDay(last);
-  return `${longDay(first)}(${weekdayOf(first)}) ~ ${end}(${weekdayOf(last)})`;
-}
-
-// 옵션 넘기기: ‹ · 옵션 이름(누르면 목록) · 몇 번째 · › — 위 옵션 표에서 줄을 눌러도 같은 옵션으로 바뀝니다.
-// 끝에서도 단추가 포커스를 잃지 않게 disabled 대신 aria-disabled를 씁니다.
-function OptionStepper({ options, selectedId, onSelect }: { options: Array<{ id: string; label: string }>; selectedId: string; onSelect: (id: string) => void }) {
-  const index = Math.max(0, options.findIndex((option) => option.id === selectedId));
-  const go = (next: number) => {
-    const option = options[next];
-    if (option) onSelect(option.id);
-  };
-  return (
-    <div className="pox-picker">
-      <button type="button" className="pox-picker-step" aria-label="이전 옵션" aria-disabled={index === 0} onClick={() => go(index - 1)}><ChevronLeft size={18} aria-hidden="true" /></button>
-      <span className="pox-picker-field">
-        <select aria-label="확인할 옵션" value={selectedId} onChange={(event) => onSelect(event.target.value)}>
-          {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-        </select>
-        <span className="pox-picker-count" aria-hidden="true">{index + 1}/{options.length}</span>
-        <ChevronDown size={16} aria-hidden="true" />
-      </span>
-      <button type="button" className="pox-picker-step" aria-label="다음 옵션" aria-disabled={index >= options.length - 1} onClick={() => go(index + 1)}><ChevronRight size={18} aria-hidden="true" /></button>
-    </div>
-  );
-}
-
-// 오늘 시세(두고푸드 숲초록 칸 + 연두 숫자): 지금 일반공급가(크게)·수강생 단가 · 마지막 변경 폭(▲/▼ + 글자, 색만으로 알리지 않음)·
-// 이전 가격 · 며칠째 같은 가격 · 7일 상태 칩(아이콘 + 글자)
-function TodayPrice({ trend, today }: { trend: ProductOptionTrend; today: string }) {
+// 지금 가격 표: 왼쪽 일반공급가(크게) · 오른쪽 수강생 단가 · 아래 마지막 변경(올랐어요/내렸어요 + 화살표 + 글자, 색만으로 알리지 않음)
+function PriceTicket({ trend }: { trend: ProductOptionTrend }) {
   const { current, previous } = trend;
   const moves = previous ? priceMoves(previous, current) : [];
   const changedDay = previous ? seoulDay(previous.changedAt) : "";
-  const since = current.since || changedDay;
-  const held = since && today ? Math.max(1, dayDiff(since, today) + 1) : 0;
-  const status = trendStatus(priceRuns(trend.general, trend.student));
-  const StatusIcon = STATUS_ICONS[status.tone];
-  const note = changedDay
-    ? changedDay === today ? "오늘 가격이 바뀌었어요" : `${longDay(changedDay)} 가격 변경 · 오늘까지 ${held}일째 이 가격`
-    : since && since !== today ? `${longDay(since)}부터 같은 가격 · ${held}일째` : "오늘부터 이 가격이에요";
   const prices = [
-    { key: "general" as const, label: GENERAL_PRICE_LABEL, now: current.general, was: previous?.general },
+    { key: "general" as const, label: `지금 ${GENERAL_PRICE_LABEL}`, now: current.general, was: previous?.general },
     { key: "student" as const, label: STUDENT_PRICE_LABEL, now: current.student, was: previous?.student }
   ];
   return (
-    <div className="pox-today">
-      <div className="pox-today-top">
-        <span className="pox-today-tag"><i aria-hidden="true" />오늘 시세</span>
-        <span className={`pox-status is-${status.tone}`}><StatusIcon size={14} aria-hidden="true" />{status.label}</span>
+    <div className="pox-now">
+      <div className="pox-ticket">
+        {prices.map((price) => (
+          <div key={price.key} className={`pox-ticket-price is-${price.key}`}>
+            <span className="pox-ticket-label"><LineSwatch seriesKey={price.key} />{price.label}</span>
+            <strong>{formatPrice(price.now)}</strong>
+            {price.was !== undefined && price.was !== price.now && <span className="pox-ticket-was">이전 <s>{formatPrice(price.was)}</s></span>}
+          </div>
+        ))}
       </div>
-      <div className="pox-today-prices">
-        {prices.map((price) => {
-          const move = moves.find((item) => item.key === price.key);
-          return (
-            <div key={price.key} className={`pox-today-price is-${price.key}`}>
-              <span className="pox-today-label">{price.label}</span>
-              <strong>{formatPrice(price.now)}</strong>
-              {move ? (
-                <span className="pox-today-move">
-                  <span className={`pox-delta is-${move.diff > 0 ? "up" : "down"}`}>
-                    <span aria-hidden="true">{move.diff > 0 ? "▲" : "▼"}</span>
-                    {formatPrice(Math.abs(move.diff))}
-                    <span className="pox-sr"> {move.diff > 0 ? "올랐어요" : "내렸어요"}</span>
-                  </span>
-                  {move.rate !== null && <span className="pox-today-rate">{rateText(move.rate)}</span>}
-                  {price.was !== undefined && <span className="pox-today-was">이전 {formatPrice(price.was)}</span>}
-                </span>
-              ) : moves.length > 0 ? (
-                <span className="pox-today-move"><span className="pox-today-was">변동 없음</span></span>
-              ) : null}
-            </div>
-          );
-        })}
+      <div className="pox-ticket-foot">
+        {moves.length > 0 ? (
+          <>
+            {changedDay && <span className="pox-ticket-when"><CalendarDays size={13} aria-hidden="true" />{longDay(changedDay)} 가격 변경</span>}
+            {moves.map((move) => (
+              <span key={move.key} className={`pox-move is-${move.diff > 0 ? "up" : "down"}`}>
+                <MoveIcon diff={move.diff} />
+                {move.label} {formatPrice(Math.abs(move.diff))} {move.diff > 0 ? "올랐어요" : "내렸어요"}{move.rate !== null ? ` (${rateText(move.rate)})` : ""}
+              </span>
+            ))}
+          </>
+        ) : (
+          <span className="pox-move is-flat">
+            <Minus size={14} aria-hidden="true" />
+            최근 공급가 변동이 없어요{current.since ? ` · ${longDay(current.since)}부터 같은 가격` : ""}
+          </span>
+        )}
       </div>
-      <p className="pox-today-note"><CalendarClock size={14} aria-hidden="true" />{note}</p>
     </div>
   );
 }
 
-const RUN_GAP = 6;
-const RUN_MIN_COLUMN = 92; // 하루 칸이 이보다 좁으면(휴대폰·작은 태블릿) 위에서 아래로 구간 목록
-const RUN_STEP = 14; // 계단 높이(가장 싼 구간이 이만큼 아래)
+// ── 가격 흐름 그래프(SVG): 하루 마감 가격 계단선(일반공급가 실선 + 옅은 면 · 수강생 단가 점선), 바뀐 날 표시, 십자선 + 툴팁 ──
+// 선 색은 CSS 변수(--pox-general·--pox-student, 다크 모드는 따로 고른 값 — 색약 구분 검사 통과)
 
-// 칸 너비 — 그리기 전에 재서(useLayoutEffect) 목록 ↔ 띠가 한 번 바뀌어 보이는 깜빡임이 없게 합니다.
-function useBoxWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
+type TrendSeries = { key: PriceKey; label: string; values: number[] };
+
+function niceStep(raw: number) {
+  if (!Number.isFinite(raw) || raw <= 0) return 1;
+  const base = 10 ** Math.floor(Math.log10(raw));
+  const fraction = raw / base;
+  return (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10) * base;
+}
+
+export function niceScale(minValue: number, maxValue: number, count = 4) {
+  if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) return { min: 0, max: 1, ticks: [0, 1] };
+  let low = minValue;
+  let high = maxValue;
+  if (low === high) {
+    const pad = Math.max(100, niceStep(Math.abs(low) * 0.03));
+    low -= pad;
+    high += pad;
+  }
+  const step = niceStep((high - low) / (count - 1));
+  const min = Math.floor(low / step) * step;
+  const max = Math.ceil(high / step) * step;
+  const ticks: number[] = [];
+  for (let value = min; value <= max + step / 2; value += step) ticks.push(Math.round(value));
+  return { min, max: max === min ? min + step : max, ticks };
+}
+
+function useElementWidth(fallback: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
     const element = ref.current;
     if (!element) return;
-    const update = () => setWidth(Math.round(element.getBoundingClientRect().width));
+    const update = () => {
+      const measured = Math.round(element.getBoundingClientRect().width);
+      setWidth(measured > 0 ? Math.max(220, measured) : fallback);
+    };
     update();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [fallback]);
   return [ref, width] as const;
 }
 
-// 구간 날짜: "12.18(금)" · "12.15(화) ~ 12.17(목)" · 마지막 날은 "오늘"
-function runWhen(days: string[], run: PriceRun) {
+function PriceTrendChart({ days, series }: { days: string[]; series: TrendSeries[] }) {
+  const [wrapRef, width] = useElementWidth(320);
+  const [active, setActive] = useState<number | null>(null);
+  const areaId = `pox-area-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const narrow = width < 420;
+  const height = narrow ? 188 : 212;
+  const values = series.flatMap((item) => item.values);
+  // 선이 위·아래 테두리에 붙지 않게 위아래로 조금 띄워 눈금을 잡습니다.
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const pad = (high - low) * 0.15;
+  const scale = niceScale(low - pad, high + pad);
+  const tickLabels = scale.ticks.map((tick) => tick.toLocaleString("ko-KR"));
+  const margin = { top: 26, right: 16, bottom: 30, left: Math.max(40, Math.max(...tickLabels.map((label) => label.length)) * 6.6 + 14) };
+  const plotWidth = Math.max(120, width - margin.left - margin.right);
+  const plotHeight = height - margin.top - margin.bottom;
+  const baseline = margin.top + plotHeight;
   const last = days.length - 1;
-  const label = (index: number) => (index === last ? "오늘" : weekdayDay(days[index]));
-  return run.start === run.end ? label(run.start) : `${label(run.start)} ~ ${label(run.end)}`;
-}
-
-// 가격 구간 띠: 같은 가격이 이어진 날 = 한 칸. 바뀐 칸 위에 ▲/▼ 바뀐 폭, 지금 구간은 연두.
-// 넓은 화면(하루 칸 92px 이상)은 요일 머리 아래 날 수만큼 넓은 칸 + 계단, 좁은 화면은 구간 목록(날짜 글자를 칸 안에).
-function PriceRunBoard({ days, trend }: { days: string[]; trend: ProductOptionTrend }) {
-  const [ref, width] = useBoxWidth<HTMLDivElement>();
-  const runs = priceRuns(trend.general, trend.student);
-  const count = days.length;
-  const last = count - 1;
-  const board = count > 1 && (width - (count - 1) * RUN_GAP) / count >= RUN_MIN_COLUMN;
-  const key: PriceKey = runs.some((run) => run.general !== runs[0].general) ? "general" : "student";
-  const low = Math.min(...runs.map((run) => run[key]));
-  const high = Math.max(...runs.map((run) => run[key]));
-  const drop = (run: PriceRun) => (high > low ? Math.round(((high - run[key]) / (high - low)) * RUN_STEP) : 0);
+  const x = (index: number) => margin.left + (days.length <= 1 ? plotWidth / 2 : (index * plotWidth) / (days.length - 1));
+  const y = (value: number) => margin.top + plotHeight - ((value - scale.min) / (scale.max - scale.min)) * plotHeight;
+  // 계단: 하루 가격이 다음 날 자리까지 이어지고, 바뀐 날 자리에서 꺾입니다.
+  const stepPath = (list: number[]) => list.map((value, index) => (index === 0 ? `M${x(0).toFixed(1)},${y(value).toFixed(1)}` : `H${x(index).toFixed(1)}V${y(value).toFixed(1)}`)).join("");
+  const general = series.find((item) => item.key === "general");
+  const changed = days.map((_, index) => index > 0 && series.some((item) => item.values[index] !== item.values[index - 1]));
+  const labelEvery = plotWidth / Math.max(1, days.length) < 40 ? 2 : 1;
+  // 오늘 칸 옅은 띠(오른쪽 여백까지만)
+  const todayHalf = Math.min(16, margin.right, days.length > 1 ? plotWidth / (days.length - 1) / 2 : 16);
+  const pickFromPointer = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const offset = event.clientX - rect.left;
+    let nearest = 0;
+    for (let index = 1; index < days.length; index += 1) if (Math.abs(x(index) - offset) < Math.abs(x(nearest) - offset)) nearest = index;
+    setActive(nearest);
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<SVGSVGElement>) => {
+    if (event.key === "ArrowLeft") { event.preventDefault(); setActive((value) => Math.max(0, (value ?? last) - 1)); }
+    if (event.key === "ArrowRight") { event.preventDefault(); setActive((value) => Math.min(last, (value ?? last) + 1)); }
+  };
+  const describe = series.map((item) => `${item.label} ${formatPrice(item.values[0])}에서 ${formatPrice(item.values[last])}`).join(", ");
+  const changedCount = changed.filter(Boolean).length;
+  const tooltipWidth = 196;
+  const tooltipLeft = active === null ? 0 : Math.min(Math.max(0, x(active) - tooltipWidth / 2), Math.max(0, width - tooltipWidth));
   return (
-    <div ref={ref} className={`pox-runs ${board ? "is-board" : "is-list"}`}>
-      {board && (
-        <div className="pox-runs-days" aria-hidden="true">
-          {days.map((day, index) => (
-            <span key={day} className={index === last ? "is-today" : undefined}>
-              <b>{index === last ? "오늘" : weekdayOf(day)}</b>
-              <small>{dotDay(day)}</small>
-            </span>
+    <div className="pox-chart">
+      <div className="pox-legend" aria-hidden="true">
+        {series.map((item) => (
+          <span key={item.key} className="pox-legend-item">
+            <LineSwatch seriesKey={item.key} width={22} />
+            {item.label}
+          </span>
+        ))}
+        {changedCount > 0 && <span className="pox-legend-item is-change"><i aria-hidden="true" />가격 바뀐 날</span>}
+        <small>단위: 원</small>
+      </div>
+      <div className="pox-plot" ref={wrapRef}>
+        <svg
+          width={width}
+          height={height}
+          role="img"
+          aria-label={`최근 7일 가격 흐름: ${describe}${changedCount > 0 ? `, 가격이 바뀐 날 ${changedCount}번` : ", 7일 동안 같은 가격"}. 좌우 화살표로 날짜별 가격을 볼 수 있어요.`}
+          tabIndex={0}
+          onPointerMove={pickFromPointer}
+          onPointerDown={pickFromPointer}
+          // 손가락은 떼는 순간 pointerleave가 와서(툴팁이 바로 사라짐) 마우스만 지우고, 손가락은 다른 곳을 누를 때(blur) 닫습니다.
+          onPointerLeave={(event) => { if (event.pointerType === "mouse") setActive(null); }}
+          // 누른 날을 그대로(눌러서 생긴 포커스가 '오늘'로 바꾸지 않게) — Tab으로 들어오면 오늘부터
+          onFocus={() => setActive((value) => value ?? last)}
+          onBlur={() => setActive(null)}
+          onKeyDown={onKeyDown}
+        >
+          <defs>
+            <linearGradient id={areaId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" style={{ stopColor: "var(--pox-general)", stopOpacity: 0.2 }} />
+              <stop offset="100%" style={{ stopColor: "var(--pox-general)", stopOpacity: 0 }} />
+            </linearGradient>
+          </defs>
+          <rect className="pox-chart-today" x={x(last) - todayHalf} y={margin.top - 6} width={todayHalf * 2} height={plotHeight + 6} rx={8} />
+          {scale.ticks.map((tick, index) => (
+            <g key={tick}>
+              <line className="pox-chart-grid" x1={margin.left} x2={margin.left + plotWidth} y1={y(tick)} y2={y(tick)} />
+              <text className="pox-chart-tick" x={margin.left - 8} y={y(tick)} textAnchor="end" dominantBaseline="middle">{tickLabels[index]}</text>
+            </g>
           ))}
-        </div>
-      )}
-      <ol className="pox-runs-list" aria-label="최근 7일 가격 구간">
-        {runs.map((run, index) => {
-          const before = runs[index - 1];
-          const span = run.end - run.start + 1;
-          const isNow = index === runs.length - 1;
-          const generalDiff = before ? run.general - before.general : 0;
-          const studentDiff = before ? run.student - before.student : 0;
-          const diff = generalDiff || studentDiff;
-          const direction = diff > 0 ? "up" : diff < 0 ? "down" : "";
-          const spoken = [
-            generalDiff ? `${GENERAL_PRICE_LABEL} ${formatPrice(Math.abs(generalDiff))} ${generalDiff > 0 ? "올랐어요" : "내렸어요"}` : "",
-            studentDiff ? `${STUDENT_PRICE_LABEL} ${formatPrice(Math.abs(studentDiff))} ${studentDiff > 0 ? "올랐어요" : "내렸어요"}` : ""
-          ].filter(Boolean).join(", ");
-          const style = board ? ({ gridColumn: `${run.start + 1} / span ${span}`, "--pox-drop": `${drop(run)}px` } as CSSProperties) : undefined;
-          return (
-            <li key={run.start} className={`pox-run${isNow ? " is-now" : ""}${direction ? ` is-${direction}` : ""}${span >= 3 ? " is-wide" : ""}`} style={style}>
-              <span className="pox-run-when">{runWhen(days, run)}</span>
-              {direction && (
-                <span className={`pox-run-badge is-${direction}`}>
-                  <span aria-hidden="true">{direction === "up" ? "▲" : "▼"} {generalDiff ? "" : "수강생 "}{formatPrice(Math.abs(diff))}</span>
-                  <span className="pox-sr">{longDay(days[run.start])} {spoken}</span>
+          {days.map((day, index) => ((last - index) % labelEvery === 0 ? (
+            <text key={day} className={`pox-chart-tick${index === last ? " is-today" : ""}`} x={x(index)} y={height - 9} textAnchor={index === last ? "end" : "middle"} dx={index === last ? 6 : 0}>{index === last ? "오늘" : shortDay(day)}</text>
+          ) : null))}
+          {changed.map((isChanged, index) => (isChanged ? (
+            <g key={`change-${days[index]}`} className="pox-chart-change">
+              <line x1={x(index)} x2={x(index)} y1={margin.top - 4} y2={baseline} />
+              <rect x={x(index) - 15} y={margin.top - 22} width={30} height={16} rx={8} />
+              <text x={x(index)} y={margin.top - 11} textAnchor="middle">변경</text>
+            </g>
+          ) : null))}
+          {general && <path className="pox-chart-area" d={`${stepPath(general.values)}V${baseline.toFixed(1)}H${x(0).toFixed(1)}Z`} fill={`url(#${areaId})`} />}
+          {active !== null && <line className="pox-chart-crosshair" x1={x(active)} x2={x(active)} y1={margin.top} y2={baseline} />}
+          {series.map((item) => (
+            <path key={item.key} className={`pox-chart-line is-${item.key}`} d={stepPath(item.values)} />
+          ))}
+          {series.map((item) => (
+            <circle key={`${item.key}-end`} className={`pox-chart-dot is-${item.key}`} cx={x(active ?? last)} cy={y(item.values[active ?? last])} r={active === null ? 4.5 : 5.5} />
+          ))}
+        </svg>
+        {active !== null && (
+          <div className="pox-tip" style={{ left: tooltipLeft, width: tooltipWidth }} role="status">
+            <strong>{longDay(days[active])}{active === last ? " · 오늘" : ""}{changed[active] && <span className="pox-tip-badge">가격 변경</span>}</strong>
+            {series.map((item) => {
+              const diff = active > 0 ? item.values[active] - item.values[active - 1] : 0;
+              return (
+                <span key={item.key} className="pox-tip-row">
+                  <LineSwatch seriesKey={item.key} width={16} />
+                  <em>{item.label}</em>
+                  <b>{diff !== 0 && <i className={`pox-tip-move is-${diff > 0 ? "up" : "down"}`} aria-label={diff > 0 ? "올랐어요" : "내렸어요"}>{diff > 0 ? "▲" : "▼"}</i>}{formatPrice(item.values[active])}</b>
                 </span>
-              )}
-              <span className="pox-run-price">
-                <strong>{formatPrice(run.general)}</strong>
-                <span className="pox-run-student"><em>수강생</em> <b>{formatPrice(run.student)}</b></span>
-              </span>
-              <span className="pox-run-meta">{isNow ? (span === count ? `${count}일 내내 같은 가격` : "지금 가격") : `${span}일`}</span>
-            </li>
-          );
-        })}
-      </ol>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <details className="pox-table">
+        <summary><Table2 size={14} aria-hidden="true" />날짜별 가격 표로 보기<ChevronDown className="pox-table-chevron" size={15} aria-hidden="true" /></summary>
+        <div className="pox-table-scroll">
+        <table>
+          <thead><tr><th scope="col">날짜</th>{series.map((item) => <th scope="col" key={item.key}>{item.label}</th>)}</tr></thead>
+          <tbody>
+            {days.map((day, index) => (
+              <tr key={day} className={index === last ? "is-today" : undefined}>
+                <th scope="row">{weekdayDay(day)}{index === last && <em className="pox-today-tag">오늘</em>}</th>
+                {series.map((item) => {
+                  const diff = index > 0 ? item.values[index] - item.values[index - 1] : 0;
+                  return (
+                    <td key={item.key}>
+                      {formatPrice(item.values[index])}
+                      {diff !== 0 && <span className={`pox-table-move is-${diff > 0 ? "up" : "down"}`}><span aria-hidden="true">{diff > 0 ? "▲" : "▼"}</span><span className="pox-sr">{diff > 0 ? "올랐어요" : "내렸어요"}</span></span>}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+      </details>
     </div>
   );
 }

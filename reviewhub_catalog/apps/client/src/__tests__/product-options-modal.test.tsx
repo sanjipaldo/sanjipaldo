@@ -1,12 +1,12 @@
 // 옵션 팝업(단가표·신규상품·백과사전 공용, 2026-11-22 관리자 신고 "확인할 옵션을 누르면 계속 꺼진다")
 // - 단가표는 시계 때문에 1초마다 다시 그려져 닫기 함수가 매번 새로 옵니다. 그래도 열어 둔 옵션 목록의 포커스를 빼앗지 않아야 합니다.
 // - 지정 판매가(이름표 + 금액)와 마진은 각각 한 줄로 보여 줍니다.
-// - 아래쪽(2026-12-21 두고푸드 카드 모양): 상품 안내 카드 · 배송 안내 칸 · 같은 날 두 번째 요청의 '최근 7일 시세판'
-//   (옵션 넘기기 ‹ › · 오늘 시세 칸(지금 가격·▲/▼ 바뀐 폭·이전 가격·며칠째·7일 상태) · 같은 가격 구간 띠(목록/요일 칸 계단)).
+// - 아래쪽(2026-12-21 두고푸드 카드 모양): 상품 안내 카드 · 배송 안내 칸 · 지금 가격 표(이전 가격·올랐어요/내렸어요·바뀐 날) ·
+//   계단 그래프의 바뀐 날 표시 · 날짜별 표의 ▲/▼.
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildCatalogCards, priceMoves, priceRuns, ProductOptionsModal, rateText, trendStatus } from "@/pages/catalog/product-cards";
+import { buildCatalogCards, priceMoves, ProductOptionsModal, rateText } from "@/pages/catalog/product-cards";
 import type { Category, Product, PublicShippingPolicy } from "@/pages/catalog/types";
 
 const categories: Category[] = [{ id: "c-farm", name: "🥕 농산", shippingType: "domestic", sortOrder: 1, isActive: true }];
@@ -89,123 +89,57 @@ describe("옵션 팝업", () => {
     expect(lines[1].querySelector(".product-option-sale-margin")).toBeNull();
   });
 
-  it("가격이 바뀌었으면 오늘 시세 칸에 지금 가격·▲ 바뀐 폭·이전 가격·며칠째를, 구간 띠에 같은 가격 구간과 바뀐 폭을 보여 줍니다", async () => {
+  it("가격이 바뀌었으면 지금 가격 표에 이전 가격·바뀐 날·올랐어요(%)를, 그래프·날짜별 표에 바뀐 날을 보여 줍니다", async () => {
     served = { ...detail, trends: { ...detail.trends, ap1: changedTrend } };
     const [card] = buildCatalogCards(apples, apples, [group]);
     render(<ProductOptionsModal card={card} categories={categories} policyById={new Map()} currentMonth={11} onShipping={() => undefined} onClose={() => undefined} />);
-    const today = await waitFor(() => {
-      const element = document.querySelector(".pox-today");
-      if (!element) throw new Error("오늘 시세 칸이 없습니다");
+    const ticket = await waitFor(() => {
+      const element = document.querySelector(".pox-now");
+      if (!element) throw new Error("지금 가격 표가 없습니다");
       return element as HTMLElement;
     });
-    expect(screen.getByRole("heading", { name: "최근 7일 시세판" })).toBeTruthy();
-    expect(document.querySelector(".pox-trend .pox-head-title small")?.textContent).toBe("11월 16일(월) ~ 22일(일) · 하루 마감 가격");
-    const general = today.querySelector(".pox-today-price.is-general") as HTMLElement;
-    expect(general.querySelector(".pox-today-label")?.textContent).toBe("일반공급가");
+    const general = ticket.querySelector(".pox-ticket-price.is-general") as HTMLElement;
+    expect(general.textContent).toContain("지금 일반공급가");
     expect(general.querySelector("strong")?.textContent).toBe("6,120원");
-    expect(general.querySelector(".pox-delta")?.className).toBe("pox-delta is-up");
-    // ▲는 화면 읽기에서 빼고 "올랐어요" 글자로(색만으로 알리지 않음)
-    expect(general.querySelector(".pox-delta")?.textContent).toBe("▲120원 올랐어요");
-    expect(general.querySelector(".pox-today-rate")?.textContent).toBe("+2.0%");
-    expect(general.querySelector(".pox-today-was")?.textContent).toBe("이전 6,000원");
-    const student = today.querySelector(".pox-today-price.is-student") as HTMLElement;
-    expect(student.querySelector("strong")?.textContent).toBe("5,610원");
-    expect(student.querySelector(".pox-delta")?.textContent).toBe("▲110원 올랐어요");
-    expect(student.querySelector(".pox-today-was")?.textContent).toBe("이전 5,500원");
-    expect(today.querySelector(".pox-today-note")?.textContent).toBe("11월 20일 가격 변경 · 오늘까지 3일째 이 가격");
-    const status = today.querySelector(".pox-status") as HTMLElement;
-    expect(status.className).toBe("pox-status is-up");
-    expect(status.textContent).toBe("일주일 새 올랐어요");
-    // 구간 띠(좁은 화면 = 목록): 11.16~11.19 같은 가격 4일 → 11.20부터 오늘까지 지금 가격(▲ 바뀐 폭 + 화면 읽기 글)
-    const list = screen.getByRole("list", { name: "최근 7일 가격 구간" });
-    expect(list.closest(".pox-runs")?.className).toBe("pox-runs is-list");
-    const runs = Array.from(list.children) as HTMLElement[];
-    expect(runs).toHaveLength(2);
-    expect(runs[0].querySelector(".pox-run-when")?.textContent).toBe("11.16(월) ~ 11.19(목)");
-    expect(runs[0].querySelector(".pox-run-price strong")?.textContent).toBe("6,000원");
-    expect(runs[0].querySelector(".pox-run-student")?.textContent).toBe("수강생 5,500원");
-    expect(runs[0].querySelector(".pox-run-meta")?.textContent).toBe("4일");
-    expect(runs[0].querySelector(".pox-run-badge")).toBeNull();
-    expect(runs[1].className).toBe("pox-run is-now is-up is-wide");
-    expect(runs[1].querySelector(".pox-run-when")?.textContent).toBe("11.20(금) ~ 오늘");
-    expect(runs[1].querySelector(".pox-run-badge [aria-hidden]")?.textContent).toBe("▲ 120원");
-    expect(runs[1].querySelector(".pox-run-badge .pox-sr")?.textContent).toBe("11월 20일 일반공급가 120원 올랐어요, 수강생 단가 110원 올랐어요");
-    expect(runs[1].querySelector(".pox-run-price strong")?.textContent).toBe("6,120원");
-    expect(runs[1].querySelector(".pox-run-meta")?.textContent).toBe("지금 가격");
-    // 예전 축 그래프·범례·날짜별 표는 없음
-    expect(document.querySelector(".pox-trend svg[role='img']")).toBeNull();
-    expect(document.querySelector(".pox-trend details")).toBeNull();
+    expect(general.querySelector(".pox-ticket-was")?.textContent).toBe("이전 6,000원");
+    expect(ticket.querySelector(".pox-ticket-price.is-student strong")?.textContent).toBe("5,610원");
+    expect(ticket.querySelector(".pox-ticket-when")?.textContent).toBe("11월 20일 가격 변경");
+    const moves = Array.from(ticket.querySelectorAll(".pox-move")).map((node) => [node.className, node.textContent]);
+    expect(moves).toEqual([
+      ["pox-move is-up", "일반공급가 120원 올랐어요 (+2.0%)"],
+      ["pox-move is-up", "수강생 단가 110원 올랐어요 (+2.0%)"]
+    ]);
+    // 그래프: 바뀐 날(11/20) 한 곳에 '변경' 표시, 화면 읽기 글에도 바뀐 횟수
+    expect(document.querySelectorAll(".pox-chart-change")).toHaveLength(1);
+    expect(screen.getByRole("img", { name: /가격이 바뀐 날 1번/ })).toBeTruthy();
+    // 날짜별 표: 바뀐 날 줄에만 ▲ + 글자(올랐어요), 마지막 줄은 오늘
+    const rows = Array.from(document.querySelectorAll(".pox-table tbody tr"));
+    expect(rows).toHaveLength(7);
+    expect(rows[4].querySelector("th")?.textContent).toBe("11.20(금)");
+    expect(rows[4].querySelectorAll(".pox-table-move.is-up")).toHaveLength(2);
+    expect(rows[4].textContent).toContain("올랐어요");
+    expect(rows[3].querySelector(".pox-table-move")).toBeNull();
+    expect(rows[6].className).toBe("is-today");
+    expect(rows[6].querySelector(".pox-today-tag")?.textContent).toBe("오늘");
+    // 그래프를 누르면(포커스) 그날 가격 툴팁 — 손가락으로 누른 날을 '오늘'로 바꾸지 않음
+    const chart = screen.getByRole("img", { name: /최근 7일 가격 흐름/ });
+    fireEvent.focus(chart);
+    expect(document.querySelector(".pox-tip strong")?.textContent).toBe("11월 22일 · 오늘");
   });
 
-  it("가격 변동이 없으면 '가격 안정' · 언제부터 며칠째 같은 가격 · 7일 내내 한 구간만 보여 주고 이전 가격은 없습니다", async () => {
+  it("가격 변동이 없으면 '최근 공급가 변동이 없어요 · 언제부터 같은 가격'만 보여 주고 이전 가격은 없습니다", async () => {
     const [card] = buildCatalogCards(apples, apples, [group]);
     render(<ProductOptionsModal card={card} categories={categories} policyById={new Map()} currentMonth={11} onShipping={() => undefined} onClose={() => undefined} />);
-    const today = await waitFor(() => {
-      const element = document.querySelector(".pox-today");
-      if (!element) throw new Error("오늘 시세 칸이 없습니다");
+    const flat = await waitFor(() => {
+      const element = document.querySelector(".pox-move.is-flat");
+      if (!element) throw new Error("변동 없음 줄이 없습니다");
       return element as HTMLElement;
     });
-    expect(today.querySelector(".pox-status")?.className).toBe("pox-status is-steady");
-    expect(today.querySelector(".pox-status")?.textContent).toBe("가격 안정");
-    expect(today.querySelector(".pox-today-note")?.textContent).toBe("11월 16일부터 같은 가격 · 7일째");
-    expect(today.querySelector(".pox-delta")).toBeNull();
-    expect(today.querySelector(".pox-today-was")).toBeNull();
-    const runs = Array.from(document.querySelectorAll(".pox-runs-list > li"));
-    expect(runs).toHaveLength(1);
-    expect(runs[0].querySelector(".pox-run-when")?.textContent).toBe("11.16(월) ~ 오늘");
-    expect(runs[0].querySelector(".pox-run-meta")?.textContent).toBe("7일 내내 같은 가격");
-    expect(document.querySelector(".pox-run-badge")).toBeNull();
-  });
-
-  it("옵션 넘기기: › 다음 옵션 · ‹ 이전 옵션(처음·끝에서는 눌러도 그대로) · 몇 번째 표시", async () => {
-    const [card] = buildCatalogCards(apples, apples, [group]);
-    render(<ProductOptionsModal card={card} categories={categories} policyById={new Map()} currentMonth={11} onShipping={() => undefined} onClose={() => undefined} />);
-    await waitFor(() => expect(document.querySelector(".pox-today")).toBeTruthy());
-    const select = screen.getByLabelText("확인할 옵션") as HTMLSelectElement;
-    const previous = screen.getByRole("button", { name: "이전 옵션" });
-    const next = screen.getByRole("button", { name: "다음 옵션" });
-    expect(select.value).toBe("ap1");
-    expect(previous.getAttribute("aria-disabled")).toBe("true");
-    expect(document.querySelector(".pox-picker-count")?.textContent).toBe("1/3");
-    fireEvent.click(previous);
-    expect(select.value).toBe("ap1");
-    fireEvent.click(next);
-    expect(select.value).toBe("ap2");
-    expect(document.querySelector(".pox-picker-count")?.textContent).toBe("2/3");
-    expect(document.querySelector(".pox-today-price.is-general strong")?.textContent).toBe("14,000원");
-    // 위 옵션 표의 고른 줄도 함께 바뀜
-    expect(document.querySelector(".product-options-table tr.is-selected .product-option-name")?.textContent).toBe(card.labels[1]);
-    fireEvent.click(next);
-    expect(select.value).toBe("ap3");
-    expect(next.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(next);
-    expect(select.value).toBe("ap3");
-    fireEvent.click(previous);
-    expect(select.value).toBe("ap2");
-  });
-
-  it("넓은 화면은 요일 칸 아래 날 수만큼 넓은 구간 + 계단(비싼 구간이 위)으로 그립니다", async () => {
-    served = { ...detail, trends: { ...detail.trends, ap1: changedTrend } };
-    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, top: 0, left: 0, right: 860, bottom: 200, width: 860, height: 200, toJSON: () => ({}) } as DOMRect);
-    try {
-      const [card] = buildCatalogCards(apples, apples, [group]);
-      render(<ProductOptionsModal card={card} categories={categories} policyById={new Map()} currentMonth={11} onShipping={() => undefined} onClose={() => undefined} />);
-      const board = await waitFor(() => {
-        const element = document.querySelector(".pox-runs.is-board");
-        if (!element) throw new Error("넓은 화면 띠가 없습니다");
-        return element as HTMLElement;
-      });
-      const heads = Array.from(board.querySelectorAll(".pox-runs-days > span")).map((cell) => [cell.querySelector("b")?.textContent, cell.querySelector("small")?.textContent, cell.className]);
-      expect(heads).toHaveLength(7);
-      expect(heads[0]).toEqual(["월", "11.16", ""]);
-      expect(heads[6]).toEqual(["오늘", "11.22", "is-today"]);
-      const runs = Array.from(board.querySelectorAll(".pox-runs-list > li")) as HTMLElement[];
-      expect(runs.map((run) => run.style.gridColumn)).toEqual(["1 / span 4", "5 / span 3"]);
-      // 싼 구간(6,000원)이 14px 아래, 비싼 지금 구간(6,120원)이 위
-      expect(runs.map((run) => run.style.getPropertyValue("--pox-drop"))).toEqual(["14px", "0px"]);
-    } finally {
-      rect.mockRestore();
-    }
+    expect(flat.textContent).toBe("최근 공급가 변동이 없어요 · 11월 16일부터 같은 가격");
+    expect(document.querySelector(".pox-ticket-was")).toBeNull();
+    expect(document.querySelector(".pox-ticket-when")).toBeNull();
+    expect(document.querySelectorAll(".pox-chart-change")).toHaveLength(0);
+    expect(screen.getByRole("img", { name: /7일 동안 같은 가격/ })).toBeTruthy();
   });
 
   it("상품 안내는 카드, 배송 안내는 칸(배송비 넓게 · 제주 · 도서산간 · 반품 · 교환 · 택배사 · 출고 안내)으로 보여 줍니다", async () => {
@@ -254,21 +188,5 @@ describe("옵션 팝업", () => {
     expect(priceMoves({ general: 1, student: 1 }, { general: 1, student: 1 })).toEqual([]);
     expect(rateText(6.25)).toBe("+6.3%");
     expect(rateText(-6.666)).toBe("−6.7%");
-  });
-
-  it("가격 구간 계산: 일반공급가·수강생 단가 둘 중 하나라도 바뀌면 새 구간 · 7일 상태(안정·올랐어요·내렸어요·오르내렸어요)", () => {
-    expect(priceRuns([1, 1, 2, 2, 2, 1, 1], [5, 5, 5, 6, 6, 6, 6])).toEqual([
-      { start: 0, end: 1, general: 1, student: 5 },
-      { start: 2, end: 2, general: 2, student: 5 },
-      { start: 3, end: 4, general: 2, student: 6 },
-      { start: 5, end: 6, general: 1, student: 6 }
-    ]);
-    expect(priceRuns([7, 7, 7], [7, 7, 7])).toEqual([{ start: 0, end: 2, general: 7, student: 7 }]);
-    expect(trendStatus(priceRuns([7, 7, 7], [6, 6, 6]))).toEqual({ tone: "steady", label: "가격 안정", changes: 0 });
-    expect(trendStatus(priceRuns([7, 8, 8], [6, 7, 7]))).toEqual({ tone: "up", label: "일주일 새 올랐어요", changes: 1 });
-    expect(trendStatus(priceRuns([8, 8, 7], [7, 7, 6]))).toEqual({ tone: "down", label: "일주일 새 내렸어요", changes: 1 });
-    // 일반공급가가 그대로면 수강생 단가로 방향을 봅니다
-    expect(trendStatus(priceRuns([7, 7, 7], [6, 5, 5])).tone).toBe("down");
-    expect(trendStatus(priceRuns([7, 8, 7], [6, 7, 6]))).toEqual({ tone: "mixed", label: "일주일 새 오르내렸어요", changes: 2 });
   });
 });
