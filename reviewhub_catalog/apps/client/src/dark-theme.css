@@ -118,6 +118,10 @@ html[data-theme="dark"]:root .public-header .pubnav-supplier-trigger.is-current 
   background: #33415a !important;
 }
 
+/* 카테고리 버튼 개수(신규상품·가격변동·품절이슈·단가표 아래 칸, 2026-12-22): 고른 버튼은 다크에서 밝은 면 + 어두운 글자가 되므로
+   개수도 글자색을 따라 어둡게(기본 모드의 흰 개수 글자 그대로면 밝은 면 위에서 안 보임) */
+html[data-theme="dark"]:root .category-chips button.active small { color: inherit !important; opacity: .68; }
+
 /* 사진·상품 이미지는 그대로(밝기만 아주 살짝 낮춰 눈부심 줄임) */
 html[data-theme="dark"]:root .product-card img,
 html[data-theme="dark"]:root .sa-thumb:not(.is-empty) { filter: brightness(.96); }

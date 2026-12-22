@@ -60,7 +60,7 @@ import { openSellerLogin, refreshSellerStatus, searchWithoutPartnerOpen, sellerS
 const loadMarginCalculator = () => import("./MarginCalculator");
 const MarginCalculatorModal = lazy(() => loadMarginCalculator().then((module) => ({ default: module.MarginCalculatorModal })));
 import { NEW_PRODUCT_SETTING_KEY, createdDayKey, newProductDayKeys, parseNewProductSettings, relativeDayName, selectNewProducts, seoulDayKey, shortDayLabel } from "@/lib/new-products";
-import { catalogCategoryTree, childChips, linkedRootsByShipping, productInCategory } from "@/lib/category-filter";
+import { catalogCategoryTree, childChips, linkedRootsByShipping, productInCategory, type CategoryTreeIndex } from "@/lib/category-filter";
 import { hidesSeasonSection } from "@/lib/season-section";
 import "./notice-board.css";
 
@@ -319,6 +319,33 @@ function buildCategoryChips(categories: CatalogData["categories"], shippingType:
   }
   if (etcIds.length > 0) chips.push({ key: "etc", name: ETC_CATEGORY_NAME, ids: etcIds });
   return chips;
+}
+
+// 가격변동·품절이슈 카테고리 버튼(2026-12-22 관리자 요청 "가격·품절도 신규상품처럼 상품 카테고리") — 신규상품과 같은 규칙:
+// 그 기간 전체(가격변동 최근 4일 · 품절이슈 최근 7일)를 카테고리마다 세어, 한 건이라도 있는 카테고리만 개수와 함께 보여 줍니다.
+// 날짜 탭·검색·인상/인하와 상관없이 세고, 여러 카테고리에 든 상품은 그 카테고리 버튼마다 한 번씩 셉니다.
+type CountedCategoryChip = CategoryChip & { count: number };
+function countCategoryChips<T>(chips: CategoryChip[], items: T[], tree: CategoryTreeIndex, productOf: (item: T) => Pick<Product, "categoryId" | "categoryLinks"> | undefined): CountedCategoryChip[] {
+  const products = items.map(productOf);
+  return chips
+    .map((chip) => ({ ...chip, count: products.reduce((total, product) => total + (product && productInCategory(tree, product, chip.ids) ? 1 : 0), 0) }))
+    .filter((chip) => chip.count > 0);
+}
+
+// 신규상품 카테고리 줄과 같은 모양(.category-chips) — '전체 카테고리' + 카테고리 이름 · 개수
+function CategoryFilterChips({ chips, value, onChange, label }: { chips: CountedCategoryChip[]; value: string; onChange: (key: string) => void; label: string }) {
+  if (chips.length === 0) return null;
+  const selected = chips.some((chip) => chip.key === value) ? value : "all";
+  return (
+    <div className="category-chips" role="group" aria-label={label}>
+      <button type="button" className={selected === "all" ? "active" : ""} aria-pressed={selected === "all"} onClick={() => onChange("all")}>전체 카테고리</button>
+      {chips.map((chip) => (
+        <button key={chip.key} type="button" className={selected === chip.key ? "active" : ""} aria-pressed={selected === chip.key} onClick={() => onChange(chip.key)}>
+          {chip.name} <small>{chip.count.toLocaleString("ko-KR")}</small>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function normalizeCatalogData(data: CatalogData) {
@@ -1011,6 +1038,7 @@ function PriceChangeBoard({
   selectedDay = "all",
   onSelectDay,
   categories = [],
+  subcategories,
   policies = []
 }: {
   histories: PriceHistory[];
@@ -1022,6 +1050,7 @@ function PriceChangeBoard({
   selectedDay?: string;
   onSelectDay?: (day: string) => void;
   categories?: CatalogData["categories"];
+  subcategories?: CatalogData["subcategories"];
   policies?: PublicShippingPolicy[];
 }) {
   const categoryNameById = useMemo(() => new Map(categories.map((category) => [category.id, category.name])), [categories]);
@@ -1033,10 +1062,24 @@ function PriceChangeBoard({
   const [direction, setDirection] = useState<"all" | "increase" | "decrease">("all");
   const productById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
   const allGroupedHistories = useMemo(() => groupPriceHistories(histories), [histories]);
+  // 카테고리 버튼: 최근 4일 가격변동 전체를 카테고리마다 셈(신규상품과 같은 규칙). 고른 카테고리는 날짜 탭·요약·인상/인하·목록에 함께 걸립니다.
+  const categoryTree = useMemo(() => catalogCategoryTree(categories, subcategories), [categories, subcategories]);
+  const categoryChips = useMemo(
+    () => countCategoryChips(buildCategoryChips(categories, "all"), allGroupedHistories, categoryTree, (history) => productById.get(history.productId)),
+    [allGroupedHistories, categories, categoryTree, productById]
+  );
+  const [categoryKey, setCategoryKey] = useState("all");
+  const activeChip = categoryChips.find((chip) => chip.key === categoryKey);
+  const categoryHistories = useMemo(() => activeChip
+    ? allGroupedHistories.filter((history) => {
+      const product = productById.get(history.productId);
+      return Boolean(product && productInCategory(categoryTree, product, activeChip.ids));
+    })
+    : allGroupedHistories, [activeChip, allGroupedHistories, categoryTree, productById]);
   const normalizedQuery = searchKey(query);
   const searchedHistories = useMemo(() => normalizedQuery
-    ? allGroupedHistories.filter((history) => [history.productName, history.optionName, productById.get(history.productId)?.productCode].some((value) => searchKey(value).includes(normalizedQuery)))
-    : allGroupedHistories, [allGroupedHistories, normalizedQuery, productById]);
+    ? categoryHistories.filter((history) => [history.productName, history.optionName, productById.get(history.productId)?.productCode].some((value) => searchKey(value).includes(normalizedQuery)))
+    : categoryHistories, [categoryHistories, normalizedQuery, productById]);
   // 날짜 탭(한국 날짜)별 개수와 고른 날짜의 변동
   const dayCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1049,7 +1092,7 @@ function PriceChangeBoard({
   const groupedHistories = useMemo(() => selectedDay === "all"
     ? searchedHistories
     : searchedHistories.filter((history) => historyDateKey(history.changedAt) === selectedDay), [searchedHistories, selectedDay]);
-  useEffect(() => { setPage(1); }, [normalizedQuery, selectedDay]);
+  useEffect(() => { setPage(1); }, [normalizedQuery, selectedDay, categoryKey]);
   const filteredHistories = useMemo(() => groupedHistories.filter((history) => {
     const hasIncrease = history.changes.some((change) => change.newPrice > change.oldPrice);
     const hasDecrease = history.changes.some((change) => change.newPrice < change.oldPrice);
@@ -1087,7 +1130,7 @@ function PriceChangeBoard({
       )}
       {dayKeys.length > 0 && (
         <p className="price-day-summary">
-          <b>{selectedLabel}</b> 가격변동 {groupedHistories.length.toLocaleString("ko-KR")}건 · <span className="increase">인상 {increaseCount.toLocaleString("ko-KR")}건</span> · <span className="decrease">인하 {decreaseCount.toLocaleString("ko-KR")}건</span>
+          <b>{selectedLabel}</b>{activeChip && <> <b>{activeChip.name}</b></>} 가격변동 {groupedHistories.length.toLocaleString("ko-KR")}건 · <span className="increase">인상 {increaseCount.toLocaleString("ko-KR")}건</span> · <span className="decrease">인하 {decreaseCount.toLocaleString("ko-KR")}건</span>
         </p>
       )}
       <div className="price-board-toolbar">
@@ -1104,6 +1147,7 @@ function PriceChangeBoard({
       </div>
       <PageSizeInput value={displayPageSize} onChange={(value) => { setDisplayPageSize(value); setPage(1); }} label="가격변동 페이지당 표시 수" suffix="개" max={200} storageKey="public-price-changes" />
       </div>
+      <CategoryFilterChips chips={categoryChips} value={categoryKey} onChange={setCategoryKey} label="가격변동 카테고리" />
       {visible.length > 0 ? (
         <div className="price-change-list">
           {visible.map((history) => (
@@ -1119,9 +1163,9 @@ function PriceChangeBoard({
         </div>
       ) : (
         normalizedQuery
-          ? <div className="price-change-empty"><Search size={24} /><strong>“{query.trim()}” 검색 결과가 없습니다.</strong><span>최근 3일간 이 상품의 가격변동이 없거나 검색어가 다릅니다.</span></div>
+          ? <div className="price-change-empty"><Search size={24} /><strong>“{query.trim()}” 검색 결과가 없습니다.</strong><span>{activeChip ? `${activeChip.name}에서 찾지 못했어요. 전체 카테고리를 눌러 다시 찾아보세요.` : "최근 3일간 이 상품의 가격변동이 없거나 검색어가 다릅니다."}</span></div>
           : selectedDay !== "all" && (dayCounts.get(selectedDay) ?? 0) === 0
-            ? <div className="price-change-empty"><PackageCheck size={24} /><strong>{selectedLabel} 가격변동이 없습니다.</strong><span>다른 날짜 탭을 눌러 확인해 주세요.</span></div>
+            ? <div className="price-change-empty"><PackageCheck size={24} /><strong>{selectedLabel} {activeChip ? `${activeChip.name} ` : ""}가격변동이 없습니다.</strong><span>{activeChip ? "다른 날짜 탭이나 카테고리를 눌러 확인해 주세요." : "다른 날짜 탭을 눌러 확인해 주세요."}</span></div>
             : <div className="price-change-empty"><PackageCheck size={24} /><strong>선택한 가격변동이 없습니다.</strong><span>전체 버튼을 누르면 모든 가격변동을 확인할 수 있습니다.</span></div>
       )}
       <PageNumbers page={currentPage} totalPages={totalPages} onChange={setPage} label="가격변동 페이지" />
@@ -1173,6 +1217,7 @@ function SoldOutIssueBoard({
   selectedDay = "all",
   onSelectDay,
   categories = [],
+  subcategories,
   policies = [],
   loading = false
 }: {
@@ -1185,6 +1230,7 @@ function SoldOutIssueBoard({
   selectedDay?: string;
   onSelectDay?: (day: string) => void;
   categories?: CatalogData["categories"];
+  subcategories?: CatalogData["subcategories"];
   policies?: PublicShippingPolicy[];
   loading?: boolean;
 }) {
@@ -1196,10 +1242,32 @@ function SoldOutIssueBoard({
   useEffect(() => { setDisplayPageSize(readStoredPageSize("public-sold-out-issues", pageSize, 200)); }, [pageSize]);
   const [shipping, setShipping] = useState<"all" | ShippingType>("all");
   const shippingOf = (issue: SoldOutIssue) => productById.get(issue.productId)?.shippingType ?? issue.shippingType;
+  // 카테고리 버튼: 최근 7일 품절이슈 전체(고른 배송유형)를 카테고리마다 셈(신규상품과 같은 규칙 — 배송유형을 바꾸면 '전체 카테고리'로).
+  // 단가표에서 숨긴 상품은 품절 기록에 실린 카테고리로 셉니다. 고른 카테고리는 날짜 탭·요약·배송유형 숫자·목록에 함께 걸립니다.
+  const categoryTree = useMemo(() => catalogCategoryTree(categories, subcategories), [categories, subcategories]);
+  const issueProducts = useMemo(() => new Map(allIssues.map((issue) => [issue.id, productById.get(issue.productId) ?? issueInfoProduct(issue)] as const)), [allIssues, productById]);
+  const linkedRoots = useMemo(() => linkedRootsByShipping(categoryTree, [...issueProducts.values()].filter((product): product is Product => Boolean(product))), [categoryTree, issueProducts]);
+  const categoryChips = useMemo(() => {
+    const shown = shipping === "all" ? allIssues : allIssues.filter((issue) => (productById.get(issue.productId)?.shippingType ?? issue.shippingType) === shipping);
+    return countCategoryChips(buildCategoryChips(categories, shipping, shipping === "all" ? undefined : linkedRoots[shipping]), shown, categoryTree, (issue) => issueProducts.get(issue.id));
+  }, [allIssues, categories, categoryTree, issueProducts, linkedRoots, productById, shipping]);
+  const [categoryKey, setCategoryKey] = useState("all");
+  const activeChip = categoryChips.find((chip) => chip.key === categoryKey);
+  const categoryIssues = useMemo(() => activeChip
+    ? allIssues.filter((issue) => {
+      const product = issueProducts.get(issue.id);
+      return Boolean(product && productInCategory(categoryTree, product, activeChip.ids));
+    })
+    : allIssues, [activeChip, allIssues, categoryTree, issueProducts]);
+  const chooseShipping = (next: "all" | ShippingType) => {
+    setShipping(next);
+    setCategoryKey("all");
+    setPage(1);
+  };
   const normalizedQuery = searchKey(query);
   const searchedIssues = useMemo(() => normalizedQuery
-    ? allIssues.filter((issue) => [issue.productName, issue.optionName, issue.productCode ?? productById.get(issue.productId)?.productCode].some((value) => searchKey(value).includes(normalizedQuery)))
-    : allIssues, [allIssues, normalizedQuery, productById]);
+    ? categoryIssues.filter((issue) => [issue.productName, issue.optionName, issue.productCode ?? productById.get(issue.productId)?.productCode].some((value) => searchKey(value).includes(normalizedQuery)))
+    : categoryIssues, [categoryIssues, normalizedQuery, productById]);
   const countByDay = (list: SoldOutIssue[]) => {
     const counts = new Map<string, number>();
     list.forEach((issue) => { const key = historyDateKey(issue.createdAt); counts.set(key, (counts.get(key) ?? 0) + 1); });
@@ -1211,7 +1279,7 @@ function SoldOutIssueBoard({
   const dayIssues = useMemo(() => selectedDay === "all"
     ? searchedIssues
     : searchedIssues.filter((issue) => historyDateKey(issue.createdAt) === selectedDay), [searchedIssues, selectedDay]);
-  useEffect(() => { setPage(1); }, [normalizedQuery, selectedDay]);
+  useEffect(() => { setPage(1); }, [normalizedQuery, selectedDay, categoryKey]);
   const domesticCount = dayIssues.filter((issue) => shippingOf(issue) === "domestic").length;
   const overseasCount = dayIssues.filter((issue) => shippingOf(issue) === "overseas").length;
   const filteredIssues = shipping === "all" ? dayIssues : dayIssues.filter((issue) => shippingOf(issue) === shipping);
@@ -1242,17 +1310,18 @@ function SoldOutIssueBoard({
       )}
       {visibleDayKeys.length > 0 && (
         <p className="price-day-summary">
-          <b>{selectedLabel}</b> 품절 {dayIssues.length.toLocaleString("ko-KR")}건 · 국내배송 {domesticCount.toLocaleString("ko-KR")}건 · 해외배송 {overseasCount.toLocaleString("ko-KR")}건
+          <b>{selectedLabel}</b>{activeChip && <> <b>{activeChip.name}</b></>} 품절 {dayIssues.length.toLocaleString("ko-KR")}건 · 국내배송 {domesticCount.toLocaleString("ko-KR")}건 · 해외배송 {overseasCount.toLocaleString("ko-KR")}건
         </p>
       )}
       <div className="price-board-toolbar">
         <div className="price-direction-filter sold-out-shipping-filter" aria-label="품절이슈 배송유형 필터">
-          <button type="button" className={shipping === "all" ? "active" : ""} onClick={() => { setShipping("all"); setPage(1); }}>전체 <small>{dayIssues.length}</small></button>
-          <button type="button" className={`domestic ${shipping === "domestic" ? "active" : ""}`} onClick={() => { setShipping("domestic"); setPage(1); }}>국내배송 <small>{domesticCount}</small></button>
-          <button type="button" className={`overseas ${shipping === "overseas" ? "active" : ""}`} onClick={() => { setShipping("overseas"); setPage(1); }}>해외배송 <small>{overseasCount}</small></button>
+          <button type="button" className={shipping === "all" ? "active" : ""} onClick={() => chooseShipping("all")}>전체 <small>{dayIssues.length}</small></button>
+          <button type="button" className={`domestic ${shipping === "domestic" ? "active" : ""}`} onClick={() => chooseShipping("domestic")}>국내배송 <small>{domesticCount}</small></button>
+          <button type="button" className={`overseas ${shipping === "overseas" ? "active" : ""}`} onClick={() => chooseShipping("overseas")}>해외배송 <small>{overseasCount}</small></button>
         </div>
         <PageSizeInput value={displayPageSize} onChange={(value) => { setDisplayPageSize(value); setPage(1); }} label="품절이슈 페이지당 표시 수" suffix="개" max={200} storageKey="public-sold-out-issues" />
       </div>
+      <CategoryFilterChips chips={categoryChips} value={categoryKey} onChange={setCategoryKey} label="품절이슈 카테고리" />
       {visible.length > 0 ? (
         <div className="price-change-list sold-out-change-list">
           {visible.map((issue) => {
@@ -1275,11 +1344,11 @@ function SoldOutIssueBoard({
         <div className="price-change-empty"><div className="spinner" /><strong>품절이슈를 불러오는 중입니다…</strong><span>잠시만 기다려 주세요.</span></div>
       ) : (
         normalizedQuery
-          ? <div className="price-change-empty"><Search size={24} /><strong>“{query.trim()}” 품절이슈가 없습니다.</strong><span>최근 7일간 이 상품이 품절되지 않았거나 검색어가 다릅니다.</span></div>
+          ? <div className="price-change-empty"><Search size={24} /><strong>“{query.trim()}” 품절이슈가 없습니다.</strong><span>{activeChip ? `${activeChip.name}에서 찾지 못했어요. 전체 카테고리를 눌러 다시 찾아보세요.` : "최근 7일간 이 상품이 품절되지 않았거나 검색어가 다릅니다."}</span></div>
           : allIssues.length === 0
             ? <div className="price-change-empty"><PackageCheck size={24} /><strong>최근 7일 품절 처리 상품이 없습니다.</strong><span>관리자에서 품절 처리된 상품이 이곳에 표시됩니다.</span></div>
             : selectedDay !== "all" && (dayCounts.get(selectedDay) ?? 0) === 0
-              ? <div className="price-change-empty"><PackageCheck size={24} /><strong>{selectedLabel} 품절이슈가 없습니다.</strong><span>다른 날짜 탭을 눌러 확인해 주세요.</span></div>
+              ? <div className="price-change-empty"><PackageCheck size={24} /><strong>{selectedLabel} {activeChip ? `${activeChip.name} ` : ""}품절이슈가 없습니다.</strong><span>{activeChip ? "다른 날짜 탭이나 카테고리를 눌러 확인해 주세요." : "다른 날짜 탭을 눌러 확인해 주세요."}</span></div>
               : <div className="price-change-empty"><PackageCheck size={24} /><strong>선택한 품절이슈가 없습니다.</strong><span>전체 버튼을 누르면 모든 품절이슈를 확인할 수 있습니다.</span></div>
       )}
       <PageNumbers page={currentPage} totalPages={totalPages} onChange={setPage} label="품절이슈 페이지" />
@@ -2127,7 +2196,7 @@ export function NoticesPage() {
           <div className="history-search-bar">
             <div className="search-field"><Search size={17} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="상품명·상품코드 검색" aria-label="가격변동 상품 검색" />{query && <button type="button" className="search-clear" onClick={() => setQuery("")} aria-label="검색어 지우기"><X size={15} /></button>}</div>
           </div>
-          <PriceChangeBoard histories={histories ?? data.priceHistory} products={data.products} pageSize={5} query={query} todayKey={todayKey} dayKeys={dayKeys} selectedDay={selectedDay} onSelectDay={setPickedDay} categories={data.categories} policies={data.shippingPolicies ?? []} />
+          <PriceChangeBoard histories={histories ?? data.priceHistory} products={data.products} pageSize={5} query={query} todayKey={todayKey} dayKeys={dayKeys} selectedDay={selectedDay} onSelectDay={setPickedDay} categories={data.categories} subcategories={data.subcategories} policies={data.shippingPolicies ?? []} />
         </section>
         <Link className="sold-out-shortcut" to="/sold-out">
           <span className="sold-out-shortcut-icon"><Ban size={20} strokeWidth={2.4} aria-hidden="true" /></span>
@@ -2188,7 +2257,7 @@ export function SoldOutIssuesPage() {
           <div className="history-search-bar">
             <div className="search-field"><Search size={17} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="상품명·상품코드 검색" aria-label="품절 상품 검색" />{query && <button type="button" className="search-clear" onClick={() => setQuery("")} aria-label="검색어 지우기"><X size={15} /></button>}</div>
           </div>
-          <SoldOutIssueBoard issues={data.recentSoldOutIssues} products={data.products} pageSize={5} query={query} todayKey={todayKey} dayKeys={dayKeys} selectedDay={selectedDay} onSelectDay={setPickedDay} categories={data.categories} policies={data.shippingPolicies ?? []} loading={loading} />
+          <SoldOutIssueBoard issues={data.recentSoldOutIssues} products={data.products} pageSize={5} query={query} todayKey={todayKey} dayKeys={dayKeys} selectedDay={selectedDay} onSelectDay={setPickedDay} categories={data.categories} subcategories={data.subcategories} policies={data.shippingPolicies ?? []} loading={loading} />
         </section>
       </main>
     </PageFrame>
