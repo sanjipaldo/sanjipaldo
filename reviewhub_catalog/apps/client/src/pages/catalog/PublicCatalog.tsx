@@ -348,6 +348,30 @@ function CategoryFilterChips({ chips, value, onChange, label }: { chips: Counted
   );
 }
 
+// 가격변동·품절이슈 월별 제철상품(2026-12-23 관리자 요청 "월별 제철상품 칸도 가격·품절에") — 단가표·신규상품과 같은 기준:
+// 제철 카테고리이면서 상시 판매이거나, 고른 달이 판매기간 안인 상품
+function inSaleMonth(product: Pick<Product, "categoryId" | "isAlwaysOnSale" | "saleStartMonth" | "saleEndMonth">, month: number, categoryNameById: Map<string, string>) {
+  return seasonApplies(product, categoryNameById.get(product.categoryId ?? "")) && (product.isAlwaysOnSale || isMonthInSeason(month, product.saleStartMonth, product.saleEndMonth));
+}
+
+// 같은 상품은 한 번만(제철 칸의 'N월 제철 N개 상품'·품목 키워드는 상품 수로 셈 — 같은 상품이 여러 번 바뀌거나 품절돼도 한 번)
+function uniqueProducts(list: Array<Product | undefined>) {
+  const seen = new Map<string, Product>();
+  for (const product of list) if (product && !seen.has(product.id)) seen.set(product.id, product);
+  return [...seen.values()];
+}
+
+// 고른 카테고리·달을 요약 줄과 빈 화면 문구에 이어 붙임(고르지 않으면 예전 문구 그대로)
+function boardFilterText(chipName: string | undefined, month: number | "all") {
+  const monthName = month === "all" ? "" : `${month}월 제철`;
+  const both = Boolean(chipName && monthName);
+  return {
+    label: [chipName, monthName].filter(Boolean).join(" "),
+    reset: both ? "전체 카테고리와 월 '전체'를 눌러" : chipName ? "전체 카테고리를 눌러" : "월 '전체'를 눌러",
+    other: both ? "다른 날짜 탭이나 카테고리·월을 눌러 확인해 주세요." : chipName ? "다른 날짜 탭이나 카테고리를 눌러 확인해 주세요." : monthName ? "다른 날짜 탭이나 월을 눌러 확인해 주세요." : "다른 날짜 탭을 눌러 확인해 주세요."
+  };
+}
+
 function normalizeCatalogData(data: CatalogData) {
   const categories = [
     ...data.categories.filter((category) => !isEtcCategory(category.name)),
@@ -1037,6 +1061,7 @@ function PriceChangeBoard({
   dayKeys = [],
   selectedDay = "all",
   onSelectDay,
+  onQuery,
   categories = [],
   subcategories,
   policies = []
@@ -1049,6 +1074,7 @@ function PriceChangeBoard({
   dayKeys?: string[];
   selectedDay?: string;
   onSelectDay?: (day: string) => void;
+  onQuery?: (value: string) => void;
   categories?: CatalogData["categories"];
   subcategories?: CatalogData["subcategories"];
   policies?: PublicShippingPolicy[];
@@ -1070,12 +1096,20 @@ function PriceChangeBoard({
   );
   const [categoryKey, setCategoryKey] = useState("all");
   const activeChip = categoryChips.find((chip) => chip.key === categoryKey);
-  const categoryHistories = useMemo(() => activeChip
+  // 월별 제철상품(신규상품과 같은 칸·규칙): 고른 달의 제철 상품 가격변동만. 건강식품·브랜드별·해외직구 카테고리를 고르면 칸을 숨기고 달로 거르지 않음.
+  const [saleMonth, setSaleMonth] = useState<number | "all">("all");
+  const currentMonth = todayKey ? Number(todayKey.slice(5, 7)) : 0;
+  const hideSeason = hidesSeasonSection({ categoryName: activeChip?.name ?? null, shippingType: "all", categories });
+  const monthFilter = hideSeason ? "all" : saleMonth;
+  const seasonProducts = useMemo(() => uniqueProducts(allGroupedHistories.map((history) => productById.get(history.productId))), [allGroupedHistories, productById]);
+  const categoryHistories = useMemo(() => (activeChip || monthFilter !== "all")
     ? allGroupedHistories.filter((history) => {
       const product = productById.get(history.productId);
-      return Boolean(product && productInCategory(categoryTree, product, activeChip.ids));
+      if (!product) return false;
+      if (activeChip && !productInCategory(categoryTree, product, activeChip.ids)) return false;
+      return monthFilter === "all" || inSaleMonth(product, monthFilter, categoryNameById);
     })
-    : allGroupedHistories, [activeChip, allGroupedHistories, categoryTree, productById]);
+    : allGroupedHistories, [activeChip, allGroupedHistories, categoryNameById, categoryTree, monthFilter, productById]);
   const normalizedQuery = searchKey(query);
   const searchedHistories = useMemo(() => normalizedQuery
     ? categoryHistories.filter((history) => [history.productName, history.optionName, productById.get(history.productId)?.productCode].some((value) => searchKey(value).includes(normalizedQuery)))
@@ -1092,7 +1126,7 @@ function PriceChangeBoard({
   const groupedHistories = useMemo(() => selectedDay === "all"
     ? searchedHistories
     : searchedHistories.filter((history) => historyDateKey(history.changedAt) === selectedDay), [searchedHistories, selectedDay]);
-  useEffect(() => { setPage(1); }, [normalizedQuery, selectedDay, categoryKey]);
+  useEffect(() => { setPage(1); }, [normalizedQuery, selectedDay, categoryKey, monthFilter]);
   const filteredHistories = useMemo(() => groupedHistories.filter((history) => {
     const hasIncrease = history.changes.some((change) => change.newPrice > change.oldPrice);
     const hasDecrease = history.changes.some((change) => change.newPrice < change.oldPrice);
@@ -1110,6 +1144,7 @@ function PriceChangeBoard({
     return <div className="price-change-empty"><PackageCheck size={24} /><strong>최근 가격변동이 없습니다.</strong><span>가격이 변경되면 상품과 옵션 단위로 표시됩니다.</span></div>;
   }
   const selectedLabel = selectedDay === "all" ? "최근 4일" : selectedDay === todayKey ? "오늘" : dayTabLabel(selectedDay);
+  const filterText = boardFilterText(activeChip?.name, monthFilter);
   return (
     <>
       {dayKeys.length > 0 && (
@@ -1130,7 +1165,7 @@ function PriceChangeBoard({
       )}
       {dayKeys.length > 0 && (
         <p className="price-day-summary">
-          <b>{selectedLabel}</b>{activeChip && <> <b>{activeChip.name}</b></>} 가격변동 {groupedHistories.length.toLocaleString("ko-KR")}건 · <span className="increase">인상 {increaseCount.toLocaleString("ko-KR")}건</span> · <span className="decrease">인하 {decreaseCount.toLocaleString("ko-KR")}건</span>
+          <b>{selectedLabel}</b>{filterText.label && <> <b>{filterText.label}</b></>} 가격변동 {groupedHistories.length.toLocaleString("ko-KR")}건 · <span className="increase">인상 {increaseCount.toLocaleString("ko-KR")}건</span> · <span className="decrease">인하 {decreaseCount.toLocaleString("ko-KR")}건</span>
         </p>
       )}
       <div className="price-board-toolbar">
@@ -1148,6 +1183,7 @@ function PriceChangeBoard({
       <PageSizeInput value={displayPageSize} onChange={(value) => { setDisplayPageSize(value); setPage(1); }} label="가격변동 페이지당 표시 수" suffix="개" max={200} storageKey="public-price-changes" />
       </div>
       <CategoryFilterChips chips={categoryChips} value={categoryKey} onChange={setCategoryKey} label="가격변동 카테고리" />
+      {!hideSeason && allGroupedHistories.length > 0 && <SeasonMonthFilter products={seasonProducts} categories={categories} saleMonth={saleMonth} onSaleMonth={setSaleMonth} currentMonth={currentMonth} query={query} onQuery={(value) => onQuery?.(value)} />}
       {visible.length > 0 ? (
         <div className="price-change-list">
           {visible.map((history) => (
@@ -1163,9 +1199,9 @@ function PriceChangeBoard({
         </div>
       ) : (
         normalizedQuery
-          ? <div className="price-change-empty"><Search size={24} /><strong>“{query.trim()}” 검색 결과가 없습니다.</strong><span>{activeChip ? `${activeChip.name}에서 찾지 못했어요. 전체 카테고리를 눌러 다시 찾아보세요.` : "최근 3일간 이 상품의 가격변동이 없거나 검색어가 다릅니다."}</span></div>
+          ? <div className="price-change-empty"><Search size={24} /><strong>“{query.trim()}” 검색 결과가 없습니다.</strong><span>{filterText.label ? `${filterText.label}에서 찾지 못했어요. ${filterText.reset} 다시 찾아보세요.` : "최근 3일간 이 상품의 가격변동이 없거나 검색어가 다릅니다."}</span></div>
           : selectedDay !== "all" && (dayCounts.get(selectedDay) ?? 0) === 0
-            ? <div className="price-change-empty"><PackageCheck size={24} /><strong>{selectedLabel} {activeChip ? `${activeChip.name} ` : ""}가격변동이 없습니다.</strong><span>{activeChip ? "다른 날짜 탭이나 카테고리를 눌러 확인해 주세요." : "다른 날짜 탭을 눌러 확인해 주세요."}</span></div>
+            ? <div className="price-change-empty"><PackageCheck size={24} /><strong>{selectedLabel} {filterText.label ? `${filterText.label} ` : ""}가격변동이 없습니다.</strong><span>{filterText.other}</span></div>
             : <div className="price-change-empty"><PackageCheck size={24} /><strong>선택한 가격변동이 없습니다.</strong><span>전체 버튼을 누르면 모든 가격변동을 확인할 수 있습니다.</span></div>
       )}
       <PageNumbers page={currentPage} totalPages={totalPages} onChange={setPage} label="가격변동 페이지" />
@@ -1216,6 +1252,7 @@ function SoldOutIssueBoard({
   dayKeys = [],
   selectedDay = "all",
   onSelectDay,
+  onQuery,
   categories = [],
   subcategories,
   policies = [],
@@ -1229,6 +1266,7 @@ function SoldOutIssueBoard({
   dayKeys?: string[];
   selectedDay?: string;
   onSelectDay?: (day: string) => void;
+  onQuery?: (value: string) => void;
   categories?: CatalogData["categories"];
   subcategories?: CatalogData["subcategories"];
   policies?: PublicShippingPolicy[];
@@ -1253,12 +1291,21 @@ function SoldOutIssueBoard({
   }, [allIssues, categories, categoryTree, issueProducts, linkedRoots, productById, shipping]);
   const [categoryKey, setCategoryKey] = useState("all");
   const activeChip = categoryChips.find((chip) => chip.key === categoryKey);
-  const categoryIssues = useMemo(() => activeChip
+  // 월별 제철상품(신규상품과 같은 칸·규칙): 고른 달의 제철 상품 품절만. 건강식품·브랜드별·해외직구 카테고리나
+  // 해외배송(해외 카테고리가 모두 그런 카테고리일 때)을 고르면 칸을 숨기고 달로 거르지 않음. 배송유형을 바꿔도 고른 달은 그대로(신규상품과 같게).
+  const [saleMonth, setSaleMonth] = useState<number | "all">("all");
+  const currentMonth = todayKey ? Number(todayKey.slice(5, 7)) : 0;
+  const hideSeason = hidesSeasonSection({ categoryName: activeChip?.name ?? null, shippingType: shipping, categories });
+  const monthFilter = hideSeason ? "all" : saleMonth;
+  const seasonProducts = useMemo(() => uniqueProducts([...issueProducts.values()]), [issueProducts]);
+  const categoryIssues = useMemo(() => (activeChip || monthFilter !== "all")
     ? allIssues.filter((issue) => {
       const product = issueProducts.get(issue.id);
-      return Boolean(product && productInCategory(categoryTree, product, activeChip.ids));
+      if (!product) return false;
+      if (activeChip && !productInCategory(categoryTree, product, activeChip.ids)) return false;
+      return monthFilter === "all" || inSaleMonth(product, monthFilter, categoryNameById);
     })
-    : allIssues, [activeChip, allIssues, categoryTree, issueProducts]);
+    : allIssues, [activeChip, allIssues, categoryNameById, categoryTree, issueProducts, monthFilter]);
   const chooseShipping = (next: "all" | ShippingType) => {
     setShipping(next);
     setCategoryKey("all");
@@ -1279,7 +1326,7 @@ function SoldOutIssueBoard({
   const dayIssues = useMemo(() => selectedDay === "all"
     ? searchedIssues
     : searchedIssues.filter((issue) => historyDateKey(issue.createdAt) === selectedDay), [searchedIssues, selectedDay]);
-  useEffect(() => { setPage(1); }, [normalizedQuery, selectedDay, categoryKey]);
+  useEffect(() => { setPage(1); }, [normalizedQuery, selectedDay, categoryKey, monthFilter]);
   const domesticCount = dayIssues.filter((issue) => shippingOf(issue) === "domestic").length;
   const overseasCount = dayIssues.filter((issue) => shippingOf(issue) === "overseas").length;
   const filteredIssues = shipping === "all" ? dayIssues : dayIssues.filter((issue) => shippingOf(issue) === shipping);
@@ -1290,6 +1337,7 @@ function SoldOutIssueBoard({
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
   const selectedLabel = selectedDay === "all" ? "최근 7일" : selectedDay === todayKey ? "오늘" : dayTabLabel(selectedDay);
+  const filterText = boardFilterText(activeChip?.name, monthFilter);
   return (
     <>
       {visibleDayKeys.length > 0 && (
@@ -1310,7 +1358,7 @@ function SoldOutIssueBoard({
       )}
       {visibleDayKeys.length > 0 && (
         <p className="price-day-summary">
-          <b>{selectedLabel}</b>{activeChip && <> <b>{activeChip.name}</b></>} 품절 {dayIssues.length.toLocaleString("ko-KR")}건 · 국내배송 {domesticCount.toLocaleString("ko-KR")}건 · 해외배송 {overseasCount.toLocaleString("ko-KR")}건
+          <b>{selectedLabel}</b>{filterText.label && <> <b>{filterText.label}</b></>} 품절 {dayIssues.length.toLocaleString("ko-KR")}건 · 국내배송 {domesticCount.toLocaleString("ko-KR")}건 · 해외배송 {overseasCount.toLocaleString("ko-KR")}건
         </p>
       )}
       <div className="price-board-toolbar">
@@ -1322,6 +1370,7 @@ function SoldOutIssueBoard({
         <PageSizeInput value={displayPageSize} onChange={(value) => { setDisplayPageSize(value); setPage(1); }} label="품절이슈 페이지당 표시 수" suffix="개" max={200} storageKey="public-sold-out-issues" />
       </div>
       <CategoryFilterChips chips={categoryChips} value={categoryKey} onChange={setCategoryKey} label="품절이슈 카테고리" />
+      {!hideSeason && allIssues.length > 0 && <SeasonMonthFilter products={seasonProducts} categories={categories} saleMonth={saleMonth} onSaleMonth={setSaleMonth} currentMonth={currentMonth} query={query} onQuery={(value) => onQuery?.(value)} />}
       {visible.length > 0 ? (
         <div className="price-change-list sold-out-change-list">
           {visible.map((issue) => {
@@ -1344,11 +1393,11 @@ function SoldOutIssueBoard({
         <div className="price-change-empty"><div className="spinner" /><strong>품절이슈를 불러오는 중입니다…</strong><span>잠시만 기다려 주세요.</span></div>
       ) : (
         normalizedQuery
-          ? <div className="price-change-empty"><Search size={24} /><strong>“{query.trim()}” 품절이슈가 없습니다.</strong><span>{activeChip ? `${activeChip.name}에서 찾지 못했어요. 전체 카테고리를 눌러 다시 찾아보세요.` : "최근 7일간 이 상품이 품절되지 않았거나 검색어가 다릅니다."}</span></div>
+          ? <div className="price-change-empty"><Search size={24} /><strong>“{query.trim()}” 품절이슈가 없습니다.</strong><span>{filterText.label ? `${filterText.label}에서 찾지 못했어요. ${filterText.reset} 다시 찾아보세요.` : "최근 7일간 이 상품이 품절되지 않았거나 검색어가 다릅니다."}</span></div>
           : allIssues.length === 0
             ? <div className="price-change-empty"><PackageCheck size={24} /><strong>최근 7일 품절 처리 상품이 없습니다.</strong><span>관리자에서 품절 처리된 상품이 이곳에 표시됩니다.</span></div>
             : selectedDay !== "all" && (dayCounts.get(selectedDay) ?? 0) === 0
-              ? <div className="price-change-empty"><PackageCheck size={24} /><strong>{selectedLabel} {activeChip ? `${activeChip.name} ` : ""}품절이슈가 없습니다.</strong><span>{activeChip ? "다른 날짜 탭이나 카테고리를 눌러 확인해 주세요." : "다른 날짜 탭을 눌러 확인해 주세요."}</span></div>
+              ? <div className="price-change-empty"><PackageCheck size={24} /><strong>{selectedLabel} {filterText.label ? `${filterText.label} ` : ""}품절이슈가 없습니다.</strong><span>{filterText.other}</span></div>
               : <div className="price-change-empty"><PackageCheck size={24} /><strong>선택한 품절이슈가 없습니다.</strong><span>전체 버튼을 누르면 모든 품절이슈를 확인할 수 있습니다.</span></div>
       )}
       <PageNumbers page={currentPage} totalPages={totalPages} onChange={setPage} label="품절이슈 페이지" />
@@ -2196,7 +2245,7 @@ export function NoticesPage() {
           <div className="history-search-bar">
             <div className="search-field"><Search size={17} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="상품명·상품코드 검색" aria-label="가격변동 상품 검색" />{query && <button type="button" className="search-clear" onClick={() => setQuery("")} aria-label="검색어 지우기"><X size={15} /></button>}</div>
           </div>
-          <PriceChangeBoard histories={histories ?? data.priceHistory} products={data.products} pageSize={5} query={query} todayKey={todayKey} dayKeys={dayKeys} selectedDay={selectedDay} onSelectDay={setPickedDay} categories={data.categories} subcategories={data.subcategories} policies={data.shippingPolicies ?? []} />
+          <PriceChangeBoard histories={histories ?? data.priceHistory} products={data.products} pageSize={5} query={query} todayKey={todayKey} dayKeys={dayKeys} selectedDay={selectedDay} onSelectDay={setPickedDay} onQuery={setQuery} categories={data.categories} subcategories={data.subcategories} policies={data.shippingPolicies ?? []} />
         </section>
         <Link className="sold-out-shortcut" to="/sold-out">
           <span className="sold-out-shortcut-icon"><Ban size={20} strokeWidth={2.4} aria-hidden="true" /></span>
@@ -2257,7 +2306,7 @@ export function SoldOutIssuesPage() {
           <div className="history-search-bar">
             <div className="search-field"><Search size={17} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="상품명·상품코드 검색" aria-label="품절 상품 검색" />{query && <button type="button" className="search-clear" onClick={() => setQuery("")} aria-label="검색어 지우기"><X size={15} /></button>}</div>
           </div>
-          <SoldOutIssueBoard issues={data.recentSoldOutIssues} products={data.products} pageSize={5} query={query} todayKey={todayKey} dayKeys={dayKeys} selectedDay={selectedDay} onSelectDay={setPickedDay} categories={data.categories} subcategories={data.subcategories} policies={data.shippingPolicies ?? []} loading={loading} />
+          <SoldOutIssueBoard issues={data.recentSoldOutIssues} products={data.products} pageSize={5} query={query} todayKey={todayKey} dayKeys={dayKeys} selectedDay={selectedDay} onSelectDay={setPickedDay} onQuery={setQuery} categories={data.categories} subcategories={data.subcategories} policies={data.shippingPolicies ?? []} loading={loading} />
         </section>
       </main>
     </PageFrame>

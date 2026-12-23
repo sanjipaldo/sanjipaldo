@@ -1,6 +1,8 @@
 // 가격·품절(가격변동 /notices · 품절이슈 /sold-out) 카테고리 버튼(2026-12-22 관리자 요청 "가격·품절도 신규상품처럼 상품 카테고리") —
 // 신규상품과 같은 규칙: 그 기간 전체를 카테고리마다 세어 한 건이라도 있는 카테고리만 개수와 함께, 같은 이름은 하나로, 순서는 카테고리 순서.
 // 고른 카테고리는 날짜 탭 숫자·요약·목록에 함께 걸리고, 품절이슈는 배송유형을 바꾸면 '전체 카테고리'로 돌아갑니다.
+// 월별 제철상품 칸(2026-12-23 관리자 요청 "월별 제철상품 칸도 가격·품절에") — 신규상품과 같은 칸·규칙: 카테고리 줄 아래, 고른 달의 제철 상품만
+// (제철 카테고리이면서 상시 판매이거나 판매기간 안), 건강식품·브랜드별·해외직구(또는 그런 카테고리뿐인 해외배송)를 고르면 칸을 숨기고 달로 거르지 않음.
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -78,10 +80,10 @@ function json(data: unknown) {
   return new Response(JSON.stringify({ ok: true, data }), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 
-function stubApi() {
+function stubApi(data: typeof catalog = catalog) {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(input instanceof Request ? input.url : String(input), "http://localhost").pathname;
-    if (path.endsWith("/api/catalog")) return json(catalog);
+    if (path.endsWith("/api/catalog")) return json(data);
     if (path.endsWith("/api/catalog/price-history")) return json({ priceHistory });
     return new Response(JSON.stringify({ ok: false }), { status: 503, headers: { "Content-Type": "application/json" } });
   }));
@@ -211,5 +213,174 @@ describe("품절이슈(/sold-out) 카테고리 버튼", () => {
     );
     await screen.findByText("최근 7일 품절 처리 상품이 없습니다.");
     expect(screen.queryByRole("group", { name: "품절이슈 카테고리" })).toBeNull();
+    // 월별 제철상품 칸도 없음
+    expect(document.querySelector(".month-filter")).toBeNull();
+  });
+});
+
+// 월별 제철상품: 사과 10~5월 · 당근 6~8월 · 라면(🍜 식품 = 제철 카테고리, 상시 판매) · 비타민(해외 건강식품, 상시 — 제철 아님)
+// · 단가표에서 숨긴 배추는 품절 기록에 실린 판매기간 11~3월
+const seasonCatalog = {
+  ...catalog,
+  products: products.map((item) => (item.id === "apple"
+    ? { ...item, isAlwaysOnSale: false, saleStartMonth: 10, saleEndMonth: 5 }
+    : item.id === "carrot" ? { ...item, isAlwaysOnSale: false, saleStartMonth: 6, saleEndMonth: 8 } : item)) as unknown as typeof products,
+  recentSoldOutIssues: recentSoldOutIssues.map((item) => (item.id === "i4" ? { ...item, isAlwaysOnSale: false, saleStartMonth: 11, saleEndMonth: 3 } : item))
+};
+const monthFilter = () => document.querySelector<HTMLElement>(".month-filter");
+const emptyText = () => clean(document.querySelector(".price-change-empty")?.textContent);
+const follows = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+function keywordButton(name: string) {
+  const row = monthFilter()?.querySelector<HTMLElement>(".season-highlight-keywords");
+  const button = row ? within(row).getAllByRole("button").find((item) => clean(item.textContent).startsWith(name)) : undefined;
+  if (!button) throw new Error(`제철 품목 '${name}' 버튼이 없습니다`);
+  return button;
+}
+
+describe("가격변동(/notices) 월별 제철상품 칸", () => {
+  it("카테고리 줄 아래 · 달을 고르면 그 달 제철 상품만(상시 판매 제철 카테고리는 늘) · 날짜 탭·요약·빈 화면에 함께 · 건강식품·브랜드별이면 숨김", async () => {
+    stubApi(seasonCatalog);
+    render(
+      <MemoryRouter initialEntries={["/notices"]}>
+        <Routes><Route path="/notices" element={<NoticesPage />} /></Routes>
+      </MemoryRouter>
+    );
+    const group = await screen.findByRole("group", { name: "가격변동 카테고리" });
+    await waitFor(() => expect(listedNames()).toEqual(["비타민C 1000", "라면 20봉", "사과 5kg"]));
+    const season = monthFilter();
+    if (!season) throw new Error("월별 제철상품 칸이 없습니다");
+    // 신규상품과 같은 자리: 카테고리 줄 → 월별 제철상품 → 목록
+    expect(follows(group, season)).toBe(true);
+    expect(follows(season, document.querySelector(".price-change-list") as Element)).toBe(true);
+    expect(clean(within(season).getByRole("button", { name: "전체" }).className)).toBe("active");
+    const thisMonth = within(season).getByRole("button", { name: `${Number(todayKey.slice(5, 7))}월` });
+    expect(thisMonth.className).toBe("current");
+
+    fireEvent.click(within(season).getByRole("button", { name: "12월" }));
+    // 비타민(해외 건강식품)은 제철 상품이 아니라 빠지고, 라면(식품·상시 판매)은 남음
+    expect(listedNames()).toEqual(["라면 20봉", "사과 5kg"]);
+    expect(summaryText()).toBe("오늘 12월 제철 가격변동 2건 · 인상 1건 · 인하 1건");
+    expect(dayCount("오늘")).toBe("2건");
+    expect(dayCount("어제")).toBe("1건");
+    expect(dayCount("전체")).toBe("3건");
+    // 카테고리 버튼 숫자는 달과 상관없이 그대로
+    expect(chipTexts(group)).toEqual(["전체 카테고리", "🥕 농산 3", "🍜 식품 1", "✈️ 해외 건강식품 1", "🌍 브랜드별 1"]);
+    // 12월 제철: 이 화면의 상품 중 판매기간이 12월에 걸친 제철 상품(사과)
+    expect(clean(season.querySelector(".season-highlight-total")?.textContent)).toBe("1개 상품");
+    expect(clean(season.querySelector(".season-highlight-categories")?.textContent)).toBe("🥕 농산1");
+
+    fireEvent.click(within(season).getByRole("button", { name: "7월" }));
+    expect(listedNames()).toEqual(["라면 20봉"]);
+    fireEvent.click(dayTab("어제"));
+    // 어제: 당근(6~8월)만 · 사과(10~5월)·단가표에 없는 상품은 빠짐
+    expect(listedNames()).toEqual(["당근 3kg"]);
+
+    // 카테고리와 달을 함께
+    fireEvent.click(dayTab("오늘"));
+    fireEvent.click(within(group).getByRole("button", { name: /🥕 농산/ }));
+    expect(listedNames()).toEqual([]);
+    expect(emptyText()).toContain("오늘 🥕 농산 7월 제철 가격변동이 없습니다.");
+    expect(emptyText()).toContain("다른 날짜 탭이나 카테고리·월을 눌러 확인해 주세요.");
+    fireEvent.click(within(season).getByRole("button", { name: "12월" }));
+    expect(listedNames()).toEqual(["사과 5kg"]);
+    expect(summaryText()).toBe("오늘 🥕 농산 12월 제철 가격변동 1건 · 인상 1건 · 인하 0건");
+
+    // 검색어는 고른 카테고리·달 안에서 — 빈 화면이 무엇을 눌러야 하는지 알려 줌
+    const search = screen.getByRole("searchbox", { name: "가격변동 상품 검색" }) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "라면" } });
+    expect(emptyText()).toContain("🥕 농산 12월 제철에서 찾지 못했어요. 전체 카테고리와 월 '전체'를 눌러 다시 찾아보세요.");
+    fireEvent.click(within(group).getByRole("button", { name: "전체 카테고리" }));
+    expect(listedNames()).toEqual(["라면 20봉"]);
+    fireEvent.change(search, { target: { value: "비타민" } });
+    expect(emptyText()).toContain("12월 제철에서 찾지 못했어요. 월 '전체'를 눌러 다시 찾아보세요.");
+    fireEvent.click(within(season).getByRole("button", { name: "전체" }));
+    expect(listedNames()).toEqual(["비타민C 1000"]);
+    expect(summaryText()).toBe("오늘 가격변동 1건 · 인상 1건 · 인하 0건");
+
+    // 건강식품·브랜드별 카테고리를 고르면 칸을 숨기고 달로 거르지 않음(단가표·신규상품과 같음)
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.click(within(season).getByRole("button", { name: "12월" }));
+    fireEvent.click(within(group).getByRole("button", { name: /✈️ 해외 건강식품/ }));
+    expect(monthFilter()).toBeNull();
+    expect(listedNames()).toEqual(["비타민C 1000"]);
+    expect(summaryText()).toBe("오늘 ✈️ 해외 건강식품 가격변동 1건 · 인상 1건 · 인하 0건");
+    fireEvent.click(within(group).getByRole("button", { name: /🌍 브랜드별/ }));
+    expect(monthFilter()).toBeNull();
+    expect(listedNames()).toEqual(["라면 20봉"]);
+    // 전체 카테고리로 돌아오면 칸이 다시 보이고 고른 달(12월)도 그대로
+    fireEvent.click(within(group).getByRole("button", { name: "전체 카테고리" }));
+    const again = monthFilter();
+    if (!again) throw new Error("월별 제철상품 칸이 다시 보여야 합니다");
+    expect(within(again).getByRole("button", { name: "12월" }).className).toBe("active");
+    expect(listedNames()).toEqual(["라면 20봉", "사과 5kg"]);
+
+    // 제철 품목 버튼 = 이 화면 검색어(한 번 더 누르면 지움)
+    fireEvent.click(keywordButton("사과"));
+    expect(search.value).toBe("사과");
+    expect(listedNames()).toEqual(["사과 5kg"]);
+    expect(keywordButton("사과").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(keywordButton("사과"));
+    expect(search.value).toBe("");
+    expect(listedNames()).toEqual(["라면 20봉", "사과 5kg"]);
+  });
+});
+
+describe("품절이슈(/sold-out) 월별 제철상품 칸", () => {
+  it("달을 고르면 그 달 제철 상품 품절만(숨긴 상품은 기록의 판매기간) · 해외배송이면 숨기고 달로 거르지 않음 · 배송유형을 바꿔도 고른 달은 그대로", async () => {
+    stubApi(seasonCatalog);
+    render(
+      <MemoryRouter initialEntries={["/sold-out"]}>
+        <Routes><Route path="/sold-out" element={<SoldOutIssuesPage />} /></Routes>
+      </MemoryRouter>
+    );
+    const group = await screen.findByRole("group", { name: "품절이슈 카테고리" });
+    await waitFor(() => expect(listedNames()).toEqual(["기록이 없는 상품", "라면 20봉", "사과 5kg"]));
+    const season = monthFilter();
+    if (!season) throw new Error("월별 제철상품 칸이 없습니다");
+    expect(follows(group, season)).toBe(true);
+
+    fireEvent.click(within(season).getByRole("button", { name: "12월" }));
+    // 오늘: 배송유형·카테고리를 모르는 상품은 달을 고르면 빠짐
+    expect(listedNames()).toEqual(["라면 20봉", "사과 5kg"]);
+    expect(summaryText()).toBe("오늘 12월 제철 품절 2건 · 국내배송 2건 · 해외배송 0건");
+    // 어제: 숨긴 배추(기록의 판매기간 11~3월)는 남고 비타민(제철 아님)은 빠짐
+    expect(dayCount("어제")).toBe("1건");
+    expect(dayCount("전체")).toBe("3건");
+    // 12월 제철 상품: 사과·숨긴 배추
+    expect(clean(season.querySelector(".season-highlight-total")?.textContent)).toBe("2개 상품");
+    fireEvent.click(dayTab("어제"));
+    expect(listedNames()).toEqual(["숨긴 배추 10kg"]);
+
+    // 해외배송: 해외 카테고리가 모두 건강식품·브랜드별이라 칸을 숨기고 달로 거르지 않음
+    const shippingFilter = screen.getByLabelText("품절이슈 배송유형 필터");
+    fireEvent.click(within(shippingFilter).getByRole("button", { name: /해외배송/ }));
+    expect(monthFilter()).toBeNull();
+    expect(listedNames()).toEqual(["비타민C 1000"]);
+    expect(summaryText()).toBe(`${yesterdayLabel} 품절 2건 · 국내배송 1건 · 해외배송 1건`);
+
+    // 국내배송으로 오면 칸이 다시 보이고 고른 달(12월)은 그대로(카테고리만 '전체 카테고리'로 — 신규상품과 같음)
+    fireEvent.click(within(shippingFilter).getByRole("button", { name: /국내배송/ }));
+    const again = monthFilter();
+    if (!again) throw new Error("월별 제철상품 칸이 다시 보여야 합니다");
+    expect(within(again).getByRole("button", { name: "12월" }).className).toBe("active");
+    expect(summaryText()).toBe(`${yesterdayLabel} 12월 제철 품절 1건 · 국내배송 1건 · 해외배송 0건`);
+    expect(listedNames()).toEqual(["숨긴 배추 10kg"]);
+    fireEvent.click(within(again).getByRole("button", { name: "7월" }));
+    expect(listedNames()).toEqual([]);
+    expect(emptyText()).toContain(`${yesterdayLabel} 7월 제철 품절이슈가 없습니다.`);
+    expect(emptyText()).toContain("다른 날짜 탭이나 월을 눌러 확인해 주세요.");
+
+    // 브랜드별 카테고리를 고르면 국내배송이어도 숨김
+    fireEvent.click(dayTab("오늘"));
+    fireEvent.click(within(group).getByRole("button", { name: /🌍 브랜드별/ }));
+    expect(monthFilter()).toBeNull();
+    expect(listedNames()).toEqual(["라면 20봉"]);
+
+    // 제철 품목 버튼 = 이 화면 검색어
+    fireEvent.click(within(group).getByRole("button", { name: "전체 카테고리" }));
+    fireEvent.click(within(monthFilter() as HTMLElement).getByRole("button", { name: "12월" }));
+    fireEvent.click(keywordButton("사과"));
+    expect((screen.getByRole("searchbox", { name: "품절 상품 검색" }) as HTMLInputElement).value).toBe("사과");
+    expect(listedNames()).toEqual(["사과 5kg"]);
   });
 });
