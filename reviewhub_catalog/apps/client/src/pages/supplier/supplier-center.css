@@ -353,6 +353,17 @@
 .sup-margin-button { min-height: 36px; padding: 0 14px; border: 1px solid var(--w-line); border-radius: 999px; color: var(--w-ink); background: var(--w-canvas); font-size: 13px; font-weight: 700; cursor: pointer; }
 .sup-margin-button:hover { border-color: var(--w-ink); }
 .sup-visible-check { align-self: end; gap: 8px; min-height: 46px; }
+/* 신규 등록 승인 → 마스터 상품 → 발주오라 동기화 안내(2026-12-24) */
+.sup-sync-flow { display: grid; gap: 8px; padding: 14px 16px; border-radius: var(--w-radius-md); color: var(--w-body); background: var(--w-soft-2); font-size: 13px; line-height: 1.55; }
+.sup-sync-flow.is-ready { background: var(--w-primary-pale); }
+.sup-sync-flow.is-warning { color: var(--w-warning-content); background: var(--w-warning-pale); }
+.sup-sync-flow strong { color: var(--w-ink); font-size: 14px; font-weight: 800; }
+.sup-sync-flow ol { display: grid; gap: 4px; margin: 0; padding-left: 20px; list-style: decimal; }
+.sup-sync-flow li { overflow-wrap: anywhere; }
+.sup-sync-flow b { color: var(--w-ink); font-weight: 800; }
+.sup-sync-flow p { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.sup-created-code { margin-top: 6px !important; color: var(--w-ink); font-size: 13px; }
+.sup-created-code b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 800; }
 .sup-reject-field textarea { border-color: #f0c4c7 !important; }
 .editor-footer.sup-editor-footer > button.sup-reject-confirm { display: inline-flex; align-items: center; gap: 6px; height: 42px; padding: 0 18px; border: 0; border-radius: 999px; color: #fff; background: var(--w-negative); font-weight: 700; }
 .editor-footer.sup-editor-footer > button.sup-reject-confirm:hover:not(:disabled) { background: var(--w-negative-deep); }

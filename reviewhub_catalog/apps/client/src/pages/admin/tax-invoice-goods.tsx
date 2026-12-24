@@ -48,7 +48,10 @@ function periodText(row: ReceiptRow) {
 
 const rowKey = (row: ReceiptRow) => `${row.supplierName}|${row.recordKey}`;
 
-export function TaxInvoiceGoodsPanel({ month, mode = "todo", onPickMonth }: { month: string; mode?: "todo" | "done"; onPickMonth: (month: string) => void }) {
+/** 세금계산서 화면 맨 위 '할 일' 카드에 보낼 숫자(2026-12-24 화면 단순화) */
+export type GoodsReceiptCounts = { month: string; count: number; waiting: number; reported: number; confirmed: number };
+
+export function TaxInvoiceGoodsPanel({ month, mode = "todo", onPickMonth, onCounts }: { month: string; mode?: "todo" | "done"; onPickMonth: (month: string) => void; onCounts?: (counts: GoodsReceiptCounts) => void }) {
   const [view, setView] = useState<ReceiptsView | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -63,14 +66,16 @@ export function TaxInvoiceGoodsPanel({ month, mode = "todo", onPickMonth }: { mo
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setView(await readData<ReceiptsView>(await apiFetch(`/baljuora/admin/tax-invoices/goods?month=${month}`, { silent: true })));
+      const next = await readData<ReceiptsView>(await apiFetch(`/baljuora/admin/tax-invoices/goods?month=${month}`, { silent: true }));
+      setView(next);
       setError("");
+      onCounts?.({ month, count: next.totals.count, waiting: next.totals.waiting, reported: next.totals.reported, confirmed: next.totals.confirmed });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "물품 대금 세금계산서를 읽지 못했어요.");
     } finally {
       setLoading(false);
     }
-  }, [month]);
+  }, [month, onCounts]);
   // 달을 바꾸면 첫 쪽부터(발행 확인·되돌리기로 다시 읽을 때는 보던 쪽 그대로)
   useEffect(() => {
     setView(null);

@@ -19,13 +19,13 @@
 /* 매출처 탭 '발주오라 매출처 정산과 비교'(2026-12-11 세금계산서 점검 — 매출처 탭에서 쓰지 않는 주황) */
 .tix-page [data-sec="check"] { --tix-tone: #ea580c; --tix-ink: #9a3412; --tix-soft: #fff4ec; --tix-soft-2: #ffe6d5; --tix-line: rgba(234, 88, 12, .42); }
 /* 매출처 탭 '판매·매출처 불러오기'(공용 SalesSyncCard — 모양은 다른 화면 그대로, 이 화면에서만 칸 틀을 맞춤) */
-.tix-page > .sa-sync-card { --tix-tone: #0891b2; --tix-ink: #05677f; --tix-soft: #eaf6f8; --tix-soft-2: #d7edf3; --tix-line: rgba(8, 145, 178, .42); }
+.tix-page .sa-sync-card { --tix-tone: #0891b2; --tix-ink: #05677f; --tix-soft: #eaf6f8; --tix-soft-2: #d7edf3; --tix-line: rgba(8, 145, 178, .42); }
 /* 먼저 채워야 하는 칸(공급자 정보 · 바로빌 연결이 막힘)은 빨간 띠 */
 .tix-page .tix-sec.is-blocked { --tix-tone: #d03238; --tix-ink: #b42a2f; --tix-soft: #fdf0f0; --tix-soft-2: #fbe0e1; --tix-line: rgba(208, 50, 56, .42); }
 
 /* 칸 틀 */
-.tix-page > .admin-card, .tix-page > [role="tabpanel"] > .admin-card { margin-top: 0; }
-.tix-page .tix-sec, .tix-page > .sa-sync-card {
+.tix-page > .admin-card, .tix-page > [role="tabpanel"] > .admin-card, .tix-page .tix-anchor > .admin-card, .tix-prep .admin-card.tix-sec, .tix-prep .sa-sync-card { margin-top: 0; }
+.tix-page .tix-sec, .tix-page .sa-sync-card {
   padding: 20px 22px 22px;
   border: 1px solid rgba(14, 15, 12, .26) !important;
   border-radius: 22px !important;
@@ -61,8 +61,8 @@
 .tix-page .sa-settings form, .tix-page .tib-body { margin-top: 16px; }
 
 /* 판매·매출처 불러오기 칸: 제목 아이콘을 칸 색 네모로 */
-.tix-page > .sa-sync-card .sa-sync-head h2 { font-size: 17.5px; font-weight: 850; }
-.tix-page > .sa-sync-card .sa-sync-head h2 svg { box-sizing: content-box; flex: 0 0 auto; padding: 10px; border-radius: 12px; color: var(--tix-ink); background: var(--tix-soft-2); }
+.tix-page .sa-sync-card .sa-sync-head h2 { font-size: 17.5px; font-weight: 850; }
+.tix-page .sa-sync-card .sa-sync-head h2 svg { box-sizing: content-box; flex: 0 0 auto; padding: 10px; border-radius: 12px; color: var(--tix-ink); background: var(--tix-soft-2); }
 
 /* 칸 안 묶음 머리(TixListHead) — 왼쪽 칸 색 막대 · 오른쪽 '페이지당 N개씩 보기' */
 .tix-list { display: grid; gap: 10px; min-width: 0; }
@@ -137,7 +137,7 @@
   .tix-view-text small { font-size: 11.5px; }
   .tix-view-count { align-self: start; font-size: 18px; }
   .tix-page .tix-toolbar { grid-template-columns: minmax(0, 1fr); }
-  .tix-page .tix-sec, .tix-page > .sa-sync-card { padding: 16px 14px; border-radius: 18px !important; }
+  .tix-page .tix-sec, .tix-page .sa-sync-card { padding: 16px 14px; border-radius: 18px !important; }
   .tix-page .tix-sec:not(.sa-settings) { gap: 14px; }
   .tix-sec-head { gap: 10px 12px; padding-bottom: 14px; }
   .tix-sec-icon { width: 38px; height: 38px; border-radius: 12px; }
@@ -171,9 +171,9 @@ html[data-theme="dark"] .tix-view.is-on { border-color: var(--view-tone); backgr
 html[data-theme="dark"] .tix-view-icon { color: var(--view-ink); background: var(--view-soft-2); }
 html[data-theme="dark"] .tix-view-count, html[data-theme="dark"] .tix-view.is-on .tix-view-text small { color: var(--view-ink); }
 html[data-theme="dark"] .tix-period-hint b { color: #c8f5a6; }
-html[data-theme="dark"] .tix-page > .sa-sync-card { --tix-tone: #22d3ee; --tix-ink: #67e8f9; --tix-soft: #15303c; --tix-soft-2: #174352; --tix-line: rgba(34, 211, 238, .36); }
+html[data-theme="dark"] .tix-page .sa-sync-card { --tix-tone: #22d3ee; --tix-ink: #67e8f9; --tix-soft: #15303c; --tix-soft-2: #174352; --tix-line: rgba(34, 211, 238, .36); }
 html[data-theme="dark"] .tix-page .tix-sec.is-blocked { --tix-tone: #f87171; --tix-ink: #fca5a5; --tix-soft: #33232a; --tix-soft-2: #4a2a31; --tix-line: rgba(248, 113, 113, .38); }
-html[data-theme="dark"] .tix-page .tix-sec, html[data-theme="dark"] .tix-page > .sa-sync-card { border-color: rgba(238, 242, 247, .18) !important; background: #141b26; box-shadow: inset 0 4px 0 var(--tix-tone) !important; }
+html[data-theme="dark"] .tix-page .tix-sec, html[data-theme="dark"] .tix-page .sa-sync-card { border-color: rgba(238, 242, 247, .18) !important; background: #141b26; box-shadow: inset 0 4px 0 var(--tix-tone) !important; }
 html[data-theme="dark"] .tix-sec-head, html[data-theme="dark"] .tix-page .sa-settings-toggle[aria-expanded="true"] { border-bottom-color: rgba(238, 242, 247, .1); }
 html[data-theme="dark"] .tix-sec-icon { color: var(--tix-ink); background: var(--tix-soft-2); }
 html[data-theme="dark"] .tix-sec-tag, html[data-theme="dark"] .tix-page .tix-howto ol li::before { color: var(--tix-ink); background: var(--tix-soft-2); box-shadow: inset 0 0 0 1px var(--tix-line); }
