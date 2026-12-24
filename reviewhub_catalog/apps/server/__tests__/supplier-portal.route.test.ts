@@ -215,6 +215,54 @@ describe("공급사 상품과 변경 요청", () => {
     expect(mine.data.requests.find((item) => item.id === second.data.request.id)).toMatchObject({ status: "rejected", reviewNote: "상세 이미지가 필요해요" });
   });
 
+  // 2026-12-24 관리자 요청: 상품코드는 임시로 만들어 승인 → DB센터 마스터 상품 → 상품 동기화로 발주오라 신규 상품
+  it("신규 등록 요청은 상품코드를 비워 두고 승인해도 PD 코드를 만들어 마스터 상품으로 등록하고, 발주오라 준비 상태를 알려 줍니다", async () => {
+    const admin = await adminToken();
+    const token = await supplierToken(admin);
+    const create = (name: string) => postJson(token, "/api/supplier/requests", { kind: "create", changes: { name, costPrice: 39000, salePriceMode: "fixed", salePrice: 60000, categoryId: CATEGORY } });
+    const first = (await json<{ request: { id: string } }>(await create("봄날 PDRN 스킨"))).data.request.id;
+    const second = (await json<{ request: { id: string } }>(await create("봄날 PDRN 크림"))).data.request.id;
+
+    // 이 공급사 상품이 아직 발주오라와 연결되지 않았으면 목록이 0개로 알려 줍니다(상품 동기화에서 '새 매입처 상품'으로 빠짐)
+    type ListView = { requests: Array<{ id: string; baljuora: { supplierName: string; linked: number } | null }> };
+    const before = await json<ListView>(await fetchWithAuth(app, admin, "/api/catalog/admin/supplier-requests"));
+    expect(before.data.requests.find((item) => item.id === first)?.baljuora).toEqual({ supplierName: "봄날농원(테스트)", linked: 0 });
+
+    // 수강생 단가·일반공급가가 없으면 승인하지 않습니다(상품코드는 없어도 됨)
+    const noPrice = await postJson(admin, `/api/catalog/admin/supplier-requests/${first}/approve`, { productCode: "" });
+    expect(noPrice.status).toBe(400);
+    expect((await json(noPrice)).error?.message).toContain("수강생 단가");
+
+    type Approved = { request: { status: string; productId: string }; product: { productCode: string; supplierName: string; isVisible: boolean; baljuoraLinked: number } };
+    const approve = await postJson(admin, `/api/catalog/admin/supplier-requests/${first}/approve`, { productCode: "", aPrice: 43400, generalPrice: 48800 });
+    expect(approve.status).toBe(200);
+    const result = await json<Approved>(approve);
+    expect(result.data.request.status).toBe("approved");
+    expect(result.data.product).toMatchObject({ supplierName: "봄날농원(테스트)", isVisible: true, baljuoraLinked: 0 });
+    expect(result.data.product.productCode).toMatch(/^PD\d{13}$/);
+    const row = await executeSql("SELECT productCode, name, supplierName, costPrice, aPrice, generalPrice, isVisible FROM products WHERE id = ?", [result.data.request.productId]);
+    expect(row.rows[0]).toMatchObject({ productCode: result.data.product.productCode, name: "봄날 PDRN 스킨", supplierName: "봄날농원(테스트)", costPrice: 39000, aPrice: 43400, generalPrice: 48800, isVisible: 1 });
+
+    // 같은 공급사 상품이 발주오라와 연결돼 있으면(비교로 이어진 연결) 그 수를 알려 주고, 두 번째 승인 코드는 첫 번째와 겹치지 않습니다
+    await executeSql("DELETE FROM external_product_links WHERE productId IN ('p-a1', 'p-a2', 'p-b1')");
+    await executeSql(
+      "INSERT INTO external_product_links (id, provider, externalProductId, externalProductCode, productId, syncStatus, rawSnapshot, lastPulledAt) VALUES ('sup-link-a1', 'baljuora', 'bj-a1', 'TST-A1', 'p-a1', 'imported', ?, '2026-12-01T00:00:00Z'), ('sup-link-b1', 'baljuora', 'bj-b1', 'TST-B1', 'p-b1', 'imported', ?, '2026-12-01T00:00:00Z')",
+      [JSON.stringify({ snapshot: { id: "bj-a1", code: "TST-A1", name: "봄날 사과 5kg" }, baseline: null }), JSON.stringify({ snapshot: { id: "bj-b1", code: "TST-B1", name: "이웃 감귤 3kg" }, baseline: null })]
+    );
+    const after = await json<ListView>(await fetchWithAuth(app, admin, "/api/catalog/admin/supplier-requests"));
+    expect(after.data.requests.find((item) => item.id === second)?.baljuora).toEqual({ supplierName: "봄날농원(테스트)", linked: 1 });
+    // 같은 시각의 코드가 이미 있으면(지운 상품 포함 · 대소문자 무시) 1ms씩 옮겨 새 코드를 만듭니다
+    const { newSupplierProductCode } = await import("../services/supplier-portal");
+    await executeSql("UPDATE products SET productCode = ? WHERE id = ?", ["pd1790000000000", result.data.request.productId]);
+    expect(await newSupplierProductCode(1790000000000)).toBe("PD1790000000001");
+    const secondApprove = await json<Approved>(await postJson(admin, `/api/catalog/admin/supplier-requests/${second}/approve`, { aPrice: 43400, generalPrice: 48800, isVisible: false }));
+    expect(secondApprove.data.product).toMatchObject({ isVisible: false, baljuoraLinked: 1 });
+    expect(secondApprove.data.product.productCode).toMatch(/^PD\d{13}$/);
+    const codes = await executeSql("SELECT productCode FROM products WHERE supplierName = '봄날농원(테스트)' AND name LIKE '봄날 PDRN%'");
+    expect(new Set(codes.rows.map((item) => item.productCode)).size).toBe(2);
+    await executeSql("DELETE FROM external_product_links WHERE id IN ('sup-link-a1', 'sup-link-b1')");
+  });
+
   it("공급사가 대기 중인 요청을 취소할 수 있습니다", async () => {
     const admin = await adminToken();
     const token = await supplierToken(admin);

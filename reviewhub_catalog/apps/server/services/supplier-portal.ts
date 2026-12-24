@@ -42,6 +42,7 @@ import {
   account,
   baljuoraSalesLines,
   categories,
+  externalProductLinks,
   productGroupItems,
   productGroups,
   productOptions,
@@ -629,8 +630,18 @@ export async function listAdminSupplierRequests(status: SupplierRequestStatus | 
       .from(categories).orderBy(asc(categories.sortOrder));
     const policyRows = await db.select({ id: shippingPolicies.id, name: shippingPolicies.name, shippingType: shippingPolicies.shippingType, isActive: shippingPolicies.isActive })
       .from(shippingPolicies).where(eq(shippingPolicies.isActive, true)).orderBy(asc(shippingPolicies.sortOrder));
+    // 신규 등록 요청의 공급사(지금 이름)마다 발주오라와 연결된 상품 수 — 검토 창 '발주오라 신규 등록' 안내(2026-12-24)
+    const createSupplierIds = [...new Set(rows.filter((row) => row.kind === "create").map((row) => row.supplierId))];
+    const supplierNameRows = createSupplierIds.length === 0 ? [] : await db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(inArray(suppliers.id, createSupplierIds));
+    const supplierNameOf = new Map(supplierNameRows.map((row) => [row.id, row.name]));
+    const linkedCounts = await baljuoraLinkedBySupplier(supplierNameRows.map((row) => row.name));
+    const baljuoraOf = (row: SupplierRequest) => {
+      if (row.kind !== "create") return null;
+      const name = (supplierNameOf.get(row.supplierId) ?? row.supplierName).trim();
+      return { supplierName: name, linked: linkedCounts.get(name) ?? 0 };
+    };
     return {
-      requests: rows.map((row) => ({ ...requestView(row), current: row.productId ? current.get(row.productId) ?? null : null })),
+      requests: rows.map((row) => ({ ...requestView(row), current: row.productId ? current.get(row.productId) ?? null : null, baljuora: baljuoraOf(row) })),
       counts,
       categories: categoryRows,
       shippingPolicies: policyRows
@@ -684,7 +695,7 @@ export type ApproveInput = {
   aPrice?: number | null;
   generalPrice?: number | null;
   costPrice?: number | null;
-  // 신규 등록 요청: 상품코드·카테고리는 꼭 필요합니다
+  // 신규 등록 요청: 카테고리·수강생 단가·일반공급가는 꼭 필요합니다. 상품코드는 비우면 서버가 만듭니다(2026-12-24, `newSupplierProductCode`).
   productCode?: string | null;
   categoryId?: string | null;
   shippingType?: "domestic" | "overseas" | null;
@@ -715,6 +726,44 @@ function applyChanges(input: ProductInput, changes: SupplierProductChanges) {
   return next;
 }
 
+// 공급사 신규 등록 승인 때 상품코드를 비워 두면 만드는 코드(2026-12-24 관리자 요청 "상품코드는 임시로 생성 → 승인하면 마스터 상품 등록
+// → 동기화하면 발주오라 신규 상품"). 발주오라가 만드는 상품코드와 같은 모양(PD + 지금 시각 ms 13자리)이고, 지운 상품을 포함해
+// DB센터에 같은 코드가 있으면 1ms씩 뒤로 옮겨 겹치지 않게 합니다. 상품 동기화의 신규 등록이 이 코드를 발주오라 상품코드로 그대로
+// 보내므로(책갈피 buildCreateBody) 두 사이트가 같은 코드로 1:1 연결됩니다.
+export async function newSupplierProductCode(now = Date.now()) {
+  const db = getDb();
+  for (let step = 0; step < 50; step += 1) {
+    const code = `PD${now + step}`;
+    const taken = await db.select({ id: products.id }).from(products).where(sql`upper(${products.productCode}) = ${code}`).limit(1);
+    if (!taken[0]) return code;
+  }
+  fail("상품코드를 만들지 못했어요. 상품코드를 직접 넣어 주세요.", 409);
+}
+
+// 공급사마다 발주오라 상품과 연결된 DB센터 상품 수(지운 상품 제외, 비교로 이어진 연결만 — baljuora-sync `linkState`와 같은 기준).
+// 상품 동기화는 같은 매입처의 연결 상품을 복사해 신규 등록하므로, 0이면 그 공급사 상품은 '새 매입처 상품'으로 빠집니다.
+export async function baljuoraLinkedBySupplier(names: string[]) {
+  const wanted = [...new Set(names.map((name) => name.trim()).filter(Boolean))];
+  const counts = new Map<string, number>(wanted.map((name) => [name, 0]));
+  if (wanted.length === 0) return counts;
+  try {
+    const rows = await getDb()
+      .select({ supplierName: products.supplierName, count: sql<number>`count(distinct ${products.id})` })
+      .from(products)
+      .innerJoin(externalProductLinks, and(eq(externalProductLinks.productId, products.id), eq(externalProductLinks.provider, "baljuora")))
+      .where(and(
+        sql`${products.deletedAt} IS NULL`,
+        inArray(sql`trim(${products.supplierName})`, wanted),
+        sql`json_valid(${externalProductLinks.rawSnapshot}) AND json_type(${externalProductLinks.rawSnapshot}, '$.snapshot.id') = 'text'`
+      ))
+      .groupBy(sql`trim(${products.supplierName})`);
+    for (const row of rows) counts.set(String(row.supplierName ?? "").trim(), Number(row.count ?? 0));
+  } catch (error) {
+    console.warn("[supplier] baljuora link count failed", error instanceof Error ? error.message : error);
+  }
+  return counts;
+}
+
 export async function approveSupplierRequest(id: string, input: ApproveInput, reviewer: string) {
   return guarded(async () => {
     const db = getDb();
@@ -724,6 +773,7 @@ export async function approveSupplierRequest(id: string, input: ApproveInput, re
     const changes = parseJson<SupplierProductChanges>(request.changes, {});
     const changedBy = `${reviewer} · 공급사 요청(${request.supplierName})`;
     let productId = request.productId;
+    let createdProduct: { id: string; productCode: string | null; name: string; supplierName: string | null; isVisible: boolean } | null = null;
     if (request.kind === "update") {
       if (!request.productId) fail("요청에 상품이 없어요.");
       const product = (await db.select().from(products).where(and(eq(products.id, request.productId), sql`${products.deletedAt} IS NULL`)).limit(1))[0];
@@ -735,10 +785,11 @@ export async function approveSupplierRequest(id: string, input: ApproveInput, re
       if (typeof input.generalPrice === "number") next.generalPrice = input.generalPrice;
       await updateProduct(product.id, next, changedBy);
     } else {
-      const productCode = input.productCode?.trim();
-      if (!productCode) fail("승인하려면 상품코드를 입력해 주세요.");
       const categoryId = input.categoryId || changes.categoryId;
       if (!categoryId) fail("승인하려면 카테고리를 골라 주세요.");
+      if (!(typeof input.aPrice === "number" && input.aPrice > 0) || !(typeof input.generalPrice === "number" && input.generalPrice > 0)) fail("승인하려면 수강생 단가와 일반공급가를 넣어 주세요.");
+      // 상품코드는 비워 두면 만듭니다(관리자가 넣으면 그 코드 — 같은 코드가 있으면 createProduct가 409로 알림).
+      const productCode = input.productCode?.trim() || await newSupplierProductCode();
       const supplier = (await db.select({ name: suppliers.name }).from(suppliers).where(eq(suppliers.id, request.supplierId)).limit(1))[0];
       const costPrice = typeof input.costPrice === "number" ? input.costPrice : changes.costPrice ?? 0;
       const created = await createProduct({
@@ -748,8 +799,8 @@ export async function approveSupplierRequest(id: string, input: ApproveInput, re
         origin: changes.origin ?? null,
         supplierName: supplier?.name ?? request.supplierName,
         costPrice,
-        aPrice: typeof input.aPrice === "number" ? input.aPrice : 0,
-        generalPrice: typeof input.generalPrice === "number" ? input.generalPrice : 0,
+        aPrice: input.aPrice,
+        generalPrice: input.generalPrice,
         salePrice: changes.salePriceMode === "fixed" ? changes.salePrice ?? null : null,
         salePriceMode: changes.salePriceMode === "fixed" ? "fixed" : "autonomous",
         saleStartMonth: changes.isAlwaysOnSale ? null : changes.saleStartMonth ?? null,
@@ -763,6 +814,7 @@ export async function approveSupplierRequest(id: string, input: ApproveInput, re
         isSoldOut: Boolean(changes.isSoldOut)
       });
       productId = created.id;
+      createdProduct = { id: created.id, productCode: created.productCode, name: created.name, supplierName: created.supplierName, isVisible: created.isVisible };
     }
     const now = new Date().toISOString();
     await db.update(supplierRequests).set({
@@ -773,9 +825,12 @@ export async function approveSupplierRequest(id: string, input: ApproveInput, re
       reviewNote: input.note?.trim() || null,
       updatedAt: now
     }).where(eq(supplierRequests.id, id));
-    console.info(`[supplier] request ${id} approved`);
+    console.info(`[supplier] request ${id} approved${createdProduct ? ` · new product ${createdProduct.productCode}` : ""}`);
     const row = (await db.select().from(supplierRequests).where(eq(supplierRequests.id, id)).limit(1))[0];
-    return { request: requestView(row) };
+    if (!createdProduct) return { request: requestView(row), product: null };
+    // 다음 상품 동기화에서 발주오라 신규 등록이 되는지(같은 매입처 연결 상품이 있어야 그 상품을 복사해 같은 매입처로 등록)
+    const linked = createdProduct.supplierName ? (await baljuoraLinkedBySupplier([createdProduct.supplierName])).get(createdProduct.supplierName.trim()) ?? 0 : 0;
+    return { request: requestView(row), product: { ...createdProduct, baljuoraLinked: linked } };
   });
 }
 

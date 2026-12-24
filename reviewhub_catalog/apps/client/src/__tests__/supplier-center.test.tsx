@@ -263,6 +263,48 @@ describe("관리자 변경 요청 승인", () => {
     expect(post?.body).toEqual({ aPrice: 18900, generalPrice: 21300, costPrice: null, note: null });
     expect(await screen.findByText("승인을 기다리는 요청이 없어요.")).toBeTruthy();
   });
+
+  // 2026-12-24 관리자 요청: 상품코드를 묻지 않고 임시 코드로 승인 → 마스터 상품 → 상품 동기화로 발주오라 신규 상품
+  it("신규 등록 요청은 상품코드 없이 승인하고, 승인 뒤 발주오라 동기화 길을 알려 줍니다", async () => {
+    const request = {
+      id: "req-new", supplierId: "s9", supplierName: "로얄캐네디언 주식회사", productId: null, productName: "PDRN 스킨",
+      kind: "create", status: "pending", changes: { name: "PDRN 스킨", costPrice: 39000, salePriceMode: "fixed", salePrice: 60000, categoryId: "c-health", shippingType: "overseas" }, snapshot: null, note: null,
+      reviewNote: null, reviewedBy: null, reviewedAt: null, createdAt: "2026-12-21T04:59:00.000Z", updatedAt: "2026-12-21T04:59:00.000Z",
+      current: null, baljuora: { supplierName: "로얄캐네디언 주식회사", linked: 0 }
+    };
+    const categories = [{ id: "c-health", name: "해외 건강식품", shippingType: "overseas", isActive: true, sortOrder: 1 }];
+    let approved = false;
+    const calls = stubApi((url, method) => {
+      if (url.includes("/catalog/admin/supplier-requests/req-new/approve") && method === "POST") {
+        approved = true;
+        return json({ request: { ...request, status: "approved", productId: "p-new" }, product: { id: "p-new", productCode: "PD1797000000000", name: "PDRN 스킨", supplierName: "로얄캐네디언 주식회사", isVisible: true, baljuoraLinked: 3 } });
+      }
+      if (url.includes("/catalog/admin/supplier-requests") && method === "GET") {
+        return json({ requests: approved ? [] : [request], counts: { pending: approved ? 0 : 1, approved: approved ? 1 : 0, rejected: 0, cancelled: 0 }, categories, shippingPolicies: [] });
+      }
+      return undefined;
+    });
+    const onChanged = vi.fn();
+    render(<MemoryRouter><SupplierRequestsAdmin onChanged={onChanged} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: /검토하기/ }));
+    const dialog = await screen.findByRole("dialog");
+    // 상품코드는 필수가 아니고, 가격은 원가 39,000원에 수강생 10% · 일반 20% 마진으로 미리 채워 둡니다
+    expect(within(dialog).getByPlaceholderText("비워 두면 자동으로 만들어요")).toBeTruthy();
+    expect(within(dialog).queryByText(/상품코드\*/)).toBeNull();
+    expect(within(dialog).getByDisplayValue("43,400")).toBeTruthy();
+    expect(within(dialog).getByDisplayValue("48,800")).toBeTruthy();
+    // 발주오라에 이 매입처 상품이 아직 없으면 동기화 때 '새 매입처 상품'으로 남는다고 알려 줍니다
+    expect(within(dialog).getByText("승인하면 이렇게 등록돼요")).toBeTruthy();
+    expect(within(dialog).getByText(/아직 연결돼 있지 않아요/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: /승인하고 상품 등록/ }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    const post = calls.find((call) => call.method === "POST");
+    expect(post?.body).toEqual({ productCode: null, categoryId: "c-health", shippingType: "overseas", shippingPolicyId: null, aPrice: 43400, generalPrice: 48800, costPrice: 39000, isVisible: true, note: null });
+    expect(toastMock.success).toHaveBeenCalledWith(
+      "'PDRN 스킨' 상품을 마스터 상품에 등록했어요 · 상품코드 PD1797000000000",
+      expect.objectContaining({ description: expect.stringContaining("'상품 동기화'") })
+    );
+  });
 });
 
 describe("공급사 로그인", () => {

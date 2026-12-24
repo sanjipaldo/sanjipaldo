@@ -94,7 +94,9 @@ type CurrentProduct = {
   deletedAt: string | null;
 };
 
-type AdminSupplierRequest = SupplierRequestItem & { current: CurrentProduct | null };
+// baljuora: 신규 등록 요청의 공급사가 발주오라와 연결된 상품을 몇 개 가졌는지(0이면 상품 동기화가 '새 매입처 상품'으로 빼 둠 — 2026-12-24)
+type AdminSupplierRequest = SupplierRequestItem & { current: CurrentProduct | null; baljuora?: { supplierName: string; linked: number } | null };
+type ApprovedProduct = { id: string; productCode: string | null; name: string; supplierName: string | null; isVisible: boolean; baljuoraLinked: number };
 type AdminCategory = { id: string; name: string; shippingType: "domestic" | "overseas"; isActive: boolean; sortOrder: number };
 type AdminShippingPolicy = { id: string; name: string; shippingType: "domestic" | "overseas"; isActive: boolean };
 type AdminRequestList = {
@@ -203,6 +205,32 @@ export function SupplierRequestsAdmin({ onChanged }: { onChanged?: () => void })
 }
 
 // ── 요청 검토 창 ────────────────────────────────────────────────────────
+// 신규 등록 승인 뒤 발주오라까지 가는 길(2026-12-24 관리자 요청): 승인 = DB센터 마스터 상품 등록 →
+// 운영 홈 '상품 동기화'·'전체 동기화' = 같은 매입처의 발주오라 상품을 복사해 신규 등록(baljuora-sync `pickTemplate`).
+function approvedSyncText(product: ApprovedProduct) {
+  if (!product.isVisible) return "단가표에 숨긴 상품이라 동기화 때 발주오라에 등록하지 않아요. 상품 리스트에서 공개로 바꾸면 다음 동기화 때 올라가요.";
+  if (product.baljuoraLinked <= 0) return `발주오라에 '${product.supplierName ?? "이 공급사"}' 매입처 상품이 아직 연결돼 있지 않아 동기화 때 '새 매입처 상품'으로 남아요.`;
+  return `운영 홈 '상품 동기화'나 '전체 동기화'를 누르면 발주오라에 '${product.supplierName ?? "이 공급사"}' 매입처 신규 상품으로 등록돼요.`;
+}
+
+function SyncFlowNote({ baljuora, supplierName, isVisible, prefilled, margins }: { baljuora: { supplierName: string; linked: number } | null; supplierName: string; isVisible: boolean; prefilled: boolean; margins: { a: number; general: number } }) {
+  const name = baljuora?.supplierName || supplierName;
+  const linked = baljuora?.linked ?? null;
+  const ready = isVisible && linked !== null && linked > 0;
+  return (
+    <div className={`sup-sync-flow full${ready ? " is-ready" : " is-warning"}`}>
+      <strong>승인하면 이렇게 등록돼요</strong>
+      <ol>
+        <li><b>DB센터 마스터 상품</b>에 바로 등록{prefilled ? ` · 가격은 수강생 ${margins.a}% · 일반 ${margins.general}% 마진으로 채워 뒀어요` : ""}</li>
+        <li><b>운영 홈 '상품 동기화'</b>(또는 '전체 동기화')를 누르면 발주오라에 '{name}' 매입처 <b>신규 상품</b>으로 등록</li>
+      </ol>
+      {!isVisible && <p>'단가표에 바로 보이기'를 끄면 숨긴 상품이라 동기화 때 발주오라에 등록하지 않아요.</p>}
+      {isVisible && linked === 0 && <p>발주오라에 '{name}' 매입처 상품이 아직 연결돼 있지 않아요. 동기화는 같은 매입처 상품을 복사해 등록하므로, 발주오라에 이 매입처 상품을 하나 먼저 등록하고 '상품 불러오기(비교)'를 한 뒤 동기화해 주세요.</p>}
+      {isVisible && linked !== null && linked > 0 && <p>발주오라와 연결된 '{name}' 상품 {linked.toLocaleString("ko-KR")}개를 복사해 같은 매입처로 등록해요.</p>}
+    </div>
+  );
+}
+
 const DRIFT_FIELDS: SupplierChangeField[] = ["name", "imageUrl", "costPrice", "salePriceMode", "salePrice", "isSoldOut"];
 
 function SupplierRequestReview({ request, categories, policies, categoryName, onClose, onDone }: {
@@ -218,9 +246,12 @@ function SupplierRequestReview({ request, categories, policies, categoryName, on
   const current = request.current;
   const changes = request.changes;
   const requestedCost = typeof changes.costPrice === "number" ? changes.costPrice : current?.costPrice ?? 0;
+  const margins = savedMargins();
+  // 신규 등록은 수강생·일반 마진으로 미리 채워 둡니다(상품 리스트 엑셀 업로드에서 마지막으로 쓴 마진 — 고쳐서 승인할 수 있음)
+  const prefill = isCreate && requestedCost > 0;
   const [costPrice, setCostPrice] = useState(String(requestedCost || ""));
-  const [aPrice, setAPrice] = useState(isCreate ? "" : String(current?.aPrice ?? ""));
-  const [generalPrice, setGeneralPrice] = useState(isCreate ? "" : String(current?.generalPrice ?? ""));
+  const [aPrice, setAPrice] = useState(isCreate ? (prefill ? String(priceForMargin(requestedCost, margins.a)) : "") : String(current?.aPrice ?? ""));
+  const [generalPrice, setGeneralPrice] = useState(isCreate ? (prefill ? String(priceForMargin(requestedCost, margins.general)) : "") : String(current?.generalPrice ?? ""));
   const [productCode, setProductCode] = useState("");
   const [categoryId, setCategoryId] = useState(changes.categoryId ?? "");
   const [shippingType, setShippingType] = useState<"domestic" | "overseas">(changes.shippingType === "overseas" ? "overseas" : "domestic");
@@ -239,7 +270,6 @@ function SupplierRequestReview({ request, categories, policies, categoryName, on
   }, [onClose]);
 
   const cost = Number(costPrice || 0);
-  const margins = savedMargins();
   const productGone = !isCreate && (!current || Boolean(current.deletedAt));
   // 요청 뒤에 관리자가 상품 값을 바꿨으면 알려 줍니다(요청할 때 값 ≠ 지금 값).
   const drift = !isCreate && current && request.snapshot
@@ -264,7 +294,6 @@ function SupplierRequestReview({ request, categories, policies, categoryName, on
     const a = aPrice === "" ? null : Number(aPrice);
     const general = generalPrice === "" ? null : Number(generalPrice);
     if (isCreate) {
-      if (!productCode.trim()) return setFormError("상품코드를 입력해 주세요. 발주 엑셀과 맞추는 코드라 꼭 필요해요.");
       if (!categoryId) return setFormError("카테고리를 골라 주세요.");
       if (!a || !general) return setFormError("수강생 단가와 일반공급가를 입력해 주세요.");
     } else if (a === null || general === null) {
@@ -274,10 +303,15 @@ function SupplierRequestReview({ request, categories, policies, categoryName, on
     setFormError("");
     try {
       const body = isCreate
-        ? { productCode: productCode.trim(), categoryId, shippingType, shippingPolicyId: shippingPolicyId || null, aPrice: a, generalPrice: general, costPrice: cost || null, isVisible, note: note.trim() || null }
+        ? { productCode: productCode.trim() || null, categoryId, shippingType, shippingPolicyId: shippingPolicyId || null, aPrice: a, generalPrice: general, costPrice: cost || null, isVisible, note: note.trim() || null }
         : { aPrice: a, generalPrice: general, costPrice: cost !== requestedCost ? cost : null, note: note.trim() || null };
-      await readResult(await sendJson(`/catalog/admin/supplier-requests/${encodeURIComponent(request.id)}/approve`, "POST", body));
-      toast.success(isCreate ? `'${request.productName}' 상품을 등록했습니다.` : `'${request.productName}' 변경 요청을 승인해 상품에 반영했습니다.`);
+      const result = await readResult<{ product?: ApprovedProduct | null }>(await sendJson(`/catalog/admin/supplier-requests/${encodeURIComponent(request.id)}/approve`, "POST", body));
+      if (isCreate) {
+        const product = result.product;
+        toast.success(`'${product?.name ?? request.productName}' 상품을 마스터 상품에 등록했어요${product?.productCode ? ` · 상품코드 ${product.productCode}` : ""}`, { description: product ? approvedSyncText(product) : undefined, duration: 9000 });
+      } else {
+        toast.success(`'${request.productName}' 변경 요청을 승인해 상품에 반영했습니다.`);
+      }
       onDone();
     } catch (failure) {
       setFormError(failure instanceof Error ? failure.message : "승인하지 못했습니다.");
@@ -312,6 +346,7 @@ function SupplierRequestReview({ request, categories, policies, categoryName, on
             <div className={`sup-detail-text full is-${request.status}`}>
               <span>처리 결과 · {SUPPLIER_REQUEST_STATUS_LABELS[request.status]}{request.reviewedAt ? ` · ${shortDateTime(request.reviewedAt)}` : ""}{request.reviewedBy ? ` · ${request.reviewedBy}` : ""}</span>
               <p>{request.reviewNote || (request.status === "cancelled" ? "공급사가 요청을 취소했어요." : "처리 메모 없음")}</p>
+              {isCreate && request.status === "approved" && current && <p className="sup-created-code">등록한 마스터 상품 · 상품코드 <b>{current.productCode || "-"}</b>{current.deletedAt ? " · 지금은 지운 상품" : ""}</p>}
             </div>
           )}
           {productGone && pending && <p className="sup-form-error full">상품이 삭제되었거나 찾을 수 없어 승인할 수 없어요. 반려해 주세요.</p>}
@@ -341,7 +376,7 @@ function SupplierRequestReview({ request, categories, policies, categoryName, on
               </div>
               {isCreate && (
                 <>
-                  <label>상품코드*<input value={productCode} onChange={(event) => setProductCode(event.target.value)} maxLength={80} placeholder="발주 엑셀과 같은 코드" /></label>
+                  <label>상품코드<input value={productCode} onChange={(event) => setProductCode(event.target.value)} maxLength={80} placeholder="비워 두면 자동으로 만들어요" /><small>비워 두면 승인할 때 PD로 시작하는 코드를 만들어요. 동기화하면 발주오라에도 이 코드로 등록돼요.</small></label>
                   <label>배송
                     <select value={shippingType} onChange={(event) => { setShippingType(event.target.value === "overseas" ? "overseas" : "domestic"); setCategoryId(""); setShippingPolicyId(""); }}>
                       <option value="domestic">국내배송</option>
@@ -367,6 +402,7 @@ function SupplierRequestReview({ request, categories, policies, categoryName, on
               <label>수강생 단가{isCreate ? "*" : ""}<span className="sup-price-input"><input inputMode="numeric" value={aPrice ? Number(aPrice).toLocaleString("ko-KR") : ""} onChange={(event) => setAPrice(digitsOnly(event.target.value))} /><em>원</em></span><small>마진 {marginText(aPrice === "" ? null : Number(aPrice), cost)}</small></label>
               <label>일반공급가{isCreate ? "*" : ""}<span className="sup-price-input"><input inputMode="numeric" value={generalPrice ? Number(generalPrice).toLocaleString("ko-KR") : ""} onChange={(event) => setGeneralPrice(digitsOnly(event.target.value))} /><em>원</em></span><small>마진 {marginText(generalPrice === "" ? null : Number(generalPrice), cost)}</small></label>
               {isCreate && <label className="check-label sup-visible-check"><input type="checkbox" checked={isVisible} onChange={(event) => setIsVisible(event.target.checked)} /> 승인하면 단가표에 바로 보이기</label>}
+              {isCreate && <SyncFlowNote baljuora={request.baljuora ?? null} supplierName={request.supplierName} isVisible={isVisible} prefilled={prefill} margins={margins} />}
               <label className="full">처리 메모(공급사에게 보여요)<textarea value={note} onChange={(event) => setNote(event.target.value)} maxLength={1000} rows={2} placeholder="예: 12월 1일 출고분부터 반영했습니다." /></label>
               {rejecting && <label className="full sup-reject-field">반려 사유(공급사에게 보여요)<textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1000} rows={3} placeholder="예: 공급가 인상 폭이 커서 협의가 필요해요. 담당자가 연락드릴게요." autoFocus /></label>}
             </>
