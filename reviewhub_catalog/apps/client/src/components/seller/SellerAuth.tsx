@@ -3,6 +3,8 @@
 // 그 위에 카카오 1초 회원가입(보내 준 KeepGrow 레이아웃) — 일단은 카카오만"):
 // 로그인 창 = 로고 · 로그인 · 노란 '카카오 1초 로그인 / 회원가입'(서버에 카카오 키가 없으면 누를 때 '준비 중 · 일반 회원가입으로' 팝업) · 가입 혜택 배너 ·
 // 또는 · 기존 회원이신가요?(아이디·비밀번호 로그인) · '회원가입하기' → 회원가입 화면(뒤로 · 카카오로 1초 회원가입 · 아이디 가입 칸 · 동의).
+// 2026-12-24 관리자 요청 "비밀번호 초기화 하는것도 있어야 할 것 같고": 로그인 칸 아래 '아이디·비밀번호 찾기' → 찾기 화면(가입한 이메일 → 맞는 회원이
+// 있으면 아이디와 재설정 링크를 메일로, 답은 늘 같음). 링크를 연 화면은 pages/catalog/SellerPasswordResetPage.tsx(/account/reset).
 // - SellerHeaderChip: 공개 화면 위 줄 '로그인' · (카카오) 가입 마무리 · 내 정보(성함)
 // - SellerAuthHost: 공개 화면 틀(PageFrame)에 한 번 — 로그인·회원가입 창 · (카카오) 가입 마무리 창 · 내 정보 창 · 결과 알림
 // - PriceLockedBlock: 가격 잠금일 때 가격 자리에 '로그인하고 가격 보기' · SellerJoinActions: 잠금 화면 '로그인 / 회원가입' 버튼
@@ -17,6 +19,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  MailCheck,
   ShieldCheck,
   UserPlus,
   UserRound,
@@ -24,12 +27,15 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  cleanSellerEmail,
   cleanSellerUsername,
   formatPhoneTyping,
   sellerDisplayName,
+  sellerEmailProblem,
   sellerPasswordProblem,
   sellerSignupProblem,
-  sellerUsernameProblem
+  sellerUsernameProblem,
+  SELLER_RESET_LINK_MINUTES
 } from "@repo/shared/seller-account";
 import type { SellerStatusView } from "@repo/shared/keyword-analysis";
 import {
@@ -45,6 +51,7 @@ import {
   reloadForSellerChange,
   rememberSellerId,
   rememberedSellerId,
+  requestSellerPasswordReset,
   sellerLogin,
   sellerLoginRequestOf,
   sellerLogout,
@@ -55,6 +62,7 @@ import {
   submitSellerConsent,
   takeSellerLoginResult,
   takeSellerNote,
+  takeSellerOpenRequest,
   updateSellerMarketing,
   useSellerStatus,
   type SellerAuthTab,
@@ -547,7 +555,89 @@ function SellerLoginForm({ reason }: { reason: SellerLoginReason }) {
   );
 }
 
-// 로그인 창(위 줄 '로그인' · 가격 잠금 · 키워드 분석 · 백과사전 · 입점 신청이 엶). 처음에는 늘 로그인 화면, '회원가입하기'를 누르면 회원가입 화면.
+// 아이디·비밀번호 찾기(2026-12-24): 가입한 이메일 → 그 이메일로 가입한 아이디 회원(이용 중)이 있으면 재설정 링크 메일(30분 · 한 번만).
+// 메일에 아이디도 적혀 있어 아이디를 잊었을 때도 씁니다. 서버의 답은 맞는 회원이 있든 없든 같습니다(누가 가입했는지 알려 주지 않게).
+function SellerFindView({ titleId, onBack }: { titleId: string; onBack: () => void }) {
+  const base = useId();
+  const [email, setEmail] = useState("");
+  const [website, setWebsite] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState<{ email: string; message: string } | null>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const clean = cleanSellerEmail(email);
+    const problem = clean ? sellerEmailProblem(clean) : "가입한 이메일을 써 주세요.";
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await requestSellerPasswordReset({ email: clean, ...(website ? { website } : {}) });
+      setSent({ email: clean, message: result.message });
+    } catch (failure) {
+      setError(errorMessage(failure, "메일을 보내지 못했어요. 잠시 뒤 다시 시도해 주세요."));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className="seller-back" onClick={onBack}><ChevronLeft size={18} aria-hidden="true" /> 로그인으로</button>
+      <h2 id={titleId}>아이디·비밀번호 찾기</h2>
+      {sent ? (
+        <>
+          <div className="seller-find-sent" role="status">
+            <span className="seller-find-sent-icon" aria-hidden="true"><MailCheck size={26} /></span>
+            <b>메일함을 확인해 주세요</b>
+            <span className="seller-find-sent-email">{sent.email}</span>
+            <p>{sent.message}</p>
+          </div>
+          <button type="button" className="seller-primary-button" onClick={onBack}>로그인으로 돌아가기</button>
+          <button type="button" className="seller-text-button" onClick={() => setSent(null)}>다른 이메일로 다시 받기</button>
+        </>
+      ) : (
+        <>
+          <p className="seller-sheet-lead">가입할 때 쓴 이메일을 써 주세요. 아이디와 비밀번호를 새로 정하는 링크를 메일로 보내 드려요.</p>
+          <form className="seller-auth-form is-find" onSubmit={(event) => void submit(event)} noValidate>
+            <SellerField id={`${base}-email`} label="가입한 이메일" hint={`링크는 ${SELLER_RESET_LINK_MINUTES}분 동안 한 번만 쓸 수 있어요.`}>
+              <input
+                id={`${base}-email`}
+                name="email"
+                type="email"
+                inputMode="email"
+                value={email}
+                onChange={(event) => { setEmail(event.target.value.replace(/\s/g, "")); setError(null); }}
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                maxLength={100}
+                placeholder="you@example.com"
+                aria-invalid={error ? true : undefined}
+                aria-describedby={`${base}-email-note`}
+              />
+            </SellerField>
+            <div className="seller-hp" aria-hidden="true">
+              <label>홈페이지<input tabIndex={-1} autoComplete="off" value={website} onChange={(event) => setWebsite(event.target.value)} /></label>
+            </div>
+            {error && <p className="seller-form-error" role="alert">{error}</p>}
+            <button type="submit" className="seller-primary-button" disabled={busy}>{busy ? "보내는 중…" : "재설정 메일 받기"}</button>
+          </form>
+        </>
+      )}
+      <p className="seller-auth-help">
+        가입한 이메일이 생각나지 않거나 메일이 오지 않으면 <a href={PUBLIC_TALK_URL} target="_blank" rel="noreferrer">1:1 톡상담</a>으로 알려 주세요. 확인 뒤 임시 비밀번호를 드려요.
+      </p>
+    </>
+  );
+}
+
+// 로그인 창(위 줄 '로그인' · 가격 잠금 · 키워드 분석 · 백과사전 · 입점 신청이 엶). 처음에는 늘 로그인 화면, '회원가입하기'를 누르면 회원가입 화면,
+// '아이디·비밀번호 찾기'를 누르면 찾기 화면(2026-12-24).
 function SellerLoginSheet({ reason, initialTab, status, onClose }: { reason: SellerLoginReason; initialTab?: SellerAuthTab; status: SellerStatusView | null; onClose: () => void }) {
   const titleId = useId();
   const logo = useBrandLogoSrc();
@@ -560,6 +650,12 @@ function SellerLoginSheet({ reason, initialTab, status, onClose }: { reason: Sel
     setView("join");
     setJoinFocus((count) => count + 1);
   };
+  // '아이디·비밀번호 찾기'를 누르면 이메일 칸부터(다른 화면에서 찾기 칸으로 바로 열 때는 휴대폰 자판이 갑자기 올라오지 않게 그대로)
+  const [findFocus, setFindFocus] = useState(0);
+  const goFind = () => {
+    setView("find");
+    setFindFocus((count) => count + 1);
+  };
   // 로그인 ↔ 회원가입을 바꾸면 창 맨 위부터
   useEffect(() => {
     const sheet = document.getElementById(titleId)?.closest(".seller-sheet");
@@ -570,6 +666,11 @@ function SellerLoginSheet({ reason, initialTab, status, onClose }: { reason: Sel
     const sheet = document.getElementById(titleId)?.closest(".seller-sheet");
     sheet?.querySelector<HTMLInputElement>(".seller-auth-form.is-join input[name='username']")?.focus({ preventScroll: true });
   }, [joinFocus, titleId]);
+  useEffect(() => {
+    if (!findFocus) return;
+    const sheet = document.getElementById(titleId)?.closest(".seller-sheet");
+    sheet?.querySelector<HTMLInputElement>(".seller-auth-form.is-find input[name='email']")?.focus({ preventScroll: true });
+  }, [findFocus, titleId]);
   const notice = reason !== "menu" ? <p className="seller-reason"><Lock size={13} aria-hidden="true" /> {REASON_TEXT[reason]}</p> : null;
   const wait = <p className="seller-auth-wait" role="status">회원가입 준비 중이에요. 잠시 뒤 다시 시도해 주세요.</p>;
   return (
@@ -586,6 +687,11 @@ function SellerLoginSheet({ reason, initialTab, status, onClose }: { reason: Sel
           <div className="seller-login-block">
             <span className="seller-member-pill">기존 회원이신가요?</span>
             {signupReady ? <SellerLoginForm key="login" reason={reason} /> : wait}
+            {signupReady && (
+              <p className="seller-find-line">
+                아이디·비밀번호가 생각나지 않으세요? <button type="button" onClick={goFind}>아이디·비밀번호 찾기</button>
+              </p>
+            )}
           </div>
           <div className="seller-join-cta">
             <span>아직 회원이 아니신가요?</span>
@@ -593,10 +699,9 @@ function SellerLoginSheet({ reason, initialTab, status, onClose }: { reason: Sel
               <UserPlus size={17} aria-hidden="true" /> 회원가입하기
             </button>
           </div>
-          <p className="seller-auth-help">
-            아이디·비밀번호가 생각나지 않으면 <a href={PUBLIC_TALK_URL} target="_blank" rel="noreferrer">1:1 톡상담</a>으로 알려 주세요. 확인 뒤 임시 비밀번호를 드려요.
-          </p>
         </>
+      ) : view === "find" ? (
+        <SellerFindView titleId={titleId} onBack={() => setView("login")} />
       ) : (
         <>
           <button type="button" className="seller-back" onClick={() => setView("login")}><ChevronLeft size={18} aria-hidden="true" /> 로그인으로</button>
@@ -903,12 +1008,14 @@ function showResultToast(key: string) {
 }
 
 export function SellerAuthHost() {
-  const { status } = useSellerStatus();
+  const { status, failed } = useSellerStatus();
   const [login, setLogin] = useState<{ reason: SellerLoginReason; tab?: SellerAuthTab } | null>(null);
   const [consentOpen, setConsentOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const welcome = useRef(false);
   const tempNote = useRef(false);
+  // 다른 화면(비밀번호 재설정 페이지의 '비밀번호 찾기 다시 하기')에서 주소 #seller-open=find 로 왔으면 상태를 받은 뒤 그 칸으로 엶
+  const openRequest = useRef<SellerAuthTab | null>(null);
 
   useEffect(() => {
     const onLogin = (event: Event) => {
@@ -928,6 +1035,8 @@ export function SellerAuthHost() {
     const note = takeSellerNote();
     if (note) showResultToast(note);
     if (note === "temp") tempNote.current = true;
+    const open = takeSellerOpenRequest();
+    if (open) openRequest.current = open;
     return () => {
       window.removeEventListener(SELLER_LOGIN_EVENT, onLogin);
       window.removeEventListener(SELLER_ACCOUNT_EVENT, onAccount);
@@ -947,6 +1056,13 @@ export function SellerAuthHost() {
       if (status.member?.tempPassword) setAccountOpen(true);
     }
   }, [status]);
+
+  useEffect(() => {
+    const tab = openRequest.current;
+    if (!tab || (!status && !failed)) return;
+    openRequest.current = null;
+    if (!status?.member) setLogin({ reason: "menu", tab });
+  }, [status, failed]);
 
   return (
     <>

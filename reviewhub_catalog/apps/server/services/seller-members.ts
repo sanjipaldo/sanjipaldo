@@ -2,6 +2,7 @@
 // - 아이디 가입(provider "local", providerId = 아이디): 아이디·비밀번호·성함·휴대폰 번호·이메일 + [필수] 만 14세 이상·이용약관·개인정보 수집·이용
 //   + [선택] 마케팅 수신을 한 화면에서 받아 바로 '로그인한 회원'이 됩니다. 비밀번호는 seller-passwords.ts(scrypt, baljuora_sync_store)에만.
 //   비밀번호를 5번 잇달아 틀리면 10분 동안 그 아이디 로그인을 막습니다. 관리자는 '셀러 회원'에서 임시 비밀번호를 만들어 줄 수 있습니다.
+//   2026-12-24부터 회원이 로그인 창 '아이디·비밀번호 찾기'로 가입한 이메일의 재설정 링크를 받아 직접 새 비밀번호를 정합니다(seller-password-reset.ts).
 // - 카카오 간편 가입(provider "kakao"): 카카오가 넘겨 준 회원 번호로 회원을 찾거나 만들고, 처음 가입한 회원은 가입 마무리(동의) 뒤에 '로그인한 회원'.
 // - 로그인하면 브라우저에 무작위 쿠키(doogo_seller, HttpOnly)를 줍니다. DB에는 쿠키 값의 SHA-256만 저장합니다(쿠키 값 자체는 저장하지 않음).
 // - 잠금(seller_gate, content_settings): 가격 · 키워드 분석 · 백과사전 · 입점 신청을 로그인한 회원(+ 관리자·공급사 계정)에게만
@@ -184,7 +185,8 @@ export async function deleteSellerSession(token: string | null) {
   await getDb().delete(sellerSessions).where(eq(sellerSessions.id, id));
 }
 
-async function revokeMemberSessions(memberId: string, keepSessionId?: string) {
+/** 그 회원의 로그인(세션)을 모두 끝냄(keepSessionId만 남김) — 비밀번호를 바꿀 때(비밀번호 찾기 seller-password-reset.ts도) */
+export async function revokeMemberSessions(memberId: string, keepSessionId?: string) {
   await getDb().delete(sellerSessions).where(keepSessionId
     ? and(eq(sellerSessions.memberId, memberId), ne(sellerSessions.id, keepSessionId))
     : eq(sellerSessions.memberId, memberId));
@@ -543,7 +545,7 @@ async function sellerEmailTaken(email: string) {
   return rows.length > 0;
 }
 
-export type SellerAuthFailure = { ok: false; status: 400 | 401 | 403 | 409 | 429; code: string; message: string; field?: SellerSignupField };
+export type SellerAuthFailure = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 429 | 502 | 503; code: string; message: string; field?: SellerSignupField };
 
 const isUniqueFailure = (error: unknown) => errorTexts(error).some((text) => /UNIQUE|constraint/i.test(text));
 
@@ -602,7 +604,7 @@ export async function signupLocalMember(raw: SellerSignupInput, now = new Date()
 
 const seoulTime = (iso: string) => new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 const lockedMessage = (until: string) =>
-  `비밀번호를 ${SELLER_LOGIN_MAX_FAILS}번 틀려 ${SELLER_LOGIN_LOCK_MINUTES}분 동안 로그인을 막았어요. ${seoulTime(until)}부터 다시 할 수 있어요. 비밀번호가 생각나지 않으면 1:1 톡상담으로 문의해 주세요.`;
+  `비밀번호를 ${SELLER_LOGIN_MAX_FAILS}번 틀려 ${SELLER_LOGIN_LOCK_MINUTES}분 동안 로그인을 막았어요. ${seoulTime(until)}부터 다시 할 수 있어요. 비밀번호가 생각나지 않으면 아래 '아이디·비밀번호 찾기'로 새로 정해 주세요.`;
 
 export async function loginLocalMember(rawUsername: unknown, rawPassword: unknown, now = new Date()): Promise<{ ok: true; member: SellerMemberRow; temp: boolean } | SellerAuthFailure> {
   const username = cleanSellerUsername(rawUsername);

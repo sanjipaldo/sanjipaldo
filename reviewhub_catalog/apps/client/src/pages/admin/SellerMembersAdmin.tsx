@@ -12,10 +12,13 @@
 // ⑨ 카카오 아이콘 · 가입 방법 나누기(2026-12-24 "카카오로 가입하면 카카오 아이콘으로 · 카카오 로그인과 일반 회원을 분류할 수 있는 장치"):
 // 카카오 회원 줄은 '카카오' 글자 대신 카카오톡 아이콘(관리자가 준 그림 `public/assets/brand/kakaotalk-icon.webp`) · 목록 위 '가입 방법'
 // 전체 · 카카오 · 아이디(상태 탭·찾기와 함께 걸림 — 서버 `provider`, 숫자는 지금 상태 탭 안에서 셈).
-// 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/members/:id/temp-password · /admin/export · /admin/settings ·
-// /admin/channel-refresh(관리자만).
+// ⑩ 비밀번호 초기화(2026-12-24 "비밀번호 초기화 하는것도 있어야 할 것 같고"): 아이디 회원 줄 '비밀번호 초기화' → 두 가지 중 고름
+// — 재설정 메일 보내기(추천: 가입한 이메일로 30분 동안 한 번 쓰는 링크, 회원이 직접 새 비밀번호 · 관리자는 비밀번호를 보지 않음) ·
+// 임시 비밀번호 만들기(예전 그대로, 이 화면에서 한 번만 보임). 회원 스스로는 로그인 창 '아이디·비밀번호 찾기'.
+// 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/members/:id/temp-password · /admin/members/:id/reset-mail ·
+// /admin/export · /admin/settings · /admin/channel-refresh(관리자만).
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Ban, BellRing, CheckCircle2, ClipboardCopy, Download, ExternalLink, Globe2, KeyRound, Lock, MapPin, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, Users, X } from "lucide-react";
+import { AlertTriangle, Ban, BellRing, CheckCircle2, ClipboardCopy, Download, ExternalLink, Globe2, KeyRound, Lock, Mail, MapPin, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   SELLER_MEMBER_STATUS_LABELS,
@@ -218,11 +221,63 @@ function GeoSummary({ geo, active, onFind }: { geo: SellerGeoSummary; active: st
   );
 }
 
+// 아이디 회원 '비밀번호 초기화'(2026-12-24): 재설정 메일(추천) · 임시 비밀번호 두 가지를 한 칸에서 고름
+const clockText = (iso: string) => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+};
+
+function ResetPanel({ member, busy, sent, onSend, onTemp, onClose }: {
+  member: SellerAdminMember;
+  busy: "" | "mail" | "temp";
+  sent: { email: string; expiresAt: string } | null;
+  onSend: () => void;
+  onTemp: () => void;
+  onClose: () => void;
+}) {
+  const mailBlock = member.status === "blocked"
+    ? "이용이 막힌 회원이에요. 먼저 '이용 풀기'를 해 주세요."
+    : !member.email ? "가입한 이메일이 없어 보낼 수 없어요. 임시 비밀번호를 만들어 주세요." : "";
+  return (
+    <section className="smb-reset" aria-label={`${member.username ?? "회원"} 비밀번호 초기화`}>
+      <div className="smb-reset-head">
+        <KeyRound size={15} aria-hidden="true" />
+        <span>비밀번호 초기화 <small>아이디 {member.username ?? "-"}</small></span>
+        <button type="button" className="smb-temp-close" onClick={onClose} aria-label="비밀번호 초기화 닫기"><X size={15} aria-hidden="true" /></button>
+      </div>
+      <div className="smb-reset-options">
+        <div className="smb-reset-card is-mail">
+          <b><Mail size={14} aria-hidden="true" /> 재설정 메일 보내기 <em className="smb-chip is-good">추천</em></b>
+          <p>
+            {member.email ? <>가입한 이메일 <span className="smb-reset-email">{member.email}</span>로 </> : "가입한 이메일로 "}
+            30분 동안 한 번 쓸 수 있는 링크를 보내요. 회원이 직접 새 비밀번호를 정하고, 그 전까지 지금 비밀번호는 그대로예요.
+          </p>
+          {sent && <p className="smb-reset-sent" role="status"><CheckCircle2 size={13} aria-hidden="true" /> 보냈어요 · {clockText(sent.expiresAt)}까지 쓸 수 있어요</p>}
+          {mailBlock && <p className="smb-reset-why">{mailBlock}</p>}
+          <button type="button" className="smb-mini is-primary" disabled={Boolean(busy) || Boolean(mailBlock)} onClick={onSend}>
+            <Mail size={13} aria-hidden="true" /> {busy === "mail" ? "보내는 중…" : sent ? "다시 보내기" : "메일 보내기"}
+          </button>
+        </div>
+        <div className="smb-reset-card is-temp">
+          <b><KeyRound size={14} aria-hidden="true" /> 임시 비밀번호 만들기</b>
+          <p>이메일을 못 받는 회원에게 — 임시 비밀번호를 이 화면에 한 번 보여 드려요. 전화·카카오톡으로 알려 주세요. 지금 비밀번호와 이 회원의 로그인은 바로 끝나요.</p>
+          <button type="button" className="smb-mini" disabled={Boolean(busy)} onClick={onTemp}>
+            <KeyRound size={13} aria-hidden="true" /> {busy === "temp" ? "만드는 중…" : "임시 비밀번호 만들기"}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function MemberRow({ member, onChanged, onFind }: { member: SellerAdminMember; onChanged: (member: SellerAdminMember) => void; onFind: (query: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [memo, setMemo] = useState(member.memo ?? "");
   const [busy, setBusy] = useState(false);
   const [temp, setTemp] = useState<{ password: string; username: string } | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetBusy, setResetBusy] = useState<"" | "mail" | "temp">("");
+  const [resetSent, setResetSent] = useState<{ email: string; expiresAt: string } | null>(null);
   const local = member.provider === "local";
   useEffect(() => { setMemo(member.memo ?? ""); }, [member.memo]);
   const save = async (body: { status?: "active" | "blocked"; memo?: string | null }, done: string) => {
@@ -249,15 +304,30 @@ function MemberRow({ member, onChanged, onFind }: { member: SellerAdminMember; o
   };
   const makeTemp = async () => {
     if (!window.confirm(`'${title}'(아이디 ${member.username ?? "-"})의 임시 비밀번호를 만들까요? 지금 비밀번호는 바로 못 쓰게 되고, 이 회원의 로그인도 모두 끝나요. 임시 비밀번호는 이 화면에서 한 번만 보여요.`)) return;
-    setBusy(true);
+    setResetBusy("temp");
     try {
       const data = await readData<{ password: string; username: string }>(await apiFetch(`/seller-auth/admin/members/${encodeURIComponent(member.id)}/temp-password`, { method: "POST", cache: "no-store" }));
       setTemp(data);
+      setResetOpen(false);
+      setResetSent(null);
       toast.success("임시 비밀번호를 만들었어요. 회원에게 알려 주세요.");
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : "임시 비밀번호를 만들지 못했습니다.");
     } finally {
-      setBusy(false);
+      setResetBusy("");
+    }
+  };
+  const sendResetMail = async () => {
+    if (!window.confirm(`'${title}'(아이디 ${member.username ?? "-"})에게 비밀번호 재설정 메일을 보낼까요? 회원이 메일의 버튼을 눌러 직접 새 비밀번호를 정해요(30분 동안 한 번).`)) return;
+    setResetBusy("mail");
+    try {
+      const data = await readData<{ sent: boolean; email: string; expiresAt: string }>(await apiFetch(`/seller-auth/admin/members/${encodeURIComponent(member.id)}/reset-mail`, { method: "POST", cache: "no-store" }));
+      setResetSent({ email: data.email, expiresAt: data.expiresAt });
+      toast.success("비밀번호 재설정 메일을 보냈어요. 회원에게 메일함(스팸함도)을 확인해 달라고 알려 주세요.");
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "재설정 메일을 보내지 못했습니다.");
+    } finally {
+      setResetBusy("");
     }
   };
   const gender = genderText(member.gender);
@@ -282,15 +352,21 @@ function MemberRow({ member, onChanged, onFind }: { member: SellerAdminMember; o
       </div>
       <dl className="smb-member-facts">
         <div><dt>연락처</dt><dd>{member.phone || member.email ? <>{member.phone && <span>{member.phone}</span>}{member.email && <span>{member.email}</span>}</> : <span className="is-mute">동의 받은 연락처 없음</span>}</dd></div>
-        {local ? (
-          <div><dt>가입 방법</dt><dd>아이디·비밀번호</dd></div>
-        ) : (
-          <div><dt>성별·연령</dt><dd>{gender || age ? [gender, age].filter(Boolean).join(" · ") : <span className="is-mute">-</span>}</dd></div>
-        )}
+        {/* 2026-12-24 "삐뚤빼뚤 — 깔끔하게 맞추자": 모든 줄이 같은 칸 이름(카카오 회원은 성별·연령을 그 아래 작은 글씨로) */}
+        <div>
+          <dt>가입 방법</dt>
+          <dd>
+            <span>{local ? "아이디·비밀번호" : "카카오 1초 가입"}</span>
+            {!local && (gender || age) && <span className="is-mute">{[gender, age].filter(Boolean).join(" · ")}</span>}
+          </dd>
+        </div>
         <div><dt>활동</dt><dd><span>로그인 {count(member.loginCount)}회 · {dateText(member.lastLoginAt, true)}</span><span>키워드 분석 {count(member.keywordCount)}회</span></dd></div>
         <div><dt>가입</dt><dd>{dateText(member.createdAt, true)}</dd></div>
         <GeoFact geo={member.geo} withdrawn={member.status === "withdrawn"} onFind={onFind} />
       </dl>
+      {resetOpen && local && member.status !== "withdrawn" && (
+        <ResetPanel member={member} busy={resetBusy} sent={resetSent} onSend={() => void sendResetMail()} onTemp={() => void makeTemp()} onClose={() => setResetOpen(false)} />
+      )}
       {temp && <TempPasswordBox temp={temp} onClose={() => setTemp(null)} />}
       {member.memo && !editing && <p className="smb-memo"><Pencil size={13} aria-hidden="true" /> {member.memo}</p>}
       {editing && (
@@ -306,7 +382,11 @@ function MemberRow({ member, onChanged, onFind }: { member: SellerAdminMember; o
         {!editing && <button type="button" className="smb-mini" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> 메모</button>}
         {member.status === "active" && <button type="button" className="smb-mini is-danger" disabled={busy} onClick={block}><Ban size={13} aria-hidden="true" /> 이용 막기</button>}
         {member.status === "blocked" && <button type="button" className="smb-mini" disabled={busy} onClick={() => void save({ status: "active" }, "다시 쓸 수 있게 풀었어요.")}><Undo2 size={13} aria-hidden="true" /> 이용 풀기</button>}
-        {local && member.status !== "withdrawn" && <button type="button" className="smb-mini" disabled={busy} onClick={() => void makeTemp()}><KeyRound size={13} aria-hidden="true" /> 임시 비밀번호</button>}
+        {local && member.status !== "withdrawn" && (
+          <button type="button" className={`smb-mini${resetOpen ? " is-on" : ""}`} disabled={busy} aria-expanded={resetOpen} onClick={() => setResetOpen((open) => !open)}>
+            <KeyRound size={13} aria-hidden="true" /> 비밀번호 초기화
+          </button>
+        )}
       </div>
     </li>
   );

@@ -3,8 +3,9 @@
 //   비밀번호 원문은 DB·기록 어디에도 남기지 않고, 이 값은 어떤 API로도 내보내지 않습니다.
 // - 같은 줄에 잇달아 틀린 횟수(failed)와 잠금 끝 시각(lockedUntil), 관리자가 만든 임시 비밀번호인지(temp)를 함께 둡니다.
 // - 가입이 너무 많이 들어오는 곳 막기: "seller_signup_ip:<접속 주소 해시>"에 1시간 동안 가입 수.
+// - 2026-12-24 비밀번호 찾기(seller-password-reset.ts): 1시간 한도 공용 `takeHourlySlot` · 읽은 값 그대로일 때만 바꾸기 `swapPasswordRecord`.
 import { createHash, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual, type ScryptOptions } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "../_core/db";
 import { baljuoraSyncStore } from "../db/schema";
 
@@ -79,8 +80,23 @@ function parseRecord(value: string): PasswordRecord | null {
 export const passwordKey = (memberId: string) => `${PASSWORD_PREFIX}${memberId}`;
 
 export async function readPasswordRecord(memberId: string): Promise<PasswordRecord | null> {
+  return (await readPasswordRow(memberId))?.record ?? null;
+}
+
+/** 저장된 글자 그대로(value)와 읽은 값 — 바꾸기 전 값을 swapPasswordRecord에 넘길 때 */
+export async function readPasswordRow(memberId: string): Promise<{ value: string; record: PasswordRecord } | null> {
   const row = (await getDb().select({ value: baljuoraSyncStore.value }).from(baljuoraSyncStore).where(eq(baljuoraSyncStore.key, passwordKey(memberId))).limit(1))[0];
-  return row ? parseRecord(row.value) : null;
+  const record = row ? parseRecord(row.value) : null;
+  return row && record ? { value: row.value, record } : null;
+}
+
+/** 저장된 값이 expected 그대로일 때만 바꿈(같은 재설정 링크를 두 창에서 동시에 눌러도 한 번만 바뀜) — 바꿨으면 true */
+export async function swapPasswordRecord(memberId: string, expected: string, record: PasswordRecord): Promise<boolean> {
+  const rows = await getDb().update(baljuoraSyncStore)
+    .set({ value: JSON.stringify(record), updatedAt: new Date().toISOString() })
+    .where(and(eq(baljuoraSyncStore.key, passwordKey(memberId)), eq(baljuoraSyncStore.value, expected)))
+    .returning({ key: baljuoraSyncStore.key });
+  return rows.length > 0;
 }
 
 /** 넣기 문(가입 때 회원 줄과 함께 db.batch로) */
@@ -114,10 +130,17 @@ export function makeTempPassword(): string {
   return chars.join("");
 }
 
+/** 접속 주소 열쇠(해시 앞 16자리만 — 접속 주소 자체는 저장하지 않음) */
+export const ipSlotKey = (prefix: string, ip: string) => `${prefix}${createHash("sha256").update(ip).digest("hex").slice(0, 16)}`;
+
 // 가입이 너무 많이 들어오는 곳 막기(접속 주소는 해시 앞 16자리만 저장)
 export async function takeSignupSlot(ip: string | null, now = Date.now()): Promise<boolean> {
   if (!ip) return true;
-  const key = `${SIGNUP_IP_PREFIX}${createHash("sha256").update(ip).digest("hex").slice(0, 16)}`;
+  return takeHourlySlot(ipSlotKey(SIGNUP_IP_PREFIX, ip), SIGNUP_PER_IP_HOUR, now);
+}
+
+/** 1시간에 limit번까지: 이번 시간 수를 하나 올리고 true, 이미 limit번이면 false(가입 · 비밀번호 찾기) */
+export async function takeHourlySlot(key: string, limit: number, now = Date.now()): Promise<boolean> {
   const hour = Math.floor(now / 3_600_000);
   const row = (await getDb().select({ value: baljuoraSyncStore.value }).from(baljuoraSyncStore).where(eq(baljuoraSyncStore.key, key)).limit(1))[0];
   let count = 0;
@@ -127,7 +150,7 @@ export async function takeSignupSlot(ip: string | null, now = Date.now()): Promi
   } catch {
     count = 0;
   }
-  if (count >= SIGNUP_PER_IP_HOUR) return false;
+  if (count >= limit) return false;
   const value = JSON.stringify({ hour, count: count + 1 });
   const updatedAt = new Date(now).toISOString();
   await getDb().insert(baljuoraSyncStore).values({ key, value, updatedAt })

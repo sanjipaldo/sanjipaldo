@@ -75,8 +75,10 @@
 .smb-query { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--w-body); font-size: 13px; font-weight: 700; }
 
 .smb-members { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
-/* 이름 칸을 조금 줄이고 정보 칸(5개)을 넓게(2026-12-21 '가입 지역' 칸) */
-.smb-member { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 2.5fr) auto; align-items: center; gap: 8px 16px; padding: 12px 14px; border: 1px solid var(--w-line); border-radius: 14px; background: #ffffff; }
+/* 이름 칸을 조금 줄이고 정보 칸(5개)을 넓게(2026-12-21 '가입 지역' 칸).
+   2026-12-24 "삐뚤빼뚤 — 깔끔하게 맞추자": 줄마다 따로인 칸 틀이라 버튼 칸(auto)이 버튼 수만큼 넓어지면 이름·정보 칸이 줄마다 옆으로 밀렸어요.
+   → 버튼 칸 폭을 정해(넓은 PC 아래 @media) 모든 줄의 칸이 같은 자리에 서고, 칸 글자는 모두 위에 붙여요(align-items: start). */
+.smb-member { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 2.5fr) auto; align-items: start; gap: 8px 16px; padding: 12px 14px; border: 1px solid var(--w-line); border-radius: 14px; background: #ffffff; }
 .smb-member.is-blocked, .smb-member.is-withdrawn { background: #f7f8f6; }
 .smb-member.is-withdrawn .smb-member-name b { color: var(--w-mute); }
 .smb-member-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -94,7 +96,7 @@
 .smb-chip.is-warn { color: #8a4b00; background: #fff1d6; }
 .smb-chip.is-bad { color: #951b23; background: #fadadc; }
 .smb-chip.is-mute { color: var(--w-mute); }
-/* 칸 5개(2026-12-21 '가입 지역' 더함): 연락처 · 가입 방법(성별·연령) · 활동 · 가입 · 가입 지역 */
+/* 칸 5개(2026-12-21 '가입 지역' 더함): 연락처 · 가입 방법(카카오 회원은 아래 성별·연령) · 활동 · 가입 · 가입 지역 — 모든 줄이 같은 칸 이름 */
 .smb-member-facts { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, .95fr) minmax(0, 1.15fr) minmax(0, .75fr) minmax(0, 1.3fr); gap: 6px 12px; margin: 0; min-width: 0; }
 /* 칸 글자는 위에 붙여요(가입 지역 칸이 길어도 다른 칸 글자가 가운데로 내려가지 않게) */
 .smb-member-facts > div { display: grid; align-content: start; gap: 2px; min-width: 0; }
@@ -197,9 +199,41 @@ html[data-theme="dark"] .smb-temp { border-color: #2f4a1f; background: #18251a; 
 html[data-theme="dark"] .smb-temp-head > svg { color: #9fe870; }
 html[data-theme="dark"] .smb-temp-code { border-color: #4d7a2f; color: #c6f6a3; background: #0f1a12; }
 html[data-theme="dark"] .smb-temp-close:hover { background: #22331d; }
-/* 넓은 PC(1361px~): 버튼(메모 · 이용 막기 · 임시 비밀번호)은 늘 첫 줄 오른쪽 — 메모·임시 비밀번호 칸은 그 아래 줄 전체 */
+/* 비밀번호 초기화(2026-12-24 "비밀번호 초기화 하는것도 있어야 할 것 같고"): 아이디 회원 줄 아래 전체 폭 — 재설정 메일(추천) · 임시 비밀번호 두 카드
+   (PC·태블릿 두 칸 · 휴대폰 한 칸). 임시 비밀번호를 만들면 이 칸은 닫히고 아래 '임시 비밀번호' 칸(.smb-temp)이 보여요. */
+.smb-reset { grid-column: 1 / -1; display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--w-line); border-radius: 12px; background: #f7f9f6; }
+.smb-reset-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--w-ink); font-size: 13.5px; font-weight: 800; }
+.smb-reset-head > svg { flex: none; color: #2c6a0a; }
+.smb-reset-head > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.smb-reset-head small { color: var(--w-mute); font-size: 12px; font-weight: 700; }
+.smb-reset-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.smb-reset-card { display: grid; align-content: start; gap: 7px; min-width: 0; padding: 10px 12px; border: 1px solid var(--w-line); border-radius: 10px; background: #ffffff; }
+.smb-reset-card.is-mail { border-color: #b9dfa0; }
+.smb-reset-card > b { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--w-ink); font-size: 13.5px; }
+.smb-reset-card > b > svg { flex: none; color: #2c6a0a; }
+.smb-reset-card > p { margin: 0; color: var(--w-body); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; word-break: keep-all; }
+.smb-reset-email { color: var(--w-ink); font-weight: 800; word-break: break-all; }
+.smb-reset-card > .smb-reset-sent { display: inline-flex; align-items: center; gap: 4px; color: #2c6a0a; font-weight: 800; }
+.smb-reset-card > .smb-reset-why { color: #b1222a; font-weight: 700; }
+.smb-reset-card > .smb-mini { justify-self: start; }
+.smb-mini.is-primary { border-color: #9fe870; color: #163300; background: #9fe870; }
+.smb-mini.is-on { border-color: #8cc66a; background: #f1fae9; }
+@media (max-width: 720px) {
+  .smb-reset { padding: 10px; }
+  .smb-reset-options { grid-template-columns: minmax(0, 1fr); }
+}
+html[data-theme="dark"] .smb-reset { border-color: #2a3a2c; background: #121a15; }
+html[data-theme="dark"] .smb-reset-head > svg, html[data-theme="dark"] .smb-reset-card > b > svg { color: #9fe870; }
+html[data-theme="dark"] .smb-reset-card.is-mail { border-color: #2f4a1f; }
+html[data-theme="dark"] .smb-reset-card > .smb-reset-sent { color: #9fe870; }
+html[data-theme="dark"] .smb-reset-card > .smb-reset-why { color: #ff9ea4; }
+html[data-theme="dark"] .smb-mini.is-primary { border-color: #9fe870; color: #163300; background: #9fe870; }
+html[data-theme="dark"] .smb-mini.is-on { border-color: #4d7a2f; background: #18251a; }
+/* 넓은 PC(1361px~): 버튼(메모 · 이용 막기 · 비밀번호 초기화)은 늘 첫 줄 오른쪽 폭 240px 칸 — 버튼 수가 달라도 이름·정보 칸이 모든 줄에서 같은 자리.
+   메모·비밀번호 초기화·임시 비밀번호 칸은 그 아래 줄 전체 */
 @media (min-width: 1361px) {
-  .smb-member-actions { grid-column: 3; grid-row: 1; max-width: 240px; }
+  .smb-member { grid-template-columns: minmax(210px, 1fr) minmax(0, 2.5fr) 240px; }
+  .smb-member-actions { grid-column: 3; grid-row: 1; }
 }
 .smb-kakao-wait { margin: 6px 0 0; color: var(--w-body); font-size: 12.5px; line-height: 1.5; }
 

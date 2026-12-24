@@ -3,6 +3,10 @@
 //   POST /signup {username, password, name, email, phone, age14, terms, privacy, marketing}  일반 회원가입 → 바로 로그인(쿠키)
 //   POST /login {username, password}     아이디 로그인(5번 잇달아 틀리면 10분 동안 그 아이디 막음)
 //   PUT  /password {current, next}       내 정보 > 비밀번호 바꾸기(다른 기기 로그인은 끝냄)
+//   POST /password-reset/request {email, username?}  비밀번호 찾기(2026-12-24) — 맞는 아이디 회원(이용 중)이 있으면 가입한 이메일로 재설정 링크
+//                                        (답은 늘 같음 · 접속 주소마다 1시간 5번 · 회원마다 1시간 3통 · 숨은 칸 website)
+//   POST /password-reset/check {token}   재설정 링크 화면(/account/reset#t=…)이 열릴 때 — 쓸 수 있는 링크인지 · 아이디
+//   POST /password-reset {token, password}  새 비밀번호로 바꾸기(30분 · 한 번만) → 잠금 풀림 · 다른 로그인 끝 · 이 기기 로그인(쿠키)
 //   GET  /kakao/start?return=/keyword    카카오 간편 가입·로그인 화면으로(키가 있을 때만, 로그인 뒤 돌아올 경로는 이 사이트 안만)
 //   GET  /kakao/callback                 카카오가 돌려보내는 곳 → 회원 찾기·만들기(두고푸드 채널 친구 관계도) → 쿠키 → 돌아갈 경로#seller-login=결과
 //   POST /kakao/channel-webhook          카카오톡 채널 웹훅(2026-12-20) — 회원이 두고푸드 채널을 추가·차단하면 카카오가 보냄(대표 어드민 키로 확인)
@@ -13,6 +17,7 @@
 //   PUT  /marketing {agreed}             마케팅 수신 켜고 끄기(내 정보)
 //   POST /logout · POST /withdraw        로그아웃 · 회원 탈퇴
 //   관리자: GET /admin/members?filter&provider(all|kakao|local)&q&page&size · PUT /admin/members/:id {status, memo} · POST /admin/members/:id/temp-password(임시 비밀번호, 한 번만 보임)
+//          · POST /admin/members/:id/reset-mail(비밀번호 초기화 → 가입한 이메일로 재설정 링크, 2026-12-24)
 //          · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword, encyclopedia, partner}
 //          · POST /admin/channel-refresh(카카오 회원의 채널 친구 관계를 어드민 키로 다시 확인, 2026-12-20)
 // 관리자 로그인(Better Auth, _core)은 그대로 두고 셀러는 이 경로의 쿠키(doogo_seller, HttpOnly · SameSite=Lax)로만 로그인합니다.
@@ -84,6 +89,7 @@ import {
   type SellerListFilter
 } from "../services/seller-members";
 import { takeSignupSlot } from "../services/seller-passwords";
+import { SELLER_RESET_SENT_MESSAGE, checkSellerPasswordReset, completeSellerPasswordReset, requestSellerPasswordReset, sendAdminResetMail } from "../services/seller-password-reset";
 import { recordSellerGeo, requestGeo } from "../services/seller-geo";
 
 export const sellerAuthRouter = new Hono();
@@ -244,6 +250,49 @@ sellerAuthRouter.put("/password", async (c) => {
   const result = await changeLocalPassword(access.member, parsed.data.current, parsed.data.next, token ? sessionIdOf(token) : null);
   if (!result.ok) return authFailure(c, result);
   return c.json(apiSuccess({ ok: true }));
+});
+
+// 비밀번호 찾기(2026-12-24) — 재설정 링크 토큰은 주소의 # 뒤(서버 기록에 남지 않음)에서 화면이 읽어 POST 본문으로만 보냅니다.
+sellerAuthRouter.post("/password-reset/request", async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
+  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", UNREADY_MESSAGE), 503);
+  const parsed = z.object({ email: z.string().max(300), username: z.string().max(60).optional(), website: z.string().max(200).optional() })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "가입한 이메일을 다시 확인해 주세요."), 400);
+  if (parsed.data.website?.trim()) {
+    console.warn("[seller-auth] password reset blocked (hidden field)");
+    return c.json(apiSuccess({ message: SELLER_RESET_SENT_MESSAGE }));
+  }
+  const result = await requestSellerPasswordReset(parsed.data, clientIp(c));
+  if (!result.ok) return authFailure(c, result);
+  return c.json(apiSuccess({ message: result.message }));
+});
+
+sellerAuthRouter.post("/password-reset/check", async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
+  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", UNREADY_MESSAGE), 503);
+  const parsed = z.object({ token: z.string().max(1000) }).safeParse(await c.req.json().catch(() => null));
+  const result = await checkSellerPasswordReset(parsed.success ? parsed.data.token : "");
+  if (!result.ok) return authFailure(c, result);
+  return c.json(apiSuccess({ username: result.username, expiresAt: result.expiresAt }));
+});
+
+sellerAuthRouter.post("/password-reset", async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
+  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", UNREADY_MESSAGE), 503);
+  const parsed = z.object({ token: z.string().max(1000), password: z.string().max(200) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "새 비밀번호를 써 주세요."), 400);
+  const result = await completeSellerPasswordReset(parsed.data.token, parsed.data.password);
+  if (!result.ok) return authFailure(c, result);
+  await recordSellerGeo(result.member.id, requestGeo((name) => c.req.header(name)), "login");
+  // 다른 회원으로 로그인해 있던 쿠키도 끝내고, 이 기기는 새 비밀번호로 바로 로그인
+  await deleteSellerSession(sellerTokenOf(c)).catch(() => undefined);
+  const session = await createSellerSession(result.member.id);
+  setSessionCookie(c, session.token);
+  return c.json(apiSuccess({ member: sellerMeView(result.member) }));
 });
 
 sellerAuthRouter.get("/kakao/start", async (c) => {
@@ -508,6 +557,15 @@ sellerAuthRouter.post("/admin/members/:id/temp-password", adminRoute, async (c) 
   const result = await issueTempPassword(c.req.param("id") ?? "", c.var.currentUser?.username || c.var.currentUser?.email || "admin");
   if (!result.ok) return c.json(apiFailure(result.status === 404 ? "NOT_FOUND" : "INVALID_INPUT", result.message), result.status);
   return c.json(apiSuccess({ password: result.password, username: result.username }));
+});
+
+// 관리자 '비밀번호 초기화' → 재설정 메일 보내기(2026-12-24): 회원이 링크에서 새 비밀번호를 직접 정함(관리자는 비밀번호를 보지 않음)
+sellerAuthRouter.post("/admin/members/:id/reset-mail", adminRoute, async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", "운영 배포 뒤에 쓸 수 있어요(셀러 회원 표가 아직 없음)."), 503);
+  const result = await sendAdminResetMail(c.req.param("id") ?? "", c.var.currentUser?.username || c.var.currentUser?.email || "admin");
+  if (!result.ok) return authFailure(c, result);
+  return c.json(apiSuccess({ sent: true, email: result.email, expiresAt: result.expiresAt }));
 });
 
 sellerAuthRouter.get("/admin/export", adminRoute, async (c) => {

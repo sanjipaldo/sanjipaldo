@@ -35,6 +35,8 @@ const GuideDemoRender = lazy(() => import("./pages/catalog/GuideDemo").then((mod
 const SupplierCenterRoute = lazy(() => import("./pages/supplier/SupplierCenter").then((module) => ({ default: module.SupplierCenterRoute })));
 // 입점 축하 메일의 아이디·비밀번호 만들기(2026-12-17, 로그인 없이 — 공급사 센터 코드와 따로 받음)
 const SupplierJoinPage = lazy(() => import("./pages/supplier/SupplierJoinPage").then((module) => ({ default: module.SupplierJoinPage })));
+// 셀러 회원 새 비밀번호 정하기(2026-12-24, 비밀번호 재설정 메일의 링크 — 로그인 없이, 공개 화면 틀 없이 한 장)
+const SellerPasswordResetPage = lazy(() => import("./pages/catalog/SellerPasswordResetPage").then((module) => ({ default: module.SellerPasswordResetPage })));
 
 function LazyPage({ children }: { children: ReactNode }) {
   return (
@@ -92,6 +94,7 @@ const App = () => (
           <Route path="/sourcing" element={<SourcingPage />} />
           <Route path="/margin" element={<LazyPage><MarginCalculatorPage /></LazyPage>} />
           <Route path="/keyword" element={<LazyPage><KeywordAnalysisPage /></LazyPage>} />
+          <Route path="/account/reset" element={<Suspense fallback={<div className="admin-loading"><div className="spinner" /><span>화면을 여는 중…</span></div>}><SellerPasswordResetPage /></Suspense>} />
           <Route path="/auth" element={<AdminLoginPage />} />
           <Route path="/admin" element={<AdminLoginPage />} />
           <Route path="/admin/home" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="home" /></AdminGuard>} />

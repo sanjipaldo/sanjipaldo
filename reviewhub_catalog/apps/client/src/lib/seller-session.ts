@@ -10,8 +10,9 @@ import type { SellerSignupField, SellerSignupInput } from "@repo/shared/seller-a
 
 // 로그인 창을 연 까닭(창 첫 줄 글·혜택 줄이 바뀜). 2026-12-19 네 번째 요청: 백과사전·입점 신청도 회원만.
 export type SellerLoginReason = "price" | "keyword" | "menu" | "encyclopedia" | "partner";
-// 로그인 창에서 처음 보여 줄 칸(간편 회원가입 · 로그인)
-export type SellerAuthTab = "join" | "login";
+// 로그인 창에서 처음 보여 줄 칸(간편 회원가입 · 로그인 · 2026-12-24 아이디·비밀번호 찾기)
+export type SellerAuthTab = "join" | "login" | "find";
+const SELLER_AUTH_TABS: SellerAuthTab[] = ["join", "login", "find"];
 export type SellerLoginRequest = { reason: SellerLoginReason; tab?: SellerAuthTab };
 export const SELLER_LOGIN_EVENT = "doogo:seller-login";
 export const SELLER_ACCOUNT_EVENT = "doogo:seller-account";
@@ -101,7 +102,23 @@ export function openSellerLogin(reason: SellerLoginReason = "menu", tab?: Seller
 export function sellerLoginRequestOf(detail: unknown): SellerLoginRequest {
   if (typeof detail === "string") return { reason: detail as SellerLoginReason };
   const value = (detail && typeof detail === "object" ? detail : {}) as Partial<SellerLoginRequest>;
-  return { reason: value.reason ?? "menu", ...(value.tab ? { tab: value.tab } : {}) };
+  return { reason: value.reason ?? "menu", ...(value.tab && SELLER_AUTH_TABS.includes(value.tab) ? { tab: value.tab } : {}) };
+}
+
+// 공개 화면 틀(PageFrame)이 없는 화면(비밀번호 재설정 페이지)에서 로그인 창을 그 칸으로 열 때: 첫 화면 주소 뒤 #seller-open=find
+const SELLER_OPEN_HASH = "seller-open";
+export const sellerOpenHref = (tab: SellerAuthTab, path = "/") => `${path}#${SELLER_OPEN_HASH}=${tab}`;
+
+/** 주소 뒤 #seller-open=… 을 한 번 읽고 지웁니다(SellerAuthHost가 로그인 창을 그 칸으로 엶). */
+export function takeSellerOpenRequest(): SellerAuthTab | null {
+  const match = window.location.hash.match(new RegExp(`^#${SELLER_OPEN_HASH}=([a-z]+)$`));
+  if (!match || !SELLER_AUTH_TABS.includes(match[1] as SellerAuthTab)) return null;
+  try {
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}`);
+  } catch {
+    // 주소를 못 바꿔도 창은 엽니다.
+  }
+  return match[1] as SellerAuthTab;
 }
 
 export function openSellerAccount() {
@@ -206,6 +223,25 @@ export async function sellerLogin(username: string, password: string): Promise<{
 
 export async function changeSellerPassword(current: string, next: string) {
   await authRequest("/seller-auth/password", "PUT", { current, next });
+  await refreshSellerStatus();
+}
+
+// 아이디·비밀번호 찾기(2026-12-24 관리자 요청 "비밀번호 초기화 하는것도 있어야 할 것 같고") ─────────────
+// 로그인 창 '아이디·비밀번호 찾기' → 가입한 이메일로 재설정 링크(/account/reset#t=…, 30분 · 한 번만) → 새 비밀번호 → 이 기기 로그인.
+
+/** 가입한 이메일(+ 아이디, 모르면 비움)로 재설정 메일 — 맞는 회원이 있든 없든 서버의 답은 늘 같습니다. */
+export async function requestSellerPasswordReset(input: { email: string; username?: string; website?: string }): Promise<{ message: string }> {
+  return authRequest<{ message: string }>("/seller-auth/password-reset/request", "POST", input);
+}
+
+/** 재설정 페이지가 처음 열릴 때: 아직 쓸 수 있는 링크인지 + 어느 아이디인지 */
+export async function checkSellerPasswordReset(token: string): Promise<{ username: string; expiresAt: string }> {
+  return authRequest<{ username: string; expiresAt: string }>("/seller-auth/password-reset/check", "POST", { token });
+}
+
+/** 새 비밀번호로 바꾸기 — 서버가 그 회원의 다른 로그인을 모두 끝내고 이 기기만 로그인시킵니다. */
+export async function completeSellerPasswordReset(token: string, password: string): Promise<void> {
+  await authRequest("/seller-auth/password-reset", "POST", { token, password });
   await refreshSellerStatus();
 }
 

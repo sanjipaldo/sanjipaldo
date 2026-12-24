@@ -16,6 +16,9 @@ export const SELLER_EMAIL_MAX = 100;
 /** 비밀번호를 이만큼 잇달아 틀리면 잠깐 로그인을 막습니다. */
 export const SELLER_LOGIN_MAX_FAILS = 5;
 export const SELLER_LOGIN_LOCK_MINUTES = 10;
+/** 비밀번호 찾기(2026-12-24): 재설정 메일의 링크를 이만큼(분) 동안 한 번만 쓸 수 있어요. 링크 화면 주소. */
+export const SELLER_RESET_LINK_MINUTES = 30;
+export const SELLER_RESET_PATH = "/account/reset";
 
 // 두고푸드를 흉내 낼 수 있는 아이디는 막습니다.
 const RESERVED_USERNAMES = new Set([

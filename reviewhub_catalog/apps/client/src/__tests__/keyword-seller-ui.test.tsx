@@ -1,6 +1,6 @@
 // 키워드 분석(/keyword) · 셀러 로그인·회원가입(2026-12-19 카카오 → 2026-12-20 아이디·비밀번호 회원가입 → 같은 날 두 번째 요청: 로그인 창 =
 // 맨 위 카카오 1초 로그인 / 회원가입 · 아이디 로그인이 바로 · 아래 '회원가입하기' — 위 줄 칩·(카카오) 가입 마무리·내 정보·가격 잠금 칸·더보기 회원 칸)
-// · 관리자 '셀러 회원'(임시 비밀번호 포함).
+// · 관리자 '셀러 회원'(비밀번호 초기화 — 재설정 메일 · 임시 비밀번호).
 // 서버는 가짜 fetch로 흉내 냅니다(네이버·카카오에 실제로 묻지 않음).
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -15,6 +15,7 @@ let analyze: (keyword: string) => Response;
 let adminList: SellerAdminListView;
 let meFails = false;
 let partnerAnswer: () => Response;
+let resetMailAnswer: () => Response;
 let signupAnswer: () => Response;
 let loginAnswer: (body: { username: string; password: string }) => Response;
 let takenIds: string[] = [];
@@ -112,6 +113,7 @@ beforeEach(() => {
   calls = [];
   meFails = false;
   partnerAnswer = () => ok({ request: { id: "r1", emailStatus: "sent" } });
+  resetMailAnswer = () => ok({ sent: true, email: "sun@example.com", expiresAt: "2026-12-19T03:30:00.000Z" });
   signupAnswer = () => ok({ member: memberOf() });
   loginAnswer = (body) => (body.password === "sun2026!!" ? ok({ member: memberOf(), temp: false })
     : body.password === "kmnpqr2345" ? ok({ member: memberOf({ tempPassword: true }), temp: true })
@@ -138,6 +140,7 @@ beforeEach(() => {
     if (url.includes("/seller-auth/login") && method === "POST") return loginAnswer(body);
     if (url.includes("/seller-auth/password") && method === "PUT") return ok({ changed: true });
     if (url.includes("/temp-password") && method === "POST") return ok({ password: "kmnpqr2345", username: "haetsal01" });
+    if (url.includes("/reset-mail") && method === "POST") return resetMailAnswer();
     if (url.includes("/seller-auth/admin/channel-refresh") && method === "POST") {
       return ok({ members: 2, checked: 2, added: 2, blocked: 0, none: 0, changed: 1, unknown: 0, checkedAt: "2026-12-19T03:00:00.000Z" });
     }
@@ -689,7 +692,7 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
     const first = memberRow("김셀러");
     expect(first.textContent).toContain("해남농부");
     expect(first.textContent).toContain("카카오");
-    expect(within(first).queryByRole("button", { name: /임시 비밀번호/ })).toBeNull();
+    expect(within(first).queryByRole("button", { name: /임시 비밀번호|비밀번호 초기화/ })).toBeNull();
     expect(first.textContent).toContain("010-1234-5678");
     expect(first.textContent).toContain("여성 · 30대");
     expect(first.textContent).toContain("채널 친구");
@@ -723,17 +726,75 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
     await waitFor(() => expect(memberRow("새셀러").textContent).toContain("과일 위주"));
   });
 
-  it("아이디 회원 '임시 비밀번호'(확인) → POST …/temp-password · 비밀번호는 이 화면에서 한 번만(닫으면 사라짐)", async () => {
+  it("아이디 회원 '비밀번호 초기화' → 두 가지(재설정 메일 추천 · 임시 비밀번호) · 임시 비밀번호(확인) → POST …/temp-password · 한 번만 보임", async () => {
     const confirm = vi.fn<(message?: string) => boolean>(() => true);
     vi.stubGlobal("confirm", confirm);
     await renderAdmin();
     await screen.findByText("김햇살");
-    fireEvent.click(within(memberRow("김햇살")).getByRole("button", { name: /임시 비밀번호/ }));
+    const toggle = within(memberRow("김햇살")).getByRole("button", { name: /비밀번호 초기화/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const panel = memberRow("김햇살").querySelector(".smb-reset") as HTMLElement;
+    expect(panel.textContent).toContain("재설정 메일 보내기");
+    expect(panel.textContent).toContain("추천");
+    expect(panel.textContent).toContain("sun@example.com");
+    expect(panel.textContent).toContain("30분 동안 한 번");
+    expect(panel.textContent).toContain("임시 비밀번호 만들기");
+    fireEvent.click(within(panel).getByRole("button", { name: /임시 비밀번호 만들기/ }));
     expect(confirm.mock.calls.at(-1)?.[0]).toContain("아이디 haetsal01");
     await waitFor(() => expect(calls.find((call) => call.method === "POST" && call.url.includes("/admin/members/m4/temp-password"))).toBeTruthy());
     await waitFor(() => expect(memberRow("김햇살").querySelector(".smb-temp-code")?.textContent).toBe("kmnpqr2345"));
+    expect(memberRow("김햇살").querySelector(".smb-reset")).toBeNull();
+    expect(calls.some((call) => call.url.includes("/reset-mail"))).toBe(false);
     fireEvent.click(within(memberRow("김햇살")).getByRole("button", { name: "임시 비밀번호 닫기" }));
     expect(memberRow("김햇살").querySelector(".smb-temp")).toBeNull();
+  });
+
+  it("'재설정 메일 보내기'(확인) → POST …/reset-mail · 보냈어요(몇 시까지) · 다시 보내기 · 취소하면 안 보냄 · 실패하면 알림", async () => {
+    const confirm = vi.fn<(message?: string) => boolean>(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await renderAdmin();
+    await screen.findByText("김햇살");
+    fireEvent.click(within(memberRow("김햇살")).getByRole("button", { name: /비밀번호 초기화/ }));
+    const panel = () => memberRow("김햇살").querySelector(".smb-reset") as HTMLElement;
+    fireEvent.click(within(panel()).getByRole("button", { name: /메일 보내기/ }));
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain("재설정 메일");
+    expect(calls.some((call) => call.url.includes("/reset-mail"))).toBe(false);
+    confirm.mockReturnValue(true);
+    fireEvent.click(within(panel()).getByRole("button", { name: /메일 보내기/ }));
+    await waitFor(() => expect(calls.filter((call) => call.method === "POST" && call.url.includes("/admin/members/m4/reset-mail"))).toHaveLength(1));
+    await waitFor(() => expect(panel().querySelector(".smb-reset-sent")?.textContent).toContain("보냈어요"));
+    expect(panel().querySelector(".smb-reset-sent")?.textContent).toMatch(/\d{2}:\d{2}까지/);
+    resetMailAnswer = () => fail(429, "TOO_MANY_REQUESTS", "이 회원에게는 1시간에 3통까지 보낼 수 있어요. 조금 뒤에 다시 보내 주세요.");
+    fireEvent.click(within(panel()).getByRole("button", { name: /다시 보내기/ }));
+    await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/members/m4/reset-mail"))).toHaveLength(2));
+    await waitFor(() => expect(within(panel()).getByRole("button", { name: /다시 보내기/ }).hasAttribute("disabled")).toBe(false));
+    expect(panel().querySelector(".smb-reset-sent")?.textContent).toContain("보냈어요");
+    fireEvent.click(within(panel()).getByRole("button", { name: "비밀번호 초기화 닫기" }));
+    expect(memberRow("김햇살").querySelector(".smb-reset")).toBeNull();
+  });
+
+  it("이메일이 없는 아이디 회원 · 이용이 막힌 아이디 회원은 메일 버튼을 막고 까닭 · 탈퇴 회원은 버튼 없음", async () => {
+    adminList = listView({
+      members: [
+        adminMember({ id: "m5", provider: "local", username: "noemail01", nickname: null, name: "메일없음", email: null, phone: "010-3333-4444", gender: null, ageRange: null }),
+        adminMember({ id: "m6", provider: "local", username: "blocked01", nickname: null, name: "막힌아이디", email: "blocked@example.com", status: "blocked", gender: null, ageRange: null }),
+        adminMember({ id: "m7", provider: "local", username: "gone0001", nickname: null, name: "탈퇴아이디", email: "gone@example.com", status: "withdrawn", gender: null, ageRange: null })
+      ]
+    });
+    await renderAdmin();
+    await screen.findByText("메일없음");
+    fireEvent.click(within(memberRow("메일없음")).getByRole("button", { name: /비밀번호 초기화/ }));
+    const noMail = memberRow("메일없음").querySelector(".smb-reset") as HTMLElement;
+    expect(within(noMail).getByRole("button", { name: /메일 보내기/ }).hasAttribute("disabled")).toBe(true);
+    expect(noMail.textContent).toContain("가입한 이메일이 없어");
+    expect(within(noMail).getByRole("button", { name: /임시 비밀번호 만들기/ }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(within(memberRow("막힌아이디")).getByRole("button", { name: /비밀번호 초기화/ }));
+    const blocked = memberRow("막힌아이디").querySelector(".smb-reset") as HTMLElement;
+    expect(within(blocked).getByRole("button", { name: /메일 보내기/ }).hasAttribute("disabled")).toBe(true);
+    expect(blocked.textContent).toContain("이용 풀기");
+    expect(within(memberRow("탈퇴아이디")).queryByRole("button", { name: /비밀번호 초기화/ })).toBeNull();
   });
 
   it("가격 잠금 스위치(확인) → PUT /seller-auth/admin/settings {prices:true} · 키워드 잠금 끄기 → {keyword:false}", async () => {

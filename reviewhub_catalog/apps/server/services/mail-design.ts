@@ -91,6 +91,8 @@ export type MailDocumentInput = {
   cta: string;
   /** 아래 안내의 가운데 줄(자동으로 보내는 메일이라는 안내) */
   autoLine: string;
+  /** 아래 안내의 마지막 줄(없으면 정산 메일 문구 '금액이 다르거나 궁금한 점이 있으면 …', 2026-12-24 비밀번호 재설정 메일은 따로) */
+  replyLine?: string;
 };
 
 /** 메일 전체(머리 · 로고 · 제목 · 기간 · 인사말 · 카드 · 안내 · 버튼 · 아래 안내) */
@@ -121,7 +123,7 @@ ${input.cta}
 <div style="height:1px;line-height:1px;font-size:1px;background:#d9dde2;margin-bottom:18px">&nbsp;</div>
 <p style="margin:0;font-size:13px;line-height:1.75;color:${COLOR.faint};word-break:keep-all">· 두고푸드에서 보내는 메일은 <a href="mailto:${DEFAULT_PARTNER_NOTIFY_TO}" style="color:#3182f6;text-decoration:underline">${DEFAULT_PARTNER_NOTIFY_TO}</a> 주소를 사용해요. 비슷한 주소로 온 메일은 주의해 주세요.</p>
 <p style="margin:4px 0 0;font-size:13px;line-height:1.75;color:${COLOR.faint};word-break:keep-all">· ${h(input.autoLine)}</p>
-<p style="margin:4px 0 0;font-size:13px;line-height:1.75;color:${COLOR.faint};word-break:keep-all">· 금액이 다르거나 궁금한 점이 있으면 <b style="color:${COLOR.mute}">이 메일에 답장</b>해 주세요.</p>
+<p style="margin:4px 0 0;font-size:13px;line-height:1.75;color:${COLOR.faint};word-break:keep-all">· ${input.replyLine ? h(input.replyLine) : `금액이 다르거나 궁금한 점이 있으면 <b style="color:${COLOR.mute}">이 메일에 답장</b>해 주세요.`}</p>
 <p style="margin:14px 0 0;font-size:12.5px;line-height:1.6;color:${COLOR.pale}">(주) 두고홀딩스 · DOOGO FOOD · <a href="${SITE_URL}" style="color:${COLOR.pale};text-decoration:underline">doogofood.site</a></p>
 </td></tr>
 </table></td></tr></table></body></html>`;
