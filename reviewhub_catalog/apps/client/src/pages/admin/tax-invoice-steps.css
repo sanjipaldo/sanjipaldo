@@ -1,0 +1,83 @@
+/* 세금계산서 화면 '할 일' 카드 · '발행 전 준비 · 확인' 묶음 · 접은 안내(2026-12-24 관리자 요청 "레이아웃이 너무 복잡해서 무엇을 어떻게 해야 할지
+ * 모르겠다"). 칸 틀·색 변수는 tax-invoice-sections.css 의 .tix-sec 그대로(data-sec="steps" = 기본 초록). PC는 세 단계가 한 줄, 900px 아래는
+ * 한 단계씩 쌓고, 휴대폰은 버튼을 단계 아래 한 줄 전체로. 다크 모드 값은 맨 아래. */
+
+.tix-steps-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.tix-step { display: grid; grid-template-columns: 34px minmax(0, 1fr); grid-template-rows: 1fr auto; gap: 10px 12px; min-width: 0; padding: 14px; border: 1px solid rgba(14, 15, 12, .16); border-radius: 16px; background: var(--w-canvas, #fff); }
+.tix-step.is-todo { border-color: rgba(47, 111, 228, .5); background: #f5f8ff; box-shadow: inset 0 0 0 1px rgba(47, 111, 228, .2); }
+.tix-step.is-warn { border-color: rgba(214, 102, 12, .5); background: #fff8f0; }
+.tix-step-num { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; color: #4b5563; background: #eef0f2; font-size: 15px; font-weight: 850; }
+.tix-step-num.is-ok { color: #0d6a30; background: #dcf5e4; }
+.tix-step-num.is-todo { color: #fff; background: #2f6fe4; }
+.tix-step-num.is-warn { color: #9a3412; background: #ffe6d5; }
+.tix-step-body { display: grid; align-content: start; gap: 4px; min-width: 0; }
+.tix-step-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tix-step-top em { color: var(--w-mute, #868685); font-size: 12px; font-style: normal; font-weight: 800; }
+.tix-step-state { display: inline-flex; align-items: center; min-height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 850; white-space: nowrap; }
+.tix-step-state.is-ok { color: #0d6a30; background: #dcf5e4; }
+.tix-step-state.is-todo { color: #fff; background: #2f6fe4; }
+.tix-step-state.is-warn { color: #9a3412; background: #ffe6d5; }
+.tix-step-state.is-wait { color: #4b5563; background: #eef0f2; }
+.tix-step-body strong { color: var(--w-ink, #0e0f0c); font-size: 15.5px; font-weight: 850; letter-spacing: -.02em; line-height: 1.35; }
+.tix-step-status { color: var(--w-ink, #0e0f0c); font-size: 13.5px; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
+.tix-step.is-warn .tix-step-status { color: #9a3412; }
+.tix-step-body small { color: var(--w-mute, #6b6d6a); font-size: 12.5px; line-height: 1.55; }
+.tix-page .tix-step-action { grid-column: 1 / -1; justify-self: start; min-height: 38px; padding: 0 14px; font-size: 13px; }
+.tix-page .tix-step-action.primary-action { border-radius: 999px; background: #163300; color: #9fe870; font-weight: 800; }
+
+/* 맨 아래 '발행 준비' 한 줄: 공급자 정보 · 바로빌 연결 — 막히면 빨간 띠 */
+.tix-steps-prep { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 12px; border-radius: 14px; background: var(--w-soft-2, #f2f4f1); font-size: 13px; }
+.tix-steps-prep.is-blocked { background: #fdf0f0; box-shadow: inset 0 0 0 1px rgba(208, 50, 56, .35); }
+.tix-steps-prep-label { color: var(--w-body, #454745); font-weight: 850; }
+.tix-prep-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 10px; border-radius: 999px; background: #fff; font-weight: 750; }
+.tix-prep-chip.is-ok { color: #0d6a30; }
+.tix-prep-chip.is-warn { color: #b42a2f; }
+.tix-prep-chip.is-wait { color: #6b6d6a; }
+.tix-steps-prep-link { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 4px 2px; border: 0; color: var(--w-ink, #0e0f0c); background: transparent; font-size: 13px; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.tix-steps-prep.is-blocked .tix-steps-prep-link { color: #b42a2f; }
+
+/* '발행 전 준비 · 확인' 묶음: 머리 한 줄 + 칸들(불러오기 · 발주오라 비교 · 공급자 정보 · 바로빌 연결) */
+.tix-prep { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; padding-top: 6px; }
+.tix-prep-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 0 4px; }
+.tix-page .tix-prep-head h2 { margin: 0; color: var(--w-ink, #0e0f0c); font-size: 16px; font-weight: 850; letter-spacing: -.02em; }
+.tix-prep-head p { margin: 0; color: var(--w-mute, #6b6d6a); font-size: 12.5px; }
+.tix-anchor { min-width: 0; scroll-margin-top: 84px; }
+.tix-page [id^="tix-go-"] { scroll-margin-top: 84px; }
+
+/* 접은 발주오라 비교 칸: 머리 아래 선 없이 */
+.tix-page .tbc.is-folded .tix-sec-head { padding-bottom: 0; border-bottom: 0; }
+.tix-page .tbc-open { min-height: 36px; padding: 0 12px; font-size: 12.5px; }
+
+/* 접는 '발행 순서 자세히' */
+.tix-page .tix-howto.sa-settings ol { display: grid; margin-top: 14px; }
+.tix-page .tix-howto .sa-settings-toggle small { white-space: normal; }
+
+@media (max-width: 900px) {
+  .tix-steps-list { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .tix-step { grid-template-rows: auto; }
+}
+@media (max-width: 720px) {
+  .tix-step { padding: 12px; gap: 8px 10px; grid-template-columns: 30px minmax(0, 1fr); }
+  .tix-step-num { width: 30px; height: 30px; font-size: 14px; }
+  .tix-page .tix-step-action { justify-self: stretch; justify-content: center; min-height: 42px; }
+  /* 끝난 단계는 휴대폰에서 짧게(설명 숨김 · 작은 버튼) — 할 일 · 확인 필요 단계가 먼저 눈에 들어오게 */
+  .tix-step.is-ok .tix-step-body small { display: none; }
+  .tix-page .tix-step.is-ok .tix-step-action { justify-self: start; min-height: 36px; padding: 0 12px; font-size: 12.5px; }
+  .tix-steps-prep-link { margin-left: 0; }
+}
+
+html[data-theme="dark"] .tix-step { border-color: rgba(238, 242, 247, .14); background: #18202c; }
+html[data-theme="dark"] .tix-step.is-todo { border-color: rgba(120, 169, 255, .5); background: #1f2a3f; box-shadow: none; }
+html[data-theme="dark"] .tix-step.is-warn { border-color: rgba(251, 146, 60, .45); background: #2c2219; }
+html[data-theme="dark"] .tix-step-body strong, html[data-theme="dark"] .tix-step-status, html[data-theme="dark"] .tix-page .tix-prep-head h2 { color: #eef2f7; }
+html[data-theme="dark"] .tix-step.is-warn .tix-step-status { color: #fdba74; }
+html[data-theme="dark"] .tix-step-num, html[data-theme="dark"] .tix-step-state.is-wait { color: #cbd5e1; background: #273142; }
+html[data-theme="dark"] .tix-step-num.is-ok, html[data-theme="dark"] .tix-step-state.is-ok { color: #86efac; background: #1b4634; }
+html[data-theme="dark"] .tix-step-num.is-warn, html[data-theme="dark"] .tix-step-state.is-warn { color: #fdba74; background: #46301f; }
+html[data-theme="dark"] .tix-steps-prep { background: #18202c; }
+html[data-theme="dark"] .tix-steps-prep.is-blocked { background: #33232a; }
+html[data-theme="dark"] .tix-prep-chip { background: #141b26; }
+html[data-theme="dark"] .tix-prep-chip.is-ok { color: #86efac; }
+html[data-theme="dark"] .tix-prep-chip.is-warn, html[data-theme="dark"] .tix-steps-prep.is-blocked .tix-steps-prep-link { color: #fca5a5; }
+html[data-theme="dark"] .tix-steps-prep-link { color: #eef2f7; }
+

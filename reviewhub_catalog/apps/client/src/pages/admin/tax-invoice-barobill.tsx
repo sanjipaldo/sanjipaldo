@@ -84,7 +84,10 @@ function summaryOf(status: BarobillStatusView): { text: string; blocked: boolean
   return { text: parts.join(" · "), blocked: false };
 }
 
-export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number }) {
+/** 세금계산서 화면 맨 위 '할 일' 카드에 보낼 바로빌 준비 상태(2026-12-24 화면 단순화) */
+export type BarobillReadyState = { ready: boolean; env: BarobillStatusView["env"]; text: string };
+
+export function BarobillConnectionCard({ refreshKey = 0, onState }: { refreshKey?: number; onState?: (state: BarobillReadyState) => void }) {
   const [status, setStatus] = useState<BarobillStatusView | null>(null);
   const [loadError, setLoadError] = useState("");
   const [open, setOpen] = useState(false);
@@ -98,12 +101,14 @@ export function BarobillConnectionCard({ refreshKey = 0 }: { refreshKey?: number
     setStatus(next);
     setDraft(next.settings);
     setLoadError("");
+    const summary = summaryOf(next);
+    onState?.({ ready: !summary.blocked, env: next.env, text: summary.text });
     // 처음 열 때 준비가 안 됐으면 펼쳐서 할 일을 보여 줌(그 뒤에는 관리자가 접고 펼친 대로)
     if (!openedOnce.current) {
       openedOnce.current = true;
       setOpen(!next.ready);
     }
-  }, []);
+  }, [onState]);
 
   const load = useCallback(async (refresh: boolean) => {
     try {

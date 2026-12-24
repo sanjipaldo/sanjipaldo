@@ -3,7 +3,7 @@
 // 읽어 둔 것)와 DB센터 세금계산서 금액을 견주고, 다르면 까닭(달을 넘긴 취소·반품 · 매출전표 · 주문대기 · 예전 줄)을 보여 줍니다.
 // 서버 services/seller-settlement.ts(GET /api/baljuora/admin/tax-invoices/baljuora-check?month=) · 공용 packages/shared/src/seller-settlement.ts
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Scale } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, Scale } from "lucide-react";
 import { SELLER_CHECK_STATUS_LABELS, sellerCheckReasonText, type SellerCheckReason, type SellerCheckRow, type SellerCheckView } from "@repo/shared/seller-settlement";
 import { apiFetch } from "@/lib/api";
 import { ListPager, useListPaging } from "@/components/list-paging";
@@ -59,10 +59,25 @@ function CheckRow({ row, month, readable }: { row: SellerCheckRow; month: string
   );
 }
 
-export function TaxInvoiceBaljuoraCheck({ month }: { month: string }) {
+/** 세금계산서 화면 맨 위 '할 일' 카드에 보낼 비교 요약(2026-12-24 화면 단순화) */
+export type BaljuoraCheckSummary = { month: string; readable: boolean; rows: number; same: number; explained: number; differs: number };
+
+/**
+ * collapsible(2026-12-24 관리자 요청 "세금계산서 화면이 복잡해 무엇을 해야 할지 모르겠다"): 세금계산서 화면에서는 머리와 숫자만 보이고
+ * '자세히 보기'로 펼쳐요. 발주오라와 다른 곳(확인 필요)이 있으면 처음부터 펼쳐 둬요.
+ */
+export function TaxInvoiceBaljuoraCheck({ month, collapsible = false, openKey = 0, onSummary }: {
+  month: string;
+  collapsible?: boolean;
+  /** 바뀌면(위 '할 일' 카드의 '비교 보기') 펼침 */
+  openKey?: number;
+  onSummary?: (summary: BaljuoraCheckSummary) => void;
+}) {
   const [view, setView] = useState<SellerCheckView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showSame, setShowSame] = useState(false);
+  const [open, setOpen] = useState(!collapsible);
+  useEffect(() => { if (openKey > 0) setOpen(true); }, [openKey]);
   useEffect(() => {
     let alive = true;
     setView(null);
@@ -71,13 +86,17 @@ export function TaxInvoiceBaljuoraCheck({ month }: { month: string }) {
     void (async () => {
       try {
         const data = await readData<SellerCheckView>(await apiFetch(`/baljuora/admin/tax-invoices/baljuora-check?month=${month}`, { silent: true }));
-        if (alive) setView(data);
+        if (!alive) return;
+        setView(data);
+        const readable = Boolean(data.readAt && data.complete && data.fieldsOk && !data.error);
+        onSummary?.({ month, readable, rows: data.rows.length, same: data.totals.same, explained: data.totals.explained, differs: data.totals.differs });
+        if (collapsible && readable && data.totals.differs > 0) setOpen(true);
       } catch (caught) {
         if (alive) setError(caught instanceof Error ? caught.message : "발주오라 비교를 불러오지 못했어요.");
       }
     })();
     return () => { alive = false; };
-  }, [month]);
+  }, [month, collapsible, onSummary]);
 
   const readable = Boolean(view && view.readAt && view.complete && view.fieldsOk && !view.error);
   const notSame = useMemo(() => (view ? view.rows.filter((row) => row.status !== "same") : []), [view]);
@@ -85,16 +104,22 @@ export function TaxInvoiceBaljuoraCheck({ month }: { month: string }) {
   const listed = showSame && view ? view.rows : notSame;
   const paging = useListPaging(listed, "doogo:tax-check-page-size");
 
-  const aside = view && readable ? (
+  const summary = view && readable ? (
     <div className="tbc-summary" aria-label="비교 결과">
       <span className="is-same"><b>{view.totals.same.toLocaleString("ko-KR")}</b>곳 같음</span>
       <span className="is-explained"><b>{view.totals.explained.toLocaleString("ko-KR")}</b>곳 까닭 확인</span>
       <span className={view.totals.differs > 0 ? "is-differs" : ""}><b>{view.totals.differs.toLocaleString("ko-KR")}</b>곳 확인 필요</span>
     </div>
   ) : null;
+  const toggle = collapsible ? (
+    <button type="button" className="outline-button tbc-open" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
+      {open ? "접기" : "자세히 보기"}<ChevronDown size={15} className={open ? "sa-rotate" : ""} aria-hidden="true" />
+    </button>
+  ) : null;
+  const aside = summary || toggle ? <>{summary}{toggle}</> : null;
 
   return (
-    <section className="admin-card tix-sec tbc" data-sec="check" aria-label="발주오라 매출처 정산과 비교">
+    <section className={`admin-card tix-sec tbc${collapsible && !open ? " is-folded" : ""}`} data-sec="check" aria-label="발주오라 매출처 정산과 비교">
       <TixSectionHead
         icon={Scale}
         tag="확인"
@@ -104,7 +129,7 @@ export function TaxInvoiceBaljuoraCheck({ month }: { month: string }) {
       />
       {error && <p className="tbc-note is-error" role="alert">{error}</p>}
       {!view && !error && <p className="tbc-note">발주오라 숫자와 견주는 중…</p>}
-      {view && (
+      {view && open && (
         <>
           <div className="tbc-meta">
             {view.readAt
