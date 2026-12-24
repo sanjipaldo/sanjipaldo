@@ -5,7 +5,7 @@
 // - 가입이 너무 많이 들어오는 곳 막기: "seller_signup_ip:<접속 주소 해시>"에 1시간 동안 가입 수.
 // - 2026-12-24 비밀번호 찾기(seller-password-reset.ts): 1시간 한도 공용 `takeHourlySlot` · 읽은 값 그대로일 때만 바꾸기 `swapPasswordRecord`.
 import { createHash, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual, type ScryptOptions } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "../_core/db";
 import { baljuoraSyncStore } from "../db/schema";
 
@@ -100,6 +100,22 @@ export async function swapPasswordRecord(memberId: string, expected: string, rec
 }
 
 /** 넣기 문(가입 때 회원 줄과 함께 db.batch로) */
+/**
+ * 관리자 '셀러 회원' 목록: 관리자가 초기화한 임시 비밀번호를 아직 바꾸지 않은 회원(2026-12-24 '임시 비밀번호 · 변경 전' 표시).
+ * 해시는 읽기만 하고 내보내지 않습니다. 회원 수만큼 한 번에(쪽마다 100명 안) 읽습니다.
+ */
+export async function readTempPasswordFlags(memberIds: string[]): Promise<Set<string>> {
+  const flagged = new Set<string>();
+  const ids = [...new Set(memberIds.filter(Boolean))];
+  if (!ids.length) return flagged;
+  const rows = await getDb().select({ key: baljuoraSyncStore.key, value: baljuoraSyncStore.value }).from(baljuoraSyncStore)
+    .where(inArray(baljuoraSyncStore.key, ids.map(passwordKey)));
+  for (const row of rows) {
+    if (parseRecord(String(row.value))?.temp === true) flagged.add(String(row.key).slice(PASSWORD_PREFIX.length));
+  }
+  return flagged;
+}
+
 export function insertPasswordRecord(memberId: string, record: PasswordRecord) {
   return getDb().insert(baljuoraSyncStore).values({ key: passwordKey(memberId), value: JSON.stringify(record), updatedAt: record.updatedAt || new Date().toISOString() });
 }

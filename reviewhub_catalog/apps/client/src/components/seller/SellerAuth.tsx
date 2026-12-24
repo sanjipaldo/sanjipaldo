@@ -5,6 +5,8 @@
 // 또는 · 기존 회원이신가요?(아이디·비밀번호 로그인) · '회원가입하기' → 회원가입 화면(뒤로 · 카카오로 1초 회원가입 · 아이디 가입 칸 · 동의).
 // 2026-12-24 관리자 요청 "비밀번호 초기화 하는것도 있어야 할 것 같고": 로그인 칸 아래 '아이디·비밀번호 찾기' → 찾기 화면(가입한 이메일 → 맞는 회원이
 // 있으면 아이디와 재설정 링크를 메일로, 답은 늘 같음). 링크를 연 화면은 pages/catalog/SellerPasswordResetPage.tsx(/account/reset).
+// 같은 날 두 번째 요청 "초기화하면 임시 비밀번호로 들어온 위탁셀러에게 비밀번호를 바꾸라는 팝업 → 셀러가 최종 변경": 관리자가 비밀번호를 초기화해
+// 임시 비밀번호로 로그인하면 닫을 수 없는 '새 비밀번호를 정해 주세요' 창(SellerTempPasswordGate)이 다른 창보다 먼저 뜹니다.
 // - SellerHeaderChip: 공개 화면 위 줄 '로그인' · (카카오) 가입 마무리 · 내 정보(성함)
 // - SellerAuthHost: 공개 화면 틀(PageFrame)에 한 번 — 로그인·회원가입 창 · (카카오) 가입 마무리 창 · 내 정보 창 · 결과 알림
 // - PriceLockedBlock: 가격 잠금일 때 가격 자리에 '로그인하고 가격 보기' · SellerJoinActions: 잠금 화면 '로그인 / 회원가입' 버튼
@@ -55,6 +57,7 @@ import {
   sellerLogin,
   sellerLoginRequestOf,
   sellerLogout,
+  sellerMustChangePassword,
   sellerSignup,
   sellerStatusNow,
   sellerWithdraw,
@@ -82,18 +85,53 @@ export function KakaoSymbol({ size = 18 }: { size?: number }) {
   );
 }
 
-function SellerSheet({ titleId, onClose, className, children }: { titleId: string; onClose: () => void; className?: string; children: ReactNode }) {
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]):not([hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// 닫을 수 없는 창에서 Tab이 뒤 화면으로 나가지 않게(맨 끝 ↔ 맨 앞으로 돎)
+function keepFocusInside(box: HTMLElement, event: KeyboardEvent) {
+  const items = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((item) => item.getAttribute("tabindex") !== "-1");
+  if (!items.length) {
+    event.preventDefault();
+    box.focus();
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement;
+  const inside = active instanceof Node && active !== box && box.contains(active);
+  if (event.shiftKey && (!inside || active === first)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (!inside || active === last)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+// 창 틀(PC 가운데 · 휴대폰 아래에서 올라오는 시트). locked면 닫을 수 없습니다 — 닫기 단추·Esc·바깥 누르기 없음, Tab도 창 안에서만
+// (임시 비밀번호로 로그인했을 때 '새 비밀번호를 정해 주세요' 창).
+function SellerSheet({ titleId, onClose, className, locked = false, children }: { titleId: string; onClose: () => void; className?: string; locked?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
-  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  const lockedRef = useRef(locked);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    lockedRef.current = locked;
+  }, [onClose, locked]);
   useEffect(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     ref.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" && event.key !== "Tab") return;
       const dialogs = Array.from(document.querySelectorAll('[aria-modal="true"]'));
-      if (dialogs[dialogs.length - 1] === ref.current) onCloseRef.current();
+      const box = ref.current;
+      if (!box || dialogs[dialogs.length - 1] !== box) return;
+      if (event.key === "Tab") {
+        if (lockedRef.current) keepFocusInside(box, event);
+        return;
+      }
+      if (!lockedRef.current) onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -102,9 +140,9 @@ function SellerSheet({ titleId, onClose, className, children }: { titleId: strin
     };
   }, []);
   return createPortal(
-    <div className="seller-sheet-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className={`seller-sheet-backdrop${locked ? " is-locked" : ""}`} onMouseDown={(event) => { if (!locked && event.target === event.currentTarget) onClose(); }}>
       <div ref={ref} className={`seller-sheet${className ? ` ${className}` : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
-        <button type="button" className="seller-sheet-close" onClick={onClose} aria-label="닫기"><X size={18} aria-hidden="true" /></button>
+        {!locked && <button type="button" className="seller-sheet-close" onClick={onClose} aria-label="닫기"><X size={18} aria-hidden="true" /></button>}
         {children}
       </div>
     </div>,
@@ -768,10 +806,10 @@ function SellerConsentSheet({ status, onClose }: { status: SellerStatusView; onC
   );
 }
 
-// 내 정보 > 비밀번호 바꾸기(아이디 가입 회원만) — 임시 비밀번호로 들어왔으면 처음부터 펼침
-function PasswordChangeBox({ username, temp }: { username: string; temp: boolean }) {
+// 내 정보 > 비밀번호 바꾸기(아이디 가입 회원만). 임시 비밀번호로 들어온 동안은 '새 비밀번호를 정해 주세요' 창이 먼저 떠서 여기를 쓰지 않습니다.
+function PasswordChangeBox({ username }: { username: string }) {
   const base = useId();
-  const [open, setOpen] = useState(temp);
+  const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [next2, setNext2] = useState("");
@@ -809,8 +847,8 @@ function PasswordChangeBox({ username, temp }: { username: string; temp: boolean
   }
   return (
     <form className="seller-password-box" onSubmit={(event) => void submit(event)} noValidate>
-      <b>{temp ? "새 비밀번호로 바꿔 주세요" : "비밀번호 바꾸기"}</b>
-      <SellerField id={`${base}-current`} label={temp ? "받은 임시 비밀번호" : "지금 비밀번호"}>
+      <b>비밀번호 바꾸기</b>
+      <SellerField id={`${base}-current`} label="지금 비밀번호">
         <PasswordInput id={`${base}-current`} value={current} onChange={(value) => { setCurrent(value); setError(null); }} autoComplete="current-password" />
       </SellerField>
       <SellerField id={`${base}-next`} label="새 비밀번호" hint="영문·숫자·특수문자 중 두 가지 이상, 8자 이상">
@@ -821,10 +859,83 @@ function PasswordChangeBox({ username, temp }: { username: string; temp: boolean
       </SellerField>
       {error && <p className="seller-form-error" role="alert">{error}</p>}
       <div className="seller-password-actions">
-        {!temp && <button type="button" className="seller-text-button" onClick={() => { setOpen(false); setError(null); }}>그만두기</button>}
+        <button type="button" className="seller-text-button" onClick={() => { setOpen(false); setError(null); }}>그만두기</button>
         <button type="submit" className="seller-primary-button" disabled={busy}>{busy ? "바꾸는 중…" : "비밀번호 바꾸기"}</button>
       </div>
     </form>
+  );
+}
+
+// 임시 비밀번호로 로그인한 동안(2026-12-24 관리자 요청 "초기 비밀번호는 다시 비밀번호 변경하라고 팝업창이 뜨고, 위탁셀러가 비번을 최종 변경"):
+// 닫을 수 없는 '새 비밀번호를 정해 주세요' 창. 받은 임시 비밀번호는 다시 묻지 않습니다(서버가 임시 기록이면 지금 비밀번호 확인을 건너뜀 —
+// 임시 비밀번호와 같은 새 비밀번호는 서버가 거절). 바꾸면 다른 기기의 로그인은 끝나고 상태를 새로 받아 창이 닫혀요. 로그아웃만 따로 할 수 있어요.
+function SellerTempPasswordGate({ username, onDone }: { username: string; onDone: () => void }) {
+  const titleId = useId();
+  const base = useId();
+  const firstRef = useRef<HTMLInputElement | null>(null);
+  const [next, setNext] = useState("");
+  const [next2, setNext2] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<null | "save" | "logout">(null);
+  useEffect(() => {
+    // PC(마우스)는 바로 쓸 수 있게 첫 칸에 커서 · 휴대폰은 자판이 안내를 가리지 않게 그대로(창 틀이 창에 초점을 둠)
+    if (window.matchMedia?.("(pointer: fine)")?.matches) firstRef.current?.focus({ preventScroll: true });
+  }, []);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const problem = sellerPasswordProblem(next, username) ?? (next !== next2 ? "새 비밀번호가 서로 달라요." : null);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setBusy("save");
+    setError(null);
+    try {
+      await changeSellerPassword("", next);
+      toast.success("새 비밀번호로 바꿨어요. 다음부터 새 비밀번호로 로그인해 주세요.");
+      onDone();
+    } catch (failure) {
+      setError(errorMessage(failure, "비밀번호를 바꾸지 못했어요. 잠시 뒤 다시 시도해 주세요."));
+      setBusy(null);
+    }
+  };
+  const logout = async () => {
+    if (busy) return;
+    setBusy("logout");
+    try {
+      await sellerLogout();
+      reloadForSellerChange("logout");
+    } catch (failure) {
+      toast.error(errorMessage(failure));
+      setBusy(null);
+    }
+  };
+  return (
+    <SellerSheet titleId={titleId} onClose={() => undefined} locked className="seller-temp-gate">
+      <span className="seller-temp-badge"><KeyRound size={15} aria-hidden="true" /> 임시 비밀번호로 로그인했어요</span>
+      <h2 id={titleId}>새 비밀번호를 정해 주세요</h2>
+      <p className="seller-sheet-lead">계속하려면 직접 정한 비밀번호로 바꿔 주세요. 다음부터는 새 비밀번호로 로그인해요.</p>
+      <p className="seller-temp-id"><UserRound size={16} aria-hidden="true" /><span>아이디</span><b>{username}</b></p>
+      <form className="seller-auth-form" onSubmit={(event) => void submit(event)} noValidate>
+        {/* 비밀번호 저장 프로그램이 어느 아이디의 새 비밀번호인지 알게 */}
+        <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
+        <SellerField id={`${base}-next`} label="새 비밀번호" hint="영문·숫자·특수문자 중 두 가지 이상, 8자 이상">
+          <PasswordInput id={`${base}-next`} inputRef={(element) => { firstRef.current = element; }} value={next} onChange={(value) => { setNext(value); setError(null); }} autoComplete="new-password" placeholder="8자 이상" />
+        </SellerField>
+        <SellerField id={`${base}-next2`} label="새 비밀번호 확인">
+          <PasswordInput id={`${base}-next2`} value={next2} onChange={(value) => { setNext2(value); setError(null); }} autoComplete="new-password" placeholder="한 번 더 써 주세요" />
+        </SellerField>
+        {error && <p className="seller-form-error" role="alert">{error}</p>}
+        <button type="submit" className="seller-primary-button" disabled={busy !== null}>{busy === "save" ? "바꾸는 중…" : "새 비밀번호로 바꾸기"}</button>
+      </form>
+      <div className="seller-temp-foot">
+        <span>새 비밀번호로 바꾸면 이 창이 닫혀요.</span>
+        <button type="button" className="seller-text-button" onClick={() => void logout()} disabled={busy !== null}>
+          <LogOut size={14} aria-hidden="true" /> {busy === "logout" ? "로그아웃하는 중…" : "로그아웃"}
+        </button>
+      </div>
+    </SellerSheet>
   );
 }
 
@@ -854,9 +965,6 @@ function SellerAccountSheet({ status, onClose }: { status: SellerStatusView; onC
           <p>{local && member.username ? `아이디 ${member.username}` : "카카오로 가입"}{joined && <small> · {joined} 가입</small>}</p>
         </div>
       </div>
-      {member.tempPassword && (
-        <p className="seller-temp-note" role="note"><ShieldCheck size={16} aria-hidden="true" /> 임시 비밀번호로 로그인했어요. 아래에서 새 비밀번호로 바꿔 주세요.</p>
-      )}
       {(member.email || member.phone) && (
         <dl className="seller-account-info">
           {member.phone && <div><dt>휴대폰</dt><dd>{member.phone}</dd></div>}
@@ -879,7 +987,7 @@ function SellerAccountSheet({ status, onClose }: { status: SellerStatusView; onC
           <span aria-hidden="true" />
         </button>
       </div>
-      {local && member.username && <PasswordChangeBox username={member.username} temp={member.tempPassword} />}
+      {local && member.username && <PasswordChangeBox username={member.username} />}
       <SellerChannelLine status={status} />
       <button type="button" className="seller-outline-button" disabled={busy !== null} onClick={() => void run("logout", async () => {
         await sellerLogout();
@@ -988,7 +1096,6 @@ export function SellerMenuCard({ onPick }: { onPick: () => void }) {
 const RESULT_TOASTS: Record<string, { kind: "success" | "info" | "error"; text: string }> = {
   ok: { kind: "success", text: "로그인했어요. 공급가·키워드 분석·백과사전을 모두 볼 수 있어요." },
   joined: { kind: "success", text: "가입을 마쳤어요! 이제 공급가·키워드 분석·백과사전을 볼 수 있어요." },
-  temp: { kind: "info", text: "임시 비밀번호로 로그인했어요. 위 '내 정보'에서 새 비밀번호로 바꿔 주세요." },
   cancel: { kind: "info", text: "카카오 로그인을 그만뒀어요." },
   blocked: { kind: "error", text: "이용이 막힌 계정이에요. 두고푸드에 문의해 주세요." },
   expired: { kind: "error", text: "로그인 시간이 지났어요. 한 번 더 눌러 주세요." },
@@ -1013,12 +1120,20 @@ export function SellerAuthHost() {
   const [consentOpen, setConsentOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const welcome = useRef(false);
-  const tempNote = useRef(false);
+  // 임시 비밀번호로 로그인한 동안은 '새 비밀번호를 정해 주세요' 창만(2026-12-24). 새 비밀번호로 바꾸면 상태를 새로 받지 못했어도 닫히게 tempDone.
+  // 창이 떠 있는 동안 들어온 다른 창 열기 요청은 버립니다(바꾼 뒤 갑자기 뜨지 않게).
+  const [tempDone, setTempDone] = useState(false);
+  const tempUsername = !tempDone && sellerMustChangePassword(status) ? status?.member?.username ?? null : null;
+  const gateOpen = useRef(false);
+  useEffect(() => {
+    gateOpen.current = tempUsername !== null;
+  }, [tempUsername]);
   // 다른 화면(비밀번호 재설정 페이지의 '비밀번호 찾기 다시 하기')에서 주소 #seller-open=find 로 왔으면 상태를 받은 뒤 그 칸으로 엶
   const openRequest = useRef<SellerAuthTab | null>(null);
 
   useEffect(() => {
     const onLogin = (event: Event) => {
+      if (gateOpen.current) return;
       const request = sellerLoginRequestOf((event as CustomEvent<unknown>).detail);
       // 화면을 다시 그리기 전에도 맞게(입점 신청이 상태를 새로 받은 바로 뒤에 부를 때) 가게의 지금 값을 읽습니다.
       const current = sellerStatusNow();
@@ -1026,7 +1141,9 @@ export function SellerAuthHost() {
       else if (current?.member) setAccountOpen(true);
       else setLogin(request);
     };
-    const onAccount = () => setAccountOpen(true);
+    const onAccount = () => {
+      if (!gateOpen.current) setAccountOpen(true);
+    };
     window.addEventListener(SELLER_LOGIN_EVENT, onLogin);
     window.addEventListener(SELLER_ACCOUNT_EVENT, onAccount);
     const result = takeSellerLoginResult();
@@ -1034,7 +1151,6 @@ export function SellerAuthHost() {
     else if (result) showResultToast(result);
     const note = takeSellerNote();
     if (note) showResultToast(note);
-    if (note === "temp") tempNote.current = true;
     const open = takeSellerOpenRequest();
     if (open) openRequest.current = open;
     return () => {
@@ -1043,17 +1159,13 @@ export function SellerAuthHost() {
     };
   }, []);
 
-  // 카카오에서 처음 가입하고 돌아오면 가입 마무리 창을 바로 엽니다. 임시 비밀번호로 들어왔으면 내 정보(비밀번호 바꾸기)를 엽니다.
+  // 카카오에서 처음 가입하고 돌아오면 가입 마무리 창을 바로 엽니다.
   useEffect(() => {
     if (!status) return;
     if (welcome.current) {
       welcome.current = false;
       if (status.member && !status.member.consented) setConsentOpen(true);
       else if (status.member) showResultToast("ok");
-    }
-    if (tempNote.current) {
-      tempNote.current = false;
-      if (status.member?.tempPassword) setAccountOpen(true);
     }
   }, [status]);
 
@@ -1064,6 +1176,19 @@ export function SellerAuthHost() {
     if (!status?.member) setLogin({ reason: "menu", tab });
   }, [status, failed]);
 
+  if (tempUsername) {
+    return (
+      <SellerTempPasswordGate
+        username={tempUsername}
+        onDone={() => {
+          setTempDone(true);
+          setLogin(null);
+          setConsentOpen(false);
+          setAccountOpen(false);
+        }}
+      />
+    );
+  }
   return (
     <>
       {login && <SellerLoginSheet reason={login.reason} initialTab={login.tab} status={status} onClose={() => setLogin(null)} />}

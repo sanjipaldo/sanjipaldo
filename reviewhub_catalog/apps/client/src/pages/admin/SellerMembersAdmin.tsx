@@ -2,7 +2,7 @@
 // 위탁셀러 관리하는 회원 메뉴를 따로 · 1초 회원가입을 해야 프로그램을 쓰게 · 나중에 카카오 친구 수를 늘리고 가입한 DB를 홍보에 쓰려고",
 // 2026-12-20 "카카오 대신 일반 회원가입 — 아이디·비밀번호 / 이메일 / 성함 / 핸드폰 번호"):
 // ① 공개 화면 잠금(가격·백과사전·입점 신청·키워드 분석은 회원만) ② 회원 목록(검색·상태 탭·이용 막기/풀기·메모 · 아이디 가입 회원은
-// 임시 비밀번호 — 한 번만 보임) ③ 마케팅 수신 동의 회원 엑셀 ④ 최근 7일 셀러들이 많이 본 키워드 ⑤ 카카오 1초 로그인 연결(같은 날 두 번째 요청 —
+// 비밀번호 초기화 — 아래 ⑩) ③ 마케팅 수신 동의 회원 엑셀 ④ 최근 7일 셀러들이 많이 본 키워드 ⑤ 카카오 1초 로그인 연결(같은 날 두 번째 요청 —
 // 로그인 창 맨 위 '카카오 1초 로그인 / 회원가입' 버튼이 이 키로 작동, 키 전에는 누르면 '준비 중' 안내)
 // ⑥ 두고푸드 카카오톡 채널 친구(같은 날 다음 요청 "1초 회원가입을 하는 순간 두고푸드 카카오 채널 친구가 자동으로" — 숫자 카드·'채널 친구' 탭 ·
 // 카카오 칸의 채널 웹훅 주소·마지막 알림 · '채널 친구 다시 확인')
@@ -12,13 +12,17 @@
 // ⑨ 카카오 아이콘 · 가입 방법 나누기(2026-12-24 "카카오로 가입하면 카카오 아이콘으로 · 카카오 로그인과 일반 회원을 분류할 수 있는 장치"):
 // 카카오 회원 줄은 '카카오' 글자 대신 카카오톡 아이콘(관리자가 준 그림 `public/assets/brand/kakaotalk-icon.webp`) · 목록 위 '가입 방법'
 // 전체 · 카카오 · 아이디(상태 탭·찾기와 함께 걸림 — 서버 `provider`, 숫자는 지금 상태 탭 안에서 셈).
-// ⑩ 비밀번호 초기화(2026-12-24 "비밀번호 초기화 하는것도 있어야 할 것 같고"): 아이디 회원 줄 '비밀번호 초기화' → 두 가지 중 고름
-// — 재설정 메일 보내기(추천: 가입한 이메일로 30분 동안 한 번 쓰는 링크, 회원이 직접 새 비밀번호 · 관리자는 비밀번호를 보지 않음) ·
-// 임시 비밀번호 만들기(예전 그대로, 이 화면에서 한 번만 보임). 회원 스스로는 로그인 창 '아이디·비밀번호 찾기'.
-// 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/members/:id/temp-password · /admin/members/:id/reset-mail ·
+// ⑩ 비밀번호 초기화(2026-12-24 "비밀번호 초기화 하는것도 있어야 할 것 같고" → 같은 날 두 번째 "임시 비밀번호를 누르면 그 메일로 전송 ·
+// 마스터에서 쉽게 초기화 · 나온 임시 비밀번호를 CS에게 복붙 · 위탁셀러는 첫 로그인 때 새 비밀번호 팝업"): 아이디 회원 줄 '비밀번호 초기화' →
+// 확인 창(누구인지·무엇이 바뀌는지) → 새 임시 비밀번호(이 창에서 한 번만 보임 · 복사) + 가입한 이메일로 보낸 결과 + CS 안내 문구(복사).
+// 회원이 임시 비밀번호로 로그인하면 닫을 수 없는 '새 비밀번호를 정해 주세요' 창(SellerAuth.tsx `SellerTempPasswordGate`) — 그 전까지 줄에
+// '임시 비밀번호 · 변경 전' 칩. 회원 스스로는 로그인 창 '아이디·비밀번호 찾기'(재설정 메일).
+// ⑪ 회원 목록 다시 설계(같은 날 두 번째 "삐뚤빼뚤"): 넓은 PC는 머리 줄 + 표처럼 같은 칸(회원 · 연락처 · 가입 · 활동 · 가입 지역 · 관리),
+// 좁으면 카드(이름 · 버튼 / 칸 4개). 버튼은 모든 줄이 3자리(메모 · 이용 막기/풀기 · 비밀번호 초기화) — 쓸 수 없는 자리는 회색 글자로 비워 둠.
+// 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/members/:id/temp-password ·
 // /admin/export · /admin/settings · /admin/channel-refresh(관리자만).
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Ban, BellRing, CheckCircle2, ClipboardCopy, Download, ExternalLink, Globe2, KeyRound, Lock, Mail, MapPin, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, Users, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, Ban, BellRing, CheckCircle2, ClipboardCopy, Download, ExternalLink, Globe2, KeyRound, Lock, MailCheck, MailWarning, MailX, MapPin, MessageCircle, Pencil, RefreshCw, Search, ShieldCheck, Undo2, UserRound, Users } from "lucide-react";
 import { toast } from "sonner";
 import {
   SELLER_MEMBER_STATUS_LABELS,
@@ -29,9 +33,12 @@ import {
   type SellerProviderFilter
 } from "@repo/shared/keyword-analysis";
 import type { SellerGeoSummary, SellerGeoView, SellerMemberGeo } from "@repo/shared/seller-geo";
+import type { SellerTempMailStatus, SellerTempPasswordView } from "@repo/shared/seller-account";
 import { apiFetch } from "@/lib/api";
+import { sellerOpenHref } from "@/lib/seller-session";
 import { Icon3D } from "@/components/icon3d/Icon3D";
 import { ListPager } from "@/components/list-paging";
+import { AdminSheetModal } from "./admin-sheet-modal";
 import "./seller-members-admin.css";
 
 type Filter = "all" | "active" | "pending" | "marketing" | "channel" | "blocked" | "withdrawn";
@@ -128,18 +135,136 @@ function GateSwitch({ checked, busy, title, description, onChange }: { checked: 
   );
 }
 
-// 아이디 가입 회원이 비밀번호를 잊었을 때: 관리자가 임시 비밀번호를 만들어 회원에게 알려 줌(이 화면에서 한 번만 보임 — 서버는 암호화한 값만 저장)
-function TempPasswordBox({ temp, onClose }: { temp: { password: string; username: string }; onClose: () => void }) {
+// 비밀번호 초기화 결과 — 가입한 이메일로 보냈는지(서버 `SellerTempMailStatus`, 보내지 못해도 비밀번호는 이미 바뀜)
+type MailTone = "good" | "warn" | "bad";
+// "가입한 이메일(sun@example.com)로" — 주소 끝 글자와 상관없이 '로'가 맞게
+const mailTo = (email: string) => (email ? `가입한 이메일(${email})` : "가입한 이메일");
+const MAIL_RESULT: Record<SellerTempMailStatus, { tone: MailTone; text: (email: string) => string }> = {
+  sent: { tone: "good", text: (email) => `${mailTo(email)}로 임시 비밀번호를 보냈어요. 메일이 안 보이면 스팸함도 확인해 달라고 알려 주세요.` },
+  "no-email": { tone: "warn", text: () => "가입한 이메일이 없어 메일은 보내지 않았어요. 아래 안내 문구를 복사해 회원에게 직접 전해 주세요." },
+  unconfigured: { tone: "warn", text: () => "메일 보내기 설정(RESEND_API_KEY 또는 SMTP_USER·SMTP_PASS)이 없어 메일은 보내지 않았어요. 아래 안내 문구를 복사해 직접 전해 주세요." },
+  blocked: { tone: "warn", text: () => "이용이 막힌 회원이라 메일은 보내지 않았어요. '이용 풀기'를 한 뒤 아래 안내 문구를 전해 주세요." },
+  limited: { tone: "warn", text: () => "이 회원에게 1시간 동안 보낼 수 있는 메일(3통)을 다 써서 메일은 보내지 않았어요. 아래 안내 문구를 복사해 직접 전해 주세요." },
+  failed: { tone: "bad", text: (email) => `${mailTo(email)}로 메일을 보내지 못했어요. 아래 안내 문구를 복사해 직접 전해 주세요.` }
+};
+const MAIL_ICONS: Record<MailTone, typeof MailCheck> = { good: MailCheck, warn: MailWarning, bad: MailX };
+
+// CS가 카카오톡·문자에 그대로 붙여 넣는 안내 문구(로그인 창이 바로 열리는 주소 — 공개 화면 SellerAuthHost가 #seller-open=login을 읽음)
+const SITE_ORIGIN = "https://doogofood.site";
+function csMessage(view: SellerTempPasswordView) {
+  return [
+    "[두고푸드 DB센터] 임시 비밀번호 안내",
+    `아이디: ${view.username}`,
+    `임시 비밀번호: ${view.password}`,
+    "",
+    "두고푸드 DB센터(doogofood.site)에서 위 아이디와 임시 비밀번호로 로그인해 주세요.",
+    `바로 가기: ${SITE_ORIGIN}${sellerOpenHref("login")}`,
+    "로그인하면 새 비밀번호를 정하는 창이 떠요. 새 비밀번호로 바꾼 뒤부터는 그 비밀번호로 로그인하시면 돼요.",
+    "임시 비밀번호는 다른 사람에게 알려 주지 마세요."
+  ].join("\n");
+}
+
+// 비밀번호 초기화 창(2026-12-24 두 번째 요청): ① 확인 — 누구인지 · 무엇이 바뀌는지(지금 비밀번호·로그인 끝 · 메일 · 첫 로그인 새 비밀번호 창)
+// ② 결과 — 임시 비밀번호(이 창에서 한 번만 보임 — 서버는 암호화한 값만 저장) · 메일 결과 · CS 안내 문구. 페이지가 들고 있어 목록을 새로 읽어도 그대로
+function SellerResetModal({ member, onClose, onDone }: { member: SellerAdminMember; onClose: () => void; onDone: (memberId: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<SellerTempPasswordView | null>(null);
+  const copyRef = useRef<HTMLButtonElement>(null);
+  const title = member.name || member.nickname || "이름 없음";
+  const email = member.email?.trim() ?? "";
+  const blocked = member.status === "blocked";
+  const willMail = Boolean(email) && !blocked;
+  useEffect(() => { if (result) copyRef.current?.focus(); }, [result]);
+  const close = () => { if (!busy) onClose(); };
+  const reset = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const data = await readData<SellerTempPasswordView>(await apiFetch(`/seller-auth/admin/members/${encodeURIComponent(member.id)}/temp-password`, { method: "POST", cache: "no-store", silent: true }));
+      setResult(data);
+      onDone(member.id);
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "비밀번호를 초기화하지 못했어요.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (result) {
+    const mail = result.mail && MAIL_RESULT[result.mail.status];
+    const MailIcon = mail ? MAIL_ICONS[mail.tone] : null;
+    const message = csMessage(result);
+    return (
+      <AdminSheetModal
+        kicker="비밀번호 초기화 완료"
+        title="임시 비밀번호를 만들었어요"
+        className="smb-reset-modal"
+        onClose={onClose}
+        footer={<button type="button" className="primary-action" onClick={onClose}>확인했어요</button>}
+      >
+        <div className="smb-temp-card">
+          <div className="smb-temp-line">
+            <span>아이디</span>
+            <code>{result.username}</code>
+            <button type="button" className="smb-mini" aria-label="아이디 복사" onClick={() => void copy(result.username, "아이디")}><ClipboardCopy size={13} aria-hidden="true" /> 복사</button>
+          </div>
+          <div className="smb-temp-line is-password">
+            <span>임시 비밀번호</span>
+            <code>{result.password}</code>
+            <button ref={copyRef} type="button" className="smb-mini" aria-label="임시 비밀번호 복사" onClick={() => void copy(result.password, "임시 비밀번호")}><ClipboardCopy size={13} aria-hidden="true" /> 복사</button>
+          </div>
+        </div>
+        {mail && MailIcon && (
+          <p className={`smb-mail-result is-${mail.tone}`} role="status">
+            <MailIcon size={16} aria-hidden="true" />
+            <span>{mail.text(result.mail.email ?? "")}</span>
+          </p>
+        )}
+        <section className="smb-cs" aria-label="CS 안내 문구">
+          <div className="smb-cs-head"><b>CS 안내 문구</b><small>카카오톡·문자에 그대로 붙여 넣으세요</small></div>
+          <pre className="smb-cs-text">{message}</pre>
+          <button type="button" className="smb-mini" onClick={() => void copy(message, "안내 문구")}><ClipboardCopy size={13} aria-hidden="true" /> 안내 문구 복사</button>
+        </section>
+        <p className="smb-reset-note"><AlertTriangle size={14} aria-hidden="true" /> 이 창을 닫으면 임시 비밀번호를 다시 볼 수 없어요. 잃어버리면 '비밀번호 초기화'를 한 번 더 하면 돼요(새 임시 비밀번호).</p>
+      </AdminSheetModal>
+    );
+  }
+
+  const mailLine = blocked
+    ? "이용이 막힌 회원이라 메일은 보내지 않아요. 메일로 보내려면 먼저 '이용 풀기'를 해 주세요."
+    : email ? `${mailTo(email)}로 임시 비밀번호를 보내요.` : "가입한 이메일이 없어 메일은 보내지 않아요. 다음 화면의 안내 문구를 복사해 직접 전해 주세요.";
   return (
-    <div className="smb-temp" role="status">
-      <div className="smb-temp-head">
-        <KeyRound size={15} aria-hidden="true" />
-        <span>임시 비밀번호 <code className="smb-temp-code">{temp.password}</code> <small>아이디 {temp.username}</small></span>
-        <button type="button" className="smb-mini" onClick={() => void copy(temp.password, "임시 비밀번호")}><ClipboardCopy size={13} aria-hidden="true" /> 복사</button>
-        <button type="button" className="smb-temp-close" onClick={onClose} aria-label="임시 비밀번호 닫기"><X size={15} aria-hidden="true" /></button>
+    <AdminSheetModal
+      kicker="비밀번호 초기화"
+      title={`${title} 회원 비밀번호를 초기화할까요?`}
+      className="smb-reset-modal"
+      onClose={close}
+      footer={(
+        <>
+          <button type="button" className="outline-button" onClick={close} disabled={busy}>취소</button>
+          <button type="button" className="primary-action" onClick={() => void reset()} disabled={busy}>
+            <KeyRound size={15} aria-hidden="true" /> {busy ? "초기화하는 중…" : willMail ? "초기화하고 메일 보내기" : "초기화하기"}
+          </button>
+        </>
+      )}
+    >
+      <div className="smb-reset-who">
+        <span className="smb-avatar" aria-hidden="true">{title.slice(0, 1)}</span>
+        <div>
+          <b>{`${title} 회원`}</b>
+          <dl>
+            <div><dt>아이디</dt><dd><code>{member.username ?? "-"}</code></dd></div>
+            <div><dt>이메일</dt><dd>{email || <span className="smb-reset-mute">가입한 이메일 없음</span>}</dd></div>
+            <div><dt>상태</dt><dd>{SELLER_MEMBER_STATUS_LABELS[member.status]}</dd></div>
+          </dl>
+        </div>
       </div>
-      <small>회원에게 전화나 카카오톡으로 알려 주세요. 이 칸을 닫으면 다시 볼 수 없어요(다시 만들면 새 비밀번호). 회원이 로그인하면 새 비밀번호로 바꾸라고 안내해요.</small>
-    </div>
+      <ul className="smb-reset-steps">
+        <li><KeyRound size={16} aria-hidden="true" /><span>새 임시 비밀번호(10자리)를 만들어요. 지금 비밀번호는 바로 못 쓰고, 로그인된 기기도 모두 로그아웃돼요.</span></li>
+        <li className={willMail ? "" : "is-warn"}>{willMail ? <MailCheck size={16} aria-hidden="true" /> : <MailWarning size={16} aria-hidden="true" />}<span>{mailLine}</span></li>
+        <li><ShieldCheck size={16} aria-hidden="true" /><span>회원이 임시 비밀번호로 로그인하면 새 비밀번호를 정하는 창이 떠요. 새 비밀번호로 바꿀 때까지 그 창은 닫히지 않아요.</span></li>
+      </ul>
+    </AdminSheetModal>
   );
 }
 
@@ -221,64 +346,19 @@ function GeoSummary({ geo, active, onFind }: { geo: SellerGeoSummary; active: st
   );
 }
 
-// 아이디 회원 '비밀번호 초기화'(2026-12-24): 재설정 메일(추천) · 임시 비밀번호 두 가지를 한 칸에서 고름
-const clockText = (iso: string) => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-};
-
-function ResetPanel({ member, busy, sent, onSend, onTemp, onClose }: {
+// 회원 한 줄(2026-12-24 두 번째 "삐뚤빼뚤 — 다시 설계"): 이름 칸 · 칸 4개(연락처 · 가입 · 활동 · 가입 지역) · 버튼 3자리.
+// 버튼 자리는 모든 줄이 같고(쓸 수 없는 자리는 회색 글자), 비밀번호 초기화는 페이지의 창(SellerResetModal)으로 엶
+function MemberRow({ member, onChanged, onFind, onReset }: {
   member: SellerAdminMember;
-  busy: "" | "mail" | "temp";
-  sent: { email: string; expiresAt: string } | null;
-  onSend: () => void;
-  onTemp: () => void;
-  onClose: () => void;
+  onChanged: (member: SellerAdminMember) => void;
+  onFind: (query: string) => void;
+  onReset: (member: SellerAdminMember) => void;
 }) {
-  const mailBlock = member.status === "blocked"
-    ? "이용이 막힌 회원이에요. 먼저 '이용 풀기'를 해 주세요."
-    : !member.email ? "가입한 이메일이 없어 보낼 수 없어요. 임시 비밀번호를 만들어 주세요." : "";
-  return (
-    <section className="smb-reset" aria-label={`${member.username ?? "회원"} 비밀번호 초기화`}>
-      <div className="smb-reset-head">
-        <KeyRound size={15} aria-hidden="true" />
-        <span>비밀번호 초기화 <small>아이디 {member.username ?? "-"}</small></span>
-        <button type="button" className="smb-temp-close" onClick={onClose} aria-label="비밀번호 초기화 닫기"><X size={15} aria-hidden="true" /></button>
-      </div>
-      <div className="smb-reset-options">
-        <div className="smb-reset-card is-mail">
-          <b><Mail size={14} aria-hidden="true" /> 재설정 메일 보내기 <em className="smb-chip is-good">추천</em></b>
-          <p>
-            {member.email ? <>가입한 이메일 <span className="smb-reset-email">{member.email}</span>로 </> : "가입한 이메일로 "}
-            30분 동안 한 번 쓸 수 있는 링크를 보내요. 회원이 직접 새 비밀번호를 정하고, 그 전까지 지금 비밀번호는 그대로예요.
-          </p>
-          {sent && <p className="smb-reset-sent" role="status"><CheckCircle2 size={13} aria-hidden="true" /> 보냈어요 · {clockText(sent.expiresAt)}까지 쓸 수 있어요</p>}
-          {mailBlock && <p className="smb-reset-why">{mailBlock}</p>}
-          <button type="button" className="smb-mini is-primary" disabled={Boolean(busy) || Boolean(mailBlock)} onClick={onSend}>
-            <Mail size={13} aria-hidden="true" /> {busy === "mail" ? "보내는 중…" : sent ? "다시 보내기" : "메일 보내기"}
-          </button>
-        </div>
-        <div className="smb-reset-card is-temp">
-          <b><KeyRound size={14} aria-hidden="true" /> 임시 비밀번호 만들기</b>
-          <p>이메일을 못 받는 회원에게 — 임시 비밀번호를 이 화면에 한 번 보여 드려요. 전화·카카오톡으로 알려 주세요. 지금 비밀번호와 이 회원의 로그인은 바로 끝나요.</p>
-          <button type="button" className="smb-mini" disabled={Boolean(busy)} onClick={onTemp}>
-            <KeyRound size={13} aria-hidden="true" /> {busy === "temp" ? "만드는 중…" : "임시 비밀번호 만들기"}
-          </button>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function MemberRow({ member, onChanged, onFind }: { member: SellerAdminMember; onChanged: (member: SellerAdminMember) => void; onFind: (query: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [memo, setMemo] = useState(member.memo ?? "");
   const [busy, setBusy] = useState(false);
-  const [temp, setTemp] = useState<{ password: string; username: string } | null>(null);
-  const [resetOpen, setResetOpen] = useState(false);
-  const [resetBusy, setResetBusy] = useState<"" | "mail" | "temp">("");
-  const [resetSent, setResetSent] = useState<{ email: string; expiresAt: string } | null>(null);
   const local = member.provider === "local";
+  const withdrawn = member.status === "withdrawn";
   useEffect(() => { setMemo(member.memo ?? ""); }, [member.memo]);
   const save = async (body: { status?: "active" | "blocked"; memo?: string | null }, done: string) => {
     setBusy(true);
@@ -302,33 +382,9 @@ function MemberRow({ member, onChanged, onFind }: { member: SellerAdminMember; o
     if (!window.confirm(`'${title === "이름 없음" ? "이 회원" : title}'의 이용을 막을까요? 바로 로그아웃되고 다시 로그인할 수 없어요(가격·키워드 분석도 못 봐요).`)) return;
     void save({ status: "blocked" }, "이용을 막았어요.");
   };
-  const makeTemp = async () => {
-    if (!window.confirm(`'${title}'(아이디 ${member.username ?? "-"})의 임시 비밀번호를 만들까요? 지금 비밀번호는 바로 못 쓰게 되고, 이 회원의 로그인도 모두 끝나요. 임시 비밀번호는 이 화면에서 한 번만 보여요.`)) return;
-    setResetBusy("temp");
-    try {
-      const data = await readData<{ password: string; username: string }>(await apiFetch(`/seller-auth/admin/members/${encodeURIComponent(member.id)}/temp-password`, { method: "POST", cache: "no-store" }));
-      setTemp(data);
-      setResetOpen(false);
-      setResetSent(null);
-      toast.success("임시 비밀번호를 만들었어요. 회원에게 알려 주세요.");
-    } catch (failure) {
-      toast.error(failure instanceof Error ? failure.message : "임시 비밀번호를 만들지 못했습니다.");
-    } finally {
-      setResetBusy("");
-    }
-  };
-  const sendResetMail = async () => {
-    if (!window.confirm(`'${title}'(아이디 ${member.username ?? "-"})에게 비밀번호 재설정 메일을 보낼까요? 회원이 메일의 버튼을 눌러 직접 새 비밀번호를 정해요(30분 동안 한 번).`)) return;
-    setResetBusy("mail");
-    try {
-      const data = await readData<{ sent: boolean; email: string; expiresAt: string }>(await apiFetch(`/seller-auth/admin/members/${encodeURIComponent(member.id)}/reset-mail`, { method: "POST", cache: "no-store" }));
-      setResetSent({ email: data.email, expiresAt: data.expiresAt });
-      toast.success("비밀번호 재설정 메일을 보냈어요. 회원에게 메일함(스팸함도)을 확인해 달라고 알려 주세요.");
-    } catch (failure) {
-      toast.error(failure instanceof Error ? failure.message : "재설정 메일을 보내지 못했습니다.");
-    } finally {
-      setResetBusy("");
-    }
+  const closeMemo = () => {
+    setEditing(false);
+    setMemo(member.memo ?? "");
   };
   const gender = genderText(member.gender);
   const age = ageText(member.ageRange);
@@ -345,48 +401,54 @@ function MemberRow({ member, onChanged, onFind }: { member: SellerAdminMember; o
               ? <em className="smb-chip is-local">아이디 {member.username ?? "-"}</em>
               : <em className="smb-provider-badge is-kakao" title="카카오 1초 가입 회원"><KakaoTalkIcon size={20} /><span className="sr-only">카카오 가입</span></em>}
             {member.status === "active" && !member.consented && <em className="smb-chip is-warn">가입 마무리 전</em>}
+            {local && member.tempPassword && !withdrawn && <em className="smb-chip is-temp" title="관리자가 초기화한 임시 비밀번호로 아직 새 비밀번호를 정하지 않았어요">임시 비밀번호 · 변경 전</em>}
             {member.marketingAgreed && <em className="smb-chip is-good">마케팅 동의{member.marketingAgreedAt ? ` ${dateText(member.marketingAgreedAt)}` : ""}</em>}
             {channel && <em className={`smb-chip is-${channel.tone}`}>{channel.label}</em>}
           </span>
         </div>
       </div>
+      {/* 칸 4개는 모든 줄이 같은 틀(넓은 PC는 목록 위 머리 줄과 같은 자리) */}
       <dl className="smb-member-facts">
         <div><dt>연락처</dt><dd>{member.phone || member.email ? <>{member.phone && <span>{member.phone}</span>}{member.email && <span>{member.email}</span>}</> : <span className="is-mute">동의 받은 연락처 없음</span>}</dd></div>
-        {/* 2026-12-24 "삐뚤빼뚤 — 깔끔하게 맞추자": 모든 줄이 같은 칸 이름(카카오 회원은 성별·연령을 그 아래 작은 글씨로) */}
         <div>
-          <dt>가입 방법</dt>
+          <dt>가입</dt>
           <dd>
             <span>{local ? "아이디·비밀번호" : "카카오 1초 가입"}</span>
+            <span className="is-mute">{dateText(member.createdAt, true)}</span>
             {!local && (gender || age) && <span className="is-mute">{[gender, age].filter(Boolean).join(" · ")}</span>}
           </dd>
         </div>
-        <div><dt>활동</dt><dd><span>로그인 {count(member.loginCount)}회 · {dateText(member.lastLoginAt, true)}</span><span>키워드 분석 {count(member.keywordCount)}회</span></dd></div>
-        <div><dt>가입</dt><dd>{dateText(member.createdAt, true)}</dd></div>
-        <GeoFact geo={member.geo} withdrawn={member.status === "withdrawn"} onFind={onFind} />
+        <div>
+          <dt>활동</dt>
+          <dd>
+            <span>로그인 {count(member.loginCount)}회</span>
+            {member.lastLoginAt && <span className="is-mute">최근 {dateText(member.lastLoginAt, true)}</span>}
+            <span>키워드 분석 {count(member.keywordCount)}회</span>
+          </dd>
+        </div>
+        <GeoFact geo={member.geo} withdrawn={withdrawn} onFind={onFind} />
       </dl>
-      {resetOpen && local && member.status !== "withdrawn" && (
-        <ResetPanel member={member} busy={resetBusy} sent={resetSent} onSend={() => void sendResetMail()} onTemp={() => void makeTemp()} onClose={() => setResetOpen(false)} />
-      )}
-      {temp && <TempPasswordBox temp={temp} onClose={() => setTemp(null)} />}
       {member.memo && !editing && <p className="smb-memo"><Pencil size={13} aria-hidden="true" /> {member.memo}</p>}
       {editing && (
         <form className="smb-memo-form" onSubmit={(event) => { event.preventDefault(); void save({ memo: memo.trim() || null }, "메모를 저장했어요."); }}>
           <textarea value={memo} onChange={(event) => setMemo(event.target.value)} maxLength={500} rows={2} placeholder="이 회원 메모(관리자만 봐요) — 예: 스마트스토어 운영, 과일 위주" aria-label={`${title} 메모`} />
           <div>
             <button type="submit" className="primary-action" disabled={busy}>메모 저장</button>
-            <button type="button" className="secondary-action" onClick={() => { setEditing(false); setMemo(member.memo ?? ""); }}>취소</button>
+            <button type="button" className="secondary-action" onClick={closeMemo}>취소</button>
           </div>
         </form>
       )}
+      {/* 버튼 3자리: 메모 · 이용 막기/풀기 · 비밀번호 초기화(쓸 수 없으면 회색 글자 — 휴대폰은 숨김) */}
       <div className="smb-member-actions">
-        {!editing && <button type="button" className="smb-mini" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> 메모</button>}
-        {member.status === "active" && <button type="button" className="smb-mini is-danger" disabled={busy} onClick={block}><Ban size={13} aria-hidden="true" /> 이용 막기</button>}
-        {member.status === "blocked" && <button type="button" className="smb-mini" disabled={busy} onClick={() => void save({ status: "active" }, "다시 쓸 수 있게 풀었어요.")}><Undo2 size={13} aria-hidden="true" /> 이용 풀기</button>}
-        {local && member.status !== "withdrawn" && (
-          <button type="button" className={`smb-mini${resetOpen ? " is-on" : ""}`} disabled={busy} aria-expanded={resetOpen} onClick={() => setResetOpen((open) => !open)}>
-            <KeyRound size={13} aria-hidden="true" /> 비밀번호 초기화
-          </button>
-        )}
+        <button type="button" className="smb-mini" aria-expanded={editing} onClick={() => (editing ? closeMemo() : setEditing(true))}><Pencil size={13} aria-hidden="true" /> 메모</button>
+        {member.status === "active"
+          ? <button type="button" className="smb-mini is-danger" disabled={busy} onClick={block}><Ban size={13} aria-hidden="true" /> 이용 막기</button>
+          : member.status === "blocked"
+            ? <button type="button" className="smb-mini" disabled={busy} onClick={() => void save({ status: "active" }, "다시 쓸 수 있게 풀었어요.")}><Undo2 size={13} aria-hidden="true" /> 이용 풀기</button>
+            : <span className="smb-slot-empty" title="탈퇴한 회원은 막거나 풀 수 없어요">탈퇴함</span>}
+        {local && !withdrawn
+          ? <button type="button" className="smb-mini is-key" disabled={busy} onClick={() => onReset(member)}><KeyRound size={13} aria-hidden="true" /> 비밀번호 초기화</button>
+          : <span className="smb-slot-empty" title={local ? "탈퇴하면 비밀번호도 지워져요" : "카카오로 로그인하는 회원이라 비밀번호가 없어요"}>{local ? "비밀번호 지움" : "카카오 로그인 회원"}</span>}
       </div>
     </li>
   );
@@ -404,6 +466,8 @@ export function SellerMembersAdmin() {
   const [gateBusy, setGateBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // 비밀번호 초기화 창은 페이지가 들고 있어요(목록을 새로 읽어도 창·임시 비밀번호가 그대로)
+  const [resetTarget, setResetTarget] = useState<SellerAdminMember | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -506,6 +570,11 @@ export function SellerMembersAdmin() {
     setView((current) => (current ? { ...current, members: current.members.map((member) => (member.id === next.id ? next : member)) } : current));
     void load();
   };
+  // 초기화가 끝나면 그 줄에 '임시 비밀번호 · 변경 전' 칩을 바로 보이고 목록을 새로 읽어요
+  const markTempPassword = (memberId: string) => {
+    setView((current) => (current ? { ...current, members: current.members.map((member) => (member.id === memberId ? { ...member, tempPassword: true } : member)) } : current));
+    void load();
+  };
 
   const counts = view?.counts;
   const pageCount = view ? Math.max(1, Math.ceil(view.total / PAGE_SIZE)) : 1;
@@ -515,7 +584,7 @@ export function SellerMembersAdmin() {
         <div>
           <span>SELLER MEMBERS</span>
           <h1>셀러 회원</h1>
-          <p>간편 회원가입(아이디·비밀번호)으로 들어온 위탁셀러예요. 가격·키워드 분석·백과사전·입점 신청 잠금과 임시 비밀번호·마케팅 수신 동의 회원 엑셀을 여기서 관리해요.</p>
+          <p>간편 회원가입(아이디·비밀번호)으로 들어온 위탁셀러예요. 가격·키워드 분석·백과사전·입점 신청 잠금과 비밀번호 초기화·마케팅 수신 동의 회원 엑셀을 여기서 관리해요.</p>
         </div>
         <div className="smb-head-actions">
           <button type="button" className="outline-button" onClick={() => void load()} disabled={loading}><RefreshCw size={15} aria-hidden="true" /> {loading ? "불러오는 중…" : "새로 고침"}</button>
@@ -678,9 +747,17 @@ export function SellerMembersAdmin() {
               <span>공개 화면 위 줄 '로그인' › 간편 회원가입이나 키워드 분석·백과사전에서 가입하면 여기에 쌓여요.</span>
             </div>
           ) : (
-            <ul className="smb-members">
-              {view.members.map((member) => <MemberRow key={member.id} member={member} onChanged={replaceMember} onFind={findBy} />)}
-            </ul>
+            <>
+              {/* 넓은 PC에서만 보이는 머리 줄 — 아래 회원 줄과 같은 칸 틀 */}
+              <div className="smb-members-head" aria-hidden="true">
+                <span>회원</span>
+                <div className="smb-members-head-facts"><span>연락처</span><span>가입</span><span>활동</span><span>가입 지역</span></div>
+                <span>관리</span>
+              </div>
+              <ul className="smb-members">
+                {view.members.map((member) => <MemberRow key={member.id} member={member} onChanged={replaceMember} onFind={findBy} onReset={setResetTarget} />)}
+              </ul>
+            </>
           )}
           <ListPager paging={{ page: view.page, pageCount, pageSize: PAGE_SIZE, total: view.total, goPage: (next) => setPage(Math.min(pageCount, Math.max(1, next))) }} label="셀러 회원 쪽" unit="명" />
         </section>
@@ -702,6 +779,7 @@ export function SellerMembersAdmin() {
       )}
 
       {!view && !error && <div className="admin-loading inline"><div className="spinner" /><span>셀러 회원을 불러오는 중…</span></div>}
+      {resetTarget && <SellerResetModal key={resetTarget.id} member={resetTarget} onClose={() => setResetTarget(null)} onDone={markTempPassword} />}
     </div>
   );
 }

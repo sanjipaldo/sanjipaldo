@@ -52,6 +52,15 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+/**
+ * 관리자가 비밀번호를 초기화해 임시 비밀번호로 로그인한 아이디 회원인지(2026-12-24) — 그동안은 닫을 수 없는
+ * '새 비밀번호를 정해 주세요' 창이 먼저 뜨고(SellerAuthHost), 공지 팝업(SitePopupHost)은 기다립니다.
+ */
+export function sellerMustChangePassword(status: SellerStatusView | null | undefined): boolean {
+  const member = status?.member;
+  return Boolean(member?.tempPassword && member.provider === "local" && member.username);
+}
+
 /** 지금 알고 있는 셀러 상태(이벤트 처리처럼 화면을 다시 그리기 전에 읽을 때) */
 export function sellerStatusNow(): SellerStatusView | null {
   return store.status;
@@ -221,8 +230,12 @@ export async function sellerLogin(username: string, password: string): Promise<{
   return { temp: Boolean(data?.temp) };
 }
 
+/**
+ * 비밀번호 바꾸기 — 내 정보에서는 지금 비밀번호를 함께 보냅니다.
+ * 관리자가 초기화한 임시 비밀번호로 로그인한 동안('새 비밀번호를 정해 주세요' 창)은 current를 비워 보내면 서버가 지금 비밀번호를 묻지 않습니다.
+ */
 export async function changeSellerPassword(current: string, next: string) {
-  await authRequest("/seller-auth/password", "PUT", { current, next });
+  await authRequest("/seller-auth/password", "PUT", current ? { current, next } : { next });
   await refreshSellerStatus();
 }
 

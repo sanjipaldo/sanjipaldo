@@ -60,6 +60,7 @@ import {
   insertPasswordRecord,
   makeTempPassword,
   readPasswordRecord,
+  readTempPasswordFlags,
   verifySellerPassword,
   writePasswordRecord,
   type PasswordRecord
@@ -649,32 +650,39 @@ export async function localPasswordIsTemp(member: SellerMemberRow) {
 }
 
 // 내 정보 > 비밀번호 바꾸기: 지금 비밀번호를 맞혀야 하고, 바꾸면 이 기기 말고 다른 곳의 로그인은 끝냅니다.
+// 관리자가 초기화한 임시 비밀번호(temp)로 로그인한 동안은 지금 비밀번호 없이 바꿀 수 있습니다(2026-12-24 '새 비밀번호 정하기' 창) —
+// 초기화할 때 그 회원의 로그인을 모두 끝내므로 지금 로그인은 임시 비밀번호로 들어온 것뿐입니다. 임시 비밀번호와 같은 새 비밀번호는 막습니다.
 export async function changeLocalPassword(member: SellerMemberRow, current: string, next: string, keepSessionId: string | null, now = new Date()): Promise<{ ok: true } | SellerAuthFailure> {
   if (member.provider !== SELLER_LOCAL_PROVIDER) return { ok: false, status: 400, code: "NOT_LOCAL", message: "카카오로 가입한 회원은 비밀번호가 없어요." };
   const record = await readPasswordRecord(member.id);
-  if (!record || !(await verifySellerPassword(String(current ?? "").slice(0, 200), record.hash))) {
+  const typed = String(current ?? "").slice(0, 200);
+  const skipCurrent = record?.temp === true && !typed;
+  if (!record || (!skipCurrent && !(await verifySellerPassword(typed, record.hash)))) {
     return { ok: false, status: 400, code: "WRONG_PASSWORD", message: "지금 비밀번호가 맞지 않아요." };
   }
   const problem = sellerPasswordProblem(next, member.providerId);
   if (problem) return { ok: false, status: 400, code: "INVALID_INPUT", message: problem, field: "password" };
-  if (next === current) return { ok: false, status: 400, code: "INVALID_INPUT", message: "지금 비밀번호와 다르게 해 주세요.", field: "password" };
+  if (record.temp === true && (await verifySellerPassword(next, record.hash))) {
+    return { ok: false, status: 400, code: "INVALID_INPUT", message: "임시 비밀번호와 다르게 해 주세요.", field: "password" };
+  }
+  if (typed && next === typed) return { ok: false, status: 400, code: "INVALID_INPUT", message: "지금 비밀번호와 다르게 해 주세요.", field: "password" };
   await writePasswordRecord(member.id, { hash: await hashSellerPassword(next), updatedAt: now.toISOString(), failed: 0, lockedUntil: null, temp: false });
   await revokeMemberSessions(member.id, keepSessionId ?? undefined);
   console.info(`[seller-members] password changed ${JSON.stringify({ member: member.id.slice(0, 8) })}`);
   return { ok: true };
 }
 
-// 관리자 > 셀러 회원 > 임시 비밀번호: 새로 만들어 한 번만 보여 주고(저장은 해시만), 그 회원의 로그인은 모두 끝냅니다.
-export async function issueTempPassword(memberId: string, by: string): Promise<{ ok: true; password: string; username: string } | { ok: false; status: 400 | 404; message: string }> {
+// 관리자 > 셀러 회원 > 비밀번호 초기화: 임시 비밀번호를 새로 만들어 한 번만 보여 주고(저장은 해시만), 그 회원의 로그인은 모두 끝냅니다.
+// 회원 이메일로 보내기·서버 기록은 seller-password-reset.ts resetSellerPasswordByAdmin이 이어서 합니다.
+export async function issueTempPassword(memberId: string, now = new Date()): Promise<{ ok: true; password: string; username: string; member: SellerMemberRow } | { ok: false; status: 400 | 404; message: string }> {
   const member = (await getDb().select().from(sellerMembers).where(eq(sellerMembers.id, memberId)).limit(1))[0];
   if (!member) return { ok: false, status: 404, message: "회원을 찾지 못했어요." };
   if (member.provider !== SELLER_LOCAL_PROVIDER) return { ok: false, status: 400, message: "카카오로 가입한 회원은 비밀번호가 없어요." };
   if (member.status === "withdrawn") return { ok: false, status: 400, message: "탈퇴한 회원이에요." };
   const password = makeTempPassword();
-  await writePasswordRecord(member.id, { hash: await hashSellerPassword(password), updatedAt: new Date().toISOString(), failed: 0, lockedUntil: null, temp: true });
+  await writePasswordRecord(member.id, { hash: await hashSellerPassword(password), updatedAt: now.toISOString(), failed: 0, lockedUntil: null, temp: true });
   await revokeMemberSessions(member.id);
-  console.info(`[seller-members] temp password ${JSON.stringify({ member: member.id.slice(0, 8), by })}`);
-  return { ok: true, password, username: member.providerId };
+  return { ok: true, password, username: member.providerId, member };
 }
 
 // 회원 탈퇴: 개인 정보 칸을 지우고(카카오 회원 번호·아이디도 끊어 다시 가입하면 새 회원 — 아이디는 다시 쓸 수 있음), 비밀번호를 지우고, 로그인을 모두 끝냅니다.
@@ -827,14 +835,16 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; prov
   const kakaoCounts = byProvider.get(SELLER_KAKAO_PROVIDER) ?? ZERO_COUNTS;
   const localCounts = byProvider.get(SELLER_LOCAL_PROVIDER) ?? ZERO_COUNTS;
   const tabCounts = provider === "kakao" ? kakaoCounts : provider === "local" ? localCounts : counts;
-  // 가입·최근 접속 지역(2026-12-21) — 읽지 못해도 목록은 그대로
-  const [geos, geoSummary] = await Promise.all([
+  // 가입·최근 접속 지역(2026-12-21) · 임시 비밀번호를 아직 바꾸지 않은 아이디 회원(2026-12-24) — 읽지 못해도 목록은 그대로
+  const localIds = rows.filter((row) => row.provider === SELLER_LOCAL_PROVIDER).map((row) => row.id);
+  const [geos, geoSummary, tempIds] = await Promise.all([
     sellerGeosFor(rows.map((row) => row.id)).catch(() => new Map<string, SellerMemberGeo>()),
-    sellerGeoSummary(number(counts.all) - number(counts.withdrawn)).catch(() => ({ items: [], unknown: number(counts.all) - number(counts.withdrawn) }))
+    sellerGeoSummary(number(counts.all) - number(counts.withdrawn)).catch(() => ({ items: [], unknown: number(counts.all) - number(counts.withdrawn) })),
+    readTempPasswordFlags(localIds).catch(() => new Set<string>())
   ]);
   return {
     ready: true,
-    members: rows.map((row) => ({ ...adminMemberOf(row), geo: geos.get(row.id) })),
+    members: rows.map((row) => ({ ...adminMemberOf(row), geo: geos.get(row.id), ...(row.provider === SELLER_LOCAL_PROVIDER ? { tempPassword: tempIds.has(row.id) } : {}) })),
     geo: geoSummary,
     total: number(totalRows[0]?.count),
     page,
@@ -862,8 +872,11 @@ export async function updateSellerMember(id: string, input: { status?: "active" 
   sessionCache.clear();
   if (input.status) console.info(`[seller-members] status ${JSON.stringify({ member: id.slice(0, 8), status: input.status, by })}`);
   const member = (await getDb().select().from(sellerMembers).where(eq(sellerMembers.id, id)).limit(1))[0];
-  const geo = (await sellerGeosFor([id]).catch(() => new Map<string, SellerMemberGeo>())).get(id);
-  return { ok: true as const, member: { ...adminMemberOf(member), geo } };
+  const [geos, tempIds] = await Promise.all([
+    sellerGeosFor([id]).catch(() => new Map<string, SellerMemberGeo>()),
+    member.provider === SELLER_LOCAL_PROVIDER ? readTempPasswordFlags([id]).catch(() => new Set<string>()) : Promise.resolve(new Set<string>())
+  ]);
+  return { ok: true as const, member: { ...adminMemberOf(member), geo: geos.get(id), ...(member.provider === SELLER_LOCAL_PROVIDER ? { tempPassword: tempIds.has(id) } : {}) } };
 }
 
 // 마케팅 수신에 동의한 이용 중 회원만(홍보용 연락처) — 동의하지 않은 회원은 넣지 않습니다.

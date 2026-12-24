@@ -20,6 +20,22 @@ export const SELLER_LOGIN_LOCK_MINUTES = 10;
 export const SELLER_RESET_LINK_MINUTES = 30;
 export const SELLER_RESET_PATH = "/account/reset";
 
+/**
+ * 관리자 '비밀번호 초기화'(2026-12-24 두 번째 요청 "초기화하면 임시 비밀번호가 나오고, 해당 메일로도 전송"):
+ * 임시 비밀번호를 만든 뒤 회원 이메일로 보낸 결과.
+ * sent 보냄 · no-email 가입한 이메일 없음 · unconfigured 메일 발송 설정 없음 · blocked 이용이 막힌 회원(보내지 않음)
+ * · limited 이 회원에게 1시간에 보낼 수 있는 수를 넘음 · failed 보내다 실패
+ */
+export type SellerTempMailStatus = "sent" | "no-email" | "unconfigured" | "blocked" | "limited" | "failed";
+export const SELLER_TEMP_MAIL_STATUSES: SellerTempMailStatus[] = ["sent", "no-email", "unconfigured", "blocked", "limited", "failed"];
+
+/** 관리자 비밀번호 초기화 응답: 임시 비밀번호는 이 응답에서 한 번만 보여 주고 서버에는 해시만 남깁니다. */
+export type SellerTempPasswordView = {
+  username: string;
+  password: string;
+  mail: { status: SellerTempMailStatus; email: string | null };
+};
+
 // 두고푸드를 흉내 낼 수 있는 아이디는 막습니다.
 const RESERVED_USERNAMES = new Set([
   "admin", "administrator", "root", "master", "manager", "operator", "system", "support", "staff", "help", "official",

@@ -1,12 +1,13 @@
 // 키워드 분석(/keyword) · 셀러 로그인·회원가입(2026-12-19 카카오 → 2026-12-20 아이디·비밀번호 회원가입 → 같은 날 두 번째 요청: 로그인 창 =
 // 맨 위 카카오 1초 로그인 / 회원가입 · 아이디 로그인이 바로 · 아래 '회원가입하기' — 위 줄 칩·(카카오) 가입 마무리·내 정보·가격 잠금 칸·더보기 회원 칸)
-// · 관리자 '셀러 회원'(비밀번호 초기화 — 재설정 메일 · 임시 비밀번호).
+// · 관리자 '셀러 회원'(비밀번호 초기화 창 → 임시 비밀번호 + 가입한 이메일로 보내기 · CS 안내 문구 · 첫 로그인 새 비밀번호 창).
 // 서버는 가짜 fetch로 흉내 냅니다(네이버·카카오에 실제로 묻지 않음).
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { KeywordAnalysisView, SellerAdminListView, SellerAdminMember, SellerStatusView } from "@repo/shared/keyword-analysis";
+import type { SellerTempMailStatus } from "@repo/shared/seller-account";
 
 type Call = { method: string; url: string; body?: unknown };
 let calls: Call[] = [];
@@ -15,9 +16,10 @@ let analyze: (keyword: string) => Response;
 let adminList: SellerAdminListView;
 let meFails = false;
 let partnerAnswer: () => Response;
-let resetMailAnswer: () => Response;
+let tempAnswer: () => Response;
 let signupAnswer: () => Response;
 let loginAnswer: (body: { username: string; password: string }) => Response;
+let passwordAnswer: (body: Record<string, unknown>) => Response;
 let takenIds: string[] = [];
 
 const ok = (data: unknown, code = 200) => new Response(JSON.stringify({ ok: true, data }), { status: code, headers: { "Content-Type": "application/json" } });
@@ -113,11 +115,12 @@ beforeEach(() => {
   calls = [];
   meFails = false;
   partnerAnswer = () => ok({ request: { id: "r1", emailStatus: "sent" } });
-  resetMailAnswer = () => ok({ sent: true, email: "sun@example.com", expiresAt: "2026-12-19T03:30:00.000Z" });
+  tempAnswer = () => ok({ password: "kmnpqr2345", username: "haetsal01", mail: { status: "sent", email: "sun@example.com" } });
   signupAnswer = () => ok({ member: memberOf() });
   loginAnswer = (body) => (body.password === "sun2026!!" ? ok({ member: memberOf(), temp: false })
     : body.password === "kmnpqr2345" ? ok({ member: memberOf({ tempPassword: true }), temp: true })
       : fail(401, "INVALID_LOGIN", "아이디 또는 비밀번호가 맞지 않아요."));
+  passwordAnswer = () => ok({ changed: true });
   takenIds = ["taken01"];
   status = baseStatus();
   analyze = (keyword) => ok(analysis(keyword));
@@ -138,9 +141,15 @@ beforeEach(() => {
     }
     if (url.includes("/seller-auth/signup") && method === "POST") return signupAnswer();
     if (url.includes("/seller-auth/login") && method === "POST") return loginAnswer(body);
-    if (url.includes("/seller-auth/password") && method === "PUT") return ok({ changed: true });
-    if (url.includes("/temp-password") && method === "POST") return ok({ password: "kmnpqr2345", username: "haetsal01" });
-    if (url.includes("/reset-mail") && method === "POST") return resetMailAnswer();
+    if (url.includes("/seller-auth/password") && method === "PUT") return passwordAnswer(body);
+    if (url.includes("/seller-auth/logout") && method === "POST") return ok({ ok: true });
+    if (url.includes("/temp-password") && method === "POST") {
+      // 서버처럼: 초기화가 되면 그 회원은 '임시 비밀번호 · 변경 전'(목록을 다시 읽어도)
+      const answer = tempAnswer();
+      const id = decodeURIComponent(url.split("/seller-auth/admin/members/")[1].split("/")[0]);
+      if (answer.ok) adminList = { ...adminList, members: adminList.members.map((member) => (member.id === id ? { ...member, tempPassword: true } : member)) };
+      return answer;
+    }
     if (url.includes("/seller-auth/admin/channel-refresh") && method === "POST") {
       return ok({ members: 2, checked: 2, added: 2, blocked: 0, none: 0, changed: 1, unknown: 0, checkedAt: "2026-12-19T03:00:00.000Z" });
     }
@@ -476,7 +485,7 @@ describe("로그인 · 회원가입 창(공개 화면)", () => {
     expect(window.sessionStorage.getItem("doogo:seller-note")).toBe("ok");
   });
 
-  it("임시 비밀번호로 로그인하면 알림 temp → 새로 연 화면에서 내 정보(받은 임시 비밀번호 → 새 비밀번호) 창이 바로 열림", async () => {
+  it("임시 비밀번호로 로그인하면 알림 temp → 새로 연 화면에 닫을 수 없는 '새 비밀번호를 정해 주세요' 창(2026-12-24) → 지금 비밀번호 없이 새 비밀번호로 바꾸면 닫힘", async () => {
     const first = await renderShell();
     const dialog = await openSheet(first.session);
     type(dialog, "아이디", "haetsal01");
@@ -487,11 +496,66 @@ describe("로그인 · 회원가입 창(공개 화면)", () => {
     cleanup();
     vi.resetModules();
     status = baseStatus({ member: memberOf({ tempPassword: true }), canUseKeyword: true });
-    await renderShell();
+    const { session } = await renderShell();
+    const gate = await screen.findByRole("dialog", { name: "새 비밀번호를 정해 주세요" });
+    expect(gate.textContent).toContain("임시 비밀번호로 로그인했어요");
+    expect(gate.textContent).toContain("haetsal01");
+    expect(within(gate).queryByLabelText("지금 비밀번호")).toBeNull();
+    // 닫을 수 없음: 닫기 단추 없음 · Esc · 바깥 누르기 · 다른 창 열기(로그인·내 정보)도 무시
+    expect(within(gate).queryByRole("button", { name: "닫기" })).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.mouseDown(gate.parentElement as HTMLElement);
+    act(() => session.openSellerLogin("price"));
+    act(() => session.openSellerAccount());
+    expect(screen.getAllByRole("dialog")).toEqual([gate]);
+    // Tab은 창 안에서만 돎(맨 끝 → 맨 앞 · 맨 앞에서 Shift+Tab → 맨 끝)
+    const logout = within(gate).getByRole("button", { name: /로그아웃/ });
+    logout.focus();
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(document.activeElement).toBe(field(gate, "새 비밀번호"));
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(logout);
+    // 확인 → 서버가 거절하면 창 안에 문구
+    const save = within(gate).getByRole("button", { name: "새 비밀번호로 바꾸기" });
+    type(gate, "새 비밀번호", "short1");
+    fireEvent.click(save);
+    expect(within(gate).getByRole("alert").textContent).toContain("8자 이상");
+    type(gate, "새 비밀번호", "spring2027!");
+    type(gate, "새 비밀번호 확인", "spring2027?");
+    fireEvent.click(save);
+    expect(within(gate).getByRole("alert").textContent).toBe("새 비밀번호가 서로 달라요.");
+    expect(calls.some((call) => call.url.includes("/seller-auth/password"))).toBe(false);
+    type(gate, "새 비밀번호 확인", "spring2027!");
+    passwordAnswer = () => fail(400, "INVALID_INPUT", "임시 비밀번호와 다르게 해 주세요.", "password");
+    fireEvent.click(save);
+    expect(await within(gate).findByText("임시 비밀번호와 다르게 해 주세요.")).toBeTruthy();
+    // 바꾸기 → PUT /seller-auth/password { next }(지금 비밀번호 없음) → 상태를 새로 받아 창이 닫힘 · 무시한 창은 열리지 않음
+    passwordAnswer = () => ok({ changed: true });
+    status = baseStatus({ member: memberOf({ tempPassword: false }), canUseKeyword: true });
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.filter((call) => call.url.includes("/seller-auth/password") && call.method === "PUT").map((call) => call.body))
+      .toEqual([{ next: "spring2027!" }, { next: "spring2027!" }]);
+    // 바꾼 뒤에는 내 정보가 열리고 임시 비밀번호 안내는 없음
+    act(() => session.openSellerAccount());
     const account = await screen.findByRole("dialog");
-    expect(within(account).getByText(/임시 비밀번호로 로그인했어요/)).toBeTruthy();
-    expect(within(account).getByLabelText("받은 임시 비밀번호")).toBeTruthy();
-    expect(within(account).queryByRole("button", { name: "그만두기" })).toBeNull();
+    expect(within(account).queryByText(/임시 비밀번호/)).toBeNull();
+  });
+
+  it("'새 비밀번호를 정해 주세요' 창에서도 로그아웃은 할 수 있음 · 카카오 회원은 창이 뜨지 않음", async () => {
+    status = baseStatus({ member: memberOf({ tempPassword: true }), canUseKeyword: true });
+    const { reload } = await renderShell();
+    const gate = await screen.findByRole("dialog", { name: "새 비밀번호를 정해 주세요" });
+    fireEvent.click(within(gate).getByRole("button", { name: /로그아웃/ }));
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(calls.some((call) => call.url.includes("/seller-auth/logout") && call.method === "POST")).toBe(true);
+    expect(window.sessionStorage.getItem("doogo:seller-note")).toBe("logout");
+    cleanup();
+    vi.resetModules();
+    window.sessionStorage.clear();
+    status = baseStatus({ member: kakaoMemberOf({ tempPassword: true }), canUseKeyword: true });
+    await renderShell();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("카카오 1초 로그인 / 회원가입: 키가 없으면 카카오로 가지 않고 '준비 중 · 일반 회원가입으로' 팝업(2026-12-20) · 키가 있으면 /api/seller-auth/kakao/start", async () => {
@@ -726,75 +790,117 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
     await waitFor(() => expect(memberRow("새셀러").textContent).toContain("과일 위주"));
   });
 
-  it("아이디 회원 '비밀번호 초기화' → 두 가지(재설정 메일 추천 · 임시 비밀번호) · 임시 비밀번호(확인) → POST …/temp-password · 한 번만 보임", async () => {
-    const confirm = vi.fn<(message?: string) => boolean>(() => true);
-    vi.stubGlobal("confirm", confirm);
-    await renderAdmin();
-    await screen.findByText("김햇살");
-    const toggle = within(memberRow("김햇살")).getByRole("button", { name: /비밀번호 초기화/ });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    const panel = memberRow("김햇살").querySelector(".smb-reset") as HTMLElement;
-    expect(panel.textContent).toContain("재설정 메일 보내기");
-    expect(panel.textContent).toContain("추천");
-    expect(panel.textContent).toContain("sun@example.com");
-    expect(panel.textContent).toContain("30분 동안 한 번");
-    expect(panel.textContent).toContain("임시 비밀번호 만들기");
-    fireEvent.click(within(panel).getByRole("button", { name: /임시 비밀번호 만들기/ }));
-    expect(confirm.mock.calls.at(-1)?.[0]).toContain("아이디 haetsal01");
-    await waitFor(() => expect(calls.find((call) => call.method === "POST" && call.url.includes("/admin/members/m4/temp-password"))).toBeTruthy());
-    await waitFor(() => expect(memberRow("김햇살").querySelector(".smb-temp-code")?.textContent).toBe("kmnpqr2345"));
-    expect(memberRow("김햇살").querySelector(".smb-reset")).toBeNull();
-    expect(calls.some((call) => call.url.includes("/reset-mail"))).toBe(false);
-    fireEvent.click(within(memberRow("김햇살")).getByRole("button", { name: "임시 비밀번호 닫기" }));
-    expect(memberRow("김햇살").querySelector(".smb-temp")).toBeNull();
+  it("아이디 회원 '비밀번호 초기화' → 확인 창(누구 · 메일 · 첫 로그인 창) → POST …/temp-password 한 번 → 임시 비밀번호 · 메일 결과 · 복사 3가지 · 줄에 '임시 비밀번호 · 변경 전'", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
+    Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      await renderAdmin();
+      await screen.findByText("김햇살");
+      expect(memberRow("김햇살").textContent).not.toContain("임시 비밀번호 · 변경 전");
+      fireEvent.click(within(memberRow("김햇살")).getByRole("button", { name: /비밀번호 초기화/ }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByRole("heading", { name: "김햇살 회원 비밀번호를 초기화할까요?" })).toBeTruthy();
+      expect(dialog.textContent).toContain("haetsal01");
+      expect(dialog.textContent).toContain("가입한 이메일(sun@example.com)로 임시 비밀번호를 보내요.");
+      expect(dialog.textContent).toContain("로그인된 기기도 모두 로그아웃돼요");
+      expect(dialog.textContent).toContain("새 비밀번호를 정하는 창");
+      expect(calls.some((call) => call.url.includes("/temp-password"))).toBe(false);
+      fireEvent.click(within(dialog).getByRole("button", { name: /초기화하고 메일 보내기/ }));
+      await waitFor(() => expect(within(screen.getByRole("dialog")).getByText("kmnpqr2345")).toBeTruthy());
+      expect(calls.filter((call) => call.method === "POST" && call.url.includes("/admin/members/m4/temp-password"))).toHaveLength(1);
+      const done = screen.getByRole("dialog");
+      expect(within(done).getByRole("heading", { name: "임시 비밀번호를 만들었어요" })).toBeTruthy();
+      const mail = done.querySelector(".smb-mail-result") as HTMLElement;
+      expect(mail.className).toContain("is-good");
+      expect(mail.textContent).toContain("가입한 이메일(sun@example.com)로 임시 비밀번호를 보냈어요");
+      const message = done.querySelector(".smb-cs-text")?.textContent ?? "";
+      expect(message).toContain("아이디: haetsal01");
+      expect(message).toContain("임시 비밀번호: kmnpqr2345");
+      expect(message).toContain("https://doogofood.site/#seller-open=login");
+      expect(message).toContain("새 비밀번호를 정하는 창");
+      expect(done.textContent).toContain("이 창을 닫으면 임시 비밀번호를 다시 볼 수 없어요");
+      fireEvent.click(within(done).getByRole("button", { name: "임시 비밀번호 복사" }));
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("kmnpqr2345"));
+      fireEvent.click(within(done).getByRole("button", { name: "아이디 복사" }));
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("haetsal01"));
+      fireEvent.click(within(done).getByRole("button", { name: /안내 문구 복사/ }));
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(message));
+      fireEvent.click(within(done).getByRole("button", { name: "확인했어요" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(memberRow("김햇살").textContent).toContain("임시 비밀번호 · 변경 전"));
+      expect(calls.some((call) => call.url.includes("/reset-mail"))).toBe(false);
+    } finally {
+      delete (window.navigator as unknown as Record<string, unknown>).clipboard;
+    }
   });
 
-  it("'재설정 메일 보내기'(확인) → POST …/reset-mail · 보냈어요(몇 시까지) · 다시 보내기 · 취소하면 안 보냄 · 실패하면 알림", async () => {
-    const confirm = vi.fn<(message?: string) => boolean>(() => false);
-    vi.stubGlobal("confirm", confirm);
+  it("메일 결과 — 이메일 없음 · 메일 설정 없음 · 막힌 회원 · 한도 · 실패는 까닭과 함께(안내 문구는 늘) · 서버가 거절하면(400) 확인 창 그대로", async () => {
     await renderAdmin();
     await screen.findByText("김햇살");
+    const cases: Array<[SellerTempMailStatus, string, string]> = [
+      ["no-email", "가입한 이메일이 없어 메일은 보내지 않았어요", "is-warn"],
+      ["unconfigured", "메일 보내기 설정", "is-warn"],
+      ["blocked", "이용이 막힌 회원이라 메일은 보내지 않았어요", "is-warn"],
+      ["limited", "1시간 동안 보낼 수 있는 메일(3통)", "is-warn"],
+      ["failed", "가입한 이메일(sun@example.com)로 메일을 보내지 못했어요", "is-bad"]
+    ];
+    for (const [mailStatus, text, tone] of cases) {
+      tempAnswer = () => ok({ password: "kmnpqr2345", username: "haetsal01", mail: { status: mailStatus, email: mailStatus === "no-email" ? null : "sun@example.com" } });
+      fireEvent.click(within(memberRow("김햇살")).getByRole("button", { name: /비밀번호 초기화/ }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /초기화하고 메일 보내기/ }));
+      const result = await waitFor(() => {
+        const node = screen.getByRole("dialog").querySelector(".smb-mail-result") as HTMLElement | null;
+        expect(node).toBeTruthy();
+        return node as HTMLElement;
+      });
+      expect(result.textContent).toContain(text);
+      expect(result.className).toContain(tone);
+      expect(screen.getByRole("dialog").querySelector(".smb-cs-text")?.textContent).toContain("임시 비밀번호: kmnpqr2345");
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "확인했어요" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    tempAnswer = () => fail(400, "BAD_REQUEST", "탈퇴한 회원이에요.");
     fireEvent.click(within(memberRow("김햇살")).getByRole("button", { name: /비밀번호 초기화/ }));
-    const panel = () => memberRow("김햇살").querySelector(".smb-reset") as HTMLElement;
-    fireEvent.click(within(panel()).getByRole("button", { name: /메일 보내기/ }));
-    expect(confirm.mock.calls.at(-1)?.[0]).toContain("재설정 메일");
-    expect(calls.some((call) => call.url.includes("/reset-mail"))).toBe(false);
-    confirm.mockReturnValue(true);
-    fireEvent.click(within(panel()).getByRole("button", { name: /메일 보내기/ }));
-    await waitFor(() => expect(calls.filter((call) => call.method === "POST" && call.url.includes("/admin/members/m4/reset-mail"))).toHaveLength(1));
-    await waitFor(() => expect(panel().querySelector(".smb-reset-sent")?.textContent).toContain("보냈어요"));
-    expect(panel().querySelector(".smb-reset-sent")?.textContent).toMatch(/\d{2}:\d{2}까지/);
-    resetMailAnswer = () => fail(429, "TOO_MANY_REQUESTS", "이 회원에게는 1시간에 3통까지 보낼 수 있어요. 조금 뒤에 다시 보내 주세요.");
-    fireEvent.click(within(panel()).getByRole("button", { name: /다시 보내기/ }));
-    await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/members/m4/reset-mail"))).toHaveLength(2));
-    await waitFor(() => expect(within(panel()).getByRole("button", { name: /다시 보내기/ }).hasAttribute("disabled")).toBe(false));
-    expect(panel().querySelector(".smb-reset-sent")?.textContent).toContain("보냈어요");
-    fireEvent.click(within(panel()).getByRole("button", { name: "비밀번호 초기화 닫기" }));
-    expect(memberRow("김햇살").querySelector(".smb-reset")).toBeNull();
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /초기화하고 메일 보내기/ }));
+    await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: /초기화하고 메일 보내기/ }).hasAttribute("disabled")).toBe(false));
+    expect(screen.getByRole("dialog").querySelector(".smb-temp-card")).toBeNull();
+    expect(calls.filter((call) => call.method === "POST" && call.url.includes("/admin/members/m4/temp-password"))).toHaveLength(cases.length + 1);
   });
 
-  it("이메일이 없는 아이디 회원 · 이용이 막힌 아이디 회원은 메일 버튼을 막고 까닭 · 탈퇴 회원은 버튼 없음", async () => {
+  it("이메일이 없는 아이디 회원은 '초기화하기'(메일 없음 안내) · 막힌 회원은 '이용 풀기' 안내 · 탈퇴 회원·카카오 회원은 버튼 대신 회색 글자 자리", async () => {
     adminList = listView({
       members: [
         adminMember({ id: "m5", provider: "local", username: "noemail01", nickname: null, name: "메일없음", email: null, phone: "010-3333-4444", gender: null, ageRange: null }),
         adminMember({ id: "m6", provider: "local", username: "blocked01", nickname: null, name: "막힌아이디", email: "blocked@example.com", status: "blocked", gender: null, ageRange: null }),
-        adminMember({ id: "m7", provider: "local", username: "gone0001", nickname: null, name: "탈퇴아이디", email: "gone@example.com", status: "withdrawn", gender: null, ageRange: null })
+        adminMember({ id: "m7", provider: "local", username: "gone0001", nickname: null, name: "탈퇴아이디", email: "gone@example.com", status: "withdrawn", gender: null, ageRange: null }),
+        adminMember({ id: "m8", nickname: "카카오셀러", name: null })
       ]
     });
     await renderAdmin();
     await screen.findByText("메일없음");
     fireEvent.click(within(memberRow("메일없음")).getByRole("button", { name: /비밀번호 초기화/ }));
-    const noMail = memberRow("메일없음").querySelector(".smb-reset") as HTMLElement;
-    expect(within(noMail).getByRole("button", { name: /메일 보내기/ }).hasAttribute("disabled")).toBe(true);
-    expect(noMail.textContent).toContain("가입한 이메일이 없어");
-    expect(within(noMail).getByRole("button", { name: /임시 비밀번호 만들기/ }).hasAttribute("disabled")).toBe(false);
+    let dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("가입한 이메일 없음");
+    expect(dialog.textContent).toContain("가입한 이메일이 없어 메일은 보내지 않아요");
+    expect(within(dialog).queryByRole("button", { name: /메일 보내기/ })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "초기화하기" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "취소" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.click(within(memberRow("막힌아이디")).getByRole("button", { name: /비밀번호 초기화/ }));
-    const blocked = memberRow("막힌아이디").querySelector(".smb-reset") as HTMLElement;
-    expect(within(blocked).getByRole("button", { name: /메일 보내기/ }).hasAttribute("disabled")).toBe(true);
-    expect(blocked.textContent).toContain("이용 풀기");
-    expect(within(memberRow("탈퇴아이디")).queryByRole("button", { name: /비밀번호 초기화/ })).toBeNull();
+    dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("이용이 막힌 회원이라 메일은 보내지 않아요");
+    expect(dialog.textContent).toContain("이용 풀기");
+    expect(within(dialog).getByRole("button", { name: "초기화하기" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const gone = memberRow("탈퇴아이디");
+    expect(within(gone).queryByRole("button", { name: /비밀번호 초기화/ })).toBeNull();
+    expect(gone.textContent).toContain("비밀번호 지움");
+    expect(gone.textContent).toContain("탈퇴함");
+    const kakao = memberRow("카카오셀러");
+    expect(within(kakao).queryByRole("button", { name: /비밀번호 초기화/ })).toBeNull();
+    expect(kakao.textContent).toContain("카카오 로그인 회원");
+    expect(calls.some((call) => call.url.includes("/temp-password"))).toBe(false);
   });
 
   it("가격 잠금 스위치(확인) → PUT /seller-auth/admin/settings {prices:true} · 키워드 잠금 끄기 → {keyword:false}", async () => {

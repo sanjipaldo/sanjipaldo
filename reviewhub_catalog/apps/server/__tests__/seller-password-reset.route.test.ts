@@ -1,6 +1,6 @@
 // 위탁셀러 아이디 회원 '비밀번호 찾기'(2026-12-24 관리자 요청 "비밀번호 초기화 하는것도 있어야 할 것 같고", 마이그레이션 없음):
 // 로그인 창 '아이디·비밀번호 찾기' → 가입한 이메일로 재설정 링크(30분 · 한 번만) → 새 비밀번호 → 잠금 풀림 · 다른 로그인 끝 · 이 기기 로그인,
-// 관리자 '셀러 회원' → 비밀번호 초기화 → '재설정 메일 보내기'. 로컬 테스트 DB · 가짜 SMTP만 씁니다(실제 메일은 나가지 않음).
+// 관리자 '셀러 회원' → 비밀번호 초기화(임시 비밀번호를 만들어 회원 이메일로도 보냄, 2026-12-24 두 번째 요청). 로컬 테스트 DB · 가짜 SMTP만 씁니다(실제 메일은 나가지 않음).
 // 이메일·아이디·비밀번호는 테스트용 가짜 값입니다.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -354,62 +354,133 @@ describe("비밀번호 찾기 — 로그인 창 '아이디·비밀번호 찾기'
   });
 });
 
-describe("관리자 '셀러 회원' → 비밀번호 초기화 → 재설정 메일 보내기", () => {
-  it("관리자만 · 아이디 회원에게 같은 메일(담당자가 보냄) · 카카오·막힘·탈퇴·이메일 없음은 보내지 않음 · 회원마다 1시간 3통", async () => {
-    await signup();
+describe("관리자 '셀러 회원' → 비밀번호 초기화(임시 비밀번호 + 회원 이메일)", () => {
+  type TempView = { username: string; password: string; mail: { status: string; email: string | null } };
+  const resetBy = async (token: string, id: string) => {
+    const response = await app.request(`/api/seller-auth/admin/members/${id}/temp-password`, { method: "POST", headers: { Authorization: `Bearer ${token}`, host: HOST } });
+    const payload = (await response.json()) as { ok: boolean; data?: TempView; error?: { code?: string; message?: string } };
+    return { status: response.status, payload };
+  };
+
+  it("관리자만 · 임시 비밀번호를 한 번 보여 주고 같은 값을 회원 이메일로 · 예전 비밀번호·로그인 끝 · 기록에 비밀번호·이메일 없음", async () => {
+    const joined = await signup();
     const memberId = await memberIdOf("haetsal01");
-    const path = `/api/seller-auth/admin/members/${memberId}/reset-mail`;
+    const path = `/api/seller-auth/admin/members/${memberId}/temp-password`;
     expect((await app.request(path, { method: "POST", headers: { host: HOST } })).status).toBe(401);
     const user = await signUpAndGetToken(app);
     expect((await app.request(path, { method: "POST", headers: { Authorization: `Bearer ${user.token}`, host: HOST } })).status).toBe(403);
+    expect(smtp.messages).toHaveLength(0);
+    expect((await passwordRecord(memberId))?.temp).toBe(false);
 
     const admin = await adminToken();
-    const send = async (id: string) => {
-      const response = await app.request(`/api/seller-auth/admin/members/${id}/reset-mail`, { method: "POST", headers: { Authorization: `Bearer ${admin}`, host: HOST } });
-      return { status: response.status, payload: (await response.json()) as Payload };
-    };
-    const sent = await send(memberId);
-    expect(sent.status, JSON.stringify(sent.payload)).toBe(200);
-    expect(sent.payload.data).toMatchObject({ sent: true, email: "sun@example.com" });
-    expect(Date.parse(String(sent.payload.data?.expiresAt)) - Date.now()).toBeGreaterThan(29 * 60_000);
+    const issued = await resetBy(admin, memberId);
+    expect(issued.status, JSON.stringify(issued.payload)).toBe(200);
+    const password = String(issued.payload.data?.password);
+    expect(password).toMatch(/^(?=.*[a-z])(?=.*\d)[a-hjkmnp-z2-9]{10}$/);
+    expect(issued.payload.data).toMatchObject({ username: "haetsal01", mail: { status: "sent", email: "sun@example.com" } });
+
+    // 같은 임시 비밀번호가 회원 이메일로(아이디 · 로그인 버튼)
     expect(smtp.messages).toHaveLength(1);
-    expect(mailText(smtp.messages[0])).toContain("두고푸드 담당자가 비밀번호 재설정 링크를 보내 드려요");
-    const token = tokenOf(resetLinkOf(smtp.messages[0]));
-    expect((await checkReset(token)).payload.data?.username).toBe("haetsal01");
-    // 관리자는 비밀번호를 보지 않고, 회원 비밀번호는 링크를 쓰기 전까지 그대로
-    expect(JSON.stringify(sent.payload)).not.toContain("password");
-    expect((await login("haetsal01", "sun2026!!")).status).toBe(200);
-    expect(logs.join("\n")).toContain("[seller-members] password reset mail");
-    expect(logs.join("\n")).not.toContain(token);
+    expect(smtp.rcpt).toEqual(["<sun@example.com>"]);
+    const raw = smtp.messages[0];
+    expect(decodeMailSubject(raw)).toBe("[두고푸드] 임시 비밀번호 안내");
+    const text = mailText(raw);
+    expect(text).toContain("haetsal01");
+    expect(text).toContain(password);
+    expect(text).toContain("https://doogofood.site/#seller-open=login");
+    expect(text).toContain("새 비밀번호");
 
-    expect((await send(memberId)).status).toBe(200);
-    expect((await send(memberId)).status).toBe(200);
-    const limited = await send(memberId);
-    expect(limited.status).toBe(429);
-    expect(limited.payload.error?.message).toContain("1시간에 3통까지");
+    // 예전 비밀번호·로그인은 끝 · 서버에는 해시와 '임시' 표시만
+    expect((await me(joined.session)).member).toBeNull();
+    expect((await login("haetsal01", "sun2026!!")).status).toBe(401);
+    const record = await passwordRecord(memberId);
+    expect(record?.temp).toBe(true);
+    expect(JSON.stringify(record)).not.toContain(password);
+
+    // 기록: 누가 · 메일 결과만(비밀번호·이메일 없음)
+    const log = logs.join("\n");
+    expect(log).toContain("[seller-members] temp password");
+    expect(log).toContain('"mail":"sent"');
+    expect(log).not.toContain(password);
+    expect(log).not.toContain("sun@example.com");
+
+    // 임시 비밀번호로 로그인하면 '임시 비밀번호' 표시
+    const signedIn = await login("haetsal01", password);
+    expect(signedIn.status).toBe(200);
+    expect((await me(signedIn.session)).member?.tempPassword).toBe(true);
+  });
+
+  it("막힌 회원은 바꾸되 메일 안 보냄 · 이메일 없음 · 메일 설정 없음 · 회원마다 1시간 3통(찾기 메일과 함께 셈) · 카카오·탈퇴 400 · 없는 회원 404", async () => {
+    const admin = await adminToken();
+
+    await signup({ username: "blocked01", email: "blocked@example.com", phone: "01033334444" });
+    const blockedId = await memberIdOf("blocked01");
+    await executeSql("UPDATE seller_members SET status = 'blocked' WHERE id = ?", [blockedId]);
+    resetSellerMembersForTest();
+    const blocked = await resetBy(admin, blockedId);
+    expect(blocked.status, JSON.stringify(blocked.payload)).toBe(200);
+    expect(blocked.payload.data?.mail.status).toBe("blocked");
+    expect((await passwordRecord(blockedId))?.temp).toBe(true);
+    expect(smtp.messages).toHaveLength(0);
+
+    await signup({ username: "nomail01", email: "nomail@example.com", phone: "01055556666" });
+    const noMailId = await memberIdOf("nomail01");
+    await executeSql("UPDATE seller_members SET email = NULL WHERE id = ?", [noMailId]);
+    resetSellerMembersForTest();
+    const noMail = await resetBy(admin, noMailId);
+    expect(noMail.status).toBe(200);
+    expect(noMail.payload.data?.mail).toEqual({ status: "no-email", email: null });
+    expect(smtp.messages).toHaveLength(0);
+
+    await signup();
+    const memberId = await memberIdOf("haetsal01");
+    const pass = process.env.SMTP_PASS;
+    try {
+      delete process.env.SMTP_PASS;
+      const unconfigured = await resetBy(admin, memberId);
+      expect(unconfigured.status).toBe(200);
+      expect(unconfigured.payload.data?.mail).toEqual({ status: "unconfigured", email: "sun@example.com" });
+    } finally {
+      process.env.SMTP_PASS = pass;
+    }
+    expect(smtp.messages).toHaveLength(0);
+
+    // 회원이 직접 '비밀번호 찾기' 1통 + 관리자 초기화 2통 = 3통 → 네 번째 초기화는 비밀번호만 바꾸고 메일은 보내지 않음
+    await requestReset({ email: "sun@example.com" });
+    expect(smtp.messages).toHaveLength(1);
+    expect((await resetBy(admin, memberId)).payload.data?.mail.status).toBe("sent");
+    expect((await resetBy(admin, memberId)).payload.data?.mail.status).toBe("sent");
     expect(smtp.messages).toHaveLength(3);
+    const limited = await resetBy(admin, memberId);
+    expect(limited.status).toBe(200);
+    expect(limited.payload.data?.mail.status).toBe("limited");
+    expect(smtp.messages).toHaveLength(3);
+    expect((await login("haetsal01", String(limited.payload.data?.password))).status).toBe(200);
 
-    expect((await send("no-such-member")).status).toBe(404);
+    expect((await resetBy(admin, "no-such-member")).status).toBe(404);
     const now = new Date().toISOString();
     await executeSql(
       "INSERT INTO seller_members (id, provider, providerId, nickname, email, status, createdAt, updatedAt) VALUES (?, 'kakao', '5002', '카카오회원', 'kakao2@example.com', 'active', ?, ?)",
       ["kakao-member-2", now, now]
     );
-    expect((await send("kakao-member-2")).payload.error).toMatchObject({ code: "NOT_LOCAL" });
-
-    await signup({ username: "blocked01", email: "blocked@example.com", phone: "01033334444" });
-    const blockedId = await memberIdOf("blocked01");
-    await executeSql("UPDATE seller_members SET status = 'blocked' WHERE id = ?", [blockedId]);
-    expect((await send(blockedId)).payload.error).toMatchObject({ code: "BLOCKED" });
+    const kakao = await resetBy(admin, "kakao-member-2");
+    expect(kakao.status).toBe(400);
+    expect(kakao.payload.error?.message).toContain("카카오");
     await executeSql("UPDATE seller_members SET status = 'withdrawn' WHERE id = ?", [blockedId]);
-    expect((await send(blockedId)).payload.error).toMatchObject({ code: "WITHDRAWN" });
-
-    await signup({ username: "nomail01", email: "nomail@example.com", phone: "01055556666" });
-    const noMailId = await memberIdOf("nomail01");
-    await executeSql("UPDATE seller_members SET email = NULL WHERE id = ?", [noMailId]);
-    const noMail = await send(noMailId);
-    expect(noMail.status).toBe(400);
-    expect(noMail.payload.error).toMatchObject({ code: "NO_EMAIL" });
+    resetSellerMembersForTest();
+    expect((await resetBy(admin, blockedId)).status).toBe(400);
     expect(smtp.messages).toHaveLength(3);
+  });
+
+  it("메일 내용: 아이디 · 임시 비밀번호 · 로그인 버튼 · 글자 모양 그대로(HTML 이스케이프)", () => {
+    const mail = reset.buildSellerTempPasswordMail({ username: "haetsal01", name: "<김햇살>", password: "abcdef2345" });
+    expect(mail.subject).toBe("[두고푸드] 임시 비밀번호 안내");
+    expect(mail.html).toContain("abcdef2345");
+    expect(mail.html).toContain(reset.SELLER_LOGIN_URL);
+    expect(mail.html).not.toContain("<김햇살>");
+    expect(mail.html).toContain("&lt;김햇살&gt;");
+    expect(mail.text).toContain("아이디: haetsal01");
+    expect(mail.text).toContain("임시 비밀번호: abcdef2345");
+    expect(mail.text).toContain(reset.SELLER_LOGIN_URL);
   });
 });

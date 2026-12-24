@@ -2,7 +2,8 @@
 //   GET  /check-id?u=아이디               아이디를 쓸 수 있는지(모양 · 이미 있는지)
 //   POST /signup {username, password, name, email, phone, age14, terms, privacy, marketing}  일반 회원가입 → 바로 로그인(쿠키)
 //   POST /login {username, password}     아이디 로그인(5번 잇달아 틀리면 10분 동안 그 아이디 막음)
-//   PUT  /password {current, next}       내 정보 > 비밀번호 바꾸기(다른 기기 로그인은 끝냄)
+//   PUT  /password {current?, next}      내 정보 > 비밀번호 바꾸기(다른 기기 로그인은 끝냄) — 관리자가 초기화한 임시 비밀번호로 로그인했으면
+//                                        current 없이(2026-12-24 '새 비밀번호 정하기' 창), 임시 비밀번호와 같은 비밀번호는 막음
 //   POST /password-reset/request {email, username?}  비밀번호 찾기(2026-12-24) — 맞는 아이디 회원(이용 중)이 있으면 가입한 이메일로 재설정 링크
 //                                        (답은 늘 같음 · 접속 주소마다 1시간 5번 · 회원마다 1시간 3통 · 숨은 칸 website)
 //   POST /password-reset/check {token}   재설정 링크 화면(/account/reset#t=…)이 열릴 때 — 쓸 수 있는 링크인지 · 아이디
@@ -16,8 +17,8 @@
 //   POST /consent {terms, privacy, marketing}  처음 가입 마무리(필수 2개 + 선택 마케팅)
 //   PUT  /marketing {agreed}             마케팅 수신 켜고 끄기(내 정보)
 //   POST /logout · POST /withdraw        로그아웃 · 회원 탈퇴
-//   관리자: GET /admin/members?filter&provider(all|kakao|local)&q&page&size · PUT /admin/members/:id {status, memo} · POST /admin/members/:id/temp-password(임시 비밀번호, 한 번만 보임)
-//          · POST /admin/members/:id/reset-mail(비밀번호 초기화 → 가입한 이메일로 재설정 링크, 2026-12-24)
+//   관리자: GET /admin/members?filter&provider(all|kakao|local)&q&page&size · PUT /admin/members/:id {status, memo}
+//          · POST /admin/members/:id/temp-password(비밀번호 초기화 — 임시 비밀번호를 한 번만 보여 주고 회원 이메일로도 보냄, 응답 mail.status, 2026-12-24)
 //          · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword, encyclopedia, partner}
 //          · POST /admin/channel-refresh(카카오 회원의 채널 친구 관계를 어드민 키로 다시 확인, 2026-12-20)
 // 관리자 로그인(Better Auth, _core)은 그대로 두고 셀러는 이 경로의 쿠키(doogo_seller, HttpOnly · SameSite=Lax)로만 로그인합니다.
@@ -58,7 +59,6 @@ import {
   changeLocalPassword,
   createSellerSession,
   deleteSellerSession,
-  issueTempPassword,
   listSellerMembers,
   localPasswordIsTemp,
   loginLocalMember,
@@ -89,7 +89,13 @@ import {
   type SellerListFilter
 } from "../services/seller-members";
 import { takeSignupSlot } from "../services/seller-passwords";
-import { SELLER_RESET_SENT_MESSAGE, checkSellerPasswordReset, completeSellerPasswordReset, requestSellerPasswordReset, sendAdminResetMail } from "../services/seller-password-reset";
+import {
+  SELLER_RESET_SENT_MESSAGE,
+  checkSellerPasswordReset,
+  completeSellerPasswordReset,
+  requestSellerPasswordReset,
+  resetSellerPasswordByAdmin
+} from "../services/seller-password-reset";
 import { recordSellerGeo, requestGeo } from "../services/seller-geo";
 
 export const sellerAuthRouter = new Hono();
@@ -244,10 +250,10 @@ sellerAuthRouter.put("/password", async (c) => {
   if (!sameOrigin(c)) return c.json(apiFailure("FORBIDDEN", "이 사이트에서만 할 수 있어요."), 403);
   const access = await sellerAccess(c);
   if (!access.member) return c.json(apiFailure("UNAUTHORIZED", "로그인이 필요해요."), 401);
-  const parsed = z.object({ current: z.string().max(200), next: z.string().max(200) }).safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "지금 비밀번호와 새 비밀번호를 써 주세요."), 400);
+  const parsed = z.object({ current: z.string().max(200).optional(), next: z.string().max(200) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "새 비밀번호를 써 주세요."), 400);
   const token = sellerTokenOf(c);
-  const result = await changeLocalPassword(access.member, parsed.data.current, parsed.data.next, token ? sessionIdOf(token) : null);
+  const result = await changeLocalPassword(access.member, parsed.data.current ?? "", parsed.data.next, token ? sessionIdOf(token) : null);
   if (!result.ok) return authFailure(c, result);
   return c.json(apiSuccess({ ok: true }));
 });
@@ -551,21 +557,14 @@ sellerAuthRouter.put("/admin/members/:id", adminRoute, async (c) => {
   return c.json(apiSuccess({ member: result.member }));
 });
 
+// 관리자 '비밀번호 초기화'(2026-12-24): 임시 비밀번호(한 번만 보임 · 그 회원의 로그인은 모두 끝남) + 회원 이메일로 메일.
+// 메일을 보내지 못해도(이메일 없음 · 메일 설정 없음 · 막힌 회원 · 1시간 한도) 임시 비밀번호는 응답에 담아 관리자가 직접 알려 줄 수 있게 합니다.
 sellerAuthRouter.post("/admin/members/:id/temp-password", adminRoute, async (c) => {
   c.header("Cache-Control", "no-store");
   if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", "운영 배포 뒤에 쓸 수 있어요(셀러 회원 표가 아직 없음)."), 503);
-  const result = await issueTempPassword(c.req.param("id") ?? "", c.var.currentUser?.username || c.var.currentUser?.email || "admin");
+  const result = await resetSellerPasswordByAdmin(c.req.param("id") ?? "", c.var.currentUser?.username || c.var.currentUser?.email || "admin");
   if (!result.ok) return c.json(apiFailure(result.status === 404 ? "NOT_FOUND" : "INVALID_INPUT", result.message), result.status);
-  return c.json(apiSuccess({ password: result.password, username: result.username }));
-});
-
-// 관리자 '비밀번호 초기화' → 재설정 메일 보내기(2026-12-24): 회원이 링크에서 새 비밀번호를 직접 정함(관리자는 비밀번호를 보지 않음)
-sellerAuthRouter.post("/admin/members/:id/reset-mail", adminRoute, async (c) => {
-  c.header("Cache-Control", "no-store");
-  if (!(await sellerTablesReady())) return c.json(apiFailure("SERVICE_UNAVAILABLE", "운영 배포 뒤에 쓸 수 있어요(셀러 회원 표가 아직 없음)."), 503);
-  const result = await sendAdminResetMail(c.req.param("id") ?? "", c.var.currentUser?.username || c.var.currentUser?.email || "admin");
-  if (!result.ok) return authFailure(c, result);
-  return c.json(apiSuccess({ sent: true, email: result.email, expiresAt: result.expiresAt }));
+  return c.json(apiSuccess(result.view));
 });
 
 sellerAuthRouter.get("/admin/export", adminRoute, async (c) => {

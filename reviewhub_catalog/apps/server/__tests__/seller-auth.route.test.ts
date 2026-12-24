@@ -10,7 +10,8 @@ import { koreanPhone, safeReturnPath } from "@repo/shared/keyword-analysis";
 import { parseKakaoProfile } from "../services/kakao-login";
 import { resetSellerMembersForTest } from "../services/seller-members";
 
-const ENV_NAMES = ["KAKAO_REST_API_KEY", "KAKAO_CLIENT_SECRET", "KAKAO_REDIRECT_URI", "KAKAO_CHANNEL_ID", "KAKAO_ADMIN_KEY"] as const;
+// 메일 설정도 비워 둠(관리자 비밀번호 초기화가 실제 메일을 보내지 않게 — 메일 결과는 seller-password-reset.route.test.ts에서 가짜 SMTP로)
+const ENV_NAMES = ["KAKAO_REST_API_KEY", "KAKAO_CLIENT_SECRET", "KAKAO_REDIRECT_URI", "KAKAO_CHANNEL_ID", "KAKAO_ADMIN_KEY", "RESEND_API_KEY", "SMTP_USER", "SMTP_PASS"] as const;
 let savedEnv: Record<string, string | undefined> = {};
 const HOST = "doogofood.test";
 
@@ -129,7 +130,7 @@ const signupBody = (overrides: Record<string, unknown> = {}) => ({
   ...overrides
 });
 
-type AuthPayload = { ok: boolean; data?: { member?: Record<string, unknown>; temp?: boolean; password?: string; username?: string }; error?: { code?: string; message?: string; field?: string } };
+type AuthPayload = { ok: boolean; data?: { member?: Record<string, unknown>; temp?: boolean; password?: string; username?: string; mail?: { status: string; email: string | null } }; error?: { code?: string; message?: string; field?: string } };
 
 async function postAuth(path: string, body: unknown, headers: Record<string, string> = {}, method = "POST") {
   const response = await app.request(`/api/seller-auth${path}`, {
@@ -975,7 +976,7 @@ describe("아이디·비밀번호 일반 회원가입(2026-12-20 관리자 요�
     expect((await loginLocal("haetsal01", "sun2026!!")).payload.error).toMatchObject({ code: "BLOCKED" });
   });
 
-  it("비밀번호 바꾸기(다른 기기 로그인 끝) · 관리자 임시 비밀번호 → 바꾸라는 표시 → 바꾸면 사라짐 · 탈퇴하면 비밀번호 지우고 아이디 다시 쓸 수 있음", async () => {
+  it("비밀번호 바꾸기(다른 기기 로그인 끝) · 관리자 임시 비밀번호 → 바꾸라는 표시 → 지금 비밀번호 없이 새 비밀번호 → 사라짐 · 탈퇴하면 비밀번호 지우고 아이디 다시 쓸 수 있음", async () => {
     const first = await signupLocal();
     const second = await loginLocal("haetsal01", "sun2026!!");
     const memberId = String((await executeSql("SELECT id FROM seller_members")).rows[0].id);
@@ -993,19 +994,41 @@ describe("아이디·비밀번호 일반 회원가입(2026-12-20 관리자 요�
     expect((await app.request(`/api/seller-auth/admin/members/${memberId}/temp-password`, { method: "POST", headers: { host: HOST } })).status).toBe(401);
     const token = await adminToken();
     const auth = { Authorization: `Bearer ${token}`, host: HOST };
+    type ListView = { data: { members: Array<{ id: string; username: string | null; provider: string; name: string | null; tempPassword?: boolean }> } };
+    const listOf = async () => ((await (await app.request(`/api/seller-auth/admin/members?q=${encodeURIComponent("HAETSAL")}`, { headers: auth })).json()) as ListView).data.members;
+    expect((await listOf())[0]?.tempPassword).toBe(false);
     const issued = (await (await app.request(`/api/seller-auth/admin/members/${memberId}/temp-password`, { method: "POST", headers: auth })).json()) as AuthPayload;
     expect(issued.data).toMatchObject({ username: "haetsal01" });
     expect(issued.data?.password).toMatch(/^(?=.*[a-z])(?=.*\d)[a-hjkmnp-z2-9]{10}$/);
+    // 메일 설정이 없는 서버: 비밀번호는 바뀌고 메일 결과만 '설정 없음'
+    expect(issued.data?.mail).toEqual({ status: "unconfigured", email: "sun@example.com" });
     expect((await me(first.session)).member).toBeNull();
-    const temp = await loginLocal("haetsal01", issued.data!.password!);
+    // 관리자 목록: '임시 비밀번호 · 변경 전'
+    expect((await listOf())[0]?.tempPassword).toBe(true);
+    const tempPassword = issued.data!.password!;
+    const temp = await loginLocal("haetsal01", tempPassword);
     expect(temp.status).toBe(200);
     expect(temp.payload.data).toMatchObject({ temp: true });
     expect((await me(temp.session)).member).toMatchObject({ tempPassword: true });
-    expect((await change(temp.session!, issued.data!.password!, "fresh2026##")).status).toBe(200);
+    // 임시 비밀번호로 들어온 동안: 지금 비밀번호 없이 바꿀 수 있음 · 임시 비밀번호와 같은 새 비밀번호는 막음 · 틀린 지금 비밀번호를 쓰면 막음
+    const changeTemp = (cookie: string, next: string) => postAuth("/password", { next }, { cookie }, "PUT");
+    const same = await changeTemp(temp.session!, tempPassword);
+    expect(same.status).toBe(400);
+    expect(same.payload.error?.message).toBe("임시 비밀번호와 다르게 해 주세요.");
+    expect((await change(temp.session!, "wrong-pass1", "fresh2026##")).payload.error).toMatchObject({ code: "WRONG_PASSWORD" });
+    expect((await changeTemp(temp.session!, "short1")).status).toBe(400);
+    const other = await loginLocal("haetsal01", tempPassword);
+    expect((await changeTemp(temp.session!, "fresh2026##")).status).toBe(200);
     expect((await me(temp.session)).member).toMatchObject({ tempPassword: false });
+    // 바꾼 기기는 그대로 · 다른 곳의 로그인은 끝 · 목록에서도 표시 사라짐
+    expect((await me(other.session)).member).toBeNull();
+    expect((await loginLocal("haetsal01", tempPassword)).status).toBe(401);
+    expect((await listOf())[0]?.tempPassword).toBe(false);
+    // 임시 비밀번호가 아니면 지금 비밀번호가 꼭 있어야 함
+    expect((await changeTemp(temp.session!, "again2026##")).payload.error).toMatchObject({ code: "WRONG_PASSWORD" });
 
-    const list = (await (await app.request(`/api/seller-auth/admin/members?q=${encodeURIComponent("HAETSAL")}`, { headers: auth })).json()) as { data: { members: Array<{ username: string | null; provider: string; name: string | null }> } };
-    expect(list.data.members).toEqual([expect.objectContaining({ username: "haetsal01", provider: "local", name: "김햇살" })]);
+    const list = await listOf();
+    expect(list).toEqual([expect.objectContaining({ username: "haetsal01", provider: "local", name: "김햇살" })]);
     const kakao = await kakaoLogin({ id: 5001, nickname: "카카오회원" });
     await consent(kakao.session!, false);
     const kakaoId = String((await executeSql("SELECT id FROM seller_members WHERE provider = 'kakao'")).rows[0].id);

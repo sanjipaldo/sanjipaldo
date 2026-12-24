@@ -54,7 +54,7 @@ import { PriceLockedBlock, SellerAuthHost } from "@/components/seller/SellerAuth
 import { PublicHeader } from "@/components/public-nav/PublicNav";
 import { TodayOperationCard, WeatherClockCard } from "./home-operations";
 import { notePricesLocked, usePricesLocked } from "@/lib/price-lock";
-import { openSellerLogin, refreshSellerStatus, searchWithoutPartnerOpen, sellerStatusNow, useSellerStatus } from "@/lib/seller-session";
+import { openSellerLogin, refreshSellerStatus, searchWithoutPartnerOpen, sellerMustChangePassword, sellerStatusNow, useSellerStatus } from "@/lib/seller-session";
 
 // 마진계산기 팝업은 처음 열 때 따로 불러옵니다(단가표 첫 화면 용량을 늘리지 않음).
 const loadMarginCalculator = () => import("./MarginCalculator");
@@ -557,8 +557,9 @@ export function PageFrame({ children }: { children: ReactNode }) {
       <SupplierReturnBar />
       <BrandHeader />
       {children}
-      {/* 팝업(2026-12-14): 관리자 > 팝업 관리에서 '공개 단가표(위탁셀러)'를 고른 게시 중인 팝업 — 첫 화면 뒤에 묻고, 있을 때만 팝업 파일을 받음 */}
-      <SitePopupHost audience="public" />
+      {/* 팝업(2026-12-14): 관리자 > 팝업 관리에서 '공개 단가표(위탁셀러)'를 고른 게시 중인 팝업 — 첫 화면 뒤에 묻고, 있을 때만 팝업 파일을 받음.
+          임시 비밀번호로 로그인한 동안('새 비밀번호를 정해 주세요' 창, 2026-12-24)은 기다렸다가 바꾼 뒤에 띄웁니다. */}
+      <SitePopupHost audience="public" paused={sellerMustChangePassword(sellerStatus)} />
       {/* 위탁셀러 회원가입·로그인 창(2026-12-19 카카오 → 2026-12-20 아이디·비밀번호 간편 회원가입) */}
       <SellerAuthHost />
       <footer className="public-footer">

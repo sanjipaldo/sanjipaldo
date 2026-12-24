@@ -75,16 +75,19 @@
 .smb-query { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--w-body); font-size: 13px; font-weight: 700; }
 
 .smb-members { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
-/* 이름 칸을 조금 줄이고 정보 칸(5개)을 넓게(2026-12-21 '가입 지역' 칸).
-   2026-12-24 "삐뚤빼뚤 — 깔끔하게 맞추자": 줄마다 따로인 칸 틀이라 버튼 칸(auto)이 버튼 수만큼 넓어지면 이름·정보 칸이 줄마다 옆으로 밀렸어요.
-   → 버튼 칸 폭을 정해(넓은 PC 아래 @media) 모든 줄의 칸이 같은 자리에 서고, 칸 글자는 모두 위에 붙여요(align-items: start). */
-.smb-member { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 2.5fr) auto; align-items: start; gap: 8px 16px; padding: 12px 14px; border: 1px solid var(--w-line); border-radius: 14px; background: #ffffff; }
+/* 회원 줄 다시 설계(2026-12-24 두 번째 요청 "삐뚤빼뚤 — 다시 설계"): 모든 줄이 같은 칸 틀이에요(예전 칸 틀은 버튼 수·글자 길이에 따라 줄마다 달랐어요).
+   - 넓은 PC(1361px~, 아래 @media): 표처럼 한 줄 = 회원 · 칸 4개(연락처 · 가입 · 활동 · 가입 지역) · 관리(196px). 목록 위 머리 줄(.smb-members-head)과
+     칸 폭이 같아 칸 이름은 머리 줄에만 보여요(줄 안 칸 이름은 화면 읽기용으로 남김).
+   - 그보다 좁으면 카드 = 첫 줄 회원 + 관리(196px), 아래 칸 4개(칸 이름 보임) · 휴대폰은 위에서 아래로.
+   - 관리 버튼 3자리(메모 · 이용 막기/풀기 · 비밀번호 초기화)는 모든 줄에서 같은 자리 — 쓸 수 없는 자리는 회색 글자 칸(.smb-slot-empty, 휴대폰은 숨김). */
+.smb-members-head { display: none; }
+.smb-member { display: grid; grid-template-columns: minmax(0, 1fr) 196px; align-items: start; gap: 10px 16px; padding: 12px 14px; border: 1px solid var(--w-line); border-radius: 14px; background: #ffffff; }
 .smb-member.is-blocked, .smb-member.is-withdrawn { background: #f7f8f6; }
 .smb-member.is-withdrawn .smb-member-name b { color: var(--w-mute); }
-.smb-member-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.smb-member-main { grid-column: 1; grid-row: 1; display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .smb-avatar { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 50%; color: #3a2f00; background: #fee500; font-size: 15px; font-weight: 900; }
 .smb-member.is-blocked .smb-avatar, .smb-member.is-withdrawn .smb-avatar { color: #ffffff; background: #9aa3ad; }
-.smb-member-name { display: grid; gap: 4px; min-width: 0; }
+.smb-member-name { display: grid; gap: 4px; min-width: 0; padding-top: 1px; }
 .smb-member-name b { overflow: hidden; color: var(--w-ink); font-size: 14.5px; text-overflow: ellipsis; white-space: nowrap; }
 .smb-member-name b small { color: var(--w-mute); font-size: 12.5px; font-weight: 700; }
 .smb-chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -96,13 +99,18 @@
 .smb-chip.is-warn { color: #8a4b00; background: #fff1d6; }
 .smb-chip.is-bad { color: #951b23; background: #fadadc; }
 .smb-chip.is-mute { color: var(--w-mute); }
-/* 칸 5개(2026-12-21 '가입 지역' 더함): 연락처 · 가입 방법(카카오 회원은 아래 성별·연령) · 활동 · 가입 · 가입 지역 — 모든 줄이 같은 칸 이름 */
-.smb-member-facts { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, .95fr) minmax(0, 1.15fr) minmax(0, .75fr) minmax(0, 1.3fr); gap: 6px 12px; margin: 0; min-width: 0; }
-/* 칸 글자는 위에 붙여요(가입 지역 칸이 길어도 다른 칸 글자가 가운데로 내려가지 않게) */
-.smb-member-facts > div { display: grid; align-content: start; gap: 2px; min-width: 0; }
+/* 관리자가 초기화한 임시 비밀번호로 아직 새 비밀번호를 정하지 않은 회원('임시 비밀번호 · 변경 전') */
+.smb-chip.is-temp { color: #8a4b00; background: #ffedd0; box-shadow: inset 0 0 0 1px #f3c77f; }
+/* 칸 4개: 연락처 · 가입(방법·날짜, 카카오 회원은 성별·연령) · 활동(로그인·최근·키워드 분석) · 가입 지역 — 칸 글자는 모두 위에 붙여요 */
+.smb-member-facts { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .9fr) minmax(0, 1.1fr) minmax(0, 1.15fr); gap: 8px 12px; margin: 0; padding-top: 10px; border-top: 1px dashed var(--w-line); min-width: 0; }
+.smb-member-facts > div { position: relative; display: grid; align-content: start; gap: 2px; min-width: 0; }
 .smb-member-facts dt { color: var(--w-mute); font-size: 11.5px; font-weight: 800; }
 .smb-member-facts dd { display: grid; gap: 1px; margin: 0; color: var(--w-ink); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
-.smb-member-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+/* 관리 칸: 두 칸 그리드 — [메모][이용 막기·풀기] / [비밀번호 초기화(두 칸)] */
+.smb-member-actions { grid-column: 2; grid-row: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.smb-member-actions > :last-child { grid-column: 1 / -1; }
+.smb-member-actions > .smb-mini, .smb-member-actions > .smb-slot-empty { justify-content: center; width: 100%; min-width: 0; padding: 0 8px; box-sizing: border-box; }
+.smb-slot-empty { display: inline-flex; align-items: center; justify-content: center; height: 32px; border: 1px dashed var(--w-line); border-radius: 9px; color: var(--w-mute); font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; cursor: default; }
 .smb-memo { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 10px; border-radius: 10px; color: var(--w-body); background: #fffbe8; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .smb-memo > svg { flex: none; margin-top: 3px; }
 .smb-memo-form { grid-column: 1 / -1; display: grid; gap: 8px; }
@@ -112,6 +120,14 @@
 .smb-mini { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 11px; border: 1px solid var(--w-line); border-radius: 9px; color: var(--w-ink); background: #ffffff; font: inherit; font-size: 12.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
 .smb-mini:disabled { opacity: .55; cursor: default; }
 .smb-mini.is-danger { border-color: #efc1c4; color: #b1222a; }
+.smb-mini.is-key { border-color: #b9dfa0; color: #1d4a07; background: #f5fbef; }
+.smb-mini.is-key > svg { color: #2c6a0a; }
+/* 메모 칸을 연 버튼(다시 누르면 닫힘) */
+.smb-mini[aria-expanded="true"] { border-color: #8cc66a; background: #f1fae9; }
+html[data-theme="dark"] .smb-chip.is-temp { color: #ffc978; background: #3d2a0c; box-shadow: inset 0 0 0 1px #6b4a17; }
+html[data-theme="dark"] .smb-mini.is-key { border-color: #2f4a1f; color: #c6f6a3; background: #18251a; }
+html[data-theme="dark"] .smb-mini.is-key > svg { color: #9fe870; }
+html[data-theme="dark"] .smb-mini[aria-expanded="true"] { border-color: #4d7a2f; background: #18251a; }
 .smb-empty { padding: 36px 16px; text-align: center; word-break: keep-all; }
 .smb-list .admin-product-pagination { margin-top: 12px; }
 
@@ -122,15 +138,19 @@
 .smb-popular a:hover { color: #0b5cad; text-decoration: underline; }
 .smb-popular small { color: var(--w-mute); font-size: 12px; font-weight: 700; }
 
-/* 1360px 이하(왼쪽 메뉴를 뺀 본문이 좁을 때 — 2026-12-21 정보 칸이 5개가 되어 1180 → 1360): 정보 칸은 이름 아래 한 줄 전체 */
-@media (max-width: 1360px) {
-  .smb-member { grid-template-columns: minmax(0, 1fr) auto; }
-  .smb-member-facts { grid-column: 1 / -1; grid-row: 2; }
-  .smb-member-actions { grid-column: 2; grid-row: 1; }
+/* 넓은 PC(1361px~): 회원 줄 = 표처럼 한 줄(위 '회원 줄 다시 설계') — 목록 위 머리 줄이 칸 이름, 머리 줄과 회원 줄은 같은 칸 폭 */
+@media (min-width: 1361px) {
+  .smb-members-head { display: grid; grid-template-columns: minmax(200px, 1.45fr) minmax(0, 4.3fr) 196px; align-items: end; column-gap: 16px; margin-top: 14px; padding: 0 15px; color: var(--w-mute); font-size: 12px; font-weight: 800; }
+  .smb-members-head-facts { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .9fr) minmax(0, 1.1fr) minmax(0, 1.15fr); column-gap: 12px; }
+  .smb-members-head + .smb-members { margin-top: 6px; }
+  .smb-member { grid-template-columns: minmax(200px, 1.45fr) minmax(0, 4.3fr) 196px; }
+  .smb-member-facts { grid-column: 2; grid-row: 1; padding-top: 0; border-top: 0; }
+  .smb-member-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .smb-member-actions { grid-column: 3; grid-row: 1; }
 }
 @media (max-width: 960px) {
   .smb-grid { grid-template-columns: minmax(0, 1fr); }
-  .smb-member-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .smb-member-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .smb-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* 카드 수가 홀수면 마지막 카드는 한 줄을 다 씀(빈칸 없이) */
   .smb-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
@@ -145,10 +165,12 @@
   .smb-tabs::-webkit-scrollbar { display: none; }
   .smb-tabs button { flex: none; }
   .smb-search { flex: 0 0 auto; width: 100%; height: 42px; box-sizing: border-box; }
-  .smb-member { grid-template-columns: minmax(0, 1fr); padding: 12px; }
-  .smb-member-facts { grid-column: auto; grid-row: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 휴대폰: 회원 줄은 위에서 아래로(회원 → 칸 4개(두 칸씩, 가입 지역은 한 줄) → 메모 → 버튼). 쓸 수 없는 버튼 자리는 숨기고 남은 버튼이 한 줄을 나눠 써요 */
+  .smb-member { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; }
   .smb-member-facts > .smb-geo { grid-column: 1 / -1; }
-  .smb-member-actions { grid-column: auto; grid-row: auto; justify-content: flex-start; }
+  .smb-member-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .smb-member-actions > .smb-mini { flex: 1 1 auto; width: auto; height: 38px; }
+  .smb-slot-empty { display: none; }
   .smb-mini { height: 36px; }
   .smb-kakao-facts > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
@@ -179,63 +201,76 @@ html[data-theme="dark"] .smb-link, html[data-theme="dark"] .smb-popular a:hover 
 .smb-gate-wait b { font-weight: 800; }
 html[data-theme="dark"] .smb-gate-wait { color: #f3d58a; background: #2b2412; }
 
-/* 2026-12-20 간편 회원가입(아이디·비밀번호): 가입 방법 칩 · 아이디 회원 얼굴 색 · 카카오 칸 '쓰지 않음' · 임시 비밀번호 칸 */
+/* 2026-12-20 간편 회원가입(아이디·비밀번호): 가입 방법 칩 · 아이디 회원 얼굴 색 · 카카오 칸 '쓰지 않음' */
 .smb-chip.is-local { color: #163300; background: #e2f6d5; }
 .smb-chip.is-kakao { color: #3a2f00; background: #fff3a6; }
 .smb-state.is-mute { color: var(--w-body); background: var(--w-soft-2); }
 .smb-member.is-local .smb-avatar { color: #163300; background: #e2f6d5; }
-.smb-temp { grid-column: 1 / -1; display: grid; gap: 6px; padding: 10px 12px; border: 1px solid #b9dfa0; border-radius: 12px; background: #f1fae9; }
-.smb-temp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--w-ink); font-size: 13.5px; font-weight: 800; }
-.smb-temp-head > svg { flex: none; color: #2c6a0a; }
-.smb-temp-head > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.smb-temp-head small { color: var(--w-mute); font-size: 12px; font-weight: 700; }
-.smb-temp-code { padding: 3px 10px; border: 1px dashed #8cc66a; border-radius: 8px; color: #163300; background: #ffffff; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 16px; font-weight: 800; letter-spacing: .06em; user-select: all; }
-.smb-temp-close { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-left: auto; border: 0; border-radius: 8px; color: var(--w-body); background: transparent; cursor: pointer; }
-.smb-temp-close:hover { background: #e2f0d6; }
-.smb-temp > small { color: var(--w-body); font-size: 12.5px; line-height: 1.5; }
 html[data-theme="dark"] .smb-chip.is-local, html[data-theme="dark"] .smb-member.is-local .smb-avatar { color: #163300; background: #9fe870; }
 html[data-theme="dark"] .smb-chip.is-kakao { color: #3a2f00; background: #fee500; }
-html[data-theme="dark"] .smb-temp { border-color: #2f4a1f; background: #18251a; }
-html[data-theme="dark"] .smb-temp-head > svg { color: #9fe870; }
-html[data-theme="dark"] .smb-temp-code { border-color: #4d7a2f; color: #c6f6a3; background: #0f1a12; }
-html[data-theme="dark"] .smb-temp-close:hover { background: #22331d; }
-/* 비밀번호 초기화(2026-12-24 "비밀번호 초기화 하는것도 있어야 할 것 같고"): 아이디 회원 줄 아래 전체 폭 — 재설정 메일(추천) · 임시 비밀번호 두 카드
-   (PC·태블릿 두 칸 · 휴대폰 한 칸). 임시 비밀번호를 만들면 이 칸은 닫히고 아래 '임시 비밀번호' 칸(.smb-temp)이 보여요. */
-.smb-reset { grid-column: 1 / -1; display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--w-line); border-radius: 12px; background: #f7f9f6; }
-.smb-reset-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--w-ink); font-size: 13.5px; font-weight: 800; }
-.smb-reset-head > svg { flex: none; color: #2c6a0a; }
-.smb-reset-head > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.smb-reset-head small { color: var(--w-mute); font-size: 12px; font-weight: 700; }
-.smb-reset-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.smb-reset-card { display: grid; align-content: start; gap: 7px; min-width: 0; padding: 10px 12px; border: 1px solid var(--w-line); border-radius: 10px; background: #ffffff; }
-.smb-reset-card.is-mail { border-color: #b9dfa0; }
-.smb-reset-card > b { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--w-ink); font-size: 13.5px; }
-.smb-reset-card > b > svg { flex: none; color: #2c6a0a; }
-.smb-reset-card > p { margin: 0; color: var(--w-body); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; word-break: keep-all; }
-.smb-reset-email { color: var(--w-ink); font-weight: 800; word-break: break-all; }
-.smb-reset-card > .smb-reset-sent { display: inline-flex; align-items: center; gap: 4px; color: #2c6a0a; font-weight: 800; }
-.smb-reset-card > .smb-reset-why { color: #b1222a; font-weight: 700; }
-.smb-reset-card > .smb-mini { justify-self: start; }
-.smb-mini.is-primary { border-color: #9fe870; color: #163300; background: #9fe870; }
-.smb-mini.is-on { border-color: #8cc66a; background: #f1fae9; }
-@media (max-width: 720px) {
-  .smb-reset { padding: 10px; }
-  .smb-reset-options { grid-template-columns: minmax(0, 1fr); }
-}
-html[data-theme="dark"] .smb-reset { border-color: #2a3a2c; background: #121a15; }
-html[data-theme="dark"] .smb-reset-head > svg, html[data-theme="dark"] .smb-reset-card > b > svg { color: #9fe870; }
-html[data-theme="dark"] .smb-reset-card.is-mail { border-color: #2f4a1f; }
-html[data-theme="dark"] .smb-reset-card > .smb-reset-sent { color: #9fe870; }
-html[data-theme="dark"] .smb-reset-card > .smb-reset-why { color: #ff9ea4; }
-html[data-theme="dark"] .smb-mini.is-primary { border-color: #9fe870; color: #163300; background: #9fe870; }
-html[data-theme="dark"] .smb-mini.is-on { border-color: #4d7a2f; background: #18251a; }
-/* 넓은 PC(1361px~): 버튼(메모 · 이용 막기 · 비밀번호 초기화)은 늘 첫 줄 오른쪽 폭 240px 칸 — 버튼 수가 달라도 이름·정보 칸이 모든 줄에서 같은 자리.
-   메모·비밀번호 초기화·임시 비밀번호 칸은 그 아래 줄 전체 */
-@media (min-width: 1361px) {
-  .smb-member { grid-template-columns: minmax(210px, 1fr) minmax(0, 2.5fr) 240px; }
-  .smb-member-actions { grid-column: 3; grid-row: 1; }
-}
 .smb-kakao-wait { margin: 6px 0 0; color: var(--w-body); font-size: 12.5px; line-height: 1.5; }
+
+/* 비밀번호 초기화 창(2026-12-24 두 번째 요청 "임시 비밀번호 클릭하면 해당 메일로 · 마스터에서 쉽게 초기화 · CS가 그냥 복붙"):
+   ① 확인 — 누구인지(.smb-reset-who) · 무엇이 바뀌는지(.smb-reset-steps) ② 결과 — 아이디·임시 비밀번호(.smb-temp-card) · 메일 결과(.smb-mail-result) ·
+   CS 안내 문구(.smb-cs). 창은 body 아래(공용 AdminSheetModal)라 .smb-page 규칙(code 등)이 닿지 않아 따로 적어요. 휴대폰은 전체 화면 시트(공용). */
+@media (min-width: 721px) {
+  .asm-dialog.smb-reset-modal { width: min(560px, 100%); }
+}
+.smb-reset-modal code { padding: 2px 6px; border-radius: 6px; color: var(--w-ink); background: var(--w-soft-2); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+.smb-reset-who { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--w-line); border-radius: 14px; background: #fbfcfa; }
+.smb-reset-who > div { display: grid; flex: 1; gap: 8px; min-width: 0; }
+.smb-reset-who b { color: var(--w-ink); font-size: 15px; }
+.smb-reset-who dl { display: grid; gap: 5px; margin: 0; }
+.smb-reset-who dl > div { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: baseline; gap: 8px; }
+.smb-reset-who dt { color: var(--w-mute); font-size: 12px; font-weight: 800; }
+.smb-reset-who dd { margin: 0; color: var(--w-ink); font-size: 13px; overflow-wrap: anywhere; }
+.smb-reset-mute { color: var(--w-mute); }
+.smb-reset-steps { display: grid; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; }
+.smb-reset-steps li { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border-radius: 12px; color: var(--w-body); background: var(--w-soft-2); font-size: 13px; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+.smb-reset-steps li > svg { flex: none; margin-top: 2px; color: #2c6a0a; }
+.smb-reset-steps li.is-warn { color: #8a4b00; background: #fff4df; }
+.smb-reset-steps li.is-warn > svg { color: #b86a00; }
+.smb-temp-card { display: grid; border: 1px solid #b9dfa0; border-radius: 14px; background: #f4fbef; overflow: hidden; }
+.smb-temp-line { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 11px 14px; }
+.smb-temp-line + .smb-temp-line { border-top: 1px dashed #b9dfa0; }
+.smb-temp-line > span { color: var(--w-body); font-size: 12.5px; font-weight: 800; }
+.smb-temp-line code { justify-self: start; padding: 0; color: var(--w-ink); background: transparent; font-size: 15px; font-weight: 800; }
+.smb-temp-line.is-password code { color: #163300; font-size: 22px; letter-spacing: .08em; user-select: all; }
+.smb-mail-result { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 700; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+.smb-mail-result > svg { flex: none; margin-top: 2px; }
+.smb-mail-result.is-good { color: #135f37; background: #e6f6ec; }
+.smb-mail-result.is-warn { color: #8a4b00; background: #fff4df; }
+.smb-mail-result.is-bad { color: #a3222a; background: #fdecee; }
+.smb-cs { display: grid; gap: 8px; margin-top: 14px; }
+.smb-cs-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+.smb-cs-head b { color: var(--w-ink); font-size: 13.5px; }
+.smb-cs-head small { color: var(--w-mute); font-size: 12px; font-weight: 700; }
+.smb-cs-text { margin: 0; padding: 12px 14px; border: 1px solid var(--w-line); border-radius: 12px; color: var(--w-ink); background: #fbfcfa; font-family: inherit; font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all; }
+.smb-cs > .smb-mini { justify-self: start; }
+.smb-reset-note { display: flex; align-items: flex-start; gap: 6px; margin: 12px 0 0; color: var(--w-body); font-size: 12.5px; line-height: 1.55; word-break: keep-all; }
+.smb-reset-note > svg { flex: none; margin-top: 3px; color: #b86a00; }
+/* 창 제목은 낱말 사이에서만 줄바꿈(360px '초기화할까/요?' 막기) · 아래 버튼: '취소'는 테두리 알약, 버튼 글자는 한 줄 */
+.asm-dialog.smb-reset-modal .asm-head h2 { word-break: keep-all; overflow-wrap: anywhere; }
+.asm-dialog.smb-reset-modal .asm-foot .outline-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 18px; border: 1px solid #c8d3c3; border-radius: 999px; color: var(--w-ink); background: #fff; font-size: 13.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.asm-dialog.smb-reset-modal .asm-foot .outline-button:hover:not(:disabled) { border-color: #163300; }
+.asm-dialog.smb-reset-modal .asm-foot .primary-action { white-space: nowrap; }
+.asm-dialog.smb-reset-modal .asm-foot button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 720px) {
+  .asm-dialog.smb-reset-modal .asm-foot > .outline-button { flex: 0 0 auto; }
+  .asm-dialog.smb-reset-modal .asm-foot > .primary-action { flex: 1 1 auto; }
+  .smb-reset-who { padding: 12px; }
+  .smb-temp-line { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; }
+  .smb-temp-line > span { grid-column: 1 / -1; }
+  .smb-temp-line.is-password code { font-size: 20px; }
+  .smb-cs > .smb-mini { justify-self: stretch; justify-content: center; height: 40px; }
+}
+html[data-theme="dark"] .smb-reset-steps li > svg, html[data-theme="dark"] .smb-temp-line.is-password code { color: #9fe870; }
+html[data-theme="dark"] .smb-reset-steps li.is-warn, html[data-theme="dark"] .smb-mail-result.is-warn { color: #ffd08a; background: rgba(255, 176, 64, .14); }
+html[data-theme="dark"] .smb-reset-steps li.is-warn > svg, html[data-theme="dark"] .smb-reset-note > svg { color: #ffb347; }
+html[data-theme="dark"] .smb-temp-card { border-color: #2f4a1f; background: #18251a; }
+html[data-theme="dark"] .smb-temp-line + .smb-temp-line { border-top-color: #2f4a1f; }
+html[data-theme="dark"] .smb-mail-result.is-good { color: #8fe3b2; background: #143726; }
+html[data-theme="dark"] .smb-mail-result.is-bad { color: #ffa3a8; background: #451a1e; }
 
 /* 가입 지역(2026-12-21 "IP 추적 기능 — 어느 지역에 가입했는지"): 회원 줄 칸 · 목록 위 지역별 회원 수.
    초록 핀 = 국내 · 보라 지구 = 해외(차트 팔레트 검사를 거친 두 색), 같은 IP 가입은 주황 칩(누르면 그 IP로 찾기). */

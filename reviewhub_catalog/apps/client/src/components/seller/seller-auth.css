@@ -178,8 +178,23 @@ html[data-theme="dark"] .kakao-login-button .kakao-symbol { color: #000000; }
 .seller-account-head h2 { padding-right: 0; font-size: 20px; }
 .seller-account-head p { margin: 2px 0 0; color: #454745; font-size: 13.5px; word-break: break-all; }
 .seller-account-head p small { color: #868685; font-size: 12.5px; }
-.seller-temp-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 12px 14px; border-radius: 12px; color: #4a3b1c; background: #fff4c2; font-size: 13.5px; font-weight: 700; line-height: 1.5; }
-.seller-temp-note svg { flex: 0 0 auto; margin-top: 2px; }
+/* 임시 비밀번호로 로그인했을 때 닫을 수 없는 '새 비밀번호를 정해 주세요' 창(2026-12-24) — 공지 팝업(1200)보다 위 */
+.seller-sheet-backdrop.is-locked { z-index: 1250; background: rgba(14, 15, 12, .62); }
+.seller-temp-gate { gap: 12px; }
+.seller-temp-gate h2 { padding-right: 0; }
+.seller-temp-badge { display: inline-flex; align-self: flex-start; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; color: #4a3b1c; background: #fff4c2; font-size: 12.5px; font-weight: 800; line-height: 1.4; }
+.seller-temp-badge svg { flex: 0 0 auto; }
+.seller-temp-id { display: flex; align-items: center; gap: 8px; margin: 0; padding: 11px 14px; border: 1px solid #e2e5df; border-radius: 12px; color: #454745; background: #f7f8f6; font-size: 13.5px; }
+.seller-temp-id svg { flex: 0 0 auto; color: #686b66; }
+.seller-temp-id b { min-width: 0; color: #0e0f0c; font-size: 15px; font-weight: 800; word-break: break-all; }
+.seller-temp-gate .seller-auth-form { gap: 12px; }
+.seller-temp-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; padding-top: 10px; border-top: 1px solid #eef0ec; color: #686b66; font-size: 12.5px; line-height: 1.5; }
+.seller-temp-foot .seller-text-button { display: inline-flex; align-items: center; gap: 5px; padding: 6px 4px; font-size: 13px; }
+.seller-temp-foot .seller-text-button:disabled { cursor: default; opacity: .6; }
+html[data-theme="dark"] .seller-temp-badge { color: #f3d58a; background: #2b2412; }
+html[data-theme="dark"] .seller-temp-id { border-color: #2a3446; color: #c3cbd6; background: #111925; }
+html[data-theme="dark"] .seller-temp-id b { color: #f1f4f8; }
+html[data-theme="dark"] .seller-temp-foot { border-top-color: #2a3446; color: #a9b4c3; }
 .seller-account-info { display: grid; margin: 0; border: 1px solid #e2e5df; border-radius: 14px; overflow: hidden; }
 .seller-account-info > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 11px 14px; }
 .seller-account-info > div + div { border-top: 1px solid #eef0ec; }

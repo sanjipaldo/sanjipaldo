@@ -351,6 +351,8 @@ export type SellerAdminMember = {
   createdAt: string;
   // 가입·최근 접속 지역(접속 IP·Vercel 위치 머리글, 2026-12-21) — 예전 응답·이 기능 전 가입 회원은 비어 있음
   geo?: SellerMemberGeo;
+  // 관리자가 초기화한 임시 비밀번호를 아직 바꾸지 않은 아이디 회원(2026-12-24) — 예전 응답은 비어 있음
+  tempPassword?: boolean;
 };
 
 // 카카오톡 채널 웹훅을 받은 기록(2026-12-20 — 관리자 '셀러 회원' 카카오 칸의 '마지막 알림'). 회원 번호는 남기지 않습니다.
