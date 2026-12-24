@@ -15,6 +15,7 @@ import ExcelJS from "exceljs";
 import {
   DEFAULT_SELLER_GATE,
   SELLER_GATE_VERSION,
+  SELLER_PROVIDER_FILTERS,
   cleanSellerGate,
   seoulDayStart,
   storedSellerGate,
@@ -26,9 +27,12 @@ import {
   type SellerChannelRefreshView,
   type SellerGateSettings,
   type SellerMeView,
-  type SellerMemberStatus
+  type SellerMemberCounts,
+  type SellerMemberStatus,
+  type SellerProviderFilter
 } from "@repo/shared/keyword-analysis";
 import {
+  SELLER_KAKAO_PROVIDER,
   SELLER_LOCAL_PROVIDER,
   SELLER_LOGIN_LOCK_MINUTES,
   SELLER_LOGIN_MAX_FAILS,
@@ -731,8 +735,11 @@ function adminMemberOf(member: SellerMemberRow): SellerAdminMember {
 export type SellerListFilter = "all" | "active" | "blocked" | "withdrawn" | "marketing" | "pending" | "channel";
 export const SELLER_LIST_FILTERS: SellerListFilter[] = ["all", "active", "blocked", "withdrawn", "marketing", "pending", "channel"];
 
-function filterWhere(filter: SellerListFilter, query: string) {
+function filterWhere(filter: SellerListFilter, query: string, provider: SellerProviderFilter = "all") {
   const parts = [];
+  // 가입 방법(2026-12-24 "카카오 로그인과 일반 회원을 분류") — 상태 탭·찾기와 함께 걸림
+  if (provider === "kakao") parts.push(eq(sellerMembers.provider, SELLER_KAKAO_PROVIDER));
+  if (provider === "local") parts.push(eq(sellerMembers.provider, SELLER_LOCAL_PROVIDER));
   if (filter === "active") parts.push(eq(sellerMembers.status, "active"));
   if (filter === "blocked") parts.push(eq(sellerMembers.status, "blocked"));
   if (filter === "withdrawn") parts.push(eq(sellerMembers.status, "withdrawn"));
@@ -759,7 +766,10 @@ function filterWhere(filter: SellerListFilter, query: string) {
   return parts.length ? and(...parts) : undefined;
 }
 
-export async function listSellerMembers(input: { filter?: SellerListFilter; query?: string; page?: number; size?: number }, extras: { kakao: SellerAdminListView["kakao"] }): Promise<SellerAdminListView> {
+const ZERO_COUNTS: SellerMemberCounts = { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0, kakao: 0, channel: 0, channelKnown: 0 };
+const COUNT_KEYS = Object.keys(ZERO_COUNTS) as Array<keyof SellerMemberCounts>;
+
+export async function listSellerMembers(input: { filter?: SellerListFilter; provider?: SellerProviderFilter; query?: string; page?: number; size?: number }, extras: { kakao: SellerAdminListView["kakao"] }): Promise<SellerAdminListView> {
   const gate = await readSellerGate();
   const size = Math.min(100, Math.max(5, Math.round(input.size ?? 20)));
   const page = Math.max(1, Math.round(input.page ?? 1));
@@ -769,7 +779,10 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
     total: 0,
     page,
     size,
-    counts: { all: 0, active: 0, blocked: 0, withdrawn: 0, marketing: 0, today: 0, pending: 0, kakao: 0, channel: 0, channelKnown: 0 },
+    counts: { ...ZERO_COUNTS },
+    provider: "all",
+    providerCounts: { all: 0, kakao: 0, local: 0 },
+    tabCounts: { ...ZERO_COUNTS },
     gate,
     kakao: extras.kakao,
     popular: [],
@@ -777,13 +790,15 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
   };
   if (!(await sellerTablesReady())) return empty;
   const filter = SELLER_LIST_FILTERS.includes(input.filter ?? "all") ? (input.filter ?? "all") : "all";
-  const where = filterWhere(filter, input.query ?? "");
+  const provider = SELLER_PROVIDER_FILTERS.includes(input.provider ?? "all") ? (input.provider ?? "all") : "all";
+  const where = filterWhere(filter, input.query ?? "", provider);
   const db = getDb();
   const { startIso } = seoulDayStart(new Date());
   const [rows, totalRows, countRows, popular] = await Promise.all([
     db.select().from(sellerMembers).where(where).orderBy(desc(sellerMembers.createdAt)).limit(size).offset((page - 1) * size),
     db.select({ count: sql<number>`count(*)` }).from(sellerMembers).where(where),
     db.select({
+      provider: sellerMembers.provider,
       all: sql<number>`count(*)`,
       active: sql<number>`sum(case when ${sellerMembers.status} = 'active' then 1 else 0 end)`,
       blocked: sql<number>`sum(case when ${sellerMembers.status} = 'blocked' then 1 else 0 end)`,
@@ -794,11 +809,22 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
       kakao: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.provider} = 'kakao' then 1 else 0 end)`,
       channel: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.channelRelation} = 'ADDED' then 1 else 0 end)`,
       channelKnown: sql<number>`sum(case when ${sellerMembers.status} = 'active' and ${sellerMembers.provider} = 'kakao' and ${sellerMembers.channelRelation} IS NOT NULL then 1 else 0 end)`
-    }).from(sellerMembers),
+    }).from(sellerMembers).groupBy(sellerMembers.provider),
     popularKeywords(7, 12)
   ]);
-  const counts = countRows[0] ?? {};
   const number = (value: unknown) => Number(value ?? 0) || 0;
+  // 가입 방법마다 센 줄 → 전체(위 숫자 카드) · 고른 가입 방법 안의 상태 탭 숫자 · 고른 상태 탭 안의 가입 방법 숫자(2026-12-24)
+  const byProvider = new Map<string, SellerMemberCounts>();
+  for (const row of countRows) {
+    const one = { ...ZERO_COUNTS };
+    for (const key of COUNT_KEYS) one[key] = number((row as Record<string, unknown>)[key]);
+    byProvider.set(row.provider, one);
+  }
+  const counts = { ...ZERO_COUNTS };
+  for (const one of byProvider.values()) for (const key of COUNT_KEYS) counts[key] += one[key];
+  const kakaoCounts = byProvider.get(SELLER_KAKAO_PROVIDER) ?? ZERO_COUNTS;
+  const localCounts = byProvider.get(SELLER_LOCAL_PROVIDER) ?? ZERO_COUNTS;
+  const tabCounts = provider === "kakao" ? kakaoCounts : provider === "local" ? localCounts : counts;
   // 가입·최근 접속 지역(2026-12-21) — 읽지 못해도 목록은 그대로
   const [geos, geoSummary] = await Promise.all([
     sellerGeosFor(rows.map((row) => row.id)).catch(() => new Map<string, SellerMemberGeo>()),
@@ -811,18 +837,10 @@ export async function listSellerMembers(input: { filter?: SellerListFilter; quer
     total: number(totalRows[0]?.count),
     page,
     size,
-    counts: {
-      all: number(counts.all),
-      active: number(counts.active),
-      blocked: number(counts.blocked),
-      withdrawn: number(counts.withdrawn),
-      marketing: number(counts.marketing),
-      today: number(counts.today),
-      pending: number(counts.pending),
-      kakao: number(counts.kakao),
-      channel: number(counts.channel),
-      channelKnown: number(counts.channelKnown)
-    },
+    counts,
+    provider,
+    providerCounts: { all: counts[filter], kakao: kakaoCounts[filter], local: localCounts[filter] },
+    tabCounts: { ...tabCounts },
     gate,
     kakao: extras.kakao,
     popular

@@ -392,15 +392,26 @@ export type SellerChannelRefreshView = {
   checkedAt: string;
 };
 
+// kakao = 이용 중인 카카오 가입 회원 · channel = 이용 중이면서 두고푸드 카카오톡 채널 친구(가입할 때 동의 화면에서 추가 · 나중에 추가)
+// channelKnown = 이용 중인 카카오 회원 중 채널 관계(친구·차단·아님)를 카카오에서 읽은 회원 — 0이면 앱에 채널이 아직 연결되지 않은 것(2026-12-21)
+export type SellerMemberCounts = { all: number; active: number; blocked: number; withdrawn: number; marketing: number; today: number; pending: number; kakao: number; channel: number; channelKnown: number };
+
+// 관리자 회원 목록 '가입 방법' 거르기(2026-12-24 "카카오 로그인과 일반 회원을 분류할 수 있는 장치") — 카카오 1초 가입 / 아이디·비밀번호 가입
+export type SellerProviderFilter = "all" | "kakao" | "local";
+export const SELLER_PROVIDER_FILTERS: SellerProviderFilter[] = ["all", "kakao", "local"];
+
 export type SellerAdminListView = {
   ready: boolean;
   members: SellerAdminMember[];
   total: number;
   page: number;
   size: number;
-  // kakao = 이용 중인 카카오 가입 회원 · channel = 이용 중이면서 두고푸드 카카오톡 채널 친구(가입할 때 동의 화면에서 추가 · 나중에 추가)
-  // channelKnown = 이용 중인 카카오 회원 중 채널 관계(친구·차단·아님)를 카카오에서 읽은 회원 — 0이면 앱에 채널이 아직 연결되지 않은 것(2026-12-21)
-  counts: { all: number; active: number; blocked: number; withdrawn: number; marketing: number; today: number; pending: number; kakao: number; channel: number; channelKnown: number };
+  // 위 숫자 카드용 — 가입 방법·상태 탭과 상관없이 늘 전체
+  counts: SellerMemberCounts;
+  // 가입 방법 거르기(2026-12-24): 지금 고른 가입 방법 · 지금 상태 탭 안에서 가입 방법마다 회원 수 · 지금 가입 방법 안에서 상태 탭마다 회원 수
+  provider?: SellerProviderFilter;
+  providerCounts?: Record<SellerProviderFilter, number>;
+  tabCounts?: SellerMemberCounts;
   gate: SellerGateSettings;
   kakao: {
     ready: boolean;

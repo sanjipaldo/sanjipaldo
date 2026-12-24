@@ -131,6 +131,9 @@
 .tid-tag { display: inline-flex; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-style: normal; font-weight: 800; vertical-align: 1px; }
 .tid-tag.is-overseas { color: #2f6a12; background: #e8f5dd; }
 .tid-tag.is-issued { color: #175c1a; background: #dff3d4; }
+/* 발주오라 처리 전 취소·반품(환불할 매출) — 세금계산서에서 뺀 줄(2026-12-24) */
+.tid-tag.is-refund-hold { color: #9a3412; background: #ffeadb; white-space: normal; }
+.tid-tag.is-refund-check { color: #a72027; background: #fde8e8; white-space: normal; }
 
 @media (max-width: 720px) {
   .tid-tabs { grid-template-columns: 1fr 1fr; }

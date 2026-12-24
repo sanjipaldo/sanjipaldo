@@ -60,7 +60,19 @@ function LineRow({ line, side }: { line: TaxInvoiceDetailLine; side: TaxInvoiceS
   return (
     <li className={`tid-line${minus ? " is-minus" : ""}`}>
       <div className="tid-line-main">
-        <strong>{line.name}{line.overseas ? <em className="tid-tag is-overseas">해외 상품 · 계산서</em> : null}{line.issued ? <em className="tid-tag is-issued">발행함</em> : null}</strong>
+        <strong>
+          {line.name}
+          {line.overseas ? <em className="tid-tag is-overseas">해외 상품 · 계산서</em> : null}
+          {line.issued ? <em className="tid-tag is-issued">발행함</em> : null}
+          {line.refundHold && line.refundHold.count > 0 ? (
+            <em className="tid-tag is-refund-hold" title={`발주오라에서 아직 처리 전인 취소·반품 ${line.refundHold.count}건 — 환불할 것이라 세금계산서에서 뺐어요${line.refundHold.refunded > 0 ? "(환불 송금으로 이미 돌려줌)" : ""}`}>
+              처리 전 취소·반품 {won(line.refundHold.amount)} 뺌{line.refundHold.refunded > 0 ? " · 환불함" : ""}
+            </em>
+          ) : null}
+          {(line.refundHold?.withdrawnSent ?? 0) > 0 ? (
+            <em className="tid-tag is-refund-check" title="DB센터에서 '송금했어요'로 표시했는데 발주오라에서 철회·거절된 요청이에요 — 판매가 그대로라 세금계산서에 넣었어요">송금했는데 발주오라 철회 · 확인</em>
+          ) : null}
+        </strong>
         <small>
           {side === "purchase" && <span className={`tid-line-kind is-${line.kind}`}>{LINE_KIND_LABELS[line.kind] ?? line.kind}</span>}
           {side === "sales"

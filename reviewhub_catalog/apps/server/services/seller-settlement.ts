@@ -264,6 +264,18 @@ export async function getSellerSettlementCheck(month: unknown): Promise<SellerCh
     entry.pending.count += 1;
   }
 
+  // 세금계산서에서 뺀 발주오라 처리 전 취소·반품(2026-12-24) — 매출처마다 까닭으로 보여 줌
+  const holdByKey = new Map<string, { amount: number; count: number; refunded: number }>();
+  for (const line of data.detailLines) {
+    const hold = line.refundHold;
+    if (!hold || hold.count <= 0) continue;
+    const entry = holdByKey.get(line.buyerKey) ?? { amount: 0, count: 0, refunded: 0 };
+    entry.amount += hold.amount;
+    entry.count += hold.count;
+    entry.refunded += hold.refunded;
+    holdByKey.set(line.buyerKey, entry);
+  }
+
   // DB센터 세금계산서(지금 계산 — 과세 + 면세, 공급받는자 정보가 모자라 뺀 것도 금액은 셈)
   const invoiceByKey = new Map<string, number>();
   for (const invoice of [...data.taxable, ...data.exempt]) invoiceByKey.set(invoice.buyerKey, (invoiceByKey.get(invoice.buyerKey) ?? 0) + invoice.grossTotal);
@@ -307,6 +319,8 @@ export async function getSellerSettlementCheck(month: unknown): Promise<SellerCh
     if (entry.csEarlier.amount !== 0) reasons.push({ kind: "csEarlier", ...entry.csEarlier });
     if (entry.csLater.amount !== 0) reasons.push({ kind: "csLater", ...entry.csLater });
     if (voucher !== 0) reasons.push({ kind: "voucher", amount: voucher });
+    const hold = holdByKey.get(key);
+    if (hold && hold.amount !== 0) reasons.push({ kind: "refundHold", ...hold });
     let dataMatch: boolean | null = null;
     let status: SellerCheckStatus;
     // 발주오라 숫자를 아직 못 읽었으면(읽기 전·칸 못 읽음·기간 조건 의심) DB센터 판매 줄을 발주오라처럼 더한 금액으로만 견줍니다(dataMatch = null).

@@ -313,6 +313,46 @@ describe("관리자 > 셀러 회원", () => {
     expect(sheet.getRow(2).getCell(4).value).toBe("마케팅동의");
     expect(sheet.getRow(2).getCell(5).value).toBe("010-5555-6666");
   });
+
+  it("가입 방법 거르기(2026-12-24 \"카카오 로그인과 일반 회원을 분류\"): provider=kakao|local · 상태 탭·찾기와 함께 · 숫자 카드(counts)는 늘 전체 · providerCounts는 지금 탭 안 · tabCounts는 지금 가입 방법 안", async () => {
+    const a = await kakaoLogin({ id: 2101, nickname: "카카오동의" });
+    await consent(a.session!, true);
+    await kakaoLogin({ id: 2102, nickname: "카카오가입중" });
+    expect((await signupLocal({ marketing: true })).status).toBe(200);
+    expect((await signupLocal({ username: "dalbit02", name: "이달빛", email: "moon@example.com", phone: "01033334444" })).status).toBe(200);
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}`, host: HOST, "x-forwarded-proto": "https" };
+    type View = { data: { total: number; provider: string; counts: Record<string, number>; providerCounts: Record<string, number>; tabCounts: Record<string, number>; members: Array<{ provider: string; nickname: string | null; username: string | null }> } };
+    const list = async (query: string) => (await (await app.request(`/api/seller-auth/admin/members?${query}`, { headers: auth })).json()) as View;
+
+    const all = await list("");
+    expect(all.data.provider).toBe("all");
+    expect(all.data.total).toBe(4);
+    expect(all.data.providerCounts).toEqual({ all: 4, kakao: 2, local: 2 });
+    expect(all.data.tabCounts).toEqual(all.data.counts);
+
+    const kakao = await list("provider=kakao");
+    expect(kakao.data.provider).toBe("kakao");
+    expect(kakao.data.total).toBe(2);
+    expect(kakao.data.members.map((member) => member.provider)).toEqual(["kakao", "kakao"]);
+    // 숫자 카드는 가입 방법과 상관없이 전체 · 상태 탭 숫자는 카카오 회원 안에서
+    expect(kakao.data.counts).toMatchObject({ all: 4, active: 4, marketing: 2, pending: 1, kakao: 2 });
+    expect(kakao.data.tabCounts).toMatchObject({ all: 2, active: 2, marketing: 1, pending: 1 });
+
+    const local = await list("provider=local&filter=marketing");
+    expect(local.data.members.map((member) => member.username)).toEqual(["haetsal01"]);
+    // 마케팅 동의 탭 안: 카카오 1명 · 아이디 1명
+    expect(local.data.providerCounts).toEqual({ all: 2, kakao: 1, local: 1 });
+    expect(local.data.tabCounts).toMatchObject({ all: 2, active: 2, marketing: 1, pending: 0, kakao: 0 });
+
+    const searched = await list(`provider=kakao&q=${encodeURIComponent("가입중")}`);
+    expect(searched.data.members.map((member) => member.nickname)).toEqual(["카카오가입중"]);
+    expect((await list(`provider=local&q=${encodeURIComponent("가입중")}`)).data.total).toBe(0);
+    // 모르는 값은 전체
+    const unknown = await list("provider=naver");
+    expect(unknown.data.provider).toBe("all");
+    expect(unknown.data.total).toBe(4);
+  });
 });
 
 describe("가입 순간 두고푸드 카카오톡 채널 친구(2026-12-20 관리자 요청 \"1초 회원가입을 하는 순간 두고푸드 카카오 채널 친구가 자동으로\")", () => {

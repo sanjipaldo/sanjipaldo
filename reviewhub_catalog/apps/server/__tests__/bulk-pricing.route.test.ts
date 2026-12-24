@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_MARKUP, costMarkupPrice, isValidMarkupPercent, markupPercentOf } from "@repo/shared/price-markup";
+import { DEFAULT_MARKUP, ceilMarginPercent, costMarkupPrice, isValidMarkupPercent, markupPercentOf } from "@repo/shared/price-markup";
 
 // 상품 저장(updateProduct)은 트랜잭션을 써서 임시 파일 DB를 씁니다(:memory:는 트랜잭션 연결에서 내용이 사라짐).
 process.env.SKYBASE_DB_ENDPOINT = `file:${join(mkdtempSync(join(tmpdir(), "bulk-pricing-")), "test.db")}`;
@@ -64,6 +64,27 @@ describe("원가 기준 가격 계산(공용)", () => {
     expect(markupPercentOf(26290, 23900)).toBe(10);
     expect(markupPercentOf(28680, 23900)).toBe(20);
     expect(markupPercentOf(12000, 0)).toBeNull();
+  });
+});
+
+describe("마진율 표시는 소수점 올림(2026-12-24 \"9.20%면 올림 → 10%\")", () => {
+  it("9.09%·9.2% → 10% · 딱 떨어지는 10%는 그대로 · 손해는 크기를 올림 · 0·이상한 값은 0", () => {
+    const rate = (price: number, cost: number) => ((price - cost) / price) * 100;
+    // 원가 59,000원 → 원가 +10% 수강생 단가 64,900원: 판매가 기준 9.09% → 10%
+    expect(ceilMarginPercent(rate(64900, 59000))).toBe(10);
+    expect(ceilMarginPercent(9.2)).toBe(10);
+    expect(ceilMarginPercent(9.0001)).toBe(10);
+    // 딱 떨어지는 마진이 부동소수점 오차로 하나 더 올라가지 않음(70 ÷ 1,000 × 100 = 7.000000000000001 → 7%)
+    expect(rate(1000, 930)).toBeGreaterThan(7);
+    expect(ceilMarginPercent(rate(1000, 930))).toBe(7);
+    expect(ceilMarginPercent(rate(1050, 903))).toBe(14);
+    expect(ceilMarginPercent(rate(10000, 9000))).toBe(10);
+    expect(ceilMarginPercent(17)).toBe(17);
+    expect(ceilMarginPercent(16.01)).toBe(17);
+    expect(ceilMarginPercent(-5.3)).toBe(-6);
+    expect(ceilMarginPercent(0)).toBe(0);
+    expect(ceilMarginPercent(1e-12)).toBe(0);
+    expect(ceilMarginPercent(Number.NaN)).toBe(0);
   });
 });
 

@@ -404,6 +404,14 @@ function planOf(input: { env: BarobillEnv; side: TaxInvoiceSide; target: TaxInvo
     if (side === "purchase" && candidate.receiptType === "02") warnings.push("판매 수수료 입금을 아직 확인하지 않아 청구(02)로 나가요 — 입금받은 뒤 내면 영수(01)예요.");
     if (env === "live" && record && record.status === "prepared" && taxInvoiceMethodOf(record.method) === "clobe") warnings.push("예전 클로브 요청으로 기록된 건이에요 — 클로브에서 발행하지 않았는지 확인한 뒤 내 주세요(두 장이 될 수 있어요).");
     if (own.some((doc) => doc.result === "cancelled" || doc.state === 5031)) warnings.push("발행 취소한 뒤 다시 발행해요(새 관리번호).");
+    // 환불한(할) 매출은 세금계산서에 넣지 않음(2026-12-24 "두고홀딩스가 환불한 것을 세금계산서로 내면 잘못 발행") — 뺀 것을 알려 줌
+    const hold = candidate.refundHold;
+    if (side === "sales" && hold && (hold.withdrawnSentCount ?? 0) > 0) {
+      warnings.push(`DB센터 환불 송금에서 '송금했어요'로 표시했는데 발주오라에서는 철회·거절된 취소·반품이 ${hold.withdrawnSentCount}건 · ${(hold.withdrawnSentAmount ?? 0).toLocaleString("ko-KR")}원 있어요. 판매가 그대로라 세금계산서에는 넣었어요 — 매출처에 돈을 돌려받을지, 발주오라 처리가 맞는지 먼저 확인해 주세요.`);
+    }
+    if (side === "sales" && hold && hold.count > 0) {
+      warnings.push(`발주오라 처리 전 취소·반품 ${hold.count}건 · ${hold.amount.toLocaleString("ko-KR")}원은 환불할 것이라 이 세금계산서에서 뺐어요${hold.refundedCount > 0 ? `(그중 ${hold.refundedCount}건은 환불 송금으로 이미 돌려줬어요)` : ""}. 발주오라가 요청을 거절하면 다음 주문 동기화 때 다시 매출로 들어와요.`);
+    }
   }
   return { target: input.target, candidate, record, sendTo, blocked, warnings, prior };
 }
@@ -469,7 +477,8 @@ export async function previewBarobillIssue(input: { side: unknown; month: unknow
     lastDoc: plan.prior.at(-1) ?? null,
     range: rangeOf(plan.candidate),
     note: plan.candidate.note ?? null,
-    overseas: plan.candidate.overseas ?? 0
+    overseas: plan.candidate.overseas ?? 0,
+    refundHold: plan.candidate.refundHold ?? null
   }));
   return {
     env,

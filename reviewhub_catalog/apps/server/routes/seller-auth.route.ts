@@ -12,7 +12,7 @@
 //   POST /consent {terms, privacy, marketing}  처음 가입 마무리(필수 2개 + 선택 마케팅)
 //   PUT  /marketing {agreed}             마케팅 수신 켜고 끄기(내 정보)
 //   POST /logout · POST /withdraw        로그아웃 · 회원 탈퇴
-//   관리자: GET /admin/members · PUT /admin/members/:id {status, memo} · POST /admin/members/:id/temp-password(임시 비밀번호, 한 번만 보임)
+//   관리자: GET /admin/members?filter&provider(all|kakao|local)&q&page&size · PUT /admin/members/:id {status, memo} · POST /admin/members/:id/temp-password(임시 비밀번호, 한 번만 보임)
 //          · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword, encyclopedia, partner}
 //          · POST /admin/channel-refresh(카카오 회원의 채널 친구 관계를 어드민 키로 다시 확인, 2026-12-20)
 // 관리자 로그인(Better Auth, _core)은 그대로 두고 셀러는 이 경로의 쿠키(doogo_seller, HttpOnly · SameSite=Lax)로만 로그인합니다.
@@ -21,7 +21,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { apiFailure, apiSuccess } from "@repo/shared/http";
-import { safeReturnPath, type SellerStatusView } from "@repo/shared/keyword-analysis";
+import { SELLER_PROVIDER_FILTERS, safeReturnPath, type SellerProviderFilter, type SellerStatusView } from "@repo/shared/keyword-analysis";
 import { cleanSellerUsername, sellerUsernameProblem } from "@repo/shared/seller-account";
 import { adminRoute } from "../_core/route-helpers";
 import { bumpCatalogRevision } from "../services/catalog-version";
@@ -459,8 +459,11 @@ async function kakaoAdminStatus(c: Context) {
 sellerAuthRouter.get("/admin/members", adminRoute, async (c) => {
   c.header("Cache-Control", "no-store");
   const filter = (SELLER_LIST_FILTERS as string[]).includes(c.req.query("filter") ?? "") ? (c.req.query("filter") as SellerListFilter) : "all";
+  // 가입 방법(2026-12-24): all · kakao(카카오 1초 가입) · local(아이디·비밀번호)
+  const provider = (SELLER_PROVIDER_FILTERS as string[]).includes(c.req.query("provider") ?? "") ? (c.req.query("provider") as SellerProviderFilter) : "all";
   const view = await listSellerMembers({
     filter,
+    provider,
     query: c.req.query("q") ?? "",
     page: Number(c.req.query("page") ?? 1) || 1,
     size: Number(c.req.query("size") ?? 20) || 20

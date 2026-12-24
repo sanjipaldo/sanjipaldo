@@ -836,3 +836,75 @@ describe("세금계산서 — 발행 완료 되돌리기(2026-12-06 · 2026-12-1
     await waitFor(() => expect(rowOf(todo, "봄날농원").querySelector(".tix-chip.is-prepared")?.textContent).toBe("발행 전(예전 클로브 요청)"));
   });
 });
+
+// 2026-12-24 "환불을 하면 세금계산서를 발행할 이유가 없다 — (주) 두고홀딩스가 환불한 것을 세금계산서로 내면 잘못 발행":
+// 발주오라 처리 전 취소·반품은 세금계산서에서 빼고, 뺀 것을 발행 칸·줄·거래처 팝업에 보여 줌 · 송금했는데 발주오라가 거절한 건은 확인 알림
+describe("환불할 매출은 세금계산서에서 뺌(2026-12-24)", () => {
+  function holdApi(december: unknown) {
+    stubApi((url) => {
+      if (url.pathname === "/api/baljuora/admin/hometax/settings") return json({ settings: SETTINGS });
+      if (url.pathname === "/api/baljuora/admin/sales/summary") return json({ sync: null });
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/month") return json(url.searchParams.get("month") === "2026-12" ? december : salesMonth("issued"));
+      if (url.pathname === "/api/baljuora/admin/tax-invoices/barobill/docs") return json(barobillDocs(url.searchParams.get("side") ?? "sales", url.searchParams.get("month") ?? ""));
+      if (url.pathname === "/api/baljuora/admin/tax-invoices") return json({ ...historyList(url.searchParams), items: [], total: 0, totals: zero });
+      return undefined;
+    });
+  }
+
+  it("발행 칸: 처리 전 취소·반품을 뺐다는 안내(그중 환불함) · 송금했는데 발주오라가 거절한 건 확인 알림 · 그 거래처 줄에 뺀 금액", async () => {
+    const december = {
+      ...decemberMonth,
+      refundHold: { count: 3, amount: 110500, refundedCount: 2, refundedAmount: 80500, withdrawnSentCount: 1, withdrawnSentAmount: 33000 },
+      items: decemberMonth.items.map((row) => (row.partnerKey === "s-health" ? { ...row, refundHold: { count: 2, amount: 63000, refundedCount: 0, refundedAmount: 0 } } : row))
+    };
+    holdApi(december);
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "2026년 12월 매출처 세금계산서·계산서" });
+    const notice = panel.querySelector(".tix-refund-hold-notice") as HTMLElement;
+    expect(notice.textContent).toContain("발주오라에서 아직 처리 전인 취소·반품 3건 · 110,500원은 세금계산서에서 뺐어요(그중 2건 · 80,500원은 환불 송금으로 이미 돌려줬어요). 환불하는 매출로 세금계산서를 내지 않으려는 거예요.");
+    const warn = within(panel).getByText(/철회·거절된 취소·반품이/).closest(".sa-notice") as HTMLElement;
+    expect(warn.className).toContain("is-warn");
+    expect(warn.textContent).toContain("1건 · 33,000원 있어요. 판매가 그대로라 세금계산서에는 넣었어요.");
+    const health = within(panel).getByRole("button", { name: "건강상회 자세히 보기" }).closest(".tix-group") as HTMLElement;
+    expect(health.querySelector(".tix-refund-hold")?.textContent).toBe(" · 처리 전 취소·반품 2건 · 63,000원 뺌");
+    const green = within(panel).getByRole("button", { name: "그린마켓 자세히 보기" }).closest(".tix-group") as HTMLElement;
+    expect(green.querySelector(".tix-refund-hold")).toBeNull();
+  });
+
+  it("뺀 것이 없으면 안내도 없음", async () => {
+    holdApi({ ...decemberMonth, refundHold: null });
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "2026년 12월 매출처 세금계산서·계산서" });
+    expect(panel.querySelector(".tix-refund-hold-notice")).toBeNull();
+    expect(within(panel).queryByText(/철회·거절된 취소·반품이/)).toBeNull();
+    expect(panel.querySelector(".tix-refund-hold")).toBeNull();
+  });
+
+  it("거래처 팝업: 처리 전 취소·반품을 뺀 줄 꼬리표(환불함) · 송금했는데 발주오라가 철회한 줄은 확인 꼬리표", async () => {
+    stubApi((url) => {
+      if (url.pathname !== "/api/baljuora/admin/tax-invoices/detail") return undefined;
+      return json({
+        ...DETAIL,
+        month: "2026-12",
+        days: [
+          { date: "2026-12-02", amount: 66000, shippingFee: 6000, lines: [
+            { kind: "taxable", name: "홍삼정 2개", orderNo: "120202", quantity: 2, netQuantity: 1, unitPrice: 33000, amount: 33000, shippingFee: 6000, shippingCharged: 3000, refundHold: { count: 1, amount: 30000, refunded: 1 } },
+            { kind: "taxable", name: "홍삼정 1개", orderNo: "120203", quantity: 1, netQuantity: 1, unitPrice: 33000, amount: 33000, shippingFee: 0, refundHold: { count: 0, amount: 0, refunded: 0, withdrawnSent: 1 } },
+            { kind: "taxable", name: "홍삼젤리", orderNo: "120204", quantity: 1, netQuantity: 1, unitPrice: 17000, amount: 17000, shippingFee: 0 }
+          ] }
+        ]
+      });
+    });
+    render(<TaxInvoiceDetailModal side="sales" month="2026-12" partnerKey="s-tzen" busy={false} onClose={() => {}} onIssue={() => {}} onMarkIssued={() => {}} onRevert={() => {}} />);
+    const dialog = await screen.findByRole("dialog", { name: "티젠아이" });
+    await within(dialog).findByText("날짜별 구매 내역");
+    const held = within(dialog).getByText("홍삼정 2개", { exact: false, selector: ".tid-line strong" }).closest(".tid-line") as HTMLElement;
+    expect(held.querySelector(".tid-tag.is-refund-hold")?.textContent).toBe("처리 전 취소·반품 30,000원 뺌 · 환불함");
+    expect(held.querySelector(".tid-tag.is-refund-check")).toBeNull();
+    const rejected = within(dialog).getByText("홍삼정 1개", { exact: false, selector: ".tid-line strong" }).closest(".tid-line") as HTMLElement;
+    expect(rejected.querySelector(".tid-tag.is-refund-hold")).toBeNull();
+    expect(rejected.querySelector(".tid-tag.is-refund-check")?.textContent).toBe("송금했는데 발주오라 철회 · 확인");
+    const plain = within(dialog).getByText("홍삼젤리", { exact: false, selector: ".tid-line strong" }).closest(".tid-line") as HTMLElement;
+    expect(plain.querySelector(".tid-tag")).toBeNull();
+  });
+});

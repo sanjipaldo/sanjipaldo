@@ -63,7 +63,8 @@ import {
   type TaxInvoiceRecordView,
   type TaxInvoiceSide,
   type TaxInvoiceStatus,
-  type TaxInvoiceTarget
+  type TaxInvoiceTarget,
+  type TaxRefundHold
 } from "@repo/shared/tax-invoice-records";
 import { DatabaseError, getDb } from "../_core/db";
 import { taxInvoiceRecords, type TaxInvoiceRecordRow } from "../db/schema";
@@ -208,7 +209,25 @@ type Candidate = {
   note?: string | null;
   /** 해외 상품 줄 수(계산서로 넣은 것) */
   overseas?: number;
+  /** 매출처: 이 기간 판매에서 뺀 발주오라 처리 전 취소·반품(2026-12-24) */
+  refundHold?: TaxRefundHold | null;
 };
+
+/** 기간 판매 줄에서 뺀 처리 전 취소·반품 합 + 송금했는데 발주오라가 철회·거절한 요청(둘 다 없으면 null) */
+function refundHoldOf(lines: SalesLine[]): TaxRefundHold | null {
+  const hold: Required<TaxRefundHold> = { count: 0, amount: 0, refundedCount: 0, refundedAmount: 0, withdrawnSentCount: 0, withdrawnSentAmount: 0 };
+  for (const line of lines) {
+    const one = line.refundHold;
+    if (!one) continue;
+    hold.count += one.count;
+    hold.amount += one.amount;
+    hold.refundedCount += one.refunded;
+    hold.refundedAmount += one.refundedAmount;
+    hold.withdrawnSentCount += one.withdrawnSent;
+    hold.withdrawnSentAmount += one.withdrawnSentAmount;
+  }
+  return hold.count > 0 || hold.withdrawnSentCount > 0 ? hold : null;
+}
 
 type Skipped = { partnerName: string; kind: TaxInvoiceKind; total: number; reasons: string[] };
 
@@ -351,7 +370,8 @@ async function salesPlan(month: string, records: TaxInvoiceRecordRow[], options:
           range,
           record: prepared[0]?.row,
           stale: prepared.slice(1).map((item) => item.row),
-          overseas: rangeLines(lines, range).filter((line) => line.overseas).length
+          overseas: rangeLines(lines, range).filter((line) => line.overseas).length,
+          refundHold: refundHoldOf(rangeLines(lines, range))
         };
       }
     }
@@ -503,7 +523,9 @@ export async function getTaxInvoiceMonth(side: unknown, month: unknown) {
         today: plan.today,
         limitDate: plan.limit,
         overseasLines: plan.data.overseasLines,
-        overseasCategories: plan.data.overseasCategories
+        overseasCategories: plan.data.overseasCategories,
+        // 그 달 판매에서 뺀 발주오라 처리 전 취소·반품(2026-12-24)
+        refundHold: plan.data.refundHold.count > 0 || plan.data.refundHold.withdrawnSentCount > 0 ? { count: plan.data.refundHold.count, amount: plan.data.refundHold.amount, refundedCount: plan.data.refundHold.refundedCount, refundedAmount: plan.data.refundHold.refundedAmount, withdrawnSentCount: plan.data.refundHold.withdrawnSentCount, withdrawnSentAmount: plan.data.refundHold.withdrawnSentAmount } : null
       };
       items = plan.rows.flatMap((row) => {
         const issuedSum = sumRecords(row.issued);
@@ -543,6 +565,7 @@ export async function getTaxInvoiceMonth(side: unknown, month: unknown) {
           periods: row.issued.map((item) => periodView(plan, month, row, item)),
           month: monthAmounts,
           overseas: open?.overseas ?? 0,
+          refundHold: open?.refundHold ?? null,
           note: null
         }];
       });
@@ -581,6 +604,7 @@ export async function getTaxInvoiceMonth(side: unknown, month: unknown) {
           periods: [],
           month: { supply: candidate.supply, tax: candidate.tax, total: candidate.total },
           overseas: 0,
+          refundHold: null,
           note: candidate.note ?? null
         };
       });
@@ -1184,7 +1208,8 @@ export async function getTaxInvoiceDetail(side: unknown, month: unknown, partner
           // 취소·반품으로 배송비를 돌려줬으면 주문 때 배송비도(2026-12-11 씽포유 — '배송비 3,500원 모두 환불')
           ...(line.shippingCharged !== line.shippingFee ? { shippingCharged: Math.max(0, line.shippingCharged) } : {}),
           issued: (issuedRanges.get(kind) ?? []).some((range) => line.saleDate >= range.from && line.saleDate <= range.to),
-          overseas: Boolean(line.overseas)
+          overseas: Boolean(line.overseas),
+          ...(line.refundHold ? { refundHold: { count: line.refundHold.count, amount: line.refundHold.amount, refunded: line.refundHold.refunded, ...(line.refundHold.withdrawnSent > 0 ? { withdrawnSent: line.refundHold.withdrawnSent } : {}) } } : {})
         });
         day.amount += Math.max(0, line.amount);
         day.shippingFee += line.shippingFee;

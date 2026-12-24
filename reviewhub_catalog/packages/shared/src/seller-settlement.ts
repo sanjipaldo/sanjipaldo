@@ -108,6 +108,8 @@ export type SellerCheckReason =
   | { kind: "csLater"; amount: number; count: number; samples: SellerCheckSample[] }
   | { kind: "voucher"; amount: number }
   | { kind: "pending"; amount: number; count: number }
+  /** 발주오라 처리 전 취소·반품 — 발주오라는 아직 매출로 셈, DB센터 세금계산서는 환불할 것이라 뺌(2026-12-24) */
+  | { kind: "refundHold"; amount: number; count: number; refunded: number }
   | { kind: "legacy"; count: number };
 
 export type SellerCheckStatus = "same" | "explained" | "differs" | "onlyBaljuora" | "onlyDoogo";
@@ -165,6 +167,8 @@ export function sellerCheckReasonText(reason: SellerCheckReason, month: string):
       return `발주오라 매출전표 ${reason.amount > 0 ? "+" : ""}${won(reason.amount)} — DB센터 세금계산서에는 없어요(발주오라에서 무슨 전표인지 확인해 주세요)`;
     case "pending":
       return `주문대기 ${reason.count}줄 ${won(reason.amount)} — 발주오라는 셈, DB센터는 주문접수 뒤에 세요`;
+    case "refundHold":
+      return `발주오라 처리 전 취소·반품 ${reason.count}건 ${won(reason.amount)}${reason.refunded > 0 ? `(그중 ${reason.refunded}건은 DB센터에서 이미 환불)` : ""} — 발주오라는 아직 매출로 세고, DB센터 세금계산서는 환불할 것이라 빼요`;
     case "legacy":
       return `예전 동기화로 받은 줄 ${reason.count}개는 취소·반품 날짜를 몰라 주문한 달로 셌어요(주문 동기화를 한 번 더 하면 맞춰져요)`;
   }

@@ -72,6 +72,30 @@ export type RefundSellerView = {
 
 export type RefundBankMatch = { id: string; date: string; amount: number; name: string | null };
 
+/**
+ * 송금 기록을 펼쳤을 때 한 줄(2026-12-24 관리자 요청 "열었을 때 언제 무슨 제품으로 자세하게") — '송금했어요' 때 적어 둔 것,
+ * 그 전에 만든 기록은 주문 줄(발주오라 취소·반품 요청)에서 다시 찾아요.
+ */
+export type RefundTransferItemView = {
+  key: string;
+  type: RefundType;
+  productName: string;
+  quantity: number;
+  amount: number;
+  goods: number;
+  shipping: number;
+  /** 발주오라 취소·반품 요청 시각 · 처리 시각 */
+  requestedAt: string | null;
+  confirmedAt: string | null;
+  /** 주문일 */
+  saleDate: string;
+  supplierName: string | null;
+  orderId: string | null;
+};
+
+/** 여러 매출처를 한 번에 '송금했어요'(2026-12-24 "전체를 선택해서 한 번에") — 한 번에 고를 수 있는 가장 많은 건수 */
+export const REFUND_BULK_MAX_ITEMS = 1000;
+
 export type RefundTransferView = {
   id: string;
   sellerKey: string;
@@ -79,6 +103,9 @@ export type RefundTransferView = {
   amount: number;
   date: string;
   itemKeys: string[];
+  /** 펼쳤을 때 보일 요청들(itemKeys 순서) · 주문 줄에서 찾지 못한 건수 */
+  items: RefundTransferItemView[];
+  missingItems: number;
   /** "농협은행 ···1234 (예금주 …)" — 계좌번호 전체는 남기지 않음 */
   accountLabel: string | null;
   memo: string | null;
@@ -102,6 +129,14 @@ export type SellerRefundsView = {
   /** 마지막으로 통장 출금을 가져온 때(출금 대조와 같은 기록) */
   bankSyncedAt: string | null;
 };
+
+/**
+ * 환불 건 열쇠 = 주문 줄 id | 요청 접수 시각(없으면 #순번 — cleanCsRequests로 정리한 목록의 순번) | 종류.
+ * 환불 송금 표시(seller_refund_marks)와 세금계산서(환불한 요청 빼기, 2026-12-24)가 같은 열쇠를 씁니다.
+ */
+export function refundItemKey(lineId: string, at: string | null, index: number, type: RefundType) {
+  return `${lineId}|${at ?? `#${index}`}|${type}`;
+}
 
 /** 대량이체 파일의 '받는 분 통장 표시'(대부분 은행 7자 안팎) · '내 통장 표시' */
 export function refundRecipientMemo() {

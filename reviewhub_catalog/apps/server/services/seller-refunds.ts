@@ -5,13 +5,17 @@
 // - 통장 확인: 바로빌로 가져온 통장 출금(bank_transactions, 출금 대조와 같은 표)에서 송금한 날 하루 전 ~ 7일 뒤, 같은 금액,
 //   받는 분 이름이 예금주와 같으면(이름이 안 보이면 같은 금액이 하나뿐일 때) '통장 확인' + 그 출금을 출금 대조 '매출처 환불'로(직접 정한 출금은 그대로)
 // - 바로빌에는 송금 API가 없어 DB센터가 돈을 보내지는 않아요: 대량이체 엑셀(은행 기업뱅킹 '대량이체'에 올리기) · 한 건씩 복사를 돕습니다.
+// - 2026-12-24 "전체를 선택해서 한 번에 · 송금 기록을 열면 언제 무슨 제품인지 자세히": 여러 매출처를 한 번에 '송금했어요'(markRefundsSentBulk —
+//   매출처마다 송금 기록 하나씩, 한 번에 저장) · 송금 기록에 요청 내용(상품·수량·금액·요청 시각·주문일)을 적어 두고(items), 그 전에 만든 기록은
+//   주문 줄에서 열쇠로 다시 찾아 보여 줌 · 통장 출금 찾기는 한 번 읽어 맞춤(예전에는 송금 기록마다 한 번씩 읽음).
 // 로그(console)에는 계좌번호·금액 목록을 남기지 않습니다(건수만).
 import ExcelJS from "exceljs";
-import { and, eq, gte, isNotNull, lte, ne } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, lte, ne } from "drizzle-orm";
 import { cleanCsRequests, csRequestAmounts, csRequestDone, csRequestWithdrawn } from "@repo/shared/baljuora-sales";
 import { parseBankAccount, type SupplierBankAccount } from "@repo/shared/supplier-invoice";
 import { maskedBankLabel } from "@repo/shared/supplier-profile";
 import {
+  REFUND_BULK_MAX_ITEMS,
   REFUND_DEFAULT_DAYS,
   REFUND_MATCH_AFTER_DAYS,
   REFUND_MATCH_BEFORE_DAYS,
@@ -21,12 +25,14 @@ import {
   refundDaysBetween,
   refundMyMemo,
   refundNameKey,
+  refundItemKey,
   refundRecipientMemo,
   shiftRefundDate,
   type RefundItemView,
   type RefundSellerView,
   type RefundStatus,
   type RefundTab,
+  type RefundTransferItemView,
   type RefundTransferView,
   type RefundType,
   type SellerRefundsView
@@ -37,9 +43,10 @@ import { baljuoraSalesLines, baljuoraSyncStore, bankTransactions } from "../db/s
 import { barobillEnv } from "./barobill";
 import { purchaseReconcileReady, readReconcileSync } from "./purchase-reconcile";
 import { salesCsColumnsReady } from "./sales-line-columns";
+import { REFUND_MARKS_KEY, readRefundMarks } from "./seller-refund-marks";
 
 const ACCOUNTS_KEY = "seller_refund_accounts";
-const MARKS_KEY = "seller_refund_marks";
+const MARKS_KEY = REFUND_MARKS_KEY;
 const TRANSFERS_KEY = "seller_refund_transfers";
 const KEEP_TRANSFERS = 2000;
 
@@ -48,7 +55,6 @@ function fail(message: string, status = 400): never {
 }
 
 type StoredAccount = SupplierBankAccount & { sellerName: string; updatedAt: string; updatedBy: string | null };
-type StoredMark = { status: "sent" | "skipped"; transferId: string | null; reason: string | null; by: string | null; at: string };
 type StoredTransfer = {
   id: string;
   sellerKey: string;
@@ -62,6 +68,8 @@ type StoredTransfer = {
   by: string | null;
   at: string;
   bankMatch: { id: string; date: string; amount: number; name: string | null } | null;
+  /** '송금했어요' 때 적어 둔 요청 내용(2026-12-24 — 그 전 기록에는 없음) */
+  items?: RefundTransferItemView[];
 };
 
 async function readStore<T>(key: string, fallback: T): Promise<T> {
@@ -83,7 +91,7 @@ async function writeStore(key: string, value: unknown) {
 }
 
 const readAccounts = () => readStore<Record<string, StoredAccount>>(ACCOUNTS_KEY, {});
-const readMarks = () => readStore<Record<string, StoredMark>>(MARKS_KEY, {});
+const readMarks = readRefundMarks;
 const readTransfers = async () => {
   const list = await readStore<StoredTransfer[]>(TRANSFERS_KEY, []);
   return Array.isArray(list) ? list : [];
@@ -106,26 +114,22 @@ function refundTypeOf(type: string | null): RefundType | null {
 
 type RawItem = Omit<RefundItemView, "status" | "transferId" | "skippedReason"> & { sellerKey: string; sellerName: string; done: boolean };
 
-/** 기간 안 취소·반품 요청(요청 접수일 기준, 접수일이 없으면 주문일) */
-async function readRefundItems(from: string, to: string): Promise<RawItem[]> {
-  // 주문은 요청보다 앞서므로 주문일은 넉넉히(기간 시작 120일 전부터) 읽고, 요청 날짜로 다시 거릅니다.
-  const lines = await getDb().select({
-    id: baljuoraSalesLines.id,
-    orderId: baljuoraSalesLines.orderId,
-    saleDate: baljuoraSalesLines.saleDate,
-    productName: baljuoraSalesLines.productName,
-    supplierName: baljuoraSalesLines.supplierName,
-    sellerId: baljuoraSalesLines.sellerId,
-    sellerName: baljuoraSalesLines.sellerName,
-    unitPrice: baljuoraSalesLines.unitPrice,
-    unitCost: baljuoraSalesLines.unitCost,
-    csJson: baljuoraSalesLines.csJson
-  }).from(baljuoraSalesLines).where(and(
-    isNotNull(baljuoraSalesLines.csJson),
-    ne(baljuoraSalesLines.csJson, "[]"),
-    gte(baljuoraSalesLines.saleDate, shiftRefundDate(from, -120)),
-    lte(baljuoraSalesLines.saleDate, to)
-  ));
+const REFUND_LINE_COLUMNS = {
+  id: baljuoraSalesLines.id,
+  orderId: baljuoraSalesLines.orderId,
+  saleDate: baljuoraSalesLines.saleDate,
+  productName: baljuoraSalesLines.productName,
+  supplierName: baljuoraSalesLines.supplierName,
+  sellerId: baljuoraSalesLines.sellerId,
+  sellerName: baljuoraSalesLines.sellerName,
+  unitPrice: baljuoraSalesLines.unitPrice,
+  unitCost: baljuoraSalesLines.unitCost,
+  csJson: baljuoraSalesLines.csJson
+};
+type RefundLine = { id: string; orderId: string | null; saleDate: string; productName: string; supplierName: string | null; sellerId: string | null; sellerName: string | null; unitPrice: number; unitCost: number | null; csJson: string | null };
+
+/** 주문 줄의 취소·반품 요청 → 환불 건. range가 있으면 요청 접수일(없으면 주문일)이 그 안인 것만 */
+function refundItemsOfLines(lines: RefundLine[], range: { from: string; to: string } | null): RawItem[] {
   const items: RawItem[] = [];
   for (const line of lines) {
     let raw: unknown;
@@ -140,12 +144,12 @@ async function readRefundItems(from: string, to: string): Promise<RawItem[]> {
       if (!type || csRequestWithdrawn(request)) return;
       const requestedAt = request.at ? new Date(request.at) : null;
       const day = requestedAt && !Number.isNaN(requestedAt.getTime()) ? seoulDateKey(requestedAt) : line.saleDate;
-      if (day < from || day > to) return;
+      if (range && (day < range.from || day > range.to)) return;
       const amounts = csRequestAmounts(request, line.unitPrice, line.unitCost ?? null);
       const amount = Math.max(0, amounts.salesGoods + amounts.salesShipping);
       if (amount <= 0) return;
       items.push({
-        key: `${line.id}|${request.at ?? `#${index}`}|${type}`,
+        key: refundItemKey(line.id, request.at, index, type),
         lineId: line.id,
         orderId: line.orderId,
         saleDate: line.saleDate,
@@ -168,7 +172,51 @@ async function readRefundItems(from: string, to: string): Promise<RawItem[]> {
   return items;
 }
 
-function transferView(transfer: StoredTransfer): RefundTransferView {
+/** 기간 안 취소·반품 요청(요청 접수일 기준, 접수일이 없으면 주문일) */
+async function readRefundItems(from: string, to: string): Promise<RawItem[]> {
+  // 주문은 요청보다 앞서므로 주문일은 넉넉히(기간 시작 120일 전부터) 읽고, 요청 날짜로 다시 거릅니다.
+  const lines = await getDb().select(REFUND_LINE_COLUMNS).from(baljuoraSalesLines).where(and(
+    isNotNull(baljuoraSalesLines.csJson),
+    ne(baljuoraSalesLines.csJson, "[]"),
+    gte(baljuoraSalesLines.saleDate, shiftRefundDate(from, -120)),
+    lte(baljuoraSalesLines.saleDate, to)
+  ));
+  return refundItemsOfLines(lines, { from, to });
+}
+
+/** 환불 건 열쇠(줄 id|요청 시각|종류)로 찾기 — 기간과 상관없이(송금 기록 펼치기) */
+async function readRefundItemsByKeys(keys: string[]): Promise<Map<string, RawItem>> {
+  const wanted = new Set(keys);
+  const lineIds = [...new Set(keys.map((key) => key.slice(0, key.indexOf("|"))).filter(Boolean))];
+  const found = new Map<string, RawItem>();
+  for (let start = 0; start < lineIds.length; start += 200) {
+    const lines = await getDb().select(REFUND_LINE_COLUMNS).from(baljuoraSalesLines).where(inArray(baljuoraSalesLines.id, lineIds.slice(start, start + 200)));
+    for (const item of refundItemsOfLines(lines, null)) if (wanted.has(item.key)) found.set(item.key, item);
+  }
+  return found;
+}
+
+/** 송금 기록에 적어 둘 요청 내용 */
+function transferItemOf(item: RawItem | RefundItemView): RefundTransferItemView {
+  return {
+    key: item.key,
+    type: item.type,
+    productName: item.productName,
+    quantity: item.quantity,
+    amount: item.amount,
+    goods: item.goods,
+    shipping: item.shipping,
+    requestedAt: item.requestedAt,
+    confirmedAt: item.confirmedAt,
+    saleDate: item.saleDate,
+    supplierName: item.supplierName,
+    orderId: item.orderId
+  };
+}
+
+function transferView(transfer: StoredTransfer, found?: Map<string, RefundTransferItemView>): RefundTransferView {
+  const saved = new Map((transfer.items ?? []).map((item) => [item.key, item]));
+  const items = transfer.itemKeys.map((key) => saved.get(key) ?? found?.get(key)).filter((item): item is RefundTransferItemView => Boolean(item));
   return {
     id: transfer.id,
     sellerKey: transfer.sellerKey,
@@ -176,6 +224,8 @@ function transferView(transfer: StoredTransfer): RefundTransferView {
     amount: transfer.amount,
     date: transfer.date,
     itemKeys: transfer.itemKeys,
+    items,
+    missingItems: transfer.itemKeys.length - items.length,
     accountLabel: transfer.accountLabel,
     memo: transfer.memo,
     by: transfer.by,
@@ -187,23 +237,35 @@ function transferView(transfer: StoredTransfer): RefundTransferView {
 
 /**
  * 송금했어요 → 통장 출금 찾기. 같은 금액 · 날짜 범위 · (보이면) 받는 분 이름 = 예금주. 찾으면 그 출금을 출금 대조 '매출처 환불'로(직접 정한 출금은 그대로).
- * 바뀐 것이 있으면 true(기록 저장)
+ * transfers는 모든 송금 기록(다른 송금이 이미 맞춘 출금을 다시 쓰지 않게) · onlyIds가 있으면 그 기록만 새로 찾습니다.
+ * 통장 출금은 한 번에 읽어(찾는 날짜 범위 전체 · 찾는 금액들) 맞춥니다(2026-12-24 — 예전에는 송금 기록마다 한 번씩 읽음). 바뀐 것이 있으면 true(기록 저장)
  */
-async function matchTransfers(transfers: StoredTransfer[]) {
-  const open = transfers.filter((transfer) => !transfer.bankMatch);
+async function matchTransfers(transfers: StoredTransfer[], onlyIds?: Set<string>) {
+  const open = transfers.filter((transfer) => !transfer.bankMatch && (!onlyIds || onlyIds.has(transfer.id)));
   if (open.length === 0 || !(await purchaseReconcileReady())) return false;
   const env = barobillEnv();
   const used = new Set(transfers.map((transfer) => transfer.bankMatch?.id).filter(Boolean) as string[]);
-  let changed = false;
-  for (const transfer of open) {
-    const rows = await getDb().select().from(bankTransactions).where(and(
+  const dates = open.map((transfer) => transfer.date).sort();
+  const from = shiftRefundDate(dates[0], -REFUND_MATCH_BEFORE_DAYS);
+  const to = shiftRefundDate(dates[dates.length - 1], REFUND_MATCH_AFTER_DAYS);
+  const amounts = [...new Set(open.map((transfer) => transfer.amount))];
+  const rows: Array<typeof bankTransactions.$inferSelect> = [];
+  for (let start = 0; start < amounts.length; start += 200) {
+    rows.push(...await getDb().select().from(bankTransactions).where(and(
       eq(bankTransactions.env, env),
       eq(bankTransactions.direction, "out"),
-      eq(bankTransactions.amount, transfer.amount),
-      gte(bankTransactions.transDate, shiftRefundDate(transfer.date, -REFUND_MATCH_BEFORE_DAYS)),
-      lte(bankTransactions.transDate, shiftRefundDate(transfer.date, REFUND_MATCH_AFTER_DAYS))
-    )).limit(20);
-    const free = rows.filter((row) => !used.has(row.id) && (!row.decision || row.decision === "refund"));
+      inArray(bankTransactions.amount, amounts.slice(start, start + 200)),
+      gte(bankTransactions.transDate, from),
+      lte(bankTransactions.transDate, to)
+    )));
+  }
+  rows.sort((a, b) => a.transDate.localeCompare(b.transDate) || a.id.localeCompare(b.id));
+  let changed = false;
+  for (const transfer of open) {
+    const first = shiftRefundDate(transfer.date, -REFUND_MATCH_BEFORE_DAYS);
+    const last = shiftRefundDate(transfer.date, REFUND_MATCH_AFTER_DAYS);
+    const free = rows.filter((row) => row.amount === transfer.amount && row.transDate >= first && row.transDate <= last
+      && !used.has(row.id) && (!row.decision || row.decision === "refund"));
     const named = transfer.holderKey ? free.filter((row) => [row.remark1, row.remark2].some((text) => text && refundNameKey(text).includes(transfer.holderKey!))) : [];
     const pick = named[0] ?? (free.length === 1 ? free[0] : undefined);
     if (!pick) continue;
@@ -212,6 +274,7 @@ async function matchTransfers(transfers: StoredTransfer[]) {
     changed = true;
     if (!pick.decision) {
       await getDb().update(bankTransactions).set({ decision: "refund", decisionSupplier: null, decisionRefs: "[]", decisionBy: "환불 송금 자동", decisionAt: new Date().toISOString() }).where(eq(bankTransactions.id, pick.id));
+      pick.decision = "refund";
     }
   }
   if (changed) console.info(`[seller-refunds] bank matched ${open.filter((transfer) => transfer.bankMatch).length}/${open.length}`);
@@ -287,7 +350,18 @@ export async function getSellerRefunds(input: { from?: unknown; to?: unknown; ta
     .map((seller) => ({ ...seller, items: seller.items.filter((item) => tab === "all" || (tab === "todo" ? item.status === "todo" : tab === "waiting" ? item.status === "waiting" : item.status === "sent" || item.status === "confirmed")) }))
     .filter((seller) => seller.items.length > 0)
     .sort((a, b) => b.todoAmount - a.todoAmount || b.waitingAmount - a.waitingAmount || a.sellerName.localeCompare(b.sellerName, "ko"));
-  const recentTransfers = transfers.filter((transfer) => transfer.date >= shiftRefundDate(from, -REFUND_MATCH_AFTER_DAYS)).slice(-200).reverse().map(transferView);
+  const recentStored = transfers.filter((transfer) => transfer.date >= shiftRefundDate(from, -REFUND_MATCH_AFTER_DAYS)).slice(-200).reverse();
+  // 송금 기록을 펼쳤을 때 보일 요청 내용(2026-12-24): 적어 둔 것 → 이번 기간에 읽은 요청 → (그 전 기록) 주문 줄에서 열쇠로
+  const itemByKey = new Map<string, RefundTransferItemView>(items.map((item) => [item.key, transferItemOf(item)]));
+  const missingKeys = recentStored.flatMap((transfer) => {
+    const saved = new Set((transfer.items ?? []).map((item) => item.key));
+    return transfer.itemKeys.filter((key) => !saved.has(key) && !itemByKey.has(key));
+  });
+  if (missingKeys.length > 0) {
+    const found = await readRefundItemsByKeys(missingKeys).catch(() => new Map<string, RawItem>());
+    for (const [key, item] of found) itemByKey.set(key, transferItemOf(item));
+  }
+  const recentTransfers = recentStored.map((transfer) => transferView(transfer, itemByKey));
   return { from, to, tab, sellers: shown, totals, transfers: recentTransfers, csReady, bankReady, bankSyncedAt: sync?.at ?? null };
 }
 
@@ -307,43 +381,89 @@ export async function saveSellerRefundAccount(input: { sellerKey?: unknown; sell
   return { sellerKey, account: value ? { ...value, updatedAt: accounts[sellerKey]?.updatedAt ?? null } : null };
 }
 
-/** 고른 요청들을 한 번에(매출처 하나) '송금했어요' — 금액은 고른 요청 합계, 날짜는 오늘(바꿀 수 있음) */
-export async function markRefundsSent(input: { sellerKey?: unknown; keys?: unknown; date?: unknown; memo?: unknown }, by: string | null) {
-  const sellerKey = typeof input.sellerKey === "string" ? input.sellerKey : "";
-  const keys = Array.isArray(input.keys) ? [...new Set(input.keys.filter((key): key is string => typeof key === "string").map((key) => key.slice(0, 300)))] : [];
-  if (!sellerKey || keys.length === 0) fail("송금한 환불 건을 골라 주세요.");
-  if (keys.length > 200) fail("한 번에 200건까지 표시할 수 있어요.");
+function cleanRefundKeys(value: unknown) {
+  return Array.isArray(value) ? [...new Set(value.filter((key): key is string => typeof key === "string").map((key) => key.slice(0, 300)))] : [];
+}
+
+/**
+ * 고른 요청들을 '송금했어요'로 — 매출처마다 송금 기록 하나(금액 = 그 매출처에서 고른 요청 합계, 고른 순서대로). 표시·기록은 한 번에 저장합니다.
+ * onlySeller가 있으면 그 매출처 요청만 받음(매출처 카드의 '송금했어요').
+ */
+async function recordSentTransfers(keys: string[], input: { date?: unknown; memo?: unknown }, by: string | null, onlySeller: string | null) {
   const date = isRefundDate(input.date) ? input.date : seoulDateKey();
-  const items = (await readRefundItems(shiftRefundDate(date, -REFUND_MAX_DAYS), shiftRefundDate(seoulDateKey(), 1))).filter((item) => keys.includes(item.key));
+  const wanted = new Set(keys);
+  const items = (await readRefundItems(shiftRefundDate(date, -REFUND_MAX_DAYS), shiftRefundDate(seoulDateKey(), 1))).filter((item) => wanted.has(item.key));
   if (items.length !== keys.length) fail("고른 환불 건 중 찾지 못한 것이 있어요. 새로 고친 뒤 다시 골라 주세요.", 409);
-  if (items.some((item) => item.sellerKey !== sellerKey)) fail("한 번에 한 매출처의 환불만 표시할 수 있어요.");
+  if (onlySeller !== null && items.some((item) => item.sellerKey !== onlySeller)) fail("한 번에 한 매출처의 환불만 표시할 수 있어요.");
   const marks = await readMarks();
   if (items.some((item) => marks[item.key]?.status === "sent")) fail("이미 '송금했어요'로 표시한 건이 있어요. 새로 고친 뒤 다시 골라 주세요.", 409);
   const accounts = await readAccounts();
-  const account = accounts[sellerKey] ? parseBankAccount(accounts[sellerKey]).value : null;
   const now = new Date().toISOString();
-  const transfer: StoredTransfer = {
-    id: crypto.randomUUID(),
-    sellerKey,
-    sellerName: items[0]?.sellerName ?? "",
-    amount: items.reduce((sum, item) => sum + item.amount, 0),
-    date,
-    itemKeys: keys,
-    accountLabel: maskedBankLabel(account),
-    holderKey: account ? refundNameKey(account.accountHolder) || null : null,
-    memo: typeof input.memo === "string" && input.memo.trim() ? input.memo.trim().slice(0, 200) : null,
-    by: by ? by.slice(0, 120) : null,
-    at: now,
-    bankMatch: null
-  };
-  for (const key of keys) marks[key] = { status: "sent", transferId: transfer.id, reason: null, by: transfer.by, at: now };
+  const memo = typeof input.memo === "string" && input.memo.trim() ? input.memo.trim().slice(0, 200) : null;
+  const marker = by ? by.slice(0, 120) : null;
+  const order = new Map(keys.map((key, index) => [key, index]));
+  const groups = new Map<string, RawItem[]>();
+  for (const item of [...items].sort((a, b) => (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0))) {
+    const list = groups.get(item.sellerKey) ?? [];
+    list.push(item);
+    groups.set(item.sellerKey, list);
+  }
+  const created: StoredTransfer[] = [];
+  for (const [sellerKey, list] of groups) {
+    const account = accounts[sellerKey] ? parseBankAccount(accounts[sellerKey]).value : null;
+    created.push({
+      id: crypto.randomUUID(),
+      sellerKey,
+      sellerName: list[0]?.sellerName ?? "",
+      amount: list.reduce((sum, item) => sum + item.amount, 0),
+      date,
+      itemKeys: list.map((item) => item.key),
+      accountLabel: maskedBankLabel(account),
+      holderKey: account ? refundNameKey(account.accountHolder) || null : null,
+      memo,
+      by: marker,
+      at: now,
+      bankMatch: null,
+      items: list.map(transferItemOf)
+    });
+  }
+  for (const transfer of created) for (const key of transfer.itemKeys) marks[key] = { status: "sent", transferId: transfer.id, reason: null, by: marker, at: now };
   const transfers = await readTransfers();
-  transfers.push(transfer);
-  await matchTransfers([transfer]).catch(() => false);
+  transfers.push(...created);
+  await matchTransfers(transfers, new Set(created.map((transfer) => transfer.id))).catch(() => false);
   await writeStore(MARKS_KEY, marks);
   await writeStore(TRANSFERS_KEY, transfers.slice(-KEEP_TRANSFERS));
+  return created;
+}
+
+/** 고른 요청들을 한 번에(매출처 하나) '송금했어요' — 금액은 고른 요청 합계, 날짜는 오늘(바꿀 수 있음) */
+export async function markRefundsSent(input: { sellerKey?: unknown; keys?: unknown; date?: unknown; memo?: unknown }, by: string | null) {
+  const sellerKey = typeof input.sellerKey === "string" ? input.sellerKey : "";
+  const keys = cleanRefundKeys(input.keys);
+  if (!sellerKey || keys.length === 0) fail("송금한 환불 건을 골라 주세요.");
+  if (keys.length > 200) fail("한 번에 200건까지 표시할 수 있어요.");
+  const [transfer] = await recordSentTransfers(keys, input, by, sellerKey);
   console.info(`[seller-refunds] sent ${keys.length} item(s)${transfer.bankMatch ? " (bank matched)" : ""}`);
   return { transfer: transferView(transfer) };
+}
+
+/**
+ * 여러 매출처를 한 번에 '송금했어요'(2026-12-24 관리자 요청 "전체를 선택해서, 한 개의 업체만이 아니라 한 번에") — 대량이체로 한꺼번에 보낸 뒤 누름.
+ * 매출처마다 송금 기록이 하나씩 생기고(통장 확인도 매출처마다), 하나라도 이미 표시했거나 찾지 못하면 아무것도 바꾸지 않음(409).
+ */
+export async function markRefundsSentBulk(input: { keys?: unknown; date?: unknown; memo?: unknown }, by: string | null) {
+  const keys = cleanRefundKeys(input.keys);
+  if (keys.length === 0) fail("송금한 환불 건을 골라 주세요.");
+  if (keys.length > REFUND_BULK_MAX_ITEMS) fail(`한 번에 ${REFUND_BULK_MAX_ITEMS.toLocaleString("ko-KR")}건까지 표시할 수 있어요.`);
+  const created = await recordSentTransfers(keys, input, by, null);
+  const matched = created.filter((transfer) => transfer.bankMatch).length;
+  console.info(`[seller-refunds] sent bulk ${keys.length} item(s) · ${created.length} seller(s)${matched ? ` · bank matched ${matched}` : ""}`);
+  return {
+    transfers: created.map((transfer) => transferView(transfer)),
+    sellers: created.length,
+    count: keys.length,
+    amount: created.reduce((sum, transfer) => sum + transfer.amount, 0)
+  };
 }
 
 /** 송금 안 함(발주오라 예치금으로 돌려줌 등) · 되돌리기(clear) */

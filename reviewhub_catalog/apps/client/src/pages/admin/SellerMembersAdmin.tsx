@@ -9,6 +9,9 @@
 // ⑦ 연결 해제 웹훅 주소·마지막 알림 · 채널 관계를 한 명도 못 읽었으면 '앱에 채널 연결부터' 경고(2026-12-21 "카카오 1초 회원가입은 최대한 여기서 마무리").
 // ⑧ 가입 지역(2026-12-21 "IP 추적 기능을 넣어서, 어느 지역에 가입했는지 볼 수 있게"): 회원 줄 '가입 지역' 칸(IP로 짐작한 시·도·시군구 · 가입 IP ·
 // 최근 접속이 다르면 그 지역 · 같은 IP로 가입한 회원 수 → 누르면 그 IP로 찾기) + 목록 위 지역별 회원 수(시·도 칩 → 누르면 그 지역 회원).
+// ⑨ 카카오 아이콘 · 가입 방법 나누기(2026-12-24 "카카오로 가입하면 카카오 아이콘으로 · 카카오 로그인과 일반 회원을 분류할 수 있는 장치"):
+// 카카오 회원 줄은 '카카오' 글자 대신 카카오톡 아이콘(관리자가 준 그림 `public/assets/brand/kakaotalk-icon.webp`) · 목록 위 '가입 방법'
+// 전체 · 카카오 · 아이디(상태 탭·찾기와 함께 걸림 — 서버 `provider`, 숫자는 지금 상태 탭 안에서 셈).
 // 서버 API: /api/seller-auth/admin/members · /admin/members/:id · /admin/members/:id/temp-password · /admin/export · /admin/settings ·
 // /admin/channel-refresh(관리자만).
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -19,7 +22,8 @@ import {
   type SellerAdminListView,
   type SellerAdminMember,
   type SellerChannelRefreshView,
-  type SellerGateSettings
+  type SellerGateSettings,
+  type SellerProviderFilter
 } from "@repo/shared/keyword-analysis";
 import type { SellerGeoSummary, SellerGeoView, SellerMemberGeo } from "@repo/shared/seller-geo";
 import { apiFetch } from "@/lib/api";
@@ -38,6 +42,17 @@ const FILTERS: Array<{ key: Filter; label: string; count: keyof SellerAdminListV
   { key: "withdrawn", label: "탈퇴", count: "withdrawn" }
 ];
 const PAGE_SIZE = 20;
+// 가입 방법 나누기(2026-12-24) — 카카오 1초 가입 / 아이디·비밀번호 가입
+const PROVIDERS: Array<{ key: SellerProviderFilter; label: string; title: string }> = [
+  { key: "all", label: "전체", title: "가입 방법 상관없이 모두" },
+  { key: "kakao", label: "카카오", title: "카카오 1초 가입 회원만" },
+  { key: "local", label: "아이디", title: "아이디·비밀번호로 가입한 회원만" }
+];
+
+// 카카오톡 아이콘(관리자가 준 그림을 72px로 줄인 것 — 1.3KB)
+function KakaoTalkIcon({ size = 18, className = "" }: { size?: number; className?: string }) {
+  return <img className={`smb-kakao-icon${className ? ` ${className}` : ""}`} src="/assets/brand/kakaotalk-icon.webp" width={size} height={size} alt="" aria-hidden="true" draggable={false} decoding="async" />;
+}
 
 async function readData<T>(response: Response): Promise<T> {
   const payload = (await response.json().catch(() => ({ ok: false }))) as { ok: boolean; data: T; error?: { message?: string } };
@@ -256,7 +271,9 @@ function MemberRow({ member, onChanged, onFind }: { member: SellerAdminMember; o
           <b>{title}{member.name && member.nickname && member.name !== member.nickname ? <small> · {member.nickname}</small> : null}</b>
           <span className="smb-chips">
             <em className={`smb-chip is-status-${member.status}`}>{SELLER_MEMBER_STATUS_LABELS[member.status]}</em>
-            <em className={`smb-chip ${local ? "is-local" : "is-kakao"}`}>{local ? `아이디 ${member.username ?? "-"}` : "카카오"}</em>
+            {local
+              ? <em className="smb-chip is-local">아이디 {member.username ?? "-"}</em>
+              : <em className="smb-provider-badge is-kakao" title="카카오 1초 가입 회원"><KakaoTalkIcon size={20} /><span className="sr-only">카카오 가입</span></em>}
             {member.status === "active" && !member.consented && <em className="smb-chip is-warn">가입 마무리 전</em>}
             {member.marketingAgreed && <em className="smb-chip is-good">마케팅 동의{member.marketingAgreedAt ? ` ${dateText(member.marketingAgreedAt)}` : ""}</em>}
             {channel && <em className={`smb-chip is-${channel.tone}`}>{channel.label}</em>}
@@ -300,6 +317,7 @@ export function SellerMembersAdmin() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
+  const [provider, setProvider] = useState<SellerProviderFilter>("all");
   const [query, setQuery] = useState("");
   const [input, setInput] = useState("");
   const [page, setPage] = useState(1);
@@ -310,7 +328,7 @@ export function SellerMembersAdmin() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ filter, q: query, page: String(page), size: String(PAGE_SIZE) });
+      const params = new URLSearchParams({ filter, provider, q: query, page: String(page), size: String(PAGE_SIZE) });
       const data = await readData<SellerAdminListView>(await apiFetch(`/seller-auth/admin/members?${params.toString()}`, { silent: true }));
       setView(data);
       setError("");
@@ -319,7 +337,7 @@ export function SellerMembersAdmin() {
     } finally {
       setLoading(false);
     }
-  }, [filter, query, page]);
+  }, [filter, provider, query, page]);
   useEffect(() => { void load(); }, [load]);
 
   const search = (event: FormEvent) => {
@@ -330,6 +348,7 @@ export function SellerMembersAdmin() {
   // 같은 IP 가입 칩 · 가입 지역 칩: 그 IP·지역으로 찾기(전체 탭에서, 목록 맨 위로)
   const findBy = (value: string) => {
     setFilter("all");
+    setProvider("all");
     setPage(1);
     setInput(value);
     setQuery(value);
@@ -540,11 +559,27 @@ export function SellerMembersAdmin() {
       {view && (
         <section className="admin-card smb-list" aria-labelledby="smb-list-title">
           <div className="card-heading"><div><h2 id="smb-list-title"><UserRound size={16} aria-hidden="true" /> 회원 목록</h2><p>새로 가입한 순서예요. 아이디 가입 회원은 가입 때 성함·휴대폰 번호·이메일을 받고, 카카오 회원은 카카오에서 동의한 것만 들어와요. 가입 지역은 가입할 때 접속한 IP로 짐작한 곳이에요.</p></div></div>
+          <div className="smb-provider-filter" role="group" aria-label="가입 방법">
+            <span className="smb-provider-label">가입 방법</span>
+            <div className="smb-provider-options">
+              {PROVIDERS.map((item) => {
+                const on = provider === item.key;
+                const number = view.providerCounts?.[item.key];
+                return (
+                  <button key={item.key} type="button" aria-pressed={on} title={item.title} className={`is-${item.key}${on ? " is-on" : ""}`} onClick={() => { setProvider(item.key); setPage(1); }}>
+                    {item.key === "kakao" ? <KakaoTalkIcon size={18} /> : item.key === "local" ? <KeyRound size={15} aria-hidden="true" /> : <Users size={15} aria-hidden="true" />}
+                    <span>{item.label}</span>
+                    {number !== undefined && <small>{count(number)}</small>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <div className="smb-toolbar">
             <div className="smb-tabs" role="tablist" aria-label="회원 상태">
               {FILTERS.map((item) => (
                 <button key={item.key} type="button" role="tab" aria-selected={filter === item.key} className={filter === item.key ? "is-on" : ""} onClick={() => { setFilter(item.key); setPage(1); }}>
-                  {item.label} <small>{count(view.counts[item.count])}</small>
+                  {item.label} <small>{count((view.tabCounts ?? view.counts)[item.count])}</small>
                 </button>
               ))}
             </div>
@@ -559,7 +594,7 @@ export function SellerMembersAdmin() {
           {view.members.length === 0 ? (
             <div className="empty-state smb-empty">
               <UserRound size={28} aria-hidden="true" />
-              <strong>{view.ready ? (query ? "찾는 회원이 없어요." : "아직 이 탭에 회원이 없어요.") : "운영 배포 뒤 가입한 회원이 여기에 보여요."}</strong>
+              <strong>{view.ready ? (query ? "찾는 회원이 없어요." : provider === "kakao" ? "이 탭에 카카오로 가입한 회원이 없어요." : provider === "local" ? "이 탭에 아이디로 가입한 회원이 없어요." : "아직 이 탭에 회원이 없어요.") : "운영 배포 뒤 가입한 회원이 여기에 보여요."}</strong>
               <span>공개 화면 위 줄 '로그인' › 간편 회원가입이나 키워드 분석·백과사전에서 가입하면 여기에 쌓여요.</span>
             </div>
           ) : (

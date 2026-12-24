@@ -7,6 +7,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import { CheckCircle2, ClipboardList, Copy, Eye, EyeOff, Inbox, KeyRound, Pause, Play, Save, Store, Trash2, X, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { ceilMarginPercent } from "@repo/shared/price-markup";
 import {
   SUPPLIER_FIELD_LABELS,
   SUPPLIER_PASSWORD_MIN,
@@ -58,10 +59,11 @@ function priceForMargin(cost: number, marginPercent: number) {
   return marginTenths > tenths + 20 ? roundUp(50) : hundreds;
 }
 
+// 마진율은 상품 리스트와 같게 소수점 올림(2026-12-24 "9.20%면 올림 → 10%")
 function marginText(price: number | null, cost: number) {
   if (!price || price <= 0) return "-";
   const rate = ((price - cost) / price) * 100;
-  return `${rate.toFixed(1)}% · 개당 ${won(price - cost)}`;
+  return `${ceilMarginPercent(rate)}% · 개당 ${won(price - cost)}`;
 }
 
 // 상품 리스트 엑셀 업로드에서 관리자가 마지막에 쓴 마진(브라우저에 저장)을 그대로 씁니다.

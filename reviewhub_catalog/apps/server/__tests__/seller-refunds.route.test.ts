@@ -157,6 +157,76 @@ describe("환불 송금", () => {
     expect((await call<View>(admin, "/api/baljuora/admin/refunds")).body!.data.totals.waitingCount).toBe(1);
   });
 
+  it("여러 매출처를 한 번에 '송금했어요'(2026-12-24) → 매출처마다 송금 기록 · 펼치면 요청 내용 · 이미 맞춘 출금은 다른 송금에 다시 쓰지 않음 · 예전 기록은 주문 줄에서 다시 찾음", async () => {
+    const admin = await adminToken();
+    await seed();
+    await line("L5", { seller: ["s-c", "시험셀러C"], product: "시험 한라봉 3kg", unitPrice: 15_000, quantity: 2, cs: [
+      { type: "cancel", status: "confirmed", quantity: 2, at: REQUEST_AT, supply: 30_000 }
+    ] });
+    const view = (await call<View>(admin, "/api/baljuora/admin/refunds?tab=all")).body!.data;
+    const sellerA = view.sellers.find((seller) => seller.sellerName === "시험셀러A")!;
+    const sellerB = view.sellers.find((seller) => seller.sellerName === "시험셀러B")!;
+    const sellerC = view.sellers.find((seller) => seller.sellerName === "시험셀러C")!;
+    await call(admin, "/api/baljuora/admin/refunds/account", "PUT", { sellerKey: sellerA.sellerKey, sellerName: "시험셀러A", bankName: "국민은행", accountNumber: "123-45-678901", accountHolder: "(주)시험셀러A" });
+
+    // 로그인 없음 401 · 고른 것 없음 400 · 너무 많음 400 · 찾지 못한 열쇠가 섞이면 아무것도 바꾸지 않음(409)
+    expect((await call(null, "/api/baljuora/admin/refunds/sent-bulk", "POST", { keys: [sellerA.items[0].key] })).status).toBe(401);
+    expect((await call(admin, "/api/baljuora/admin/refunds/sent-bulk", "POST", { keys: [] })).status).toBe(400);
+    expect((await call(admin, "/api/baljuora/admin/refunds/sent-bulk", "POST", { keys: Array.from({ length: 1001 }, (_, index) => `x${index}`) })).status).toBe(400);
+    const keysAB = [...sellerA.items.map((item) => item.key), ...sellerB.items.map((item) => item.key)];
+    expect((await call(admin, "/api/baljuora/admin/refunds/sent-bulk", "POST", { keys: [...keysAB, "L9|없음|cancel"] })).status).toBe(409);
+    expect((await call<View>(admin, "/api/baljuora/admin/refunds?tab=sent")).body!.data.transfers).toHaveLength(0);
+
+    // 시험셀러A 2건 + 시험셀러B 1건(처리 전도 고르면 표시) → 매출처마다 기록 하나
+    const bulk = await call<{ sellers: number; count: number; amount: number; transfers: Array<{ sellerName: string; amount: number; items: Array<{ productName: string; quantity: number; amount: number; type: string }>; missingItems: number; accountLabel: string | null }> }>(admin, "/api/baljuora/admin/refunds/sent-bulk", "POST", { keys: keysAB, date: TODAY });
+    expect(bulk.status).toBe(200);
+    expect(bulk.body!.data).toMatchObject({ sellers: 2, count: 3, amount: 60_000 });
+    const [transferA, transferB] = bulk.body!.data.transfers;
+    expect(transferA).toMatchObject({ sellerName: "시험셀러A", amount: 30_000, missingItems: 0, accountLabel: "국민은행 ···8901 (예금주 (주)시험셀러A)" });
+    expect(transferA.items.map((item) => [item.type, item.productName, item.quantity, item.amount])).toEqual(expect.arrayContaining([["cancel", "시험 사과 5kg", 2, 23_000], ["return", "시험 배 3kg", 1, 7_000]]));
+    expect(transferB).toMatchObject({ sellerName: "시험셀러B", amount: 30_000, accountLabel: null });
+    expect(transferB.items).toEqual([expect.objectContaining({ productName: "시험 귤 10kg", type: "cancel", requestedAt: REQUEST_AT, saleDate: ORDER_DAY, supplierName: "시험공급사" })]);
+    // 같은 건을 다시 고르면 409 · 기록은 그대로 2개
+    expect((await call(admin, "/api/baljuora/admin/refunds/sent-bulk", "POST", { keys: keysAB })).status).toBe(409);
+    let sent = (await call<View & { transfers: Array<{ items: unknown[]; missingItems: number; sellerName: string }> }>(admin, "/api/baljuora/admin/refunds?tab=sent")).body!.data;
+    expect(sent.transfers).toHaveLength(2);
+    expect(sent.totals).toMatchObject({ todoCount: 1, waitingCount: 0, sentAmount: 60_000 });
+
+    // 통장 출금 30,000원 하나(받는 분 시험셀러A) → A만 통장 확인 · 같은 금액 B는 그 출금을 다시 쓰지 않음
+    const now = new Date().toISOString();
+    await executeSql(
+      `INSERT INTO bank_transactions (id, env, accountKey, accountTail, bankName, transRefKey, direction, amount, transAt, transDate, remark1, importedAt, updatedAt)
+       VALUES ('bt-a', 'test', 'k', '1234', '하나은행', 'ra', 'out', 30000, ?, ?, '시험셀러A', ?, ?)`,
+      [now, shiftRefundDate(TODAY, 1), now, now]
+    );
+    sent = (await call<any>(admin, "/api/baljuora/admin/refunds?tab=sent")).body!.data;
+    const byName = (name: string) => (sent.transfers as Array<{ sellerName: string; status: string; bankMatch: { id: string } | null }>).find((transfer) => transfer.sellerName === name)!;
+    expect(byName("시험셀러A")).toMatchObject({ status: "confirmed", bankMatch: { id: "bt-a" } });
+    expect(byName("시험셀러B")).toMatchObject({ status: "sent", bankMatch: null });
+    // 한 곳만 '송금했어요'(시험셀러C, 같은 30,000원)도 이미 A에 맞춘 출금을 가져가지 않음(예전에는 새 기록만 보고 다시 맞출 수 있었음)
+    const single = await call<{ transfer: { status: string; bankMatch: unknown; items: unknown[] } }>(admin, "/api/baljuora/admin/refunds/sent", "POST", { sellerKey: sellerC.sellerKey, keys: sellerC.items.map((item) => item.key), date: TODAY });
+    expect(single.status).toBe(200);
+    expect(single.body!.data.transfer).toMatchObject({ status: "sent", bankMatch: null });
+    expect(single.body!.data.transfer.items).toHaveLength(1);
+
+    // 예전 기록(요청 내용을 적어 두기 전): 적어 둔 것을 지우고, 요청이 기간 밖이어도 주문 줄에서 열쇠로 다시 찾음
+    const stored = (await executeSql("SELECT value FROM baljuora_sync_store WHERE key = 'seller_refund_transfers'")).rows[0];
+    const list = JSON.parse(String(stored.value)) as Array<Record<string, unknown>>;
+    for (const transfer of list) delete transfer.items;
+    await executeSql("UPDATE baljuora_sync_store SET value = ? WHERE key = 'seller_refund_transfers'", [JSON.stringify(list)]);
+    let old = (await call<any>(admin, `/api/baljuora/admin/refunds?from=${TODAY}&to=${TODAY}&tab=sent`)).body!.data;
+    expect(old.sellers).toHaveLength(0);
+    let oldA = (old.transfers as Array<{ sellerName: string; items: Array<{ productName: string }>; missingItems: number }>).find((transfer) => transfer.sellerName === "시험셀러A")!;
+    expect(oldA.items.map((item) => item.productName).sort()).toEqual(["시험 배 3kg", "시험 사과 5kg"]);
+    expect(oldA.missingItems).toBe(0);
+    // 주문 줄이 없어지면 찾지 못한 건수로
+    await executeSql("DELETE FROM baljuora_sales_lines WHERE id = 'L2'");
+    old = (await call<any>(admin, `/api/baljuora/admin/refunds?from=${TODAY}&to=${TODAY}&tab=sent`)).body!.data;
+    oldA = (old.transfers as Array<{ sellerName: string; items: Array<{ productName: string }>; missingItems: number }>).find((transfer) => transfer.sellerName === "시험셀러A")!;
+    expect(oldA.items.map((item) => item.productName)).toEqual(["시험 사과 5kg"]);
+    expect(oldA.missingItems).toBe(1);
+  });
+
   it("기간 검사 · 관리자만", async () => {
     const admin = await adminToken();
     expect((await call(admin, "/api/baljuora/admin/refunds?from=2026-12-10&to=2026-12-01")).status).toBe(400);

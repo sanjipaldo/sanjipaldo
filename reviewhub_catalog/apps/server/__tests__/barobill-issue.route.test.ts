@@ -923,3 +923,104 @@ describe("수정세금계산서(국세청 전송 뒤) — 운영 서버", () => 
     expect((await monthView(admin)).data.items.find((item) => item.partnerKey === "s-health")!.periods![0]!).toMatchObject({ currentTotal: 0 });
   });
 });
+
+// 2026-12-24 관리자 요청 "환불을 하면 세금계산서를 발행할 이유가 없다 — (주) 두고홀딩스가 환불한 것을 세금계산서로 내면 잘못 발행이니 조심해서":
+// 발주오라가 처리한(완료) 취소·반품은 예전부터 빠졌고, 아직 처리 전(접수만)인 취소·반품도 환불할 것이라 뺍니다. DB센터 환불 송금에서 '송금했어요'로
+// 표시한 건은 '그중 환불함'으로 세고, 송금했는데 발주오라가 요청을 철회·거절했으면 판매가 그대로라 세금계산서에 넣되 확인하라고 알립니다.
+describe("환불할 매출은 세금계산서에서 뺌(2026-12-24)", () => {
+  const SING = buyer("s-sing", "씽포유", { representativeName: "박대표", businessNumber: "5556677778", email: "sing@example.com" });
+  const SING_TARGET = { kind: "taxable", partnerKey: "s-sing" } as const;
+  const requestAt = at(`${month}-10`, 5);
+  const cs = (type: string, status: string, quantity: number, supply: number, salesShip = 0, salesCollect: number | null = null) => ({ type, status, quantity, at: requestAt, supply, purchase: null, salesShip, salesCollect, purchaseShip: 0, purchaseCollect: null });
+  const ginseng = { productId: "bj-ginseng", productName: "홍삼정", purchaseCost: 25000, orderStatus: "delivered" };
+  // r-1 씽포유: 홍삼정 44,000 + 배송비 3,500 — 처리 전 취소(전부) · r-2 건강상회: 홍삼정 2개 66,000 + 배송비 3,000 — 처리 전 반품 1개(회수비 3,000원은 매출처 몫)
+  // r-3 건강상회: 홍삼정 33,000 — 처리 전 취소 · r-4 그린마켓: 사과 2개 중 1개는 처리한 취소(이미 빠짐) + 처리 전 교환(돈이 오가지 않아 그대로)
+  const r1 = (status = "received") => line("r-1", `${month}-09`, { ...ginseng, supplyPrice: 44000, quantity: 1, netQuantity: status === "received" ? 1 : 0, salesShippingFee: 3500, sellerId: "s-sing", sellerName: "씽포유", ...(status === "received" ? {} : { status: "accepted", orderStatus: "cancelled" }), cs: [cs("cancel", status, 1, 44000, 3500)] });
+  const r2 = line("r-2", `${month}-09`, { ...ginseng, supplyPrice: 33000, quantity: 2, netQuantity: 2, salesShippingFee: 3000, sellerId: "s-health", sellerName: "건강상회", cs: [cs("return", "received", 1, 33000, 0, 3000)] });
+  const r3 = (status = "received") => line("r-3", `${month}-09`, { ...ginseng, supplyPrice: 33000, quantity: 1, netQuantity: 1, sellerId: "s-health", sellerName: "건강상회", cs: [cs("cancel", status, 1, 33000)] });
+  const r4 = line("r-4", `${month}-09`, { quantity: 2, netQuantity: 1, orderStatus: "delivered", cs: [cs("cancel", "confirmed", 1, 26000), { ...cs("exchange", "received", 1, 26000), at: at(`${month}-11`, 5) }] });
+
+  async function syncLines(admin: string, lines: unknown[]) {
+    const created = await call<{ code: string }>(admin, "/admin/jobs", "POST", { type: "sales", months: 3 });
+    expect(created.ok, created.message).toBe(true);
+    const post = (body: unknown) => app.fetch(new Request(`http://localhost/api/baljuora/runner/${created.data.code}/results`, { method: "POST", headers: { "Content-Type": "application/json", origin: "https://console.baljuora.com" }, body: JSON.stringify(body) }));
+    await app.fetch(new Request(`http://localhost/api/baljuora/runner/${created.data.code}`, { headers: { origin: "https://console.baljuora.com" } }));
+    await post({ final: false, buyers: [...BUYERS, SING] });
+    await post({ final: false, productTax: { "bj-apple": false, "bj-pear": false, "bj-ginseng": true } });
+    await post({ final: false, salesLines: lines });
+    await post({ final: true, salesDone: { complete: true } });
+  }
+
+  type Hold = { count: number; amount: number; refundedCount: number; refundedAmount: number; withdrawnSentCount?: number; withdrawnSentAmount?: number } | null;
+  type HoldMonth = { refundHold?: Hold; items: Array<{ kind: string; partnerKey: string; total: number; refundHold?: Hold }> };
+  type HoldDetail = { invoices: Array<{ kind: string; total: number }>; days: Array<{ lines: Array<{ name: string; amount: number; shippingFee: number; netQuantity: number; refundHold?: { count: number; amount: number; refunded: number; withdrawnSent?: number } }> }> };
+  const holdMonth = (admin: string) => call<HoldMonth>(admin, `/admin/tax-invoices/month?side=sales&month=${month}`);
+
+  it("처리 전 취소·반품은 빼고 · 환불 송금 표시는 '그중 환불함' · 발주오라가 거절하면 다시 넣고 확인 알림 · 처리되면 두 번 빼지 않음", async () => {
+    const admin = await adminToken();
+    await syncLines(admin, [r1(), r2, r3(), r4]);
+    expect((await call(admin, "/admin/hometax/settings", "PUT", { supplier: SUPPLIER, receiptType: "01", vatIncluded: true, includeShipping: true })).ok).toBe(true);
+    expect((await call(admin, "/admin/tax-invoices/barobill/settings", "PUT", { userId: "doogo_holdings", contactName: "정산 담당", contactPhone: "02-123-4567", testEmail: "me@doogo.test" })).ok).toBe(true);
+
+    // ① 처음: 씽포유는 전부 처리 전 취소라 발행할 것이 없음 · 건강상회 66,000 + 6,000(배송비 3,000 + 회수비 3,000) − 33,000 + (r-3 33,000 − 33,000) = 39,000
+    //    · 그린마켓 처리한 취소만 빠진 26,000(교환은 그대로)
+    const first = await holdMonth(admin);
+    expect(first.status, first.message).toBe(200);
+    expect(first.data.items.map((item) => [item.partnerKey, item.kind, item.total])).toEqual([["s-health", "taxable", 39000], ["s-green", "exempt", 26000]]);
+    // 뺀 것: 씽포유 47,500 + 건강상회 반품 30,000(33,000 − 회수비 3,000) + 취소 33,000
+    expect(first.data.refundHold).toEqual({ count: 3, amount: 110500, refundedCount: 0, refundedAmount: 0, withdrawnSentCount: 0, withdrawnSentAmount: 0 });
+    expect(first.data.items.find((item) => item.partnerKey === "s-health")!.refundHold).toMatchObject({ count: 2, amount: 63000, refundedCount: 0 });
+    expect(first.data.items.find((item) => item.partnerKey === "s-green")!.refundHold ?? null).toBeNull();
+
+    // 바로빌 확인 창: 건강상회는 뺀 금액을 알리고 39,000원 · 씽포유는 낼 것이 없음
+    const health = await preview(admin, [HEALTH]);
+    expect(health.status, health.message).toBe(200);
+    expect(health.data.items).toEqual([expect.objectContaining({ partnerKey: "s-health", total: 39000 })]);
+    expect(health.data.items[0]!.warnings.join("\n")).toContain("발주오라 처리 전 취소·반품 2건 · 63,000원은 환불할 것이라 이 세금계산서에서 뺐어요");
+    const sing = await preview(admin, [SING_TARGET]);
+    expect(sing.status, sing.message).toBe(200);
+    expect(sing.data.items).toEqual([]);
+    expect(sing.data.issuable).toBe(0);
+
+    // ② 환불 송금에서 씽포유·건강상회 취소(r-1·r-3)를 '송금했어요'로 → 그중 환불함 2건
+    const refunds = await call<{ sellers: Array<{ items: Array<{ key: string; lineId: string; type: string; status: string }> }> }>(admin, `/admin/refunds?from=${month}-01&to=${today}&tab=all`);
+    expect(refunds.status, refunds.message).toBe(200);
+    const items = refunds.data.sellers.flatMap((seller) => seller.items);
+    const keys = items.filter((item) => (item.lineId === "r-1" || item.lineId === "r-3") && item.type === "cancel").map((item) => item.key);
+    expect(keys).toHaveLength(2);
+    const sent = await call(admin, "/admin/refunds/sent-bulk", "POST", { keys, date: today });
+    expect(sent.status, sent.message).toBe(200);
+    const marked = await holdMonth(admin);
+    expect(marked.data.refundHold).toEqual({ count: 3, amount: 110500, refundedCount: 2, refundedAmount: 80500, withdrawnSentCount: 0, withdrawnSentAmount: 0 });
+    expect(marked.data.items.map((item) => [item.partnerKey, item.total])).toEqual([["s-health", 39000], ["s-green", 26000]]);
+    expect((await preview(admin, [HEALTH])).data.items[0]!.warnings.join("\n")).toContain("(그중 1건은 환불 송금으로 이미 돌려줬어요)");
+
+    // ③ 다음 주문 동기화: 씽포유 취소는 발주오라가 처리(완료) · 건강상회 취소는 거절 → 건강상회 33,000원은 다시 매출(송금했으니 확인 알림)
+    await syncLines(admin, [r1("confirmed"), r2, r3("rejected"), r4]);
+    const after = await holdMonth(admin);
+    // 씽포유는 처리한 취소로 빠져 여전히 없음(두 번 빼지 않음) · 건강상회 39,000 + 33,000
+    expect(after.data.items.map((item) => [item.partnerKey, item.kind, item.total])).toEqual([["s-health", "taxable", 72000], ["s-green", "exempt", 26000]]);
+    expect(after.data.refundHold).toEqual({ count: 1, amount: 30000, refundedCount: 0, refundedAmount: 0, withdrawnSentCount: 1, withdrawnSentAmount: 33000 });
+    expect(after.data.items.find((item) => item.partnerKey === "s-health")!.refundHold).toEqual({ count: 1, amount: 30000, refundedCount: 0, refundedAmount: 0, withdrawnSentCount: 1, withdrawnSentAmount: 33000 });
+    const warned = await preview(admin, [HEALTH]);
+    expect(warned.data.items[0]).toMatchObject({ total: 72000 });
+    const warnings = warned.data.items[0]!.warnings.join("\n");
+    expect(warnings).toContain("발주오라 처리 전 취소·반품 1건 · 30,000원은 환불할 것이라");
+    expect(warnings).toContain("'송금했어요'로 표시했는데 발주오라에서는 철회·거절된 취소·반품이 1건 · 33,000원");
+
+    // 거래처 팝업: 반품 줄은 뺀 금액 꼬리표 · 거절된 줄은 확인 꼬리표(금액은 그대로)
+    const detail = await call<HoldDetail>(admin, `/admin/tax-invoices/detail?side=sales&month=${month}&partner=s-health`);
+    expect(detail.status, detail.message).toBe(200);
+    expect(detail.data.invoices.map((invoice) => [invoice.kind, invoice.total])).toEqual([["taxable", 72000]]);
+    const lines = detail.data.days.flatMap((day) => day.lines);
+    expect(lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ amount: 33000, shippingFee: 6000, netQuantity: 1, refundHold: { count: 1, amount: 30000, refunded: 0 } }),
+      expect.objectContaining({ amount: 33000, shippingFee: 0, netQuantity: 1, refundHold: { count: 0, amount: 0, refunded: 0, withdrawnSent: 1 } })
+    ]));
+
+    // 발주오라 비교(매출처 정산): 건강상회 차이 까닭에 '처리 전 취소·반품'
+    const check = await call<{ rows: Array<{ buyerKey: string; reasons: Array<{ kind: string; amount?: number; count?: number; refunded?: number }> }> }>(admin, `/admin/tax-invoices/baljuora-check?month=${month}`);
+    expect(check.status, check.message).toBe(200);
+    expect(check.data.rows.find((row) => row.buyerKey === "s-health")!.reasons).toEqual(expect.arrayContaining([{ kind: "refundHold", amount: 30000, count: 1, refunded: 0 }]));
+  });
+});

@@ -29,6 +29,8 @@ import {
   type OfficialPeriodRow,
   type SalesBasis
 } from "@repo/shared/baljuora-dashboard";
+import { refundItemKey } from "@repo/shared/seller-refunds";
+import { readRefundMarks, refundMarked, type StoredRefundMark } from "./seller-refund-marks";
 import { calibrateFromDashboard, csRuleOf, dashboardDay, dashboardLineRange, getRecentSettings, getSalesBasis, loadDashboardLines, priorDashboardLines, readDashboardRaw, readPriorCs, recentSettingsOf, STORE_DASHBOARD, writePriorCs, type PriorCsLine } from "./sales-basis";
 import { countRecentOrders, loadRecentLines, recentRangeOf, type RecentOrderStatus } from "./recent-orders";
 import {
@@ -44,6 +46,7 @@ import {
   buildHometaxInvoices,
   hometaxBuyerKeyOf,
   netSalesShippingFee,
+  openRefundRequests,
   taxSaleGoodsAmount,
   DEFAULT_CS_RULE,
   cleanCsRequests,
@@ -51,6 +54,7 @@ import {
   csRequestAmounts,
   csRequestDate,
   csRequestDone,
+  csRequestWithdrawn,
   describeCsRule,
   describeRecentWindow,
   hometaxBuyerProblems,
@@ -1463,10 +1467,55 @@ function taxCsEventsOf(csJson: string | null | undefined, unitPrice: number, ord
   return events;
 }
 
+/**
+ * 세금계산서에서 뺄 '발주오라 처리 전' 취소·반품(2026-12-24 관리자 요청 "환불을 하면 세금계산서를 발행할 이유가 없다 — (주) 두고홀딩스가 환불한 것을
+ * 세금계산서로 내면 잘못 발행"): 완료된 요청은 csSalesAmount로 이미 빠져 있고, 아직 완료되지 않은(접수만 된) 취소·반품도 환불할 것이라 뺍니다.
+ * DB센터 환불 송금에서 '송금했어요'·'송금 안 함(예치금 등)'으로 표시한 요청은 refunded(이미 돈을 돌려줌)로 셉니다.
+ * 발주오라가 요청을 거절·철회하면 다음 주문 동기화부터 다시 매출로 들어가요(발행한 기간이면 '판매가 바뀜' → 수정세금계산서).
+ */
+function taxRefundHoldOf(lineId: string, csJson: string | null | undefined, unitPrice: number, marks: Record<string, StoredRefundMark>) {
+  if (!csJson) return null;
+  let requests: ReturnType<typeof cleanCsRequests> = null;
+  try {
+    requests = cleanCsRequests(JSON.parse(csJson));
+  } catch {
+    return null;
+  }
+  const hold = { count: 0, goods: 0, shipping: 0, quantity: 0, refunded: 0, refundedAmount: 0, withdrawnSent: 0, withdrawnSentAmount: 0 };
+  const list = requests ?? [];
+  for (const { request, index, type } of openRefundRequests(list)) {
+    const one = csRequestAmounts(request, unitPrice, null);
+    const goods = Math.max(0, one.salesGoods);
+    if (goods + one.salesShipping <= 0) continue;
+    hold.count += 1;
+    hold.goods += goods;
+    hold.shipping += one.salesShipping;
+    hold.quantity += request.quantity;
+    if (refundMarked(marks[refundItemKey(lineId, request.at, index, type)])) {
+      hold.refunded += 1;
+      hold.refundedAmount += goods + one.salesShipping;
+    }
+  }
+  // DB센터에서 송금했는데 발주오라는 그 요청을 철회·거절 — 판매는 그대로라 세금계산서에서 빼지 않고 '확인할 것'으로만 알림
+  list.forEach((request, index) => {
+    const type = String(request.type ?? "").trim().toLowerCase();
+    if ((type !== "cancel" && type !== "return") || !csRequestWithdrawn(request)) return;
+    if (marks[refundItemKey(lineId, request.at, index, type)]?.status !== "sent") return;
+    const one = csRequestAmounts(request, unitPrice, null);
+    hold.withdrawnSent += 1;
+    hold.withdrawnSentAmount += Math.max(0, Math.max(0, one.salesGoods) + one.salesShipping);
+  });
+  return hold.count > 0 || hold.withdrawnSent > 0 ? hold : null;
+}
+
+/** 줄에서 실제로 뺀 처리 전 취소·반품(금액은 줄 금액·배송비 아래로 내려가지 않게 자른 뒤) */
+type TaxRefundCut = { count: number; amount: number; refunded: number; refundedAmount: number; withdrawnSent: number; withdrawnSentAmount: number };
+
 async function hometaxData(month: string) {
   const db = getDb();
   const { start, end } = monthRange(month);
   const fields = {
+    id: baljuoraSalesLines.id,
     saleDate: baljuoraSalesLines.saleDate,
     orderId: baljuoraSalesLines.orderId,
     sellerId: baljuoraSalesLines.sellerId,
@@ -1488,10 +1537,11 @@ async function hometaxData(month: string) {
   type Line = Awaited<ReturnType<typeof selectBase>>[number] & { csSalesAmount?: number | null; csSalesShipping?: number | null; csJson?: string | null };
   function selectBase() { return db.select(fields).from(baljuoraSalesLines).where(where); }
   const withCs = await salesCsColumnsReady();
-  const [rawLines, buyerRows, settings] = await Promise.all([
+  const [rawLines, buyerRows, settings, refundMarks] = await Promise.all([
     withCs ? db.select({ ...fields, csSalesAmount: baljuoraSalesLines.csSalesAmount, csSalesShipping: baljuoraSalesLines.csSalesShipping, csJson: baljuoraSalesLines.csJson }).from(baljuoraSalesLines).where(where) : selectBase(),
     db.select().from(baljuoraBuyers),
-    getHometaxSettings()
+    getHometaxSettings(),
+    withCs ? readRefundMarks().catch(() => ({} as Record<string, StoredRefundMark>)) : Promise.resolve({} as Record<string, StoredRefundMark>)
   ]);
   const lines: Line[] = rawLines;
   // 해외 상품(🛒 해외직구·✈️ 해외 건강식품)은 과세 여부와 상관없이 계산서(면세) — 2026-12 판매부터(services/overseas-products.ts)
@@ -1504,33 +1554,75 @@ async function hometaxData(month: string) {
     if (!buyers.has(`name:${row.companyName}`)) buyers.set(`name:${row.companyName}`, effective);
   }
   const taxSources = { baljuora: 0, category: 0, default: 0 };
-  const saleLines: HometaxSaleLine[] = lines.map((line) => {
+  // 발주오라 처리 전 취소·반품(환불할 것) — 줄마다 뺀 금액(2026-12-24)
+  const refundHolds = lines.map((line) => taxRefundHoldOf(line.id, line.csJson, Number(line.unitPrice) || 0, refundMarks));
+  const refundCuts: Array<TaxRefundCut | null> = lines.map(() => null);
+  const saleLines: HometaxSaleLine[] = lines.map((line, index) => {
     const buyerKey = hometaxBuyerKeyOf(buyers, line.sellerId, line.sellerName);
     const source = line.taxSource === "baljuora" || line.taxSource === "category" ? line.taxSource : "default";
     taxSources[source] += 1;
     const isOverseas = overseas ? isOverseasLine(overseas, line) : false;
     if (isOverseas) overseasLines += 1;
+    const hold = refundHolds[index];
+    // 발주오라 취소·반품 요청의 상품 환불 금액 그대로(부분 환불 포함) — 예전 줄은 공급가 × 남은 수량(2026-12-11 세금계산서 점검)
+    const goods = taxSaleGoodsAmount({ unitPrice: line.unitPrice, quantity: line.quantity, amount: line.amount, csSalesAmount: line.csSalesAmount ?? null, csSalesShipping: line.csSalesShipping ?? null });
+    // 취소·반품 배송비 환불(− 회수비)을 뺀 배송비 — 100% 환불한 주문은 0원(2026-12-11 씽포유)
+    const shipping = netSalesShippingFee({ salesShippingFee: line.salesShippingFee, netQuantity: line.netQuantity, csSalesShipping: line.csSalesShipping ?? null });
+    // 처리 전 취소·반품(환불할 것)도 뺌(2026-12-24) — 상품 금액·배송비는 0원 아래로 내려가지 않게(반품 회수비가 더 크면 배송비가 늘어남)
+    const amount = hold ? Math.max(0, goods - hold.goods) : goods;
+    const shippingFee = hold ? (hold.shipping > 0 ? Math.max(0, shipping - hold.shipping) : shipping - hold.shipping) : shipping;
+    if (hold) {
+      const cut = goods - amount + (shipping - shippingFee);
+      refundCuts[index] = {
+        count: hold.count,
+        amount: cut,
+        refunded: hold.refunded,
+        refundedAmount: hold.refunded >= hold.count ? cut : Math.min(cut, hold.refundedAmount),
+        withdrawnSent: hold.withdrawnSent,
+        withdrawnSentAmount: hold.withdrawnSentAmount
+      };
+    }
     return {
       buyerKey,
       productKey: line.productId ?? line.baljuoraProductId ?? line.productName,
       productName: line.productName,
-      quantity: line.netQuantity,
+      quantity: hold ? Math.max(0, line.netQuantity - hold.quantity) : line.netQuantity,
       unitPrice: line.unitPrice,
-      // 발주오라 취소·반품 요청의 상품 환불 금액 그대로(부분 환불 포함) — 예전 줄은 공급가 × 남은 수량(2026-12-11 세금계산서 점검)
-      amount: taxSaleGoodsAmount({ unitPrice: line.unitPrice, quantity: line.quantity, amount: line.amount, csSalesAmount: line.csSalesAmount ?? null, csSalesShipping: line.csSalesShipping ?? null }),
-      // 취소·반품 배송비 환불(− 회수비)을 뺀 배송비 — 100% 환불한 주문은 0원(2026-12-11 씽포유)
-      shippingFee: netSalesShippingFee({ salesShippingFee: line.salesShippingFee, netQuantity: line.netQuantity, csSalesShipping: line.csSalesShipping ?? null }),
+      amount,
+      shippingFee,
       isTaxable: isOverseas ? false : Boolean(line.isTaxable),
       ...(isOverseas ? { overseas: true } : {})
     };
   });
+  const refundHold = { count: 0, amount: 0, refundedCount: 0, refundedAmount: 0, withdrawnSentCount: 0, withdrawnSentAmount: 0, lines: 0 };
+  for (const cut of refundCuts) if (cut) {
+    refundHold.lines += 1;
+    refundHold.count += cut.count;
+    refundHold.amount += cut.amount;
+    refundHold.refundedCount += cut.refunded;
+    refundHold.refundedAmount += cut.refundedAmount;
+    refundHold.withdrawnSentCount += cut.withdrawnSent;
+    refundHold.withdrawnSentAmount += cut.withdrawnSentAmount;
+  }
   const result = buildHometaxInvoices({ month, lines: saleLines, buyers, settings });
   // 세금계산서 메뉴 거래처 팝업(2026-12-05 두 번째 요청): 같은 줄을 날짜·주문과 함께(세금계산서 계산과 같은 줄·같은 매출처 열쇠)
   // 기간 발행(2026-12-10): 이 줄을 기간으로 골라 다시 계산합니다(services/tax-invoice-records.ts).
   // shippingCharged = 주문 때 배송비(거래처 팝업에 '배송비 3,500원 모두 환불'처럼 보이게)
   // csEvents = 발주오라가 처리한 취소·반품(처리한 날·금액) — 발행한 달의 수정세금계산서 작성일자 기본값(2026-12-11, barobill-issue.ts modifyPlan)
-  const detailLines = saleLines.map((line, index) => ({ ...line, saleDate: lines[index]!.saleDate, orderId: lines[index]!.orderId, orderedQuantity: lines[index]!.quantity, shippingCharged: Number(lines[index]!.salesShippingFee) || 0, csEvents: taxCsEventsOf(lines[index]!.csJson, Number(lines[index]!.unitPrice) || 0, lines[index]!.saleDate) }));
-  return { ...result, settings, lineCount: lines.length, taxSources, buyers, detailLines, overseasLines, overseasCategories: overseas?.rootNames ?? [] };
+  // refundHold = 이 줄에서 뺀 처리 전 취소·반품(건수·금액·그중 DB센터에서 환불한 건수) — 발행 칸·확인 창·거래처 팝업·발주오라 비교에 보임(2026-12-24)
+  const detailLines = saleLines.map((line, index) => {
+    const cut = refundCuts[index];
+    return {
+      ...line,
+      saleDate: lines[index]!.saleDate,
+      orderId: lines[index]!.orderId,
+      orderedQuantity: lines[index]!.quantity,
+      shippingCharged: Number(lines[index]!.salesShippingFee) || 0,
+      csEvents: taxCsEventsOf(lines[index]!.csJson, Number(lines[index]!.unitPrice) || 0, lines[index]!.saleDate),
+      refundHold: cut ? { count: cut.count, amount: cut.amount, refunded: cut.refunded, refundedAmount: cut.refundedAmount, withdrawnSent: cut.withdrawnSent, withdrawnSentAmount: cut.withdrawnSentAmount } : null
+    };
+  });
+  return { ...result, settings, lineCount: lines.length, taxSources, buyers, detailLines, overseasLines, overseasCategories: overseas?.rootNames ?? [], refundHold };
 }
 
 function invoiceSummary(invoice: HometaxInvoice) {

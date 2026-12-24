@@ -24,6 +24,7 @@ import {
   TAX_INVOICE_METHOD_LABELS,
   taxMonthBounds,
   taxRangeText,
+  taxRefundHoldText,
   type TaxInvoiceKind,
   type TaxInvoiceMethod,
   type TaxInvoiceMonthTotals,
@@ -31,7 +32,8 @@ import {
   type TaxInvoiceRecordView,
   type TaxInvoiceSide,
   type TaxInvoiceStatus,
-  type TaxInvoiceTarget
+  type TaxInvoiceTarget,
+  type TaxRefundHold
 } from "@repo/shared/tax-invoice-records";
 import { apiFetch } from "@/lib/api";
 import { ListPager, ListPageSize, useListPaging } from "@/components/list-paging";
@@ -82,6 +84,8 @@ export type TaxMonthItem = {
   periods?: TaxInvoicePeriodView[];
   month?: { supply: number; tax: number; total: number };
   overseas?: number;
+  /** 매출처: 이번에 낼 기간에서 뺀 발주오라 처리 전 취소·반품(2026-12-24 "환불한 것은 세금계산서에 넣지 않게") */
+  refundHold?: TaxRefundHold | null;
   /** 정산서 판매 수수료처럼 따로 적어 둔 설명 */
   note?: string | null;
 };
@@ -106,6 +110,8 @@ export type TaxMonthView = {
   limitDate?: string;
   overseasLines?: number;
   overseasCategories?: string[];
+  /** 매출처: 그 달 판매에서 뺀 발주오라 처리 전 취소·반품(2026-12-24) */
+  refundHold?: TaxRefundHold | null;
 };
 type HometaxIssueResult = {
   batch: { id: string; count: number; files: TaxBatchFile[]; totals: TaxInvoiceMonthTotals };
@@ -369,6 +375,7 @@ function PartnerGroupRow({ group, side, month, mode, inProgress, selected, busy,
                     {item.kind === "exempt" ? `공급가액 ${won(item.supply)} · 세액 없음` : `공급가액 ${won(item.supply)} · 세액 ${won(item.tax)}`}
                     {item.itemSummary ? ` · ${item.itemSummary}` : ""}
                     {item.overseas ? ` · 해외 상품 ${item.overseas}줄 포함` : ""}
+                    {item.refundHold && item.refundHold.count > 0 ? <span className="tix-refund-hold"> · {taxRefundHoldText(item.refundHold)}</span> : null}
                   </small>
                 )}
               </button>
@@ -685,6 +692,19 @@ export function TaxInvoiceIssuePanel({ side, month, mode = "todo", onChanged, on
 
       {!view.ready && <p className="sa-notice"><Info size={15} aria-hidden="true" /><span>세금계산서 발행 기록은 <b>운영 배포 뒤</b>에 쓸 수 있어요(새 표 migration 044). 지금은 금액만 볼 수 있어요.</span></p>}
       {!done && blocked && <p className="sa-notice is-warn"><AlertTriangle size={15} aria-hidden="true" /><span>공급자(두고푸드) 정보를 먼저 채워 주세요: {view.supplierProblems.join(", ")}{side === "purchase" ? " — 매출처 탭의 '공급자(두고푸드) 정보'에서" : ""}</span></p>}
+      {!done && side === "sales" && view.refundHold && view.refundHold.count > 0 && (
+        <p className="sa-notice tix-refund-hold-notice"><Info size={15} aria-hidden="true" /><span>
+          발주오라에서 아직 처리 전인 취소·반품 <b>{view.refundHold.count.toLocaleString("ko-KR")}건 · {won(view.refundHold.amount)}</b>은 <b>세금계산서에서 뺐어요</b>
+          {view.refundHold.refundedCount > 0 ? <>(그중 {view.refundHold.refundedCount.toLocaleString("ko-KR")}건 · {won(view.refundHold.refundedAmount)}은 환불 송금으로 이미 돌려줬어요)</> : null}.
+          {" "}환불하는 매출로 세금계산서를 내지 않으려는 거예요. 발주오라가 요청을 거절하면 다음 주문 동기화 때 다시 매출로 들어와요.
+        </span></p>
+      )}
+      {!done && side === "sales" && (view.refundHold?.withdrawnSentCount ?? 0) > 0 && (
+        <p className="sa-notice is-warn"><AlertTriangle size={15} aria-hidden="true" /><span>
+          DB센터 환불 송금에서 '송금했어요'로 표시했는데 발주오라에서는 철회·거절된 취소·반품이 <b>{(view.refundHold?.withdrawnSentCount ?? 0).toLocaleString("ko-KR")}건 · {won(view.refundHold?.withdrawnSentAmount ?? 0)}</b> 있어요.
+          {" "}판매가 그대로라 세금계산서에는 넣었어요. 매출처에 돈을 돌려받을지, 발주오라 처리가 맞는지 먼저 확인해 주세요.
+        </span></p>
+      )}
       {!done && side === "sales" && (view.overseasLines ?? 0) > 0 && (
         <p className="sa-notice tix-overseas"><Info size={15} aria-hidden="true" /><span>해외 상품({(view.overseasCategories ?? []).join(" · ") || "해외직구 · 해외 건강식품"}) 판매 {view.overseasLines?.toLocaleString("ko-KR")}줄은 과세 여부와 상관없이 <b>계산서(면세)</b>로 넣었어요.</span></p>
       )}

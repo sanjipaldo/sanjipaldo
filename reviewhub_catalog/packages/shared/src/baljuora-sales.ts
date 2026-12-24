@@ -198,6 +198,20 @@ export function csRequestWithdrawn(request: Pick<BaljuoraCsRequest, "status">) {
   return /^(rejected|withdrawn|cancelled|canceled|deleted)$/.test(String(request.status ?? "").trim().toLowerCase());
 }
 
+/**
+ * 아직 발주오라가 처리(완료)하지 않은 취소·반품 요청(2026-12-24 관리자 요청 "환불하면 세금계산서를 낼 이유가 없다 — (주) 두고홀딩스가 환불한 것을
+ * 세금계산서로 내면 잘못 발행"): 철회·거절되지 않았고 완료 전인 취소·반품(교환은 돈이 오가지 않아 뺌). 완료된 요청은 csSalesAmount로 이미 빠져
+ * 있어 여기에 넣지 않아요. index = cleanCsRequests 목록의 순번(환불 송금 열쇠 refundItemKey와 같음).
+ */
+export function openRefundRequests(requests: BaljuoraCsRequest[]) {
+  const open: Array<{ request: BaljuoraCsRequest; index: number; type: "cancel" | "return" }> = [];
+  requests.forEach((request, index) => {
+    const type = String(request.type ?? "").trim().toLowerCase();
+    if ((type === "cancel" || type === "return") && !csRequestDone(request) && !csRequestWithdrawn(request)) open.push({ request, index, type });
+  });
+  return open;
+}
+
 /** 요청 하나의 금액(취소 = 배송비 환불만, 반품·교환 = 환불 − 회수비, 상품 금액 칸이 없으면 공급가·매입원가 × CS 수량) */
 export function csRequestAmounts(request: BaljuoraCsRequest, unitPrice: number, unitCost: number | null) {
   const type = String(request.type ?? "").toLowerCase();

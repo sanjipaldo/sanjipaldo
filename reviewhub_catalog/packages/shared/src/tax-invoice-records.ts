@@ -184,6 +184,28 @@ export type TaxInvoicePeriodView = {
   changed: boolean;
 };
 
+/**
+ * 세금계산서에서 뺀 '발주오라 처리 전' 취소·반품(2026-12-24 관리자 요청 "환불을 하면 세금계산서를 발행할 이유가 없다 — (주) 두고홀딩스가 환불한 것을
+ * 세금계산서로 내면 잘못 발행"): count·amount = 뺀 요청 수·금액(상품 + 배송비 환불 − 회수비) · refundedCount·refundedAmount = 그중 DB센터 환불 송금에서
+ * '송금했어요'·'송금 안 함(예치금 등)'으로 이미 돌려준 것. 발주오라가 처리한(완료) 취소·반품은 원래부터 빠져 있어 여기에 없어요.
+ */
+export type TaxRefundHold = {
+  count: number;
+  amount: number;
+  refundedCount: number;
+  refundedAmount: number;
+  /** DB센터에서 '송금했어요'로 표시했는데 발주오라에서 철회·거절된 취소·반품(판매가 그대로라 세금계산서에 넣음 — 돌려받을지 확인할 것) */
+  withdrawnSentCount?: number;
+  withdrawnSentAmount?: number;
+};
+
+/** "처리 전 취소·반품 2건 · 30,000원 뺌(그중 1건 환불함)" */
+export function taxRefundHoldText(hold: TaxRefundHold | null | undefined) {
+  if (!hold || hold.count <= 0) return "";
+  const won = `${Math.round(hold.amount).toLocaleString("ko-KR")}원`;
+  return `처리 전 취소·반품 ${hold.count}건 · ${won} 뺌${hold.refundedCount > 0 ? `(그중 ${hold.refundedCount}건 환불함)` : ""}`;
+}
+
 // ─── 해외 상품(2026-12-10 관리자 요청 "🛒 해외직구 · ✈️ 해외 건강식품 상품은 과세 세금계산서가 아니라 전자계산서(면세)로") ───
 // 그 카테고리(1차·2차·3차 어디든 이름이 같으면) 아래 상품의 판매 줄은 과세 여부와 상관없이 계산서(면세)로 냅니다.
 // 이미 세금계산서를 낸 11월까지는 그대로 두고 12월 판매부터 씁니다(그 전 달을 바꾸면 발행 완료한 달에 새 계산서가 생겨 보임).
@@ -247,6 +269,8 @@ export type TaxInvoiceDetailLine = {
   issued?: boolean;
   /** 매출처: 해외 상품(계산서로 넣은 줄) */
   overseas?: boolean;
+  /** 매출처: 이 줄에서 뺀 발주오라 처리 전 취소·반품(2026-12-24) — refunded = 그중 DB센터에서 환불한 요청 수 */
+  refundHold?: { count: number; amount: number; refunded: number; withdrawnSent?: number } | null;
 };
 export type TaxInvoiceDetailDay = { date: string; lines: TaxInvoiceDetailLine[]; amount: number; shippingFee: number };
 export type TaxInvoiceDetailView = {

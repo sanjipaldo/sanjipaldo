@@ -3,18 +3,26 @@
 // 바로빌에는 송금(이체) 기능이 없어 DB센터가 돈을 직접 보내지는 못해요. 대신 한 화면에서
 // ① 환불할 것(주문 동기화로 받은 발주오라 취소·반품, 매출처별 금액) ② 매출처 환불 계좌(한 번 적으면 기억) ③ 대량이체 엑셀(은행 기업뱅킹에 한 번에 올리기)
 // 또는 한 건씩 '복사' ④ '송금했어요' ⑤ 바로빌로 가져온 통장 출금에서 같은 금액을 찾아 '통장 확인'(출금 대조에도 '매출처 환불'로 저절로).
+// 2026-12-24 관리자 요청 "전체를 선택해서 한 개 업체만이 아니라 한 번에 · 송금 기록을 열었을 때 언제 무슨 제품인지 자세하게":
+// 목록 위 '송금할 것 모두 고르기'(매출처 전체) · 고른 환불 막대 '고른 N건 송금했어요'(매출처마다 송금 기록 하나 — POST …/refunds/sent-bulk) ·
+// 송금 기록 줄을 누르면 펼쳐짐(송금한 날 · 표시한 때 · 받는 계좌 · 통장 확인 · 요청마다 취소/반품 · 요청 시각 · 상품 · 주문일 · 수량 · 금액) · 모두 펼치기.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Ban, CheckCircle2, ClipboardCopy, Download, Landmark, Pencil, RefreshCw, RotateCcw, Send, Undo2 } from "lucide-react";
+import { Ban, CheckCircle2, ChevronDown, ClipboardCopy, Download, Landmark, Pencil, RefreshCw, RotateCcw, Send, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { COMMON_BANKS } from "@repo/shared/supplier-invoice";
 import {
+  REFUND_BULK_MAX_ITEMS,
+  REFUND_MATCH_AFTER_DAYS,
+  REFUND_MATCH_BEFORE_DAYS,
   REFUND_STATUS_LABELS,
   REFUND_TAB_LABELS,
   REFUND_TABS,
   REFUND_TYPE_LABELS,
+  shiftRefundDate,
   type RefundItemView,
   type RefundSellerView,
   type RefundTab,
+  type RefundTransferView,
   type SellerRefundsView
 } from "@repo/shared/seller-refunds";
 import { apiFetch } from "@/lib/api";
@@ -34,6 +42,14 @@ function shortDate(value: string | null) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value.slice(5, 10).replace("-", ".");
   return `${date.getMonth() + 1}.${date.getDate()} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+// "12.24" · 송금 기록 펼친 칸은 "2026.12.24 (수)"
+const dayText = (value: string) => value.slice(5).replace("-", ".");
+function fullDayText(value: string) {
+  const time = Date.parse(`${value}T12:00:00Z`);
+  if (Number.isNaN(time)) return value;
+  return `${value.replace(/-/g, ".")} (${"일월화수목금토"[new Date(time).getUTCDay()]})`;
 }
 
 async function copy(text: string, label: string) {
@@ -190,6 +206,63 @@ function SellerCard({ seller, picked, onPick, onChanged }: { seller: RefundSelle
   );
 }
 
+// 송금 기록 한 줄 — 누르면 펼쳐서 언제·무슨 상품을 환불했는지(2026-12-24)
+function TransferRow({ transfer, open, onToggle, onUndo }: { transfer: RefundTransferView; open: boolean; onToggle: () => void; onUndo: (id: string) => void }) {
+  const panelId = `rfd-transfer-${transfer.id}`;
+  const count = transfer.itemKeys.length;
+  const first = transfer.items[0];
+  const summary = first ? `${first.productName}${count > 1 ? ` 외 ${count - 1}건` : ""}` : null;
+  const confirmed = transfer.status === "confirmed";
+  return (
+    <li className={`is-${transfer.status}${open ? " is-open" : ""}`}>
+      <div className="rfd-transfer-row">
+        <button type="button" className="rfd-transfer-toggle" aria-expanded={open} aria-controls={panelId} onClick={onToggle}>
+          <span className={`rfd-status is-${confirmed ? "confirmed" : "sent"}`}>{confirmed ? "통장 확인" : "송금했어요"}</span>
+          <b>{transfer.sellerName}</b>
+          <span className="rfd-transfer-meta">{won(transfer.amount)} · {dayText(transfer.date)} · {count}건{transfer.accountLabel ? ` · ${transfer.accountLabel}` : ""}</span>
+          {summary && <span className="rfd-transfer-summary">{summary}</span>}
+          <span className="rfd-transfer-open">{open ? "접기" : "자세히"}<ChevronDown size={15} aria-hidden="true" /></span>
+        </button>
+        {!transfer.bankMatch && <button type="button" className="rfd-mini" onClick={() => onUndo(transfer.id)}><Undo2 size={13} aria-hidden="true" /> 되돌리기</button>}
+      </div>
+      {transfer.bankMatch && !open && <small className="rfd-transfer-bank">통장 출금 {dayText(transfer.bankMatch.date)}{transfer.bankMatch.name ? ` · ${transfer.bankMatch.name}` : ""}</small>}
+      {open && (
+        <div id={panelId} className="rfd-transfer-detail" role="region" aria-label={`${transfer.sellerName} 송금 자세히`}>
+          <dl className="rfd-transfer-facts">
+            <div><dt>송금한 날</dt><dd>{fullDayText(transfer.date)}</dd></div>
+            <div><dt>'송금했어요' 표시</dt><dd>{shortDate(transfer.at)}{transfer.by ? ` · ${transfer.by}` : ""}</dd></div>
+            <div><dt>받는 계좌</dt><dd>{transfer.accountLabel ?? <span className="is-mute">계좌를 적기 전에 표시함</span>}</dd></div>
+            <div>
+              <dt>통장 확인</dt>
+              <dd>{transfer.bankMatch
+                ? <span className="rfd-ok"><CheckCircle2 size={13} aria-hidden="true" /> {fullDayText(transfer.bankMatch.date)} 출금 {won(transfer.bankMatch.amount)}{transfer.bankMatch.name ? ` · ${transfer.bankMatch.name}` : ""}</span>
+                : <span className="is-mute">아직 못 찾았어요 · 바로빌 통장 출금에서 {dayText(shiftRefundDate(transfer.date, -REFUND_MATCH_BEFORE_DAYS))}~{dayText(shiftRefundDate(transfer.date, REFUND_MATCH_AFTER_DAYS))} 같은 금액을 찾아요</span>}</dd>
+            </div>
+            {transfer.memo && <div><dt>메모</dt><dd>{transfer.memo}</dd></div>}
+          </dl>
+          <div className="rfd-table-wrap">
+            <table className="rfd-table rfd-detail-table">
+              <thead><tr><th>요청</th><th>상품</th><th>수량</th><th>환불 금액</th></tr></thead>
+              <tbody>
+                {transfer.items.map((item) => (
+                  <tr key={item.key}>
+                    <td data-label="요청"><span className={`rfd-type is-${item.type}`}>{REFUND_TYPE_LABELS[item.type]}</span><small>요청 {shortDate(item.requestedAt)}{item.confirmedAt ? ` · 처리 ${shortDate(item.confirmedAt)}` : ""}</small></td>
+                    <td data-label="상품" className="rfd-product"><b>{item.productName}</b><small>주문 {dayText(item.saleDate)}{item.supplierName ? ` · ${item.supplierName}` : ""}</small></td>
+                    <td data-label="수량">{item.quantity.toLocaleString("ko-KR")}개</td>
+                    <td data-label="환불 금액" className="rfd-money"><b>{won(item.amount)}</b>{item.shipping !== 0 && <small>상품 {won(item.goods)} {item.shipping > 0 ? "+" : "−"} 배송비 {won(Math.abs(item.shipping))}</small>}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot><tr><td colSpan={3}>합계 {count}건</td><td className="rfd-money"><b>{won(transfer.amount)}</b></td></tr></tfoot>
+            </table>
+          </div>
+          {transfer.missingItems > 0 && <p className="rfd-detail-missing">요청 {transfer.missingItems}건은 주문 줄에서 찾지 못했어요(주문 동기화 기간 밖이거나 발주오라에서 지운 주문). 금액 합계는 송금할 때 그대로예요.</p>}
+        </div>
+      )}
+    </li>
+  );
+}
+
 export function RefundsAdmin() {
   const [tab, setTab] = useState<RefundTab>("todo");
   const [data, setData] = useState<SellerRefundsView | null>(null);
@@ -197,6 +270,8 @@ export function RefundsAdmin() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [openTransfers, setOpenTransfers] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -225,13 +300,69 @@ export function RefundsAdmin() {
   });
 
   const pickedTotal = useMemo(() => {
-    if (!data) return { count: 0, amount: 0, sellers: 0 };
+    if (!data) return { count: 0, amount: 0, sellers: 0, waiting: 0, noAccount: 0 };
     let count = 0;
     let amount = 0;
+    let waiting = 0;
     const sellers = new Set<string>();
-    for (const seller of data.sellers) for (const item of seller.items) if (picked.has(item.key)) { count += 1; amount += item.amount; sellers.add(seller.sellerKey); }
-    return { count, amount, sellers: sellers.size };
+    const noAccount = new Set<string>();
+    for (const seller of data.sellers) for (const item of seller.items) if (picked.has(item.key)) {
+      count += 1;
+      amount += item.amount;
+      if (item.status === "waiting") waiting += 1;
+      sellers.add(seller.sellerKey);
+      if (!seller.account) noAccount.add(seller.sellerKey);
+    }
+    return { count, amount, sellers: sellers.size, waiting, noAccount: noAccount.size };
   }, [data, picked]);
+
+  // 목록 위 '모두 고르기'(매출처 전체 — 2026-12-24): 이 탭에 보이는 고를 수 있는 환불(송금할 것 · 처리 전)
+  const pickable = useMemo(() => {
+    const items = (data?.sellers ?? []).flatMap((seller) => seller.items.filter((item) => item.status === "todo" || item.status === "waiting"));
+    return { keys: items.map((item) => item.key), amount: items.reduce((sum, item) => sum + item.amount, 0), sellers: (data?.sellers ?? []).filter((seller) => seller.items.some((item) => item.status === "todo" || item.status === "waiting")).length };
+  }, [data]);
+  const everyPicked = pickable.keys.length > 0 && pickable.keys.every((key) => picked.has(key));
+  const somePicked = pickable.keys.some((key) => picked.has(key));
+
+  // 고른 환불을 한 번에 '송금했어요'(여러 매출처 — 매출처마다 송금 기록 하나)
+  const markAllSent = async () => {
+    const keys = data ? data.sellers.flatMap((seller) => seller.items.filter((item) => picked.has(item.key) && (item.status === "todo" || item.status === "waiting")).map((item) => item.key)) : [];
+    if (keys.length === 0) {
+      toast.error("송금한 환불 건을 체크해 주세요.");
+      return;
+    }
+    if (keys.length > REFUND_BULK_MAX_ITEMS) {
+      toast.error(`한 번에 ${REFUND_BULK_MAX_ITEMS.toLocaleString("ko-KR")}건까지 표시할 수 있어요.`);
+      return;
+    }
+    const notes = [
+      pickedTotal.waiting > 0 ? `발주오라 처리 전 ${pickedTotal.waiting}건도 함께 표시돼요.` : "",
+      pickedTotal.noAccount > 0 ? `환불 계좌를 안 적은 곳 ${pickedTotal.noAccount}곳은 계좌 없이 기록돼요.` : ""
+    ].filter(Boolean).join("\n");
+    if (!window.confirm(`고른 환불 ${keys.length}건(매출처 ${pickedTotal.sellers}곳 · 합계 ${won(pickedTotal.amount)})을 '송금했어요'로 표시할까요?\n은행에서 송금을 마친 뒤에 눌러 주세요. 매출처마다 송금 기록이 하나씩 생기고, 바로빌 통장 출금이 보이면 '통장 확인'으로 바뀌어요.${notes ? `\n${notes}` : ""}`)) return;
+    setBulkBusy(true);
+    try {
+      const result = await readData<{ sellers: number; count: number; amount: number }>(await apiFetch("/baljuora/admin/refunds/sent-bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keys })
+      }));
+      toast.success(`${result.sellers}곳 · ${result.count}건 · ${won(result.amount)}을 '송금했어요'로 표시했어요. 아래 송금 기록에서 매출처마다 펼쳐 볼 수 있어요.`);
+      setPicked(new Set());
+      void load();
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "표시하지 못했습니다.");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const toggleTransfer = (id: string) => setOpenTransfers((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
 
   const downloadBulk = async () => {
     try {
@@ -244,7 +375,7 @@ export function RefundsAdmin() {
       link.download = `환불_대량이체_${new Date().toISOString().slice(0, 10)}.xlsx`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 2000);
-      toast.success("대량이체 엑셀을 받았어요. 은행 기업뱅킹 '대량이체'에 올린 뒤 매출처마다 '송금했어요'를 눌러 주세요.");
+      toast.success("대량이체 엑셀을 받았어요. 은행 기업뱅킹 '대량이체'에 올려 송금한 뒤 '고른 환불 송금했어요'를 한 번 눌러 주세요.");
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : "대량이체 파일을 만들지 못했습니다.");
     }
@@ -292,9 +423,22 @@ export function RefundsAdmin() {
       {pickedTotal.count > 0 && (
         <div className="rfd-pickbar" role="region" aria-label="고른 환불">
           <span>고른 환불 <b>{pickedTotal.count}건</b> · {pickedTotal.sellers}곳 · <b>{won(pickedTotal.amount)}</b></span>
-          <button type="button" className="primary-action" onClick={() => void downloadBulk()}><Download size={15} aria-hidden="true" /> 대량이체 엑셀 받기</button>
-          <button type="button" className="secondary-action" onClick={() => setPicked(new Set())}>고르기 풀기</button>
+          <button type="button" className="secondary-action is-light" onClick={() => void downloadBulk()}><Download size={15} aria-hidden="true" /> 대량이체 엑셀 받기</button>
+          <button type="button" className="primary-action" onClick={() => void markAllSent()} disabled={bulkBusy}><Send size={15} aria-hidden="true" /> {bulkBusy ? "표시하는 중…" : `고른 ${pickedTotal.count}건 송금했어요`}</button>
+          <button type="button" className="secondary-action rfd-pick-clear" onClick={() => setPicked(new Set())}>고르기 풀기</button>
         </div>
+      )}
+      {data && pickable.keys.length > 0 && (
+        <label className={`rfd-pick-every${everyPicked ? " is-on" : ""}`}>
+          <input
+            type="checkbox"
+            aria-label={tab === "todo" ? "매출처 전체 송금할 것 모두 고르기" : "매출처 전체 고를 수 있는 환불 모두 고르기"}
+            checked={everyPicked}
+            ref={(element) => { if (element) element.indeterminate = somePicked && !everyPicked; }}
+            onChange={(event) => onPick(pickable.keys, event.target.checked)}
+          />
+          <span><b>{tab === "todo" ? "송금할 것 모두 고르기" : "고를 수 있는 환불 모두 고르기"}</b><small>매출처 {pickable.sellers}곳 · {pickable.keys.length}건 · {won(pickable.amount)}</small></span>
+        </label>
       )}
       {!data && !error && <div className="admin-loading inline"><div className="spinner" /><span>환불 목록을 불러오는 중…</span></div>}
       {data && data.sellers.length === 0 && (
@@ -303,16 +447,14 @@ export function RefundsAdmin() {
       {data?.sellers.map((seller) => <SellerCard key={seller.sellerKey} seller={seller} picked={picked} onPick={onPick} onChanged={() => void load()} />)}
       {data && data.transfers.length > 0 && (
         <section className="admin-card rfd-transfers" aria-labelledby="rfd-transfers-title">
-          <div className="card-heading"><div><h2 id="rfd-transfers-title">송금 기록</h2><p>'송금했어요'로 표시한 송금이에요. 바로빌 통장 출금에서 같은 금액·받는 분을 찾으면 '통장 확인'으로 바뀌고 출금 대조에도 '매출처 환불'로 들어가요{data.bankSyncedAt ? ` · 마지막 통장 가져오기 ${shortDate(data.bankSyncedAt)}` : ""}.</p></div></div>
+          <div className="card-heading">
+            <div><h2 id="rfd-transfers-title">송금 기록</h2><p>'송금했어요'로 표시한 송금이에요. 줄을 누르면 언제·무슨 상품을 환불했는지 펼쳐 보여요. 바로빌 통장 출금에서 같은 금액·받는 분을 찾으면 '통장 확인'으로 바뀌고 출금 대조에도 '매출처 환불'로 들어가요{data.bankSyncedAt ? ` · 마지막 통장 가져오기 ${shortDate(data.bankSyncedAt)}` : ""}.</p></div>
+            <button type="button" className="rfd-mini" onClick={() => setOpenTransfers(openTransfers.size >= data.transfers.length ? new Set() : new Set(data.transfers.map((transfer) => transfer.id)))}>
+              <ChevronDown size={14} aria-hidden="true" className={openTransfers.size >= data.transfers.length ? "is-up" : ""} /> {openTransfers.size >= data.transfers.length ? "모두 접기" : "모두 펼치기"}
+            </button>
+          </div>
           <ul>
-            {data.transfers.map((transfer) => (
-              <li key={transfer.id} className={`is-${transfer.status}`}>
-                <span className={`rfd-status is-${transfer.status === "confirmed" ? "confirmed" : "sent"}`}>{transfer.status === "confirmed" ? "통장 확인" : "송금했어요"}</span>
-                <b>{transfer.sellerName}</b>
-                <span>{won(transfer.amount)} · {transfer.date.slice(5).replace("-", ".")} · {transfer.itemKeys.length}건{transfer.accountLabel ? ` · ${transfer.accountLabel}` : ""}</span>
-                {transfer.bankMatch ? <small>통장 출금 {transfer.bankMatch.date.slice(5).replace("-", ".")}{transfer.bankMatch.name ? ` · ${transfer.bankMatch.name}` : ""}</small> : <button type="button" className="rfd-mini" onClick={() => void undo(transfer.id)}><Undo2 size={13} aria-hidden="true" /> 되돌리기</button>}
-              </li>
-            ))}
+            {data.transfers.map((transfer) => <TransferRow key={transfer.id} transfer={transfer} open={openTransfers.has(transfer.id)} onToggle={() => toggleTransfer(transfer.id)} onUndo={(id) => void undo(id)} />)}
           </ul>
         </section>
       )}

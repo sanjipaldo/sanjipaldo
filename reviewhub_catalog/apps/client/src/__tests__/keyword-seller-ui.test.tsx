@@ -858,6 +858,43 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
     expect(calls.some((call) => call.url.includes("/seller-auth/admin/export"))).toBe(true);
   });
 
+  it("카카오 회원은 '카카오' 글자 대신 카카오톡 아이콘 · 가입 방법(전체·카카오·아이디) → provider로 다시 부름 · 탭 숫자는 그 가입 방법 안 · 숫자 카드는 그대로(2026-12-24)", async () => {
+    const kakaoOnly = { all: 3, active: 2, blocked: 1, withdrawn: 0, marketing: 1, today: 1, pending: 1, kakao: 2, channel: 1, channelKnown: 1 };
+    adminList = listView({ provider: "all", providerCounts: { all: 4, kakao: 3, local: 1 }, tabCounts: listView().counts });
+    await renderAdmin();
+    await screen.findByText("김셀러");
+    const first = memberRow("김셀러");
+    const badge = first.querySelector(".smb-provider-badge.is-kakao") as HTMLElement;
+    expect(badge.querySelector("img")?.getAttribute("src")).toBe("/assets/brand/kakaotalk-icon.webp");
+    expect(badge.getAttribute("title")).toBe("카카오 1초 가입 회원");
+    expect(badge.textContent).toBe("카카오 가입");
+    expect(first.querySelector(".smb-chip.is-kakao")).toBeNull();
+    // 아이디 회원은 그대로 '아이디 …' 칩
+    expect(memberRow("김햇살").querySelector(".smb-provider-badge")).toBeNull();
+    expect(memberRow("김햇살").querySelector(".smb-chip.is-local")?.textContent).toBe("아이디 haetsal01");
+
+    const group = screen.getByRole("group", { name: "가입 방법" });
+    expect(within(group).getByRole("button", { name: /전체/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(group).getByRole("button", { name: /카카오/ }).textContent).toBe("카카오3");
+    expect(within(group).getByRole("button", { name: /아이디/ }).textContent).toBe("아이디1");
+    expect(calls.at(-1)?.url).toContain("provider=all");
+
+    adminList = listView({ provider: "kakao", providerCounts: { all: 4, kakao: 3, local: 1 }, tabCounts: kakaoOnly, members: listView().members.filter((member) => member.provider === "kakao"), total: 3 });
+    fireEvent.click(within(group).getByRole("button", { name: /카카오/ }));
+    await waitFor(() => expect(calls.at(-1)?.url).toContain("provider=kakao"));
+    await waitFor(() => expect(screen.queryByText("김햇살")).toBeNull());
+    expect(within(group).getByRole("button", { name: /카카오/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("tab", { name: /이용 중/ }).textContent).toBe("이용 중 2");
+    expect((document.querySelector(".smb-cards") as HTMLElement).textContent).toContain("이용 중 회원3명");
+    // 상태 탭을 바꿔도 가입 방법은 함께
+    fireEvent.click(screen.getByRole("tab", { name: /마케팅 동의/ }));
+    await waitFor(() => expect(calls.at(-1)?.url).toContain("filter=marketing"));
+    expect(calls.at(-1)?.url).toContain("provider=kakao");
+    fireEvent.click(within(group).getByRole("button", { name: /아이디/ }));
+    await waitFor(() => expect(calls.at(-1)?.url).toContain("provider=local"));
+    expect(calls.at(-1)?.url).toContain("filter=marketing");
+  });
+
   it("가입 지역 칸(IP로 짐작한 곳·가입 IP·최근 접속·같은 IP 가입 → 그 IP로 찾기) · 목록 위 지역별 회원 수(시·도 칩 → 그 지역 회원)", async () => {
     const at = "2026-12-18T00:30:00.000Z";
     const place = (patch: Record<string, unknown> = {}) => ({ ip: "211.234.10.20", country: "KR", region: "41", city: "Seongnam-si", at, label: "경기 성남시", domestic: true, ...patch });

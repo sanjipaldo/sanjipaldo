@@ -113,6 +113,10 @@
 .tix-progress-note { display: flex; flex: 1 1 100%; align-items: flex-start; gap: 7px; margin: 0; padding: 10px 12px; border: 1px dashed #b9cdf0; border-radius: 12px; background: #f5f9ff; color: #1b4f8a; font-size: 13px; font-weight: 700; line-height: 1.55; }
 .tix-progress-note svg { flex: none; margin-top: 2px; }
 .tix-overseas { color: #2f6a12; }
+/* 발주오라 처리 전 취소·반품 — 환불할 매출은 세금계산서에서 뺌(2026-12-24) */
+.tix-refund-hold { color: #9a3412; font-weight: 700; }
+.sa-notice.tix-refund-hold-notice { border: 1px solid #f3cdb6; background: #fff4ec; color: #7c2d12; }
+.sa-notice.tix-refund-hold-notice svg { color: #c2410c; }
 .tix-row-note { padding: 1px 8px; border-radius: 999px; background: #efe8fb; color: #5b34a6; font-size: 11.5px; font-style: normal; font-weight: 800; white-space: nowrap; }
 .tix-row-range { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 1px 8px; border-radius: 999px; background: #eef4ff; color: #1d4f91; font-size: 12px; font-weight: 800; }
 .tix-row-issue svg { margin-right: 2px; }

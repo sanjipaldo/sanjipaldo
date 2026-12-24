@@ -6,7 +6,7 @@ import { z } from "zod";
 import { BALJUORA_RUNNER_HELLO_STATES, BALJUORA_SYNC_FIELDS } from "@repo/shared/baljuora-sync";
 import { apiFailure, apiSuccess } from "@repo/shared/http";
 import { DatabaseError } from "../_core/db";
-import { getSellerRefunds, markRefundsSent, markRefundsSkipped, refundBulkWorkbook, saveSellerRefundAccount, undoRefundTransfer } from "../services/seller-refunds";
+import { getSellerRefunds, markRefundsSent, markRefundsSentBulk, markRefundsSkipped, refundBulkWorkbook, saveSellerRefundAccount, undoRefundTransfer } from "../services/seller-refunds";
 import { adminRoute, publicRoute } from "../_core/route-helpers";
 import {
   cancelBaljuoraJob,
@@ -1107,6 +1107,18 @@ baljuoraRouter.post("/admin/refunds/sent", adminRoute, async (c) => {
   try {
     const user = c.var.currentUser;
     return c.json(apiSuccess(await markRefundsSent(body, user.username || user.email || null)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 여러 매출처를 한 번에 '송금했어요'(2026-12-24 "전체를 선택해서 한 번에") — {keys, date?, memo?} · 매출처마다 송금 기록 하나
+baljuoraRouter.post("/admin/refunds/sent-bulk", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return c.json(apiFailure("INVALID_INPUT", "송금한 환불 건을 골라 주세요."), 400);
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await markRefundsSentBulk(body, user.username || user.email || null)));
   } catch (error) {
     return errorResponse(c, error);
   }

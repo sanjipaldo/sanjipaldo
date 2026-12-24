@@ -31,7 +31,7 @@ import { SELLER_GUIDE_SETTING_KEY, SELLER_VIDEO_GROUPS, hasSellerDemo, parseSell
 import { baljuoraNumbers, sortByBaljuoraOrder } from "@/lib/baljuora-number";
 import { catalogCategoryTree, categoryTreeOptions, extraCategoryPaths, linkedRootsByShipping, productInCategory } from "@/lib/category-filter";
 import { editorCategoryChips, linksFromEditorChips } from "@repo/shared/category-tree";
-import { DEFAULT_MARKUP, costMarkupPrice, isValidMarkupPercent, markupPercentOf } from "@repo/shared/price-markup";
+import { DEFAULT_MARKUP, ceilMarginPercent, costMarkupPrice, isValidMarkupPercent, markupPercentOf } from "@repo/shared/price-markup";
 import { ProductCategoryLinksField } from "./product-category-links";
 import { baljuoraHomeUrl, listenBaljuoraRunner, whenBookmarkletTested } from "@/lib/baljuora-window";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
@@ -485,6 +485,7 @@ function priceFieldLabel(field: "costPrice" | "aPrice" | "generalPrice" | "saleP
   return field === "costPrice" ? "원가" : field === "aPrice" ? "수강생 단가" : field === "generalPrice" ? "일반공급가" : "지정 판매가";
 }
 
+// 판매가(수강생 단가) 기준 마진율(%) — 화면에는 ceilMarginPercent로 소수점을 올려 보여 줍니다(2026-12-24 "9.20%면 올림 → 10%").
 function marginRate(aPrice: number | undefined, costPrice: number | undefined) {
   if (!aPrice || aPrice <= 0 || !costPrice || costPrice < 0) return null;
   return Math.max(0, ((aPrice - costPrice) / aPrice) * 100);
@@ -1794,7 +1795,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
                         <div className="admin-option-list">
                           {options.map((option) => {
                             const optionMargin = marginRate(effectiveAPrice(option.aPrice, option.generalPrice), option.costPrice);
-                            return <article key={option.id}>{product.imageUrl ? <img src={product.imageUrl} alt="" /> : <span className="admin-image-placeholder"><Boxes size={18} /></span>}<div className="admin-option-name"><strong>{option.name}</strong><small>{product.name}</small></div><div><span>원가</span><b className="cost-price">{formatPrice(option.costPrice ?? 0)}</b></div><div><span>수강생 단가</span><b className="admin-a-price">{formatPrice(effectiveAPrice(option.aPrice, option.generalPrice))}</b></div><div><span>일반공급가</span><b className="admin-general-price">{formatPrice(option.generalPrice)}</b></div><div><span>판매가</span><b className="admin-sale-price">{option.salePriceMode === "fixed" ? option.salePrice === null ? "미설정" : formatPrice(option.salePrice) : "자율"}</b></div><div><span>마진율</span><em className="prominent">{optionMargin !== null ? `${Math.round(optionMargin)}%` : "-"}</em></div><div><span>상태</span><b className={option.isSoldOut ? "admin-option-sold-out" : ""}>{option.isSoldOut ? "품절" : "판매중"}</b></div></article>;
+                            return <article key={option.id}>{product.imageUrl ? <img src={product.imageUrl} alt="" /> : <span className="admin-image-placeholder"><Boxes size={18} /></span>}<div className="admin-option-name"><strong>{option.name}</strong><small>{product.name}</small></div><div><span>원가</span><b className="cost-price">{formatPrice(option.costPrice ?? 0)}</b></div><div><span>수강생 단가</span><b className="admin-a-price">{formatPrice(effectiveAPrice(option.aPrice, option.generalPrice))}</b></div><div><span>일반공급가</span><b className="admin-general-price">{formatPrice(option.generalPrice)}</b></div><div><span>판매가</span><b className="admin-sale-price">{option.salePriceMode === "fixed" ? option.salePrice === null ? "미설정" : formatPrice(option.salePrice) : "자율"}</b></div><div><span>마진율</span><em className="prominent">{optionMargin !== null ? `${ceilMarginPercent(optionMargin)}%` : "-"}</em></div><div><span>상태</span><b className={option.isSoldOut ? "admin-option-sold-out" : ""}>{option.isSoldOut ? "품절" : "판매중"}</b></div></article>;
                           })}
                         </div>
                       </div>
@@ -1816,7 +1817,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
                   <td data-label="수강생 단가"><b className="admin-a-price">{formatPrice(minimumAPrice)}</b><small>{options.length > 0 ? "옵션 최저 수강생 단가" : "기본 수강생 단가"}</small></td>
                   <td data-label="일반공급가"><b className="admin-general-price">{formatPrice(minimumGeneralPrice)}</b><small>{options.length > 0 ? "옵션 최저가" : "기본가"}</small></td>
                   <td data-label="판매가"><b className="admin-sale-price">{product.salePriceMode === "fixed" ? product.salePrice === null ? "미설정" : formatPrice(product.salePrice) : "자율"}</b><small>{product.salePriceMode === "fixed" ? "지정 판매가" : "판매자 자율"}</small></td>
-                  <td data-label="마진(1개)">{margin !== null && marginWon !== null ? <div className="margin-cell"><strong className="margin-rate prominent">{Math.round(margin)}%</strong><span className={`margin-amount ${marginWon < 0 ? "negative" : ""}`}>개당 {formatSignedPrice(marginWon)}</span></div> : <small>계산 대기</small>}</td>
+                  <td data-label="마진(1개)">{margin !== null && marginWon !== null ? <div className="margin-cell"><strong className="margin-rate prominent" title={`마진율 ${margin.toFixed(2)}% → 소수점 올림`}>{ceilMarginPercent(margin)}%</strong><span className={`margin-amount ${marginWon < 0 ? "negative" : ""}`}>개당 {formatSignedPrice(marginWon)}</span></div> : <small>계산 대기</small>}</td>
                   <td data-label="상태"><span className={`status-pill ${product.isVisible ? "active" : ""}`}>{product.isVisible ? "노출" : "숨김"}</span><span className={`status-pill ${rowStatus !== "on_sale" ? "danger" : ""}`}>{rowStatus === "season_ended" ? "시즌종료" : SUPPLY_STATUS_LABELS[rowStatus]}</span></td>
                   <td data-label="관리"><div className="row-actions product-row-actions"><button type="button" onClick={() => startEdit(product)}><Pencil size={15} /> 수정</button><button type="button" className="copy-action" onClick={() => startCopy(product)} aria-label={`${product.name} 복사`}><Copy size={15} /> 복사</button><button type="button" className="danger" onClick={() => void remove(product)} aria-label={`${product.name} 삭제`}><Trash2 size={15} /> 삭제</button></div></td>
                 </tr>
@@ -1944,7 +1945,7 @@ function ProductsAdmin({ data, refresh, updateData, sortOnly = false }: { data: 
                     </span>
                     {row.key === "costPrice"
                       ? <span className="editor-price-margin is-base">마진 계산 기준</span>
-                      : <span className={`editor-price-margin${amount !== null && amount < 0 ? " is-negative" : ""}${amount === null ? " is-empty" : ""}`}>{amount === null || rate === null ? "원가를 넣으면 마진이 보여요" : <><b>{rate.toFixed(1)}%</b> 마진{markup !== null ? <> · 원가 {markup >= 0 ? "+" : ""}{markup.toFixed(1)}%</> : null} · 개당 {formatSignedPrice(amount)}</>}</span>}
+                      : <span className={`editor-price-margin${amount !== null && amount < 0 ? " is-negative" : ""}${amount === null ? " is-empty" : ""}`}>{amount === null || rate === null ? "원가를 넣으면 마진이 보여요" : <><b title={`마진율 ${rate.toFixed(2)}% → 소수점 올림`}>{ceilMarginPercent(rate)}%</b> 마진{markup !== null ? <> · 원가 {markup >= 0 ? "+" : ""}{markup.toFixed(1)}%</> : null} · 개당 {formatSignedPrice(amount)}</>}</span>}
                     {cells && (() => {
                       const cell = cells[row.key];
                       return (

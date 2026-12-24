@@ -248,3 +248,42 @@ html[data-theme="dark"] .smb-page .smb-tabs button.is-on, html[data-theme="dark"
 html[data-theme="dark"] .smb-page .smb-tabs button.is-on small { color: rgba(15, 26, 18, .72); }
 /* '같은 IP 가입'·지역 칩을 누르면 회원 목록 제목으로 올라감 — 위에 붙은 관리자 위 줄에 가리지 않게 */
 #smb-list-title { scroll-margin-top: 112px; }
+
+/* 카카오 아이콘 · 가입 방법 나누기(2026-12-24 "카카오로 가입하면 카카오 아이콘으로 · 카카오 로그인과 일반 회원을 분류할 수 있는 장치").
+   회원 줄: '카카오' 글자 칩 대신 카카오톡 아이콘(관리자가 준 그림). 목록 위 '가입 방법' 전체 · 카카오 · 아이디 — 고른 칸 색은 줄의 칩 색과 같게
+   (카카오 노랑 · 아이디 연두 · 전체 진한 색). */
+.smb-kakao-icon { display: block; flex: none; border-radius: 22%; object-fit: contain; }
+.smb-provider-badge { display: inline-flex; align-items: center; justify-content: center; font-style: normal; line-height: 1; }
+.smb-provider-badge .smb-kakao-icon { box-shadow: 0 0 0 1px rgba(58, 47, 0, .12); }
+.smb-member.is-kakao .smb-chips { align-items: center; }
+
+.smb-provider-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
+.smb-provider-label { color: var(--w-ink); font-size: 13px; font-weight: 800; }
+.smb-provider-options { display: inline-grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 4px; padding: 4px; border: 1px solid var(--w-line); border-radius: 14px; background: var(--w-soft-2, #f3f5f2); }
+.smb-provider-options button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 96px; height: 36px; padding: 0 14px; border: 1px solid transparent; border-radius: 10px; color: var(--w-body); background: transparent; font: inherit; font-size: 13.5px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.smb-provider-options button > svg { flex: none; color: var(--w-mute); }
+.smb-provider-options button small { color: var(--w-mute); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.smb-provider-options button:hover { background: #ffffff; }
+.smb-provider-options button:focus-visible { outline: 2px solid #2ead4b; outline-offset: 1px; }
+.smb-provider-options button.is-on { border-color: var(--w-ink); color: #ffffff; background: var(--w-ink); box-shadow: 0 1px 2px rgba(15, 26, 18, .16); }
+.smb-provider-options button.is-on > svg, .smb-provider-options button.is-on small { color: rgba(255, 255, 255, .78); }
+.smb-provider-options button.is-kakao.is-on { border-color: #e6cf00; color: #3a2f00; background: #fee500; }
+.smb-provider-options button.is-kakao.is-on small { color: rgba(58, 47, 0, .72); }
+.smb-provider-options button.is-local.is-on { border-color: #9fd07f; color: #163300; background: #e2f6d5; }
+.smb-provider-options button.is-local.is-on > svg, .smb-provider-options button.is-local.is-on small { color: #2c6a0a; }
+@media (max-width: 720px) {
+  .smb-provider-filter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .smb-provider-options { display: grid; width: 100%; box-sizing: border-box; }
+  .smb-provider-options button { min-width: 0; height: 40px; padding: 0 8px; }
+}
+@media (max-width: 360px) {
+  .smb-provider-options button { gap: 4px; padding: 0 6px; font-size: 13px; }
+}
+html[data-theme="dark"] .smb-page .smb-provider-options { background: rgba(255, 255, 255, .04); }
+html[data-theme="dark"] .smb-page .smb-provider-options button:hover { background: rgba(255, 255, 255, .06); }
+html[data-theme="dark"] .smb-page .smb-provider-options button.is-on { color: #0f1a12; }
+html[data-theme="dark"] .smb-page .smb-provider-options button.is-on > svg, html[data-theme="dark"] .smb-page .smb-provider-options button.is-on small { color: rgba(15, 26, 18, .72); }
+html[data-theme="dark"] .smb-page .smb-provider-options button.is-kakao.is-on { border-color: #fee500; color: #3a2f00; background: #fee500; }
+html[data-theme="dark"] .smb-page .smb-provider-options button.is-local.is-on { border-color: #9fe870; color: #163300; background: #9fe870; }
+html[data-theme="dark"] .smb-page .smb-provider-options button.is-local.is-on > svg, html[data-theme="dark"] .smb-page .smb-provider-options button.is-local.is-on small { color: #163300; }
+html[data-theme="dark"] .smb-provider-badge .smb-kakao-icon { box-shadow: none; }

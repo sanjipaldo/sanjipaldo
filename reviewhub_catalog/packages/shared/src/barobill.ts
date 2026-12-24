@@ -4,7 +4,7 @@
 //  · 연동인증키(CERTKEY)는 서버 환경 변수(BAROBILL_CERT_KEY)에만 둡니다 — 화면·DB·기록에 넣지 않음.
 //  · 시험(test)·운영(live)은 서버 환경 변수 BAROBILL_ENV로 정합니다(화면에서 바꾸지 않음 — 운영 발행을 실수로 켜지 않게).
 
-import type { TaxInvoiceKind, TaxInvoiceSide } from "./tax-invoice-records";
+import type { TaxInvoiceKind, TaxInvoiceSide, TaxRefundHold } from "./tax-invoice-records";
 
 export const BAROBILL_ENVS = ["test", "live"] as const;
 export type BarobillEnv = (typeof BAROBILL_ENVS)[number];
@@ -502,6 +502,8 @@ export type BarobillPreviewItem = {
   note?: string | null;
   /** 해외 상품 줄 수(계산서로 넣은 것) */
   overseas?: number;
+  /** 매출처: 이 세금계산서에서 뺀 발주오라 처리 전 취소·반품(2026-12-24) */
+  refundHold?: TaxRefundHold | null;
 };
 
 export type BarobillPreviewView = {

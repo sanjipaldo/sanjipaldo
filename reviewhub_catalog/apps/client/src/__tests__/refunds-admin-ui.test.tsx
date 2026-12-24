@@ -59,8 +59,15 @@ function viewOf(tab: SellerRefundsView["tab"] = "todo"): SellerRefundsView {
     ],
     totals: { todoAmount: 38_000, todoCount: 2, todoSellers: 1, waitingAmount: 30_000, waitingCount: 1, sentAmount: 12_000, sentCount: 1, confirmedCount: 1, missingAccounts: 1 },
     transfers: [
-      { id: "tr-1", sellerKey: "id:seller-c", sellerName: "시험셀러C", amount: 12_000, date: "2026-12-05", itemKeys: ["x"], accountLabel: "농협은행 ···1234 (예금주 시험셀러C)", memo: null, by: "관리자", at: "2026-12-05T03:00:00.000Z", status: "confirmed", bankMatch: { id: "bank-1", date: "2026-12-05", amount: 12_000, name: "시험셀러C" } },
-      { id: "tr-2", sellerKey: "id:seller-d", sellerName: "시험셀러D", amount: 8_000, date: "2026-12-16", itemKeys: ["y"], accountLabel: null, memo: null, by: "관리자", at: "2026-12-16T03:00:00.000Z", status: "sent", bankMatch: null }
+      {
+        id: "tr-1", sellerKey: "id:seller-c", sellerName: "시험셀러C", amount: 12_000, date: "2026-12-05", itemKeys: ["x"], accountLabel: "농협은행 ···1234 (예금주 시험셀러C)", memo: null, by: "관리자", at: "2026-12-05T03:00:00.000Z", status: "confirmed", bankMatch: { id: "bank-1", date: "2026-12-05", amount: 12_000, name: "시험셀러C" },
+        items: [{ key: "x", type: "cancel", productName: "시험 감 5kg", quantity: 2, amount: 12_000, goods: 9_000, shipping: 3_000, requestedAt: "2026-12-04T05:17:00.000Z", confirmedAt: "2026-12-04T07:00:00.000Z", saleDate: "2026-12-03", supplierName: "시험농장", orderId: "order-x" }],
+        missingItems: 0
+      },
+      { id: "tr-2", sellerKey: "id:seller-d", sellerName: "시험셀러D", amount: 8_000, date: "2026-12-16", itemKeys: ["y", "z"], accountLabel: null, memo: null, by: "관리자", at: "2026-12-16T03:00:00.000Z", status: "sent", bankMatch: null,
+        items: [{ key: "y", type: "return", productName: "시험 무 10kg", quantity: 1, amount: 8_000, goods: 8_000, shipping: 0, requestedAt: "2026-12-15T01:00:00.000Z", confirmedAt: null, saleDate: "2026-12-12", supplierName: null, orderId: "order-y" }],
+        missingItems: 1
+      }
     ],
     csReady: true, bankReady: true, bankSyncedAt: "2026-12-17T00:10:00.000Z"
   };
@@ -173,6 +180,88 @@ describe("환불 송금 화면", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "전체" }));
     await waitFor(() => expect(calls.some((call) => call.url.includes("/refunds?tab=all"))).toBe(true));
+  });
+
+  it("목록 위 '송금할 것 모두 고르기'(매출처 전체) → '고른 N건 송금했어요'(확인) → POST /refunds/sent-bulk {keys} 한 번 · 고르기 풀림(2026-12-24)", async () => {
+    const confirm = vi.fn<(message?: string) => boolean>(() => true);
+    vi.stubGlobal("confirm", confirm);
+    const calls = stubApi((url, method) => {
+      if (url.includes("/api/baljuora/admin/refunds?")) return json(viewOf());
+      if (url.endsWith("/api/baljuora/admin/refunds/sent-bulk") && method === "POST") return json({ sellers: 2, count: 3, amount: 68_000, transfers: [] });
+      return undefined;
+    });
+    render(<RefundsAdmin />);
+    await screen.findByRole("region", { name: "시험셀러A 환불" });
+    const every = screen.getByLabelText("매출처 전체 송금할 것 모두 고르기") as HTMLInputElement;
+    expect(every.closest("label")?.textContent).toContain("매출처 2곳 · 3건 · 68,000원");
+    fireEvent.click(every);
+    const pickbar = screen.getByRole("region", { name: "고른 환불" });
+    expect(pickbar.textContent).toContain("3건");
+    expect(pickbar.textContent).toContain("2곳");
+    expect(pickbar.textContent).toContain("68,000원");
+    expect((screen.getByLabelText("매출처 전체 송금할 것 모두 고르기") as HTMLInputElement).checked).toBe(true);
+    // 하나를 빼면 '일부 고름'
+    fireEvent.click(screen.getByLabelText("시험 귤 10kg 환불 고르기"));
+    expect((screen.getByLabelText("매출처 전체 송금할 것 모두 고르기") as HTMLInputElement).indeterminate).toBe(true);
+    fireEvent.click(screen.getByLabelText("시험 귤 10kg 환불 고르기"));
+
+    fireEvent.click(within(screen.getByRole("region", { name: "고른 환불" })).getByRole("button", { name: "고른 3건 송금했어요" }));
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain("고른 환불 3건(매출처 2곳 · 합계 68,000원)");
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain("발주오라 처리 전 1건도 함께");
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain("환불 계좌를 안 적은 곳 1곳");
+    await waitFor(() => expect(calls.filter((call) => call.url.endsWith("/refunds/sent-bulk"))).toHaveLength(1));
+    expect(calls.find((call) => call.url.endsWith("/refunds/sent-bulk"))?.body).toEqual({ keys: [...A_ITEMS.map((value) => value.key), B_ITEMS[0].key] });
+    // 매출처 카드의 한 곳 '송금했어요'는 부르지 않음
+    expect(calls.some((call) => call.url.endsWith("/refunds/sent"))).toBe(false);
+    await waitFor(() => expect(toastMock.success.mock.calls.at(-1)?.[0]).toContain("2곳 · 3건 · 68,000원을 '송금했어요'로 표시했어요"));
+    expect(screen.queryByRole("region", { name: "고른 환불" })).toBeNull();
+
+    // 확인 창에서 취소하면 보내지 않음
+    confirm.mockReturnValueOnce(false);
+    fireEvent.click(screen.getByLabelText("매출처 전체 송금할 것 모두 고르기"));
+    fireEvent.click(within(screen.getByRole("region", { name: "고른 환불" })).getByRole("button", { name: /송금했어요/ }));
+    expect(calls.filter((call) => call.url.endsWith("/refunds/sent-bulk"))).toHaveLength(1);
+  });
+
+  it("송금 기록 줄을 누르면 펼침: 송금한 날 · 표시한 때 · 계좌 · 통장 확인 · 요청(취소/반품 · 요청 시각) · 상품 · 주문일 · 수량 · 금액 · 모두 펼치기(2026-12-24)", async () => {
+    // 화면은 이 기기 시각으로 보여 줌(테스트 컴퓨터 시간대와 상관없게 같은 식으로 셈)
+    const local = (iso: string) => {
+      const date = new Date(iso);
+      return `${date.getMonth() + 1}.${date.getDate()} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+    };
+    stubApi((url) => (url.includes("/api/baljuora/admin/refunds?") ? json(viewOf()) : undefined));
+    render(<RefundsAdmin />);
+    const transfers = await screen.findByRole("region", { name: "송금 기록" });
+    const rowC = within(transfers).getByText("시험셀러C").closest("li") as HTMLElement;
+    // 접힌 줄에도 무슨 상품인지 한 줄
+    expect(rowC.textContent).toContain("시험 감 5kg");
+    expect(within(transfers).getByText("시험셀러D").closest("li")?.textContent).toContain("시험 무 10kg 외 1건");
+    const toggle = within(rowC).getByRole("button", { name: /시험셀러C/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const detail = within(rowC).getByRole("region", { name: "시험셀러C 송금 자세히" });
+    expect(detail.textContent).toContain("2026.12.05 (토)");
+    expect(detail.textContent).toContain(`${local("2026-12-05T03:00:00.000Z")} · 관리자`);
+    expect(detail.textContent).toContain("농협은행 ···1234 (예금주 시험셀러C)");
+    expect(detail.textContent).toContain("2026.12.05 (토) 출금 12,000원 · 시험셀러C");
+    const row = within(detail).getByText("시험 감 5kg").closest("tr") as HTMLElement;
+    expect(row.textContent).toContain("취소");
+    expect(row.textContent).toContain(`요청 ${local("2026-12-04T05:17:00.000Z")} · 처리 ${local("2026-12-04T07:00:00.000Z")}`);
+    expect(row.textContent).toContain("주문 12.03 · 시험농장");
+    expect(row.textContent).toContain("2개");
+    expect(row.textContent).toContain("12,000원");
+    expect(row.textContent).toContain("상품 9,000원 + 배송비 3,000원");
+    expect(detail.textContent).toContain("합계 1건");
+    // 아직 통장 확인 전 · 주문 줄에서 찾지 못한 요청
+    fireEvent.click(within(transfers).getByRole("button", { name: "모두 펼치기" }));
+    const detailD = within(transfers).getByRole("region", { name: "시험셀러D 송금 자세히" });
+    expect(detailD.textContent).toContain("아직 못 찾았어요 · 바로빌 통장 출금에서 12.15~12.23 같은 금액을 찾아요");
+    expect(detailD.textContent).toContain("계좌를 적기 전에 표시함");
+    expect(detailD.textContent).toContain("반품");
+    expect(detailD.textContent).toContain("요청 1건은 주문 줄에서 찾지 못했어요");
+    fireEvent.click(within(transfers).getByRole("button", { name: "모두 접기" }));
+    expect(within(transfers).queryByRole("region", { name: /송금 자세히/ })).toBeNull();
   });
 
   it("주문 동기화로 취소·반품 요청을 아직 못 읽었으면 안내, 비었으면 '지금 송금할 환불이 없어요'", async () => {

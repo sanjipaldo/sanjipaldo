@@ -26,3 +26,16 @@ export function markupPercentOf(price: number | null | undefined, cost: number |
   if (typeof price !== "number" || typeof cost !== "number" || !Number.isFinite(price) || !Number.isFinite(cost) || cost <= 0 || price <= 0) return null;
   return Math.round(((price - cost) / cost) * 1000) / 10;
 }
+
+/**
+ * 마진율(%) 화면 표시 — 소수점은 올림(2026-12-24 관리자 요청 "마진율이 9.20%면 그냥 올림 처리해 줘 → 10%").
+ * 판매가 기준 마진율(9.0909…% 등)을 정수로 올려 보여 줍니다. 손해(음수)는 크기를 올림(-5.3% → -6%, 손해를 작게 보이지 않게).
+ * 딱 떨어지는 값(7%)이 부동소수점 오차(7.000000000000001)로 8%가 되지 않게 아주 작은 차이(1e-9)는 버립니다.
+ * 상품 리스트 '마진(1개)' · 옵션 단가 패널 · 상품 창 가격 칸 · 공급사 변경 요청 검토가 같이 씁니다.
+ */
+export function ceilMarginPercent(rate: number): number {
+  if (!Number.isFinite(rate)) return 0;
+  const magnitude = Math.ceil(Math.abs(rate) - 1e-9);
+  if (magnitude <= 0) return 0;
+  return rate < 0 ? -magnitude : magnitude;
+}
