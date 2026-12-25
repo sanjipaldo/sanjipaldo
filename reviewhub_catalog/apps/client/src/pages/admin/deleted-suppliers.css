@@ -1,0 +1,50 @@
+/* 공급사 관리 > '삭제된 공급사' 탭(2026-12-25, DeletedSuppliersAdmin.tsx) — 공급사 목록 카드(.supplier-admin-card)와 같은 틀 */
+.dsp-note { display: flex; gap: 8px; align-items: flex-start; margin: 14px 20px; padding: 10px 12px; border: 1px solid #d6e7cb; border-radius: 10px; color: #2f4a1d; background: #f5fbf0; font-size: 12.5px; line-height: 1.55; }
+.dsp-note svg { flex: none; margin-top: 2px; }
+/* 721~960px(태블릿 폭)에서도 표가 카드 안에 들어가게 — 가로로 밀지 않음 */
+.dsp-table { min-width: 620px; }
+.dsp-table th:first-child, .dsp-table td.dsp-no { width: 64px; text-align: center; }
+.dsp-table td.dsp-no { color: #81928a; font-variant-numeric: tabular-nums; }
+.dsp-table td.dsp-name strong { display: block; color: #253b31; font-weight: 800; overflow-wrap: anywhere; }
+.dsp-badge { display: inline-flex; align-items: center; margin-top: 5px; padding: 1px 8px; border: 1px solid #f4c7ca; border-radius: 999px; color: #a72027; background: #fff4f4; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.dsp-table td.dsp-when strong { display: block; color: #253b31; font-weight: 700; white-space: nowrap; }
+.dsp-table td.dsp-when small { display: block; margin-top: 3px; color: #81928a; font-size: 11px; }
+.dsp-table td.dsp-by { color: #3a4a41; overflow-wrap: anywhere; }
+.dsp-table td.dsp-records { width: 38%; }
+.dsp-none { color: #7b8d83; font-size: 12px; }
+.dsp-detail summary { display: inline-flex; align-items: baseline; gap: 7px; cursor: pointer; list-style: none; border-radius: 6px; }
+.dsp-detail summary::-webkit-details-marker { display: none; }
+.dsp-detail summary b { color: #a72027; font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.dsp-detail summary span { color: #5f7368; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.dsp-detail summary span::after { content: " ▾"; text-decoration: none; display: inline-block; margin-left: 2px; }
+.dsp-detail[open] summary span::after { transform: rotate(180deg); }
+.dsp-detail summary:focus-visible { outline: 2px solid #159565; outline-offset: 2px; }
+.dsp-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; margin: 8px 0 0; padding: 0; list-style: none; }
+.dsp-list li { display: flex; justify-content: space-between; gap: 8px; min-width: 0; padding: 5px 9px; border: 1px solid #ece9e2; border-radius: 8px; background: #fbfaf7; font-size: 12px; line-height: 1.45; }
+.dsp-list li span { min-width: 0; overflow-wrap: anywhere; color: #3a3f35; }
+.dsp-list li b { flex: none; color: #1f2a17; font-variant-numeric: tabular-nums; }
+.dsp-empty { padding: 48px 24px; text-align: center; }
+.dsp-empty span { max-width: 460px; line-height: 1.55; }
+.dsp-retry { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; margin-top: 6px; padding: 0 16px; border: 1px solid #0e0f0c; border-radius: 999px; color: #0e0f0c; background: #ffffff; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.dsp-retry:hover { background: #f2f4f1; }
+
+/* 좁은 PC·태블릿: 지운 기록 펼친 목록은 한 줄에 하나(긴 이름이 두세 줄로 꺾이지 않게) */
+@media (min-width: 721px) and (max-width: 1100px) {
+  .dsp-list { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 720px) {
+  .dsp-note { margin: 12px 15px; font-size: 12px; }
+  .dsp-table.stackable-table { min-width: 0; }
+  /* 휴대폰 카드: 번호 칸은 숨기고 공급사명을 카드 제목으로(공급사 목록 카드와 같게) */
+  .dsp-table.stackable-table tbody tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .dsp-table.stackable-table tbody td:first-child { display: none; }
+  .dsp-table.stackable-table tbody td:nth-child(2) { border-top: 0 !important; background: var(--w-soft-2); flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+  .dsp-table.stackable-table tbody td:nth-child(2)::before { flex: 0 0 100%; }
+  .dsp-table td.dsp-name strong { display: inline; }
+  .dsp-badge { margin-top: 0; }
+  .dsp-table td.dsp-when strong { white-space: normal; }
+  .dsp-table td.dsp-records { width: auto; }
+  .dsp-list { grid-template-columns: minmax(0, 1fr); }
+  .dsp-empty { padding: 36px 18px; }
+}

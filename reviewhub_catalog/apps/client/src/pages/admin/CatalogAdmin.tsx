@@ -66,6 +66,8 @@ const BankAccountAdmin = lazy(() => import("./BankAccountAdmin").then((module) =
 // 환불 송금(2026-12-17): 발주오라 취소·반품 → 매출처별 환불 · 환불 계좌 · 대량이체 엑셀 · 송금했어요 · 통장 확인
 const RefundsAdmin = lazy(() => import("./RefundsAdmin").then((module) => ({ default: module.RefundsAdmin })));
 const SellerMembersAdmin = lazy(() => import("./SellerMembersAdmin").then((module) => ({ default: module.SellerMembersAdmin })));
+// 공급사 관리 > 삭제된 공급사(2026-12-25): 영구 삭제한 공급사 목록(읽기만, 처음 열 때 불러옴)
+const DeletedSuppliersAdmin = lazy(() => import("./DeletedSuppliersAdmin").then((module) => ({ default: module.DeletedSuppliersAdmin })));
 const SupplierSettlementsAdmin = lazy(() => import("./SupplierSettlementsAdmin").then((module) => ({ default: module.SupplierSettlementsAdmin })));
 const SettlementMailHistoryAdmin = lazy(() => import("./SettlementMailHistoryAdmin").then((module) => ({ default: module.SettlementMailHistoryAdmin })));
 // 운영 홈(2026-11-24: 판매 요약·매출처·공급사·칸 편집)과 관리자 계정(서브 마스터)은 처음 열 때 불러옵니다.
@@ -673,7 +675,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     // 2,347-product catalog here made the bundle list wait for data it never
     // renders.
     // 운영 홈(home)도 자기 칸 자료를 스스로 부릅니다 — 예전에는 여기서 운영 홈 숫자(overview)를 다 받을 때까지 화면 전체가 '데이터 불러오는 중'이었음(2026-12-06).
-    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "refunds", "taxInvoices", "purchaseReconcile", "bankAccount", "settlements", "settlementMails", "admins", "settings", "popups", "members"]);
+    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "deletedSuppliers", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "refunds", "taxInvoices", "purchaseReconcile", "bankAccount", "settlements", "settlementMails", "admins", "settings", "popups", "members"]);
     if (childOwnsData.has(section)) {
       if (!silent) setLoading(false);
       return;
@@ -826,6 +828,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
               {section === "shippingPolicies" && <ShippingPoliciesAdmin />}
               {section === "suppliers" && <SuppliersAdmin onProfileChecked={() => void refreshSupplierPending()} />}
               {section === "supplierRequests" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>변경 요청을 불러오는 중…</span></div>}><SupplierRequestsAdmin onChanged={() => void refreshSupplierPending()} /></Suspense>}
+              {section === "deletedSuppliers" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>삭제된 공급사를 불러오는 중…</span></div>}><DeletedSuppliersAdmin /></Suspense>}
               {section === "notices" && <NoticesAdmin data={data} refresh={refresh} />}
               {section === "members" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>셀러 회원을 불러오는 중…</span></div>}><SellerMembersAdmin /></Suspense>}
               {section === "popups" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>팝업 관리를 불러오는 중…</span></div>}><SitePopupsAdmin /></Suspense>}
@@ -2244,9 +2247,8 @@ function SuppliersAdmin({ onProfileChecked }: { onProfileChecked?: () => void })
   const [settlement, setSettlement] = useState<SettlementDraft>(() => settlementDraft());
   const [portalReady, setPortalReady] = useState(true);
   const [accountTarget, setAccountTarget] = useState<Supplier | null>(null);
-  // 영구 삭제(2026-12-08): 창을 열 공급사 · 영구 삭제한 공급사 이름(주문 동기화가 다시 등록하지 않음)
+  // 영구 삭제(2026-12-08): 창을 열 공급사 — 영구 삭제한 공급사는 2026-12-25부터 '삭제된 공급사' 탭(DeletedSuppliersAdmin)에서 봄
   const [purgeTarget, setPurgeTarget] = useState<Supplier | null>(null);
-  const [deletedSuppliers, setDeletedSuppliers] = useState<{ name: string; deletedAt: string }[]>([]);
   // 입점 정보(2026-12-17): 공급사 id → 낸 때·서류 수 / 입점 축하 메일 상태(보냄·기간 지남 등, 아이디를 만들면 빠짐)
   const [onboardingMap, setOnboardingMap] = useState<Record<string, { submittedAt: string | null; docs: number; required: boolean }>>({});
   const [invites, setInvites] = useState<Record<string, { status: string; email: string | null }>>({});
@@ -2268,9 +2270,8 @@ function SuppliersAdmin({ onProfileChecked }: { onProfileChecked?: () => void })
     try {
       const response = await apiFetch("/catalog/admin/suppliers");
       if (response.ok) {
-        const result = await readData<{ suppliers: Supplier[]; accounts?: SupplierAccountView[]; productCounts?: Record<string, number>; portalReady?: boolean; settlements?: Record<string, SupplierSettlementView>; deletedSuppliers?: { name: string; deletedAt: string }[] }>(response);
+        const result = await readData<{ suppliers: Supplier[]; accounts?: SupplierAccountView[]; productCounts?: Record<string, number>; portalReady?: boolean; settlements?: Record<string, SupplierSettlementView> }>(response);
         setSuppliers(result.suppliers);
-        setDeletedSuppliers(result.deletedSuppliers ?? []);
         const extra = result as { onboarding?: Record<string, { submittedAt: string | null; docs: number; required: boolean }>; invites?: Record<string, { status: string; email: string | null }> };
         setOnboardingMap(extra.onboarding ?? {});
         setInvites(extra.invites ?? {});
@@ -2374,7 +2375,6 @@ function SuppliersAdmin({ onProfileChecked }: { onProfileChecked?: () => void })
   return <><div className="admin-page-heading"><div><span>SUPPLIER MANAGEMENT</span><h1>공급사 관리</h1><p>상품에 연결할 공급사(매입처) 정보와 공급사 센터 로그인 계정을 관리합니다. 상품의 매입처를 이 공급사로 지정하면 공급사 센터에 그 상품이 보여요.</p></div><button className="primary-action" type="button" onClick={() => open()}><Plus size={16} /> 신규 등록</button></div>
     <section className="supplier-admin-card admin-card">
       <div className="supplier-admin-toolbar"><div><strong>공급사 리스트</strong><span>상품 편집기에서 선택할 수 있는 활성 공급사 {suppliers.filter((supplier) => supplier.isActive).length}개 · 공급사 센터 계정 {Object.keys(accounts).length}개</span></div><span className="supplier-admin-note">공급사 센터 로그인 주소: {window.location.origin}/supplier</span></div>
-      {deletedSuppliers.length > 0 && <p className="supplier-deleted-note"><b>영구 삭제한 공급사</b><span>{deletedSuppliers.map((item) => `${item.name}${item.deletedAt ? `(${Number(item.deletedAt.slice(5, 7))}.${Number(item.deletedAt.slice(8, 10))})` : ""}`).join(" · ")}</span><span>주문 동기화가 다시 등록하지 않고 정산에도 나오지 않아요 · 같은 이름으로 다시 등록하면 다시 보여요</span></p>}
       {loading ? <div className="admin-loading inline"><div className="spinner" /><span>공급처를 불러오는 중…</span></div> : suppliers.length === 0 ? <div className="empty-state"><Store size={28} /><strong>등록된 공급처가 없습니다.</strong><span>신규 등록 버튼으로 첫 매입처를 추가해 주세요.</span></div> : <div className="admin-table-wrap supplier-table-wrap"><table className="admin-table supplier-table stackable-table"><thead><tr><th>번호</th><th>매입처명</th><th>사업자등록번호</th><th>대표자</th><th>담당자 연락처</th><th>주소</th><th>상품 수</th><th>정산 방식</th><th>공급사 센터 계정</th><th>상태</th><th>관리</th></tr></thead><tbody>{suppliers.map((supplier, index) => {
         const account = accounts[supplier.id];
         return <tr key={supplier.id}><td data-label="번호">{suppliers.length - index}</td><td data-label="매입처명" className="stack-wide"><strong>{supplier.name}</strong>{supplier.memo && <small>{supplier.memo}</small>}</td><td data-label="사업자등록번호">{supplier.businessNumber || "-"}</td><td data-label="대표자">{supplier.representative || "-"}</td><td data-label="담당자 연락처">{supplier.phone || "-"}</td><td data-label="주소" className="stack-wide">{supplier.address || "-"}</td><td data-label="상품 수"><strong>{(productCounts[supplier.name] ?? 0).toLocaleString("ko-KR")}개</strong></td><td data-label="정산 방식"><SettlementBadge value={settlements[supplier.id]} /></td><td data-label="공급사 센터 계정">{account ? <span className="supplier-account-cell"><strong>{account.username}</strong><span className={`status-pill ${account.isActive ? "active" : "danger"}`}>{account.isActive ? "로그인 가능" : "멈춤"}</span></span> : <span className="supplier-account-none">{portalReady ? "계정 없음" : "운영 배포 후"}</span>}{onboardingMap[supplier.id]?.submittedAt ? <span className="supplier-onboarding-badge is-done">입점 정보 냄</span> : account && onboardingMap[supplier.id]?.required ? <span className="supplier-onboarding-badge is-warn">입점 정보 기다림</span> : !account && invites[supplier.id] ? <span className={`supplier-onboarding-badge ${invites[supplier.id].status === "sent" ? "is-wait" : "is-warn"}`} title={invites[supplier.id].email ? `입점 축하 메일 · ${invites[supplier.id].email}` : "입점 축하 메일"}>{invites[supplier.id].status === "sent" ? "축하 메일 보냄" : invites[supplier.id].status === "expired" ? "링크 기간 지남" : "메일 못 보냄"}</span> : null}<button type="button" className="supplier-onboarding-button" onClick={() => setOnboardingTarget(supplier)}><ShieldCheck size={13} /> 입점 정보</button></td><td data-label="상태"><span className={`status-pill ${supplier.isActive ? "active" : "danger"}`}>{supplier.isActive ? "사용" : "중지"}</span></td><td data-label="관리"><div className="row-actions"><button type="button" onClick={() => open(supplier)}><Pencil size={14} /> 수정</button><button type="button" className="supplier-account-button" onClick={() => setAccountTarget(supplier)}><KeyRound size={14} /> {account ? "계정" : "계정 만들기"}</button>{supplier.isActive && <button type="button" className="danger" onClick={() => void remove(supplier)}><Trash2 size={14} /> 중지</button>}{!supplier.isActive && <button type="button" className="danger supplier-purge-button" onClick={() => setPurgeTarget(supplier)}><Trash2 size={14} /> 영구 삭제</button>}</div></td></tr>;

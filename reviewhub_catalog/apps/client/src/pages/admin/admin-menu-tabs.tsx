@@ -18,24 +18,45 @@ export function AdminMenuTabs({ section, badges = {} }: { section: AdminSection;
   useEffect(() => {
     const nav = navRef.current;
     if (!nav) return;
+    // 사람이 탭 줄을 직접 밀거나 누른 뒤에는 저절로 옮기지 않음
+    let touched = false;
+    const markTouched = () => {
+      touched = true;
+    };
     // 지금 탭이 옆으로 가려져 있으면 보이는 곳으로(화면 세로 위치는 건드리지 않음)
-    const active = nav.querySelector<HTMLElement>(".amt-tab.is-active");
-    if (active && nav.scrollWidth > nav.clientWidth) {
+    const reveal = () => {
+      if (touched) return;
+      const active = nav.querySelector<HTMLElement>(".amt-tab.is-active");
+      if (!active || nav.scrollWidth <= nav.clientWidth) return;
       const left = active.offsetLeft;
       const right = left + active.offsetWidth;
       if (left < nav.scrollLeft || right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, left - 24);
-    }
+    };
     const update = () => {
       const left = nav.scrollLeft > 2;
       const right = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 2;
       setEdges((current) => (current.left === left && current.right === right ? current : { left, right }));
     };
+    const onResize = () => {
+      reveal();
+      update();
+    };
+    reveal();
     update();
     nav.addEventListener("scroll", update, { passive: true });
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    nav.addEventListener("pointerdown", markTouched, { passive: true });
+    nav.addEventListener("touchstart", markTouched, { passive: true });
+    nav.addEventListener("wheel", markTouched, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
     observer?.observe(nav);
+    // 탭 숫자(예: '변경 요청 1')나 글꼴이 늦게 붙어 탭이 넓어져도 지금 탭이 잘리지 않게 탭마다 크기를 봄
+    // (2026-12-25 '삭제된 공급사' 탭 — 휴대폰에서 맨 끝 지금 탭이 26px 잘려 보이던 것)
+    nav.querySelectorAll<HTMLElement>(".amt-tab").forEach((tab) => observer?.observe(tab));
     return () => {
       nav.removeEventListener("scroll", update);
+      nav.removeEventListener("pointerdown", markTouched);
+      nav.removeEventListener("touchstart", markTouched);
+      nav.removeEventListener("wheel", markTouched);
       observer?.disconnect();
     };
   }, [section]);

@@ -110,8 +110,7 @@ import {
   updateSupplierAccount
 } from "../services/supplier-portal";
 import { checkSupplierProfileChanges, countUncheckedProfileChanges, listSupplierProfileChanges } from "../services/supplier-profile";
-import { previewSupplierPurge, purgeSupplier } from "../services/supplier-purge";
-import { readDeletedSuppliers } from "../services/supplier-deleted";
+import { listDeletedSuppliers, previewSupplierPurge, purgeSupplier } from "../services/supplier-purge";
 import { createSitePopup, deleteSitePopup, listSitePopupsAdmin, livePopups, reorderSitePopups, setSitePopupActive, updateSitePopup } from "../services/site-popups";
 
 const ProductOptionSchema = z.object({
@@ -816,11 +815,10 @@ catalogRouter.delete("/admin/groups/:id", adminRoute, async (c) => {
 });
 
 // 공급사 목록 + 공급사 센터 로그인 계정·연결된 상품 수(migration 032 전에는 계정 없이) + 정산 방식(공급사 id → 판매수수료/일반 도매·수수료율·주기)
+// 영구 삭제한 공급사는 2026-12-25부터 이 목록에 넣지 않고 '삭제된 공급사' 탭(GET /admin/suppliers/deleted)에서 따로 읽습니다.
 catalogRouter.get("/admin/suppliers", adminRoute, async (c) => {
-  const [base, extras, directory, deleted] = await Promise.all([getSuppliers(), getSupplierAdminExtras(), loadSettlementDirectory(), readDeletedSuppliers().catch(() => [])]);
+  const [base, extras, directory] = await Promise.all([getSuppliers(), getSupplierAdminExtras(), loadSettlementDirectory()]);
   const settlements = Object.fromEntries([...directory.byId.entries()].map(([id, item]) => [id, { type: item.type, commissionRate: item.commissionRate, cycle: item.cycle, weekStart: item.weekStart ?? "mon", explicit: item.explicit, updatedAt: item.updatedAt, updatedBy: item.updatedBy }]));
-  // 영구 삭제한 공급사(2026-12-08): 이름·지운 때만(주문 동기화가 다시 등록하지 않는 이름)
-  const deletedSuppliers = deleted.map((item) => ({ name: item.name, deletedAt: item.deletedAt }));
   // 입점 정보·축하 메일 상태(2026-12-17): 공급사 줄 배지('입점 정보 냄' · '서류 N/2' · '아이디 만들기 기다림')
   const supplierIds = (base.suppliers as Array<{ id: string }>).map((item) => item.id);
   const [onboardingRows, inviteRows] = await Promise.all([
@@ -829,7 +827,17 @@ catalogRouter.get("/admin/suppliers", adminRoute, async (c) => {
   ]);
   const onboarding = Object.fromEntries([...onboardingRows.entries()]);
   const invites = Object.fromEntries([...inviteRows.entries()].filter(([, invite]) => invite.status !== "none" && invite.status !== "used"));
-  return c.json(apiSuccess({ ...base, ...extras, settlements, deletedSuppliers, onboarding, invites }));
+  return c.json(apiSuccess({ ...base, ...extras, settlements, onboarding, invites }));
+});
+
+// 공급사 관리 > '삭제된 공급사' 탭(2026-12-25 관리자 요청 — 공급사 목록 칸 대신 탭으로): 영구 삭제한 공급사 이름·지운 때·지운 사람·지운 기록 수(읽기만)
+catalogRouter.get("/admin/suppliers/deleted", adminRoute, async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(apiSuccess({ deletedSuppliers: await listDeletedSuppliers() }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
 });
 
 // 공급사 입점 정보(2026-12-17): 공급사가 첫 로그인 때 낸 정보 · 서류(사업자등록증·통장 사본) · 입점 축하 메일 상태

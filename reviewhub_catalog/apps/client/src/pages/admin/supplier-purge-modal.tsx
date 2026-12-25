@@ -56,7 +56,8 @@ export function SupplierPurgeModal({ supplier, onClose, onDone }: {
     try {
       const response = await apiFetch(`/catalog/admin/suppliers/${encodeURIComponent(supplier.id)}/purge`, jsonInit("POST", { confirmName: typed }));
       const data = await readData<{ purge: SupplierPurgeView }>(response);
-      toast.success(`${data.purge.name}을(를) 영구 삭제했어요. 기록 ${data.purge.total.toLocaleString("ko-KR")}건을 지웠어요.`);
+      // 2026-12-25: 지운 공급사는 공급사 관리 '삭제된 공급사' 탭(DeletedSuppliersAdmin)에 남음
+      toast.success(`${data.purge.name}을(를) 영구 삭제했어요. 기록 ${data.purge.total.toLocaleString("ko-KR")}건을 지웠어요.`, { description: "공급사 관리 › '삭제된 공급사' 탭에서 볼 수 있어요." });
       onDone(data.purge.name);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "영구 삭제하지 못했어요.");

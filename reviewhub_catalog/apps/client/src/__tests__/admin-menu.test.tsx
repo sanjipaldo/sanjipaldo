@@ -1,8 +1,9 @@
 // 관리자 메뉴 개편(2026-12-19 관리자 요청 "메뉴가 너무 많아 헷갈린다 — 두고 허브처럼 간단하면서 명료하게"):
 // 화면 28개(예전 메뉴 29줄 · 묶음 4개 접기)를 메뉴 10개로 묶고, 묶은 메뉴는 화면 위 탭 줄로 오갑니다. 화면 주소·기능은 그대로.
 // 같은 날 '셀러 회원'(/admin/members)을 운영 묶음 첫 메뉴로 더해 화면 29개 · 메뉴 11개.
+// 2026-12-25 공급사 관리에 '삭제된 공급사'(/admin/deletedSuppliers) 탭을 더해 화면 30개(메뉴는 11개 그대로).
 import React from "react";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -55,8 +56,8 @@ describe("메뉴 구성(lib/admin-menu.ts)", () => {
     expect(ADMIN_MENU_GROUP_LABELS).toEqual({ shop: "상품·판매", partner: "공급사·정산", operations: "운영" });
   });
 
-  it("화면 29개가 모두 꼭 한 메뉴에 들어 있고(빠지거나 겹치는 화면 없음) 주소(/admin/<section>)도 그대로 있어요", () => {
-    expect(allSections.length).toBe(29);
+  it("화면 30개(2026-12-25 삭제된 공급사 더함)가 모두 꼭 한 메뉴에 들어 있고(빠지거나 겹치는 화면 없음) 주소(/admin/<section>)도 그대로 있어요", () => {
+    expect(allSections.length).toBe(30);
     const inMenus = ADMIN_MENUS.flatMap((menu) => menu.pages.map((page) => page.section));
     expect([...inMenus].sort()).toEqual([...allSections].sort());
     expect(new Set(inMenus).size).toBe(inMenus.length);
@@ -68,7 +69,9 @@ describe("메뉴 구성(lib/admin-menu.ts)", () => {
     const pages = (key: string) => ADMIN_MENUS.find((menu) => menu.key === key)?.pages.map((page) => page.label);
     expect(pages("products")).toEqual(["상품 리스트", "카테고리", "옵션 묶음", "신규상품", "진열순서", "배송 정책", "가격변동 이력"]);
     expect(pages("sales")).toEqual(["판매 현황", "매출 분석", "매출처(셀러)"]);
-    expect(pages("suppliers")).toEqual(["공급사 목록", "변경 요청", "입점·소싱 요청"]);
+    expect(pages("suppliers")).toEqual(["공급사 목록", "변경 요청", "입점·소싱 요청", "삭제된 공급사"]);
+    expect(adminMenuOf("deletedSuppliers").label).toBe("공급사 관리");
+    expect(adminPageLabel("deletedSuppliers")).toBe("삭제된 공급사");
     expect(pages("money")).toEqual(["공급사 정산", "정산서 발송내역", "세금계산서"]);
     expect(pages("bank")).toEqual(["입/출금 조회", "출금 대조"]);
     expect(pages("notices")).toEqual(["공지·필독", "팝업 관리", "사용방법", "백과사전 검색량"]);
@@ -113,6 +116,65 @@ describe("화면 위 탭 줄(AdminMenuTabs)", () => {
     const nav = screen.getByRole("navigation", { name: "공급사 관리 화면" });
     expect(within(nav).getByRole("link", { name: "변경 요청 승인 대기 3건" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("link", { name: "공급사 목록" }).querySelector(".amt-badge")).toBeNull();
+  });
+
+  it("휴대폰: 탭 숫자가 늦게 붙어 탭이 넓어져도 맨 끝 지금 탭('삭제된 공급사')이 잘리지 않게 다시 옮기고, 사람이 민 뒤에는 그대로(2026-12-25)", () => {
+    // happy-dom은 배치를 계산하지 않아 탭 줄 폭·탭 위치를 직접 정하고, 크기 바뀜 알림(ResizeObserver)은 직접 부릅니다.
+    let notify: () => void = () => undefined;
+    const observed: Element[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) {
+        notify = callback;
+      }
+      observe(target: Element) {
+        observed.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    try {
+      renderTabs("deletedSuppliers", { supplierRequests: { count: 1, label: "승인 대기 1건" } });
+      const nav = screen.getByRole("navigation", { name: "공급사 관리 화면" });
+      const tabs = [...nav.querySelectorAll<HTMLElement>(".amt-tab")];
+      expect(tabs[3].getAttribute("aria-current")).toBe("page");
+      // 탭 줄과 탭마다 크기를 봄(숫자·글꼴이 늦게 붙어 탭이 넓어지는 것까지)
+      expect(observed).toEqual([nav, ...tabs]);
+      // 390px 휴대폰 흉내: 탭 줄 370px · 탭 사이 6px · '변경 요청'은 숫자가 붙기 전 87px → 붙으면 115px
+      const widths = [100, 87, 120, 115];
+      let scroll = 0;
+      const content = () => 2 + widths.reduce((sum, width) => sum + width, 0) + 6 * (widths.length - 1) + 2;
+      Object.defineProperty(nav, "clientWidth", { configurable: true, get: () => 370 });
+      Object.defineProperty(nav, "scrollWidth", { configurable: true, get: content });
+      Object.defineProperty(nav, "scrollLeft", {
+        configurable: true,
+        get: () => scroll,
+        set: (value: number) => {
+          scroll = Math.min(Math.max(0, content() - 370), Math.max(0, value));
+        }
+      });
+      tabs.forEach((tab, index) => {
+        Object.defineProperty(tab, "offsetWidth", { configurable: true, get: () => widths[index] });
+        Object.defineProperty(tab, "offsetLeft", { configurable: true, get: () => 2 + widths.slice(0, index).reduce((sum, width) => sum + width, 0) + 6 * index });
+      });
+      const activeCut = () => Math.max(0, tabs[3].offsetLeft + tabs[3].offsetWidth - (scroll + 370));
+
+      act(() => notify());
+      expect(activeCut()).toBe(0);
+      widths[1] = 115; // '변경 요청 1' 숫자가 붙음 → 그대로 두면 지금 탭이 26px 잘림(운영 휴대폰 화면과 같은 값)
+      expect(activeCut()).toBe(26);
+      act(() => notify());
+      expect(activeCut()).toBe(0);
+      expect(scroll).toBe(content() - 370);
+
+      // 사람이 탭 줄을 직접 밀면 그 자리를 지킴
+      fireEvent.pointerDown(nav);
+      nav.scrollLeft = 0;
+      widths[0] = 108;
+      act(() => notify());
+      expect(scroll).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -171,6 +233,9 @@ describe("관리자 틀(CatalogAdmin)의 왼쪽 메뉴·휴대폰 아래 탭·�
     expect(within(tabs).getByRole("link", { name: "공급사 목록 공급사 정보 변경 알림 2건" })).toBeTruthy();
     expect(within(tabs).getByRole("link", { name: "변경 요청 승인 대기 3건" })).toBeTruthy();
     expect(within(tabs).getByRole("link", { name: "입점·소싱 요청" }).getAttribute("aria-current")).toBe("page");
+    // 2026-12-25: 네 번째 탭 '삭제된 공급사'(숫자 없음)
+    expect(within(tabs).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/admin/suppliers", "/admin/supplierRequests", "/admin/sourcing", "/admin/deletedSuppliers"]);
+    expect(within(tabs).getByRole("link", { name: "삭제된 공급사" }).querySelector(".amt-badge")).toBeNull();
     const bottom = screen.getByRole("navigation", { name: "관리자 아래 메뉴" });
     expect(within(bottom).getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page").map((link) => link.textContent)).toEqual(["정산"]);
   });

@@ -130,6 +130,16 @@ type PurgeView = {
 
 type SettlementList = { rows: { supplierName: string }[] };
 
+/** 공급사 관리 > '삭제된 공급사' 탭 한 줄(GET /api/catalog/admin/suppliers/deleted, 2026-12-25) */
+type DeletedRow = { name: string; deletedAt: string; by: string | null; total: number; items: { key: string; label: string; count: number }[] };
+
+async function deletedTab(admin: string) {
+  const res = await call(admin, "/api/catalog/admin/suppliers/deleted");
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  return (await json<{ deletedSuppliers: DeletedRow[] }>(res)).data.deletedSuppliers;
+}
+
 async function weeklyNames(admin: string) {
   const res = await call(admin, `/api/baljuora/admin/settlements?kind=weekly&period=${WEEK}`);
   expect(res.status).toBe(200);
@@ -201,10 +211,19 @@ describe("공급사 영구 삭제", () => {
     expect(await weeklyNames(admin)).toEqual([NEIGHBOR]);
     const due = await json<{ items: { supplierName: string }[] }>(await call(admin, "/api/baljuora/admin/settlements/due"));
     expect(due.data.items.some((item) => item.supplierName === BRO)).toBe(false);
-    // 공급사 관리 목록: 영구 삭제한 공급사 이름
-    const list = await json<{ suppliers: { name: string }[]; deletedSuppliers: { name: string; deletedAt: string }[] }>(await call(admin, "/api/catalog/admin/suppliers"));
+    // 공급사 관리 목록: 지운 공급사는 없고, 영구 삭제한 이름 줄(deletedSuppliers)도 2026-12-25부터 목록 응답에 넣지 않음('삭제된 공급사' 탭에서 따로)
+    const list = await json<{ suppliers: { name: string }[]; deletedSuppliers?: unknown }>(await call(admin, "/api/catalog/admin/suppliers"));
     expect(list.data.suppliers.some((item) => item.name === BRO)).toBe(false);
-    expect(list.data.deletedSuppliers.map((item) => item.name)).toEqual([BRO]);
+    expect(list.data.deletedSuppliers).toBeUndefined();
+    // 공급사 관리 > '삭제된 공급사' 탭: 이름 · 지운 때 · 지운 사람 · 지운 기록(지우기 창과 같은 순서·이름 · 합계 19건)
+    const rows = await deletedTab(admin);
+    expect(rows.map((row) => row.name)).toEqual([BRO]);
+    expect(rows[0].total).toBe(19);
+    expect(rows[0].by).toBeTruthy();
+    expect(Number.isNaN(Date.parse(rows[0].deletedAt))).toBe(false);
+    expect(rows[0].items.map((item) => item.key)).toEqual(purge.PURGE_ITEMS.map(([key]) => key));
+    expect(rows[0].items[0]).toEqual({ key: "supplier", label: "공급사 정보(공급사 관리)", count: 1 });
+    expect(rows[0].items.find((item) => item.key === "feeInvoices")).toEqual({ key: "feeInvoices", label: "판매 수수료 세금계산서 발행 기록", count: 2 });
   });
 
   it("주문 동기화·매입처관리대장이 지운 공급사를 다시 만들지 않고, 같은 이름으로 직접 다시 등록하면 다시 보입니다", async () => {
@@ -227,7 +246,34 @@ describe("공급사 영구 삭제", () => {
     const created = await call(admin, "/api/catalog/admin/suppliers", "POST", { name: BRO });
     expect(created.status).toBe(201);
     expect(await deleted.readDeletedSuppliers()).toEqual([]);
+    expect(await deletedTab(admin)).toEqual([]);
     expect(await weeklyNames(admin)).toEqual([NEIGHBOR, BRO].sort());
+  });
+
+  it("'삭제된 공급사' 탭은 최근에 지운 것부터(같은 때면 나중에 적힌 것 먼저) · 지운 기록은 0건·모르는 칸을 빼고 셉니다", async () => {
+    const admin = await adminToken();
+    await seed(admin);
+    // 실제로 두 곳을 지우면 나중에 지운 곳이 위, 지운 사람 그대로
+    await purge.purgeSupplier({ supplierId: "sup-bro" }, "테스트 관리자");
+    await purge.purgeSupplier({ supplierId: "sup-n" }, null);
+    const two = await deletedTab(admin);
+    expect(two.map((row) => [row.name, row.by])).toEqual([[NEIGHBOR, null], [BRO, "테스트 관리자"]]);
+    expect(two.every((row) => row.total === row.items.reduce((sum, item) => sum + item.count, 0) && row.items.every((item) => item.count > 0))).toBe(true);
+
+    // 저장된 목록 그대로 읽기(지운 순서대로 저장 · 같은 때 · 0건 · 모르는 칸 · 기록 없는 이름)
+    await putStore("deleted_suppliers", { items: [
+      { name: "가농장", key: "가농장", supplierId: null, deletedAt: "2026-12-01T00:00:00.000Z", by: null, counts: { supplier: 1, mailLog: 0, oldThing: 5 } },
+      { name: "나농장", key: "나농장", supplierId: "sup-x", deletedAt: "2026-12-10T00:00:00.000Z", by: "운영 배포(관리자 요청)", counts: { paid: 2, supplier: 1 } },
+      { name: "다농장", key: "다농장", supplierId: null, deletedAt: "2026-12-10T00:00:00.000Z", by: null, counts: {} }
+    ] });
+    const stored = await deletedTab(admin);
+    expect(stored.map((row) => row.name)).toEqual(["다농장", "나농장", "가농장"]);
+    expect(stored[0]).toEqual({ name: "다농장", deletedAt: "2026-12-10T00:00:00.000Z", by: null, total: 0, items: [] });
+    expect(stored[1].items).toEqual([{ key: "supplier", label: "공급사 정보(공급사 관리)", count: 1 }, { key: "paid", label: "입금 기록", count: 2 }]);
+    expect(stored[1].total).toBe(3);
+    expect(stored[2]).toMatchObject({ total: 1, items: [{ key: "supplier", label: "공급사 정보(공급사 관리)", count: 1 }] });
+    // 읽기만 — 저장된 목록은 그대로(지운 순서)
+    expect((await deleted.readDeletedSuppliers()).map((item) => item.name)).toEqual(["가농장", "나농장", "다농장"]);
   });
 
   it("운영 배포 때 1회 작업은 이름으로 지우고(공급사 줄이 없어도 남은 기록까지), 다시 돌려도 남은 것이 없습니다", async () => {
@@ -256,5 +302,7 @@ describe("공급사 영구 삭제", () => {
     expect(anonymousGet.status).toBe(401);
     const anonymousPost = await app.fetch(new Request("http://localhost/api/catalog/admin/suppliers/sup-bro/purge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmName: BRO }) }));
     expect(anonymousPost.status).toBe(401);
+    const anonymousDeleted = await app.fetch(new Request("http://localhost/api/catalog/admin/suppliers/deleted"));
+    expect(anonymousDeleted.status).toBe(401);
   });
 });

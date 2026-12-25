@@ -41,9 +41,9 @@ afterEach(() => {
 });
 
 describe("메뉴만 3D 그림(왼쪽 메뉴·메뉴 서랍·역할 칸·아래 탭), 나머지는 2D", () => {
-  it("관리자 화면 29개(2026-12-07 매출 분석 · 2026-12-14 팝업 관리 · 출금 대조 · 2026-12-15 입/출금 계좌 조회 · 2026-12-17 환불 송금 · 2026-12-19 셀러 회원 더함)·관리자 메뉴 11개(2026-12-19 메뉴 개편 · 셀러 회원)·공급사 메뉴 6개(2026-12-08 판매 현황 더함) 모두 그림·색이 있고, 그림 파일이 저장소에 있어요(3D 그림 주소는 메뉴 코드에서만)", () => {
+  it("관리자 화면 30개(2026-12-07 매출 분석 · 2026-12-14 팝업 관리 · 출금 대조 · 2026-12-15 입/출금 계좌 조회 · 2026-12-17 환불 송금 · 2026-12-19 셀러 회원 · 2026-12-25 삭제된 공급사 더함)·관리자 메뉴 11개(2026-12-19 메뉴 개편 · 셀러 회원)·공급사 메뉴 6개(2026-12-08 판매 현황 더함) 모두 그림·색이 있고, 그림 파일이 저장소에 있어요(3D 그림 주소는 메뉴 코드에서만)", () => {
     const adminSections = read("lib/admin-menu.ts").match(/type AdminSection = ([^;]+);/)?.[1].match(/"([a-zA-Z]+)"/g)?.map((value) => value.replace(/"/g, "")) ?? [];
-    expect(adminSections.length).toBe(29);
+    expect(adminSections.length).toBe(30);
     expect(Object.keys(ADMIN_SECTION_ICONS).sort()).toEqual([...adminSections].sort());
     expect(Object.keys(ADMIN_MENU_ICONS)).toEqual(ADMIN_MENUS.map((menu) => menu.key));
     expect(Object.keys(SUPPLIER_SECTION_ICONS)).toEqual(["home", "products", "requests", "salesStatus", "sales", "account"]);

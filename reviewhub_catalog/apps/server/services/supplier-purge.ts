@@ -340,6 +340,30 @@ export async function purgeSupplier(target: SupplierPurgeTarget & { confirmName?
   return { ...plan.view, deletedAt };
 }
 
+/** 공급사 관리 > '삭제된 공급사' 탭 한 줄(2026-12-25) — 지운 기록은 PURGE_ITEMS 순서·이름으로, 0건은 뺌 */
+export type DeletedSupplierView = {
+  name: string;
+  deletedAt: string;
+  by: string | null;
+  total: number;
+  items: { key: PurgeItemKey; label: string; count: number }[];
+};
+
+/**
+ * 영구 삭제한 공급사(최근에 지운 것부터). 읽기만 합니다.
+ * 저장된 목록(supplier-deleted.ts)은 지운 순서대로라 뒤집고, 같은 때면 나중에 적힌 것을 앞에 둡니다.
+ */
+export async function listDeletedSuppliers(): Promise<DeletedSupplierView[]> {
+  const stored = await readDeletedSuppliers();
+  return stored
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => b.item.deletedAt.localeCompare(a.item.deletedAt) || b.index - a.index)
+    .map(({ item }) => {
+      const items = PURGE_ITEMS.map(([key, label]) => ({ key, label, count: item.counts[key] ?? 0 })).filter((row) => row.count > 0);
+      return { name: item.name, deletedAt: item.deletedAt, by: item.by, total: items.reduce((sum, row) => sum + row.count, 0), items };
+    });
+}
+
 /** 2026-12-08 관리자 요청 — 운영 배포 때 1회 지울 공급사 */
 export const DEPLOY_PURGE_SUPPLIER = "브로식당";
 

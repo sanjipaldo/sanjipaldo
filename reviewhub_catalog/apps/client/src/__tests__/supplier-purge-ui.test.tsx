@@ -78,7 +78,7 @@ describe("공급사 영구 삭제 창", () => {
     fireEvent.click(button);
     await waitFor(() => expect(onDone).toHaveBeenCalledWith("브로식당"));
     expect(posts).toEqual([{ confirmName: "브로 식당" }]);
-    expect(toastMock.success).toHaveBeenCalledWith("브로식당을(를) 영구 삭제했어요. 기록 6건을 지웠어요.");
+    expect(toastMock.success).toHaveBeenCalledWith("브로식당을(를) 영구 삭제했어요. 기록 6건을 지웠어요.", { description: "공급사 관리 › '삭제된 공급사' 탭에서 볼 수 있어요." });
     expect(onClose).not.toHaveBeenCalled();
   });
 

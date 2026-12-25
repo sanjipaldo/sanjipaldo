@@ -36,6 +36,8 @@ export const ADMIN_SECTION_ICONS = {
   bankAccount: { name: "inbox-tray", tone: "violet" },
   supplierRequests: { name: "clipboard", tone: "violet" },
   sourcing: { name: "handshake", tone: "violet" },
+  // 삭제된 공급사(2026-12-25): 지운 공급사 기록을 모아 두는 칸이라 색인 카드 그림
+  deletedSuppliers: { name: "card-index-dividers", tone: "violet" },
   // 셀러 회원(2026-12-19): 가입한 위탁셀러 회원이라 신분증 그림
   members: { name: "id-card", tone: "teal" },
   notices: { name: "loudspeaker", tone: "teal" },

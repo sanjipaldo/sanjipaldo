@@ -2,9 +2,10 @@
 // 예전 왼쪽 메뉴는 화면 28개를 그대로 줄 세운 29줄(묶음 4개 · 접기)이었습니다. 이제 메뉴는 10개이고, 비슷한 화면은 한 메뉴로 묶어
 // 그 화면 위 탭 줄(pages/admin/admin-menu-tabs.tsx)로 오갑니다. 화면 주소(/admin/<section>)·화면 내용·기능은 그대로라
 // 예전에 즐겨찾기한 주소도 그대로 열리고, 메뉴를 누르면 그 메뉴의 첫 화면으로 갑니다.
+// 같은 날 '셀러 회원'을 더해 메뉴 11개, 2026-12-25 공급사 관리에 '삭제된 공급사' 탭을 더해 화면 30개.
 
 /** 관리자 화면 하나 = 주소 /admin/<section> 하나(App.tsx 라우트 · CatalogAdmin section) */
-export type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "popups" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "refunds" | "taxInvoices" | "purchaseReconcile" | "bankAccount" | "settlements" | "settlementMails" | "admins" | "settings" | "members";
+export type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "popups" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "refunds" | "taxInvoices" | "purchaseReconcile" | "bankAccount" | "settlements" | "settlementMails" | "admins" | "settings" | "members" | "deletedSuppliers";
 
 export type AdminMenuKey = "home" | "products" | "sync" | "sales" | "refunds" | "suppliers" | "money" | "bank" | "members" | "notices" | "settings";
 export type AdminMenuGroup = "shop" | "partner" | "operations";
@@ -52,7 +53,9 @@ export const ADMIN_MENUS: readonly AdminMenu[] = [
     pages: [
       { section: "suppliers", label: "공급사 목록" },
       { section: "supplierRequests", label: "변경 요청" },
-      { section: "sourcing", label: "입점·소싱 요청" }
+      { section: "sourcing", label: "입점·소싱 요청" },
+      // 삭제된 공급사(2026-12-25 관리자 요청 — 공급사 목록 위 '영구 삭제한 공급사' 칸 대신 탭 하나): 영구 삭제한 공급사 목록(읽기만)
+      { section: "deletedSuppliers", label: "삭제된 공급사" }
     ]
   },
   {
