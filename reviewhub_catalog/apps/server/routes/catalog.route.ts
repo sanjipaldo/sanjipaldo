@@ -112,6 +112,7 @@ import {
 import { checkSupplierProfileChanges, countUncheckedProfileChanges, listSupplierProfileChanges } from "../services/supplier-profile";
 import { listDeletedSuppliers, previewSupplierPurge, purgeSupplier } from "../services/supplier-purge";
 import { createSitePopup, deleteSitePopup, listSitePopupsAdmin, livePopups, reorderSitePopups, setSitePopupActive, updateSitePopup } from "../services/site-popups";
+import { createPickIssue, deletePickIssue, getPicksAdmin, getPublicPicks, lockPicksView, searchPickCandidates, setPickIssuePublished, updatePickIssue } from "../services/monthly-picks";
 
 const ProductOptionSchema = z.object({
   id: z.string().trim().min(1).optional(),
@@ -516,6 +517,20 @@ catalogRouter.get("/popups", publicRoute, async (c) => {
     console.warn("[site-popups] public read failed", error instanceof Error ? error.message : String(error));
     c.header("Cache-Control", "no-store");
     return c.json(apiSuccess({ popups: [] }));
+  }
+});
+// 이번 달 추천 상품(2026-12-25, 공개 /pick — 카톡 단톡방 링크): ?set=YYYYMMDD 회차(없으면 이번 달 가장 최근 게시 회차 → 자동 추천).
+// preview=1은 관리자·공급사 계정만 게시 전 회차를 봄. 가격 잠금이면 공개 단가표와 같이 가격 0 · 사람마다 달라 앞단 재사용 끔.
+catalogRouter.get("/picks", publicRoute, async (c) => {
+  const access = await sellerAccess(c);
+  const preview = c.req.query("preview") === "1" && Boolean(access.staff);
+  try {
+    const view = await getPublicPicks({ set: c.req.query("set") || null, preview });
+    c.header("Cache-Control", access.pricesGated || preview ? "private, no-store" : "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
+    return c.json(apiSuccess(access.canSeePrices ? view : lockPicksView(view)));
+  } catch (error) {
+    c.header("Cache-Control", "no-store");
+    return errorResponse(c, error);
   }
 });
 catalogRouter.get("/operations", publicRoute, async (c) => c.json(apiSuccess(await getCatalogOperationsOverview(c.req.header("x-forwarded-for") || c.req.header("x-real-ip")))));
@@ -1345,6 +1360,55 @@ catalogRouter.put("/admin/popups/:id", adminRoute, async (c) => {
 catalogRouter.delete("/admin/popups/:id", adminRoute, async (c) => {
   try {
     return c.json(apiSuccess(await deleteSitePopup(c.req.param("id"))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 이번 달 추천 상품 관리(2026-12-25, 관리자 > 공지·운영 > 추천 상품): 회차 목록·자동 후보 · 상품 찾기 · 만들기 · 고치기 · 게시 켜기/끄기 · 지우기.
+// 공개 단가표 상품 자료와 상관없어 바뀜 표시를 올리지 않습니다(catalog-version.ts NON_CATALOG_ADMIN_PATH).
+catalogRouter.get("/admin/picks", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await getPicksAdmin()));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.get("/admin/picks/candidates", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess({ items: await searchPickCandidates(c.req.query("q") || "") }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.post("/admin/picks", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null);
+  try {
+    return c.json(apiSuccess({ issue: await createPickIssue(body, popupEditor(c)) }), 201);
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.put("/admin/picks/:id/published", adminRoute, async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { published?: unknown } | null;
+  if (typeof body?.published !== "boolean") return c.json(apiFailure("INVALID_INPUT", "게시 켜기·끄기 값을 확인해 주세요."), 400);
+  try {
+    return c.json(apiSuccess({ issue: await setPickIssuePublished(c.req.param("id"), body.published, popupEditor(c)) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.put("/admin/picks/:id", adminRoute, async (c) => {
+  const body = await c.req.json().catch(() => null);
+  try {
+    return c.json(apiSuccess({ issue: await updatePickIssue(c.req.param("id"), body, popupEditor(c)) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.delete("/admin/picks/:id", adminRoute, async (c) => {
+  try {
+    return c.json(apiSuccess(await deletePickIssue(c.req.param("id"))));
   } catch (error) {
     return errorResponse(c, error);
   }

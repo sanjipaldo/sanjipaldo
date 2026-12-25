@@ -43,6 +43,8 @@ export const ADMIN_SECTION_ICONS = {
   notices: { name: "loudspeaker", tone: "teal" },
   // 팝업 관리(2026-12-14): 화면 위에 뜨는 팝업이라 휴대폰 그림
   popups: { name: "mobile-phone", tone: "teal" },
+  // 추천 상품(2026-12-25): 이번 달 잘 나가는 상품을 골라 보내는 화면이라 트로피 그림
+  picks: { name: "trophy", tone: "teal" },
   usageGuide: { name: "open-book", tone: "teal" },
   encyclopedia: { name: "magnifying-glass", tone: "teal" },
   backup: { name: "floppy-disk", tone: "teal" },

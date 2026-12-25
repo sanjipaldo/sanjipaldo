@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import fs from 'node:fs/promises';
 import nodePath from 'node:path';
 import { componentTagger } from 'lovable-tagger';
+import { PICK_SHARE, pickSharePage } from './scripts/pick-share-page.mjs';
 import path from "path";
 
 import { parse } from '@babel/parser';
@@ -207,6 +208,31 @@ function cdnPrefixImages(): Plugin {
   };
 }
 
+// 이번 달 추천 상품(/pick) 카카오톡 링크 미리보기(2026-12-25): 빌드가 끝나면 index.html을 복사해 머리글(제목·설명·og 그림)만
+// 바꾼 pick.html을 만듭니다(scripts/pick-share-page.mjs). vercel.json rewrites가 /pick → /pick.html로 보내고, 화면은 index.html과 같습니다.
+function pickSharePagePlugin(): Plugin {
+  let outDir = '';
+  return {
+    name: 'doogo-pick-share-page',
+    apply: 'build',
+    configResolved(cfg) {
+      outDir = nodePath.resolve(cfg.root, cfg.build.outDir);
+    },
+    async closeBundle() {
+      let html: string;
+      try {
+        html = await fs.readFile(nodePath.join(outDir, 'index.html'), 'utf8');
+      } catch {
+        console.warn('[pick-share] index.html이 없어 pick.html을 만들지 않았어요.');
+        return;
+      }
+      const page = pickSharePage(html);
+      if (page.missing.length > 0) console.warn(`[pick-share] 찾지 못한 머리글: ${page.missing.join(', ')}`);
+      await fs.writeFile(nodePath.join(outDir, PICK_SHARE.file), page.html, 'utf8');
+    },
+  };
+}
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => {
   // The in-process Hono dev server (@hono/vite-dev-server) reads runtime config
@@ -239,6 +265,7 @@ export default defineConfig(({ mode, command }) => {
       componentTagger(),
       react(),
       cdnPrefixImages(),
+      pickSharePagePlugin(),
     ].filter(Boolean),
     resolve: {
       alias: {

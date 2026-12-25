@@ -78,6 +78,7 @@ if (typeof window !== "undefined" && /^\/admin\/home\/?$/.test(window.location.p
 const AdminAccountsAdmin = lazy(() => import("./AdminAccountsAdmin").then((module) => ({ default: module.AdminAccountsAdmin })));
 // 팝업 관리(2026-12-14): 공개 단가표(위탁셀러)·공급사 센터에 들어올 때 띄우는 팝업 — 들어갈 때 따로 불러옴
 const SitePopupsAdmin = lazy(() => import("./SitePopupsAdmin").then((module) => ({ default: module.SitePopupsAdmin })));
+const MonthlyPicksAdmin = lazy(() => import("./MonthlyPicksAdmin").then((module) => ({ default: module.MonthlyPicksAdmin })));
 // 운영 홈에서 쓰지 않는 무거운 칸(상품 카테고리·백과사전 검색·자동 진열·상품 정보 칸·입점 공급사 등록·가격 엑셀 창, 합쳐 약 300KB)은
 // 처음 열 때 불러옵니다 — 관리자 화면을 열 때마다 읽는 앱 파일을 줄이려고(2026-12-06 관리자 속도 개선).
 const CategoriesAdmin = lazy(() => import("./CategoriesAdmin").then((module) => ({ default: module.CategoriesAdmin })));
@@ -675,7 +676,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
     // 2,347-product catalog here made the bundle list wait for data it never
     // renders.
     // 운영 홈(home)도 자기 칸 자료를 스스로 부릅니다 — 예전에는 여기서 운영 홈 숫자(overview)를 다 받을 때까지 화면 전체가 '데이터 불러오는 중'이었음(2026-12-06).
-    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "deletedSuppliers", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "refunds", "taxInvoices", "purchaseReconcile", "bankAccount", "settlements", "settlementMails", "admins", "settings", "popups", "members"]);
+    const childOwnsData = new Set<AdminSection>(["home", "bundles", "shippingPolicies", "suppliers", "supplierRequests", "deletedSuppliers", "sync", "backup", "encyclopedia", "sales", "salesAnalysis", "buyers", "refunds", "taxInvoices", "purchaseReconcile", "bankAccount", "settlements", "settlementMails", "admins", "settings", "popups", "picks", "members"]);
     if (childOwnsData.has(section)) {
       if (!silent) setLoading(false);
       return;
@@ -832,6 +833,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
               {section === "notices" && <NoticesAdmin data={data} refresh={refresh} />}
               {section === "members" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>셀러 회원을 불러오는 중…</span></div>}><SellerMembersAdmin /></Suspense>}
               {section === "popups" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>팝업 관리를 불러오는 중…</span></div>}><SitePopupsAdmin /></Suspense>}
+              {section === "picks" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>추천 상품을 불러오는 중…</span></div>}><MonthlyPicksAdmin /></Suspense>}
               {section === "usageGuide" && <UsageGuideAdmin data={data} refresh={refresh} />}
               {section === "encyclopedia" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>백과사전 검색을 불러오는 중…</span></div>}><EncyclopediaSearchAdmin /></Suspense>}
               {section === "history" && <HistoryAdmin data={data} />}

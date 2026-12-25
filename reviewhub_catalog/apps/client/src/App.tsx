@@ -26,6 +26,8 @@ const HealthIngredientPage = lazy(() => import("./pages/catalog/HealthEncycloped
 const HealthGuidePage = lazy(() => import("./pages/catalog/HealthEncyclopedia").then((module) => ({ default: module.HealthGuidePage })));
 const MarginCalculatorPage = lazy(() => import("./pages/catalog/MarginCalculator").then((module) => ({ default: module.MarginCalculatorPage })));
 const KeywordAnalysisPage = lazy(() => import("./pages/catalog/KeywordAnalysis").then((module) => ({ default: module.KeywordAnalysisPage })));
+// 이번 달 추천 상품(2026-12-25, 판매 도구 ▾ 맨 위 · 단톡방 카톡 링크)
+const MonthlyPicksPage = lazy(() => import("./pages/catalog/MonthlyPicks").then((module) => ({ default: module.MonthlyPicksPage })));
 // 사용방법(공급사·셀러 안내 + 데모 화면, 약 330KB)은 들어갈 때 따로 불러옵니다 — 관리자·공개 단가표 첫 화면이 읽을 앱 파일을 줄이려고(2026-12-06 관리자 속도 개선).
 const SupplierGuidePage = lazy(() => import("./pages/catalog/UsageGuide").then((module) => ({ default: module.SupplierGuidePage })));
 const SellerGuidePage = lazy(() => import("./pages/catalog/UsageGuide").then((module) => ({ default: module.SellerGuidePage })));
@@ -94,6 +96,7 @@ const App = () => (
           <Route path="/sourcing" element={<SourcingPage />} />
           <Route path="/margin" element={<LazyPage><MarginCalculatorPage /></LazyPage>} />
           <Route path="/keyword" element={<LazyPage><KeywordAnalysisPage /></LazyPage>} />
+          <Route path="/pick" element={<LazyPage><MonthlyPicksPage /></LazyPage>} />
           <Route path="/account/reset" element={<Suspense fallback={<div className="admin-loading"><div className="spinner" /><span>화면을 여는 중…</span></div>}><SellerPasswordResetPage /></Suspense>} />
           <Route path="/auth" element={<AdminLoginPage />} />
           <Route path="/admin" element={<AdminLoginPage />} />
@@ -123,6 +126,7 @@ const App = () => (
           <Route path="/admin/admins" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="admins" /></AdminGuard>} />
           <Route path="/admin/notices" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="notices" /></AdminGuard>} />
           <Route path="/admin/popups" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="popups" /></AdminGuard>} />
+          <Route path="/admin/picks" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="picks" /></AdminGuard>} />
           <Route path="/admin/usageGuide" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="usageGuide" /></AdminGuard>} />
           <Route path="/admin/encyclopedia" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="encyclopedia" /></AdminGuard>} />
           <Route path="/admin/history" element={<AdminGuard redirectTo="/admin"><CatalogAdmin section="history" /></AdminGuard>} />

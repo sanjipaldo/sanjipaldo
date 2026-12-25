@@ -72,9 +72,10 @@ export function catalogOptionCount(cards: CatalogCard[]) {
   return cards.reduce((total, card) => total + card.options.length, 0);
 }
 
-type OptionSummary = { index: number; product: Product; label: string; status: SupplyStatus; general: number; student: number };
+export type OptionSummary = { index: number; product: Product; label: string; status: SupplyStatus; general: number; student: number };
 
-function summarizeOptions(card: CatalogCard, categories: CatalogData["categories"], currentMonth: number) {
+// 카드 가격·상태 요약(이번 달 추천 상품 카드도 같이 씀)
+export function summarizeOptions(card: CatalogCard, categories: CatalogData["categories"], currentMonth: number) {
   const categoryName = (product: Product) => categories.find((category) => category.id === product.categoryId)?.name;
   const options: OptionSummary[] = card.options.map((product, index) => ({
     index,

@@ -1,0 +1,550 @@
+// 관리자 > 공지·팝업 > 추천 상품(2026-12-25 관리자 요청 "이번 달 추천 상품 — 관리자 페이지에서 수정, 일주일에 한 번 오픈채팅 단톡방에 카톡으로"):
+// 카톡 단톡방에 보내기(자동 추천·회차 · 카톡 글/링크 복사 · 게시 전이면 지금 게시하기 · 빠지는 상품) ·
+// 회차 목록(게시 켜기/끄기 · 지우기 확인 · 카톡 보내기로 다른 회차 · 지난 회차 더 보기) ·
+// 만들기·고치기 창(자동 추천 6가지로 채움 · 메모·순서·빼기·후보 넣기 · 상품 찾기 · 자동 추천으로 채우기 · 검사 · 날짜 충돌 · 닫기 확인).
+import React from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PickAdminView, PickCandidate, PickGroupKey, PickIssue, PickProductBrief } from "@repo/shared/monthly-picks";
+
+const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
+
+type Call = { path: string; method: string; body: unknown };
+const api = vi.hoisted(() => ({
+  calls: [] as Array<{ path: string; method: string; body: unknown }>,
+  handler: null as null | ((path: string, method: string, body: unknown) => Response | undefined)
+}));
+function json(data: unknown, status = 200) {
+  return new Response(JSON.stringify(status < 400 ? { ok: true, data } : { ok: false, error: data }), { status, headers: { "Content-Type": "application/json" } });
+}
+vi.mock("@/lib/api", () => ({
+  apiFetch: vi.fn(async (path: string, init?: RequestInit) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    const raw = init?.body;
+    const body = typeof raw === "string" ? JSON.parse(raw) : raw ?? null;
+    api.calls.push({ path, method, body });
+    return api.handler?.(path, method, body) ?? json({ message: "없는 주소" }, 404);
+  })
+}));
+
+import { MonthlyPicksAdmin } from "@/pages/admin/MonthlyPicksAdmin";
+
+const NAMES: Record<string, string> = {
+  f1: "꿀부사 사과 5kg",
+  f2: "제주 감귤 10kg",
+  f3: "절임배추 20kg",
+  f4: "국내산 생굴 1kg",
+  p1: "천마 70ml 30포",
+  p2: "시서스 다이어트 60정",
+  p3: "유기농 들기름 300ml",
+  p4: "명란젓 500g"
+};
+
+function cand(id: string, group: PickGroupKey, overrides: Partial<PickCandidate> = {}): PickCandidate {
+  return {
+    productId: id,
+    cardKey: `card-${id}`,
+    name: NAMES[id] ?? `${id} 상품`,
+    optionCount: 1,
+    imageUrl: `https://img.example/${id}.jpg`,
+    categoryId: group === "fresh" ? "c-fresh" : "c-processed",
+    categoryName: group === "fresh" ? "🥕 농산" : "💊 국내 건강식품",
+    group,
+    generalPrice: 12500,
+    studentPrice: 11000,
+    status: "on_sale",
+    monthOrders: 20,
+    monthQuantity: 24,
+    weekOrders: 5,
+    monthRank: 1,
+    weekRank: 1,
+    previousPrice: null,
+    inSeason: false,
+    reasons: [{ kind: "month_rank", label: "이번 달 판매 1위" }],
+    score: 30,
+    ...overrides
+  };
+}
+
+const FRESH = ["f1", "f2", "f3", "f4"].map((id) => cand(id, "fresh"));
+const PROCESSED = ["p1", "p2", "p3", "p4"].map((id) => cand(id, "processed"));
+
+function brief(id: string, overrides: Partial<PickProductBrief> = {}): PickProductBrief {
+  const source = [...FRESH, ...PROCESSED].find((item) => item.productId === id)!;
+  return {
+    productId: id,
+    name: source.name,
+    imageUrl: source.imageUrl,
+    categoryName: source.categoryName,
+    group: source.group,
+    status: source.status,
+    generalPrice: source.generalPrice,
+    studentPrice: source.studentPrice,
+    optionCount: source.optionCount,
+    ...overrides
+  };
+}
+
+function issue(id: string, overrides: Partial<PickIssue> = {}): PickIssue {
+  return {
+    id,
+    title: `${Number(id.slice(4, 6))}월 ${Number(id.slice(6, 8))}일 추천`,
+    subtitle: "",
+    items: [
+      { productId: "f1", group: "fresh", note: "" },
+      { productId: "f2", group: "fresh", note: "" },
+      { productId: "p1", group: "processed", note: "" }
+    ],
+    published: true,
+    createdAt: "2026-12-18T00:00:00.000Z",
+    updatedAt: "2026-12-18T00:00:00.000Z",
+    publishedAt: "2026-12-18T00:00:00.000Z",
+    updatedBy: "MD 김두고",
+    ...overrides
+  };
+}
+
+function view(overrides: Partial<PickAdminView> = {}): PickAdminView {
+  return {
+    issues: [],
+    products: Object.fromEntries(["f1", "f2", "f3", "f4", "p1", "p2", "p3", "p4"].map((id) => [id, brief(id)])),
+    candidates: { fresh: FRESH, processed: PROCESSED },
+    auto: { fresh: ["f1", "f2", "f3"], processed: ["p1", "p2", "p3"] },
+    today: "20261225",
+    month: 12,
+    generatedAt: "2026-12-25T00:00:00.000Z",
+    sales: { monthFrom: "2026-12-01", weekFrom: "2026-12-19", to: "2026-12-25" },
+    ...overrides
+  };
+}
+
+/** 관리자 화면 서버 흉내: 회차 목록은 저장·게시·지우기에 따라 바뀝니다. */
+function stubServer(initial: PickAdminView, extra?: (path: string, method: string, body: unknown) => Response | undefined) {
+  let current = initial;
+  api.handler = (path, method, body) => {
+    const custom = extra?.(path, method, body);
+    if (custom) return custom;
+    if (path === "/catalog/admin/picks" && method === "GET") return json(current);
+    if (path === "/catalog/admin/picks" && method === "POST") {
+      const input = body as Pick<PickIssue, "id" | "title" | "subtitle" | "items" | "published">;
+      const saved = issue(input.id, { ...input, title: input.title || "지금 가장 잘 나가는 상품만 골랐어요" });
+      current = { ...current, issues: [...current.issues, saved] };
+      return json({ issue: saved }, 201);
+    }
+    const published = path.match(/^\/catalog\/admin\/picks\/(\d{8})\/published$/);
+    if (published && method === "PUT") {
+      const found = current.issues.find((item) => item.id === published[1])!;
+      const updated = { ...found, published: (body as { published: boolean }).published };
+      current = { ...current, issues: current.issues.map((item) => (item.id === updated.id ? updated : item)) };
+      return json({ issue: updated });
+    }
+    const one = path.match(/^\/catalog\/admin\/picks\/(\d{8})$/);
+    if (one && method === "PUT") {
+      const input = body as Pick<PickIssue, "id" | "title" | "subtitle" | "items" | "published">;
+      const updated = issue(input.id, { ...input });
+      current = { ...current, issues: [...current.issues.filter((item) => item.id !== one[1]), updated] };
+      return json({ issue: updated });
+    }
+    if (one && method === "DELETE") {
+      current = { ...current, issues: current.issues.filter((item) => item.id !== one[1]) };
+      return json({ removed: true });
+    }
+    return undefined;
+  };
+}
+
+function stubClipboard(writeText: (text: string) => Promise<void>) {
+  const mock = vi.fn(writeText);
+  Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: { writeText: mock } });
+  return mock;
+}
+
+function shareCard() {
+  return screen.getByRole("region", { name: "카톡 단톡방에 보내기" });
+}
+
+function rowOf(dateText: string) {
+  return screen.getByText(dateText).closest("li") as HTMLElement;
+}
+
+async function openNewEditor() {
+  // 불러오기 전에는 '새 회차'가 막혀 있어, 카톡 보내기 칸(불러온 뒤에만)이 보일 때까지 기다림
+  await screen.findByRole("region", { name: "카톡 단톡방에 보내기" });
+  fireEvent.click(screen.getByRole("button", { name: "새 회차" }));
+  return screen.findByRole("dialog");
+}
+
+function groupOf(dialog: HTMLElement, label: string) {
+  return within(dialog).getByRole("region", { name: label });
+}
+
+function slotNames(group: HTMLElement) {
+  return Array.from(group.querySelectorAll(".mpa-slot:not(.is-empty) .mpa-slot-main strong")).map((node) => node.textContent);
+}
+
+beforeEach(() => {
+  api.calls = [];
+  api.handler = null;
+  toastMock.mockClear();
+  toastMock.success.mockClear();
+  toastMock.error.mockClear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  delete (window.navigator as unknown as Record<string, unknown>).clipboard;
+  delete (document as unknown as Record<string, unknown>).execCommand;
+  document.body.style.overflow = "";
+});
+
+describe("추천 상품 — 카톡 단톡방에 보내기", () => {
+  it("회차가 없으면 자동 추천 6가지로 카톡 글(묶음마다 3가지 · 운영 주소) · 카톡 글/링크 복사 · 빈 목록 안내", async () => {
+    stubServer(view());
+    const writeText = stubClipboard(async () => undefined);
+    render(<MonthlyPicksAdmin />);
+
+    expect(await screen.findByText("아직 만든 회차가 없어요")).toBeTruthy();
+    expect(api.calls[0]).toMatchObject({ path: "/catalog/admin/picks", method: "GET" });
+    const card = shareCard();
+    expect(within(card).getByText("자동 추천")).toBeTruthy();
+    expect(within(card).getByText("12월 자동 추천")).toBeTruthy();
+    expect(screen.getByText(/지금 추천 메뉴에는/).textContent).toContain("자동 추천");
+
+    const message = [
+      "[두고푸드 PICK] 12월 추천 상품",
+      "지금 가장 잘 나가는 상품만 골랐어요",
+      "",
+      "■ 농·축·수산물",
+      "1. 꿀부사 사과 5kg",
+      "2. 제주 감귤 10kg",
+      "3. 절임배추 20kg",
+      "",
+      "■ 가공·건강식품",
+      "1. 천마 70ml 30포",
+      "2. 시서스 다이어트 60정",
+      "3. 유기농 들기름 300ml",
+      "",
+      "▶ 가격·옵션·배송 확인",
+      "https://doogofood.site/pick"
+    ].join("\n");
+    expect(within(card).getByLabelText("카톡에 붙여 넣을 글").textContent).toBe(message);
+    expect(within(card).getByRole("link", { name: "페이지 열기" }).getAttribute("href")).toBe("/pick");
+
+    fireEvent.click(within(card).getByRole("button", { name: "카톡 글 복사" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("카톡 글을 복사했어요. 단톡방에 붙여 넣어 주세요."));
+    expect(writeText).toHaveBeenLastCalledWith(message);
+
+    fireEvent.click(within(card).getByRole("button", { name: "링크만 복사" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("링크를 복사했어요."));
+    expect(writeText).toHaveBeenLastCalledWith("https://doogofood.site/pick");
+  });
+
+  it("클립보드가 막히면 예전 방식으로 복사 · 그것도 안 되면 직접 복사 안내", async () => {
+    stubServer(view());
+    stubClipboard(async () => { throw new Error("blocked"); });
+    const execCommand = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+    render(<MonthlyPicksAdmin />);
+    const button = await screen.findByRole("button", { name: "링크만 복사" });
+
+    fireEvent.click(button);
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("링크를 복사했어요."));
+    expect(execCommand).toHaveBeenCalledWith("copy");
+
+    fireEvent.click(button);
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("복사하지 못했어요. 글을 길게 눌러 직접 복사해 주세요."));
+    // 복사용으로 잠깐 넣은 글 칸은 남기지 않음
+    expect(document.querySelectorAll("textarea")).toHaveLength(0);
+  });
+
+  it("'카톡 보내기'로 다른 회차 · 공개 단가표에 없는 상품은 카톡 글에서 빠지고 품절·숨김 경고", async () => {
+    const older = issue("20261218", {
+      title: "지난주 추천",
+      items: [
+        { productId: "f1", group: "fresh", note: "" },
+        { productId: "f4", group: "fresh", note: "" },
+        { productId: "p2", group: "processed", note: "" }
+      ]
+    });
+    stubServer(view({
+      issues: [issue("20261225"), older],
+      products: { ...view().products, f4: brief("f4", { status: "hidden" }), p2: brief("p2", { status: "sold_out" }) }
+    }));
+    render(<MonthlyPicksAdmin />);
+    expect(await screen.findByText("2026년 12월 25일 (금) 회차")).toBeTruthy();
+
+    const row = rowOf("2026년 12월 18일 (금)");
+    expect(within(row).getByText("품절 1")).toBeTruthy();
+    expect(within(row).getByText("공개 안 됨 1")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "카톡 보내기" }));
+
+    const card = shareCard();
+    expect(within(card).getByText("2026년 12월 18일 (금) 회차")).toBeTruthy();
+    expect(within(card).getByText("지난주 추천")).toBeTruthy();
+    const bubble = within(card).getByLabelText("카톡에 붙여 넣을 글").textContent ?? "";
+    expect(bubble).toContain("1. 꿀부사 사과 5kg");
+    expect(bubble).not.toContain("국내산 생굴 1kg");
+    expect(bubble).toContain("1. 시서스 다이어트 60정");
+    expect(bubble.endsWith("https://doogofood.site/pick?set=20261218")).toBe(true);
+    expect(within(card).getByRole("note").textContent).toContain("공개 단가표에 없는 상품 1개는 추천 페이지·카톡 글에서 빠져요.");
+    expect(within(card).getByRole("note").textContent).toContain("품절·시즌 종료 상품 1개가 있어요.");
+    expect(row.className).toContain("is-target");
+  });
+});
+
+describe("추천 상품 — 회차 목록", () => {
+  it("게시 전 회차는 '지금 게시하기' · 스위치로 게시 끄기 · 지우기는 확인 뒤 · 추천 메뉴 첫 화면 표시", async () => {
+    stubServer(view({ issues: [issue("20261225", { published: false }), issue("20261218")] }));
+    render(<MonthlyPicksAdmin />);
+    expect(await screen.findByText("2026년 12월 25일 (금) 회차")).toBeTruthy();
+
+    // 이번 달 게시한 회차 중 가장 최근 = 18일
+    expect(screen.getByText(/지금 추천 메뉴에는/).textContent).toContain("2026년 12월 18일 회차");
+    expect(within(rowOf("2026년 12월 18일 (금)")).getByText("추천 메뉴 첫 화면")).toBeTruthy();
+    const card = shareCard();
+    expect(within(card).getByText("게시 전")).toBeTruthy();
+    expect(within(card).getByRole("link", { name: "페이지 열기" }).getAttribute("href")).toBe("/pick?set=20261225&preview=1");
+
+    fireEvent.click(within(card).getByRole("button", { name: "지금 게시하기" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("2026년 12월 25일 회차를 게시했어요. 이제 링크로 누구나 볼 수 있어요."));
+    expect(api.calls.find((call) => call.method === "PUT")).toMatchObject({ path: "/catalog/admin/picks/20261225/published", body: { published: true } });
+    expect(screen.getByText(/지금 추천 메뉴에는/).textContent).toContain("2026년 12월 25일 회차");
+    expect(within(shareCard()).queryByRole("button", { name: "지금 게시하기" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("switch", { name: "2026년 12월 18일 회차 게시" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("2026년 12월 18일 회차 게시를 껐어요. 관리자 미리보기에서만 보여요."));
+    const puts = api.calls.filter((call) => call.method === "PUT");
+    expect(puts[puts.length - 1]).toMatchObject({ path: "/catalog/admin/picks/20261218/published", body: { published: false } });
+    expect(rowOf("2026년 12월 18일 (금)").className).toContain("is-off");
+
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal("confirm", confirm);
+    fireEvent.click(screen.getByRole("button", { name: "2026년 12월 18일 회차 지우기" }));
+    expect(api.calls.some((call) => call.method === "DELETE")).toBe(false);
+    expect(confirm.mock.calls[0]?.[0]).toContain("되돌릴 수 없어요");
+    fireEvent.click(screen.getByRole("button", { name: "2026년 12월 18일 회차 지우기" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("회차를 지웠어요."));
+    expect(api.calls.find((call) => call.method === "DELETE")?.path).toBe("/catalog/admin/picks/20261218");
+    expect(screen.queryByText("2026년 12월 18일 (금)")).toBeNull();
+  });
+
+  it("최근 8개만 보이고 '지난 회차 N개 더 보기' · 회차 날짜 칸은 그 회차 페이지", async () => {
+    const days = ["20261225", "20261218", "20261211", "20261204", "20261127", "20261120", "20261113", "20261106", "20261030", "20261023"];
+    stubServer(view({ issues: days.map((id) => issue(id)) }));
+    render(<MonthlyPicksAdmin />);
+    expect(await screen.findByText("2026년 12월 25일 (금) 회차")).toBeTruthy();
+
+    const list = document.querySelector(".spa-list") as HTMLElement;
+    expect(within(list).getAllByRole("listitem")).toHaveLength(8);
+    expect(within(list).getByRole("link", { name: "2026년 12월 25일 회차 페이지 열기" }).getAttribute("href")).toBe("/pick?set=20261225");
+    fireEvent.click(screen.getByRole("button", { name: "지난 회차 2개 더 보기" }));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(10);
+    fireEvent.click(screen.getByRole("button", { name: "최근 회차만 보기" }));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(8);
+  });
+
+  it("불러오지 못하면 까닭과 '다시 불러오기'", async () => {
+    let fail = true;
+    api.handler = (path) => {
+      if (path !== "/catalog/admin/picks") return undefined;
+      if (fail) {
+        fail = false;
+        return json({ code: "DB", message: "잠시 뒤 다시 해 주세요." }, 500);
+      }
+      return json(view());
+    };
+    render(<MonthlyPicksAdmin />);
+    expect(await screen.findByText("추천 상품을 불러오지 못했어요")).toBeTruthy();
+    expect(screen.getByText("잠시 뒤 다시 해 주세요.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "새 회차" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
+    expect(await screen.findByText("아직 만든 회차가 없어요")).toBeTruthy();
+  });
+});
+
+describe("추천 상품 — 만들기·고치기 창", () => {
+  it("새 회차는 자동 추천 6가지로 채워 열림 → 메모·순서·빼고 후보 넣기 → 만들기(POST) → 목록·카톡 글이 새 회차로", async () => {
+    stubServer(view());
+    render(<MonthlyPicksAdmin />);
+    const dialog = await openNewEditor();
+    expect(within(dialog).getByRole("heading", { name: "새 추천 회차" })).toBeTruthy();
+    expect((within(dialog).getByLabelText(/회차 날짜/) as HTMLInputElement).value).toBe("2026-12-25");
+    expect(within(dialog).getByText("링크 /pick?set=20261225")).toBeTruthy();
+
+    const fresh = groupOf(dialog, "농·축·수산물");
+    const processed = groupOf(dialog, "가공·건강식품");
+    expect(slotNames(fresh)).toEqual(["꿀부사 사과 5kg", "제주 감귤 10kg", "절임배추 20kg"]);
+    expect(slotNames(processed)).toEqual(["천마 70ml 30포", "시서스 다이어트 60정", "유기농 들기름 300ml"]);
+    expect(within(fresh).getByRole("heading", { level: 3 }).textContent).toContain("3/3");
+    // 칸이 다 차면 후보 넣기·자동 채우기는 막힘
+    expect((within(fresh).getByRole("button", { name: "국내산 생굴 1kg 넣기" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(fresh).getByRole("button", { name: "자동 추천으로 채우기" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(fresh).getByRole("button", { name: "꿀부사 사과 5kg 넣음" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(fresh).getAllByText("이번 달 판매 1위").length).toBeGreaterThan(0);
+
+    fireEvent.change(within(dialog).getByLabelText("꿀부사 사과 5kg 한 줄 메모"), { target: { value: "이번 주 가장 많이 나간 상품" } });
+    fireEvent.click(within(fresh).getByRole("button", { name: "절임배추 20kg 위로" }));
+    expect(slotNames(fresh)).toEqual(["꿀부사 사과 5kg", "절임배추 20kg", "제주 감귤 10kg"]);
+    expect((within(fresh).getByRole("button", { name: "꿀부사 사과 5kg 위로" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(fresh).getByRole("button", { name: "제주 감귤 10kg 아래로" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(within(processed).getByRole("button", { name: "유기농 들기름 300ml 빼기" }));
+    expect(within(processed).getByRole("heading", { level: 3 }).textContent).toContain("2/3");
+    expect(within(processed).getByText(/빈 칸/)).toBeTruthy();
+    fireEvent.click(within(processed).getByRole("button", { name: "명란젓 500g 넣기" }));
+    expect(slotNames(processed)).toEqual(["천마 70ml 30포", "시서스 다이어트 60정", "명란젓 500g"]);
+
+    fireEvent.change(within(dialog).getByPlaceholderText("지금 가장 잘 나가는 상품만 골랐어요"), { target: { value: "12월 넷째 주 추천" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "회차 만들기" }));
+
+    await waitFor(() => expect(api.calls.some((call) => call.method === "POST")).toBe(true));
+    const post = api.calls.find((call) => call.method === "POST") as Call;
+    expect(post.path).toBe("/catalog/admin/picks");
+    expect(post.body).toEqual({
+      id: "20261225",
+      title: "12월 넷째 주 추천",
+      subtitle: "",
+      published: true,
+      items: [
+        { productId: "f1", group: "fresh", note: "이번 주 가장 많이 나간 상품" },
+        { productId: "f3", group: "fresh", note: "" },
+        { productId: "f2", group: "fresh", note: "" },
+        { productId: "p1", group: "processed", note: "" },
+        { productId: "p2", group: "processed", note: "" },
+        { productId: "p4", group: "processed", note: "" }
+      ]
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toastMock.success).toHaveBeenCalledWith("2026년 12월 25일 회차를 만들었어요. 위 '카톡 단톡방에 보내기'에서 카톡 글을 복사해 보내 주세요.");
+
+    // 저장 뒤 목록을 다시 읽고, 카톡 보내기 칸이 새 회차로
+    expect(await screen.findByText("2026년 12월 25일 (금) 회차")).toBeTruthy();
+    const bubble = within(shareCard()).getByLabelText("카톡에 붙여 넣을 글").textContent ?? "";
+    expect(bubble.split("\n").slice(0, 7)).toEqual([
+      "[두고푸드 PICK] 12월 추천 상품",
+      "12월 넷째 주 추천",
+      "",
+      "■ 농·축·수산물",
+      "1. 꿀부사 사과 5kg",
+      "2. 절임배추 20kg",
+      "3. 제주 감귤 10kg"
+    ]);
+    expect(bubble).toContain("3. 명란젓 500g");
+    expect(bubble.endsWith("https://doogofood.site/pick?set=20261225")).toBe(true);
+    expect(within(rowOf("2026년 12월 25일 (금)")).getByText("농·축·수산물 3/3")).toBeTruthy();
+  });
+
+  it("고치기: 날짜를 바꾸면 링크가 바뀐다는 안내 · 같은 날짜 회차가 있으면 막음 · 저장은 원래 날짜 주소로 PUT", async () => {
+    stubServer(view({ issues: [issue("20261225"), issue("20261218", { subtitle: "지난주 소개" })] }));
+    render(<MonthlyPicksAdmin />);
+    expect(await screen.findByText("2026년 12월 25일 (금) 회차")).toBeTruthy();
+
+    fireEvent.click(within(rowOf("2026년 12월 18일 (금)")).getByRole("button", { name: "고치기" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "2026년 12월 18일 회차 고치기" })).toBeTruthy();
+    expect(slotNames(groupOf(dialog, "농·축·수산물"))).toEqual(["꿀부사 사과 5kg", "제주 감귤 10kg"]);
+    expect(slotNames(groupOf(dialog, "가공·건강식품"))).toEqual(["천마 70ml 30포"]);
+
+    const date = within(dialog).getByLabelText(/회차 날짜/);
+    fireEvent.change(date, { target: { value: "2026-12-25" } });
+    expect(within(dialog).getByText(/이 날짜 회차가 이미 있어요/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "고친 내용 저장" }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("같은 날짜의 추천 회차가 이미 있어요. 그 회차를 고치거나 다른 날짜를 골라 주세요."));
+    expect(api.calls.some((call) => call.method === "PUT")).toBe(false);
+
+    fireEvent.change(date, { target: { value: "2026-12-19" } });
+    expect(within(dialog).getByText(/날짜를 바꾸면 링크가 \/pick\?set=20261219/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByDisplayValue("지난주 소개"), { target: { value: "주말에 잘 나간 상품" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "고친 내용 저장" }));
+
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("2026년 12월 19일 회차를 고쳤어요."));
+    const put = api.calls.find((call) => call.method === "PUT") as Call;
+    expect(put.path).toBe("/catalog/admin/picks/20261218");
+    expect(put.body).toMatchObject({ id: "20261219", title: "12월 18일 추천", subtitle: "주말에 잘 나간 상품", published: true });
+    expect(await screen.findByText("2026년 12월 19일 (토)")).toBeTruthy();
+    expect(screen.queryByText("2026년 12월 18일 (금)")).toBeNull();
+  });
+
+  it("상품 찾기(판매중이 아닌 상품도) → 묶음 표시 · 같은 옵션 묶음 상품은 '넣음' · 찾은 상품 넣어 저장", async () => {
+    const soldOutOyster = cand("s1", "fresh", { name: "통영 굴 2kg", status: "sold_out", reasons: [], monthOrders: 0 });
+    const sameCard = cand("s2", "fresh", { name: "꿀부사 사과 10kg", cardKey: "card-f1" });
+    stubServer(view(), (path) => (path.startsWith("/catalog/admin/picks/candidates") ? json({ items: [soldOutOyster, sameCard] }) : undefined));
+    render(<MonthlyPicksAdmin />);
+    const dialog = await openNewEditor();
+    const fresh = groupOf(dialog, "농·축·수산물");
+    fireEvent.click(within(fresh).getByRole("button", { name: "절임배추 20kg 빼기" }));
+
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: "추천할 상품 찾기" }), { target: { value: "굴" } });
+    expect(within(dialog).getByText("찾는 중…")).toBeTruthy();
+    const found = await within(dialog).findByRole("button", { name: "통영 굴 2kg 넣기" });
+    expect(api.calls.filter((call) => call.path.startsWith("/catalog/admin/picks/candidates")).map((call) => call.path)).toEqual([`/catalog/admin/picks/candidates?q=${encodeURIComponent("굴")}`]);
+    const results = dialog.querySelector(".mpa-search-results") as HTMLElement;
+    expect(within(results).getAllByText("농·축·수산물").length).toBe(2);
+    expect(within(results).getByText("품절")).toBeTruthy();
+    expect((within(results).getByRole("button", { name: "꿀부사 사과 10kg 넣음" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(found);
+    expect(slotNames(fresh)).toEqual(["꿀부사 사과 5kg", "제주 감귤 10kg", "통영 굴 2kg"]);
+    const slot = Array.from(fresh.querySelectorAll(".mpa-slot")).find((node) => node.textContent?.includes("통영 굴 2kg")) as HTMLElement;
+    expect(slot.className).toContain("is-off");
+    expect(within(slot).getByText("품절")).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "찾기 지우기" }));
+    expect(dialog.querySelector(".mpa-search-results")).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "회차 만들기" }));
+    await waitFor(() => expect(api.calls.some((call) => call.method === "POST")).toBe(true));
+    const post = api.calls.find((call) => call.method === "POST") as Call;
+    expect((post.body as { items: Array<{ productId: string }> }).items.map((item) => item.productId)).toEqual(["f1", "f2", "s1", "p1", "p2", "p3"]);
+  });
+
+  it("상품을 모두 빼면 저장하지 않고 안내 · '자동 추천으로 채우기' · 저장하지 않은 내용이 있으면 닫기 전에 물어봄", async () => {
+    stubServer(view());
+    render(<MonthlyPicksAdmin />);
+    const dialog = await openNewEditor();
+    const fresh = groupOf(dialog, "농·축·수산물");
+    const processed = groupOf(dialog, "가공·건강식품");
+    for (const id of ["f1", "f2", "f3"]) fireEvent.click(within(fresh).getByRole("button", { name: `${NAMES[id]} 빼기` }));
+    for (const id of ["p1", "p2", "p3"]) fireEvent.click(within(processed).getByRole("button", { name: `${NAMES[id]} 빼기` }));
+    expect(fresh.querySelectorAll(".mpa-slot.is-empty")).toHaveLength(3);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "회차 만들기" }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("추천할 상품을 한 개 이상 골라 주세요."));
+    expect(api.calls.some((call) => call.method === "POST")).toBe(false);
+
+    fireEvent.click(within(fresh).getByRole("button", { name: "자동 추천으로 채우기" }));
+    expect(slotNames(fresh)).toEqual(["꿀부사 사과 5kg", "제주 감귤 10kg", "절임배추 20kg"]);
+
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal("confirm", confirm);
+    fireEvent.click(within(dialog).getByRole("button", { name: "취소" }));
+    expect(confirm).toHaveBeenCalledWith("저장하지 않은 내용이 있어요. 닫을까요?");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "취소" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("고치지 않았으면 묻지 않고 닫힘 · 게시하기를 끄고 만들면 '게시 전'으로 저장", async () => {
+    stubServer(view());
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    render(<MonthlyPicksAdmin />);
+
+    let dialog = await openNewEditor();
+    fireEvent.click(within(dialog).getByRole("button", { name: "취소" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(confirm).not.toHaveBeenCalled();
+
+    dialog = await openNewEditor();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /게시하기/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "회차 만들기" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("2026년 12월 25일 회차를 저장했어요(게시 전). 게시하면 링크로 볼 수 있어요."));
+    expect((api.calls.find((call) => call.method === "POST")?.body as { published: boolean }).published).toBe(false);
+    expect(await within(shareCard()).findByRole("button", { name: "지금 게시하기" })).toBeTruthy();
+  });
+});

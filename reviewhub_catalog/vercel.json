@@ -10,6 +10,10 @@
       "destination": "/api"
     },
     {
+      "source": "/pick",
+      "destination": "/pick.html"
+    },
+    {
       "source": "/((?!api/|assets/).*)",
       "destination": "/index.html"
     }

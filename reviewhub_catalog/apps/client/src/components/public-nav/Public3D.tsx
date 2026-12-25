@@ -46,7 +46,9 @@ export const PUBLIC_3D_NAMES = [
   "pill",
   "herb",
   "honey-pot",
-  "blueberries"
+  "blueberries",
+  // 판매 도구 ▾ '이번 달 추천 상품'(2026-12-25)
+  "trophy"
 ] as const;
 
 export type Public3DName = (typeof PUBLIC_3D_NAMES)[number];

@@ -1,7 +1,8 @@
 // 관리자 메뉴 개편(2026-12-19 관리자 요청 "메뉴가 너무 많아 헷갈린다 — 두고 허브처럼 간단하면서 명료하게"):
 // 화면 28개(예전 메뉴 29줄 · 묶음 4개 접기)를 메뉴 10개로 묶고, 묶은 메뉴는 화면 위 탭 줄로 오갑니다. 화면 주소·기능은 그대로.
 // 같은 날 '셀러 회원'(/admin/members)을 운영 묶음 첫 메뉴로 더해 화면 29개 · 메뉴 11개.
-// 2026-12-25 공급사 관리에 '삭제된 공급사'(/admin/deletedSuppliers) 탭을 더해 화면 30개(메뉴는 11개 그대로).
+// 2026-12-25 공급사 관리에 '삭제된 공급사'(/admin/deletedSuppliers) 탭을 더해 화면 30개(메뉴는 11개 그대로),
+// 같은 날 공지·팝업에 '추천 상품'(/admin/picks)을 더해 화면 31개.
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
@@ -56,8 +57,8 @@ describe("메뉴 구성(lib/admin-menu.ts)", () => {
     expect(ADMIN_MENU_GROUP_LABELS).toEqual({ shop: "상품·판매", partner: "공급사·정산", operations: "운영" });
   });
 
-  it("화면 30개(2026-12-25 삭제된 공급사 더함)가 모두 꼭 한 메뉴에 들어 있고(빠지거나 겹치는 화면 없음) 주소(/admin/<section>)도 그대로 있어요", () => {
-    expect(allSections.length).toBe(30);
+  it("화면 31개(2026-12-25 삭제된 공급사 · 추천 상품 더함)가 모두 꼭 한 메뉴에 들어 있고(빠지거나 겹치는 화면 없음) 주소(/admin/<section>)도 그대로 있어요", () => {
+    expect(allSections.length).toBe(31);
     const inMenus = ADMIN_MENUS.flatMap((menu) => menu.pages.map((page) => page.section));
     expect([...inMenus].sort()).toEqual([...allSections].sort());
     expect(new Set(inMenus).size).toBe(inMenus.length);
@@ -74,7 +75,7 @@ describe("메뉴 구성(lib/admin-menu.ts)", () => {
     expect(adminPageLabel("deletedSuppliers")).toBe("삭제된 공급사");
     expect(pages("money")).toEqual(["공급사 정산", "정산서 발송내역", "세금계산서"]);
     expect(pages("bank")).toEqual(["입/출금 조회", "출금 대조"]);
-    expect(pages("notices")).toEqual(["공지·필독", "팝업 관리", "사용방법", "백과사전 검색량"]);
+    expect(pages("notices")).toEqual(["공지·필독", "팝업 관리", "추천 상품", "사용방법", "백과사전 검색량"]);
     expect(pages("settings")).toEqual(["내 설정", "관리자 계정", "DB 백업"]);
     expect(adminMenuOf("categories").label).toBe("상품 관리");
     expect(adminMenuOf("purchaseReconcile").label).toBe("통장 입출금");

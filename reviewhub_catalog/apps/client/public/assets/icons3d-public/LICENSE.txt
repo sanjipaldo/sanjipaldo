@@ -2,6 +2,8 @@
 원본: Microsoft Fluent Emoji (https://github.com/microsoft/fluentui-emoji)
 WebP 파일: @lobehub/fluent-emoji-3d 1.1.0 (https://github.com/lobehub/fluent-emoji)
 파일 이름을 뜻으로 바꿨고(예: 1f4cb.webp → clipboard.webp), 화면 크기에 맞게 256px → 128px(메뉴 그림·백과사전 잠금 화면 품목 그림 seedling·red-apple·leafy-green·fish·cut-of-meat·pill·herb·honey-pot·blueberries) · 192px(weather-*·sleeping-face·delivery-truck·hourglass)로 줄였습니다(그림 내용은 그대로).
+2026-12-25: 판매 도구 ▾ '이번 달 추천 상품' 메뉴 그림 trophy.webp(1f3c6.webp, 128px)를 더했습니다.
+2026-12-25: 카카오톡 링크 미리보기 그림 public/og-pick.jpg(1200×630)에 같은 그림 1f3c6·1f34e·1f41f·1f969·1f48a·1f96c·1f36f(256px 원본)을 넣었습니다.
 
 MIT License
 

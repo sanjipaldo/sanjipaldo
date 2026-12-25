@@ -49,6 +49,7 @@ export const MENU_3D: Record<PublicMenuIcon, Public3DName> = {
   "supplier-guide": "compass",
   tools: "toolbox",
   store: "convenience-store",
+  pick: "trophy",
   more: "card-index-dividers"
 };
 
