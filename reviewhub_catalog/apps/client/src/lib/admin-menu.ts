@@ -3,7 +3,7 @@
 // 그 화면 위 탭 줄(pages/admin/admin-menu-tabs.tsx)로 오갑니다. 화면 주소(/admin/<section>)·화면 내용·기능은 그대로라
 // 예전에 즐겨찾기한 주소도 그대로 열리고, 메뉴를 누르면 그 메뉴의 첫 화면으로 갑니다.
 // 같은 날 '셀러 회원'을 더해 메뉴 11개, 2026-12-25 공급사 관리에 '삭제된 공급사' 탭을 더해 화면 30개,
-// 같은 날 공지·팝업에 '추천 상품'(카톡 단톡방에 보내는 이번 달 추천 상품 회차)을 더해 화면 31개.
+// 같은 날 공지·팝업에 '추천 상품'(카톡 단톡방에 보내는 격주 추천 상품 회차 — 월요일 시작 2주)을 더해 화면 31개.
 
 /** 관리자 화면 하나 = 주소 /admin/<section> 하나(App.tsx 라우트 · CatalogAdmin section) */
 export type AdminSection = "home" | "products" | "newProducts" | "bundles" | "sort" | "categories" | "shippingPolicies" | "suppliers" | "supplierRequests" | "notices" | "popups" | "usageGuide" | "encyclopedia" | "history" | "sourcing" | "sync" | "backup" | "sales" | "salesAnalysis" | "buyers" | "refunds" | "taxInvoices" | "purchaseReconcile" | "bankAccount" | "settlements" | "settlementMails" | "admins" | "settings" | "members" | "deletedSuppliers" | "picks";

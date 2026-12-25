@@ -1,19 +1,35 @@
-// 이번 달 추천 상품(2026-12-25 관리자 요청 — 오픈채팅 단톡방에 일주일에 한 번 보내는 '두고푸드 PICK' 링크):
-// 공용 규칙(회차 검사·같은 상품·묶음마다 3개) · 자동 추천(이번 달 판매 + 최근 7일 × 2 + 가격 인하 + 제철, 사진 있는 상품,
-// 한 카테고리 2개까지, 해외직구 빼기, 품절·시즌종료 빼기, 옵션 묶음은 카드 하나) · 회차 저장(만들기·고치기·게시·지우기, 관리자만) ·
-// 공개 읽기(주소의 회차 → 이번 달 마지막 게시 회차 → 자동 추천, 게시 전 회차는 관리자 미리보기만) · 가격 잠금 · 공개 단가표 바뀜 표시 안 올림.
+// 격주 추천 상품(2026-12-25 관리자 요청 — 오픈채팅 단톡방에 보내는 '두고푸드 PICK' 링크, 같은 날 '이번 달'에서 '월요일마다 2주 회차'로):
+// 공용 규칙(월요일 회차·2주 기간·지금 회차·다음 보내는 날·새 회차 날짜·회차 검사·같은 상품·묶음마다 3개) ·
+// 자동 추천(최근 2주 판매 + 최근 7일 × 2 + 가격 인하 + 제철, 사진 있는 상품, 한 카테고리 2개까지, 해외직구 빼기, 품절·시즌종료 빼기,
+// 옵션 묶음은 카드 하나) · 회차 저장(만들기·고치기·게시·지우기, 관리자만, 월요일만 — 격주 전 회차는 날짜를 그대로 두면 고칠 수 있음) ·
+// 공개 읽기(주소의 회차 → 오늘이 든 게시 회차 → 자동 추천, 게시 전 회차는 관리자 미리보기만, 앞날 회차는 그 월요일부터 메뉴에) ·
+// 가격 잠금 · 공개 단가표 바뀜 표시 안 올림.
 // 로컬 테스트 DB에서만 돌립니다(운영 DB를 건드리지 않음).
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
-  latestPublishedIssue,
+  PICK_MONDAY_MESSAGE,
+  activePickRound,
+  isPickMonday,
+  isPickRoundActive,
+  newPickRoundId,
+  nextPickRoundStart,
   normalizePickIssueInput,
+  pickDayText,
+  pickDaysBetween,
   pickGroupOfCategory,
+  pickIdAddDays,
   pickIssueIdOf,
+  pickMondayOf,
+  pickMondayOnOrAfter,
   pickPagePath,
+  pickRoundEnd,
+  pickRoundPeriodText,
+  pickRoundsOverlap,
   pickShareText,
+  pickWeekdayOf,
   type PickAdminView,
   type PickCandidate,
   type PickIssue,
@@ -27,9 +43,10 @@ const { applyMigrations, fetchWithAuth, openSellerGates, resetDatabase, signUpAn
 const picks = await import("../services/monthly-picks");
 const { resetSellerMembersForTest } = await import("../services/seller-members");
 
-// 서비스 시험은 날짜를 2026-12-20(한국 정오)로 고정 — 이번 달 = 12/1~12/20, 최근 7일 = 12/14~12/20
+// 서비스 시험은 날짜를 2026-12-20(일요일, 한국 정오)로 고정 — 최근 2주 = 12/7~12/20, 최근 7일 = 12/14~12/20,
+// 이번 주 월요일 = 12/14, 12/7(월) 회차는 오늘(12/20 일요일)까지
 const NOW = Date.parse("2026-12-20T03:00:00Z");
-const MONTH_DAY = "2026-12-05";
+const TWO_WEEK_DAY = "2026-12-09";
 const WEEK_DAY = "2026-12-18";
 
 type View = PublicPicksView<{ id: string; generalPrice: number; aPrice: number; salePrice?: number | null; costPrice?: number }, { id: string; productIds: string[] }, { id: string }, { id: string }>;
@@ -93,8 +110,8 @@ const addProduct = (seed: Seed) => executeSql(
 );
 
 let lineSeq = 0;
-async function addSales(productId: string, monthOnly: number, week = 0) {
-  const days = [...Array(monthOnly).fill(MONTH_DAY), ...Array(week).fill(WEEK_DAY)];
+async function addSales(productId: string, twoWeekOnly: number, week = 0) {
+  const days = [...Array(twoWeekOnly).fill(TWO_WEEK_DAY), ...Array(week).fill(WEEK_DAY)];
   for (const day of days) {
     lineSeq += 1;
     await executeSql(
@@ -110,7 +127,7 @@ const addPriceChange = (productId: string, oldPrice: number, newPrice: number, c
 );
 
 /**
- * 농·축·수산물(판매중): 신고배 이번 달 8 + 가격 인하 = 11 · 부사 사과 5(최근 7일 3) = 11 · 한우(사진 없음) 10 ·
+ * 농·축·수산물(판매중): 신고배 최근 2주 8 + 가격 인하 = 11 · 부사 사과 5(최근 7일 3) = 11 · 한우(사진 없음) 10 ·
  * 제주 감귤 묶음 4(최근 7일 1) = 6 · 오징어 2(최근 7일 2) = 6 · 청매실(12월 제철) 1 / 절임배추 품절 · 숨긴 귤 · 지운 수박.
  * 가공·건강식품: 간장게장 4(최근 7일 4) = 12 · 백명란젓 9(최근 7일 1) = 11 · 캐나다 비타민 6 · 홍삼정 1 + 가격 인하 = 4 · 단백질 쉐이크 0 /
  * 미국 직구 오메가3(해외직구 — 추천에서 뺌) 50.
@@ -162,8 +179,8 @@ async function seedCatalog() {
   await addSales("p-vita", 6);
   await addSales("p-ginseng", 1);
   await addSales("p-direct", 50);
-  // 지난달 판매는 세지 않음
-  await executeSql("INSERT INTO baljuora_sales_lines (id, orderId, saleDate, status, productId, productName, quantity, netQuantity, unitPrice, amount) VALUES ('old-1', 'old-1', '2026-11-28', 'delivered', 'p-shake', 'p-shake', 1, 1, 1, 1)");
+  // 최근 2주(12/7~) 앞 판매는 세지 않음 — 같은 달(12/6)이어도
+  await executeSql("INSERT INTO baljuora_sales_lines (id, orderId, saleDate, status, productId, productName, quantity, netQuantity, unitPrice, amount) VALUES ('old-1', 'old-1', '2026-12-06', 'delivered', 'p-shake', 'p-shake', 1, 1, 1, 1)");
 
   // 가격 인하: 신고배 35,000 → 30,000(12/10) · 홍삼정 50,000 → 45,000(12/12) / 오징어는 올림 · 사과는 30일 전 일이라 빼기
   await addPriceChange("p-pear", 35000, 30000, "2026-12-10T01:00:00.000Z");
@@ -179,8 +196,8 @@ async function saveIssue(issue: Partial<PickIssue> & { id: string; items: PickIs
   return picks.createPickIssue({ title: "", subtitle: "", published: true, ...issue }, "테스트", NOW);
 }
 
-describe("이번 달 추천 상품 공용 규칙", () => {
-  it("묶음 나누기 · 회차 번호 · 입력 검사(같은 상품 · 묶음마다 3개 · 빈 회차) · 가장 최근 게시 회차 · 카톡 문구", () => {
+describe("격주 추천 상품 공용 규칙", () => {
+  it("묶음 나누기 · 회차 번호 · 입력 검사(월요일 · 같은 상품 · 묶음마다 3개 · 빈 회차) · 카톡 문구", () => {
     expect(pickGroupOfCategory("🥕 농산")).toBe("fresh");
     expect(pickGroupOfCategory("🎁 선물세트")).toBe("fresh");
     expect(pickGroupOfCategory("🥩 축산")).toBe("fresh");
@@ -188,30 +205,91 @@ describe("이번 달 추천 상품 공용 규칙", () => {
     expect(pickGroupOfCategory("✈️ 해외 건강식품")).toBe("processed");
     expect(pickGroupOfCategory("🛒 해외직구")).toBeNull();
     expect(pickIssueIdOf(new Date("2026-12-24T16:00:00Z"))).toBe("20261225");
-    expect(pickPagePath("20261225")).toBe("/pick?set=20261225");
+    expect(pickPagePath("20261228")).toBe("/pick?set=20261228");
     expect(pickPagePath("2026-13-01")).toBe("/pick");
 
-    const ok = normalizePickIssueInput({ id: "2026-12-25", title: "  이번 주  추천  ", items: [{ productId: "a", group: "fresh", note: " 산지 직송 " }] }, "20261220");
-    expect(ok).toEqual({ ok: true, value: { id: "20261225", title: "이번 주 추천", subtitle: expect.any(String), items: [{ productId: "a", group: "fresh", note: "산지 직송" }], published: true } });
-    expect(normalizePickIssueInput({ items: [{ productId: "a", group: "processed" }], published: false }, "20261220")).toMatchObject({ ok: true, value: { id: "20261220", published: false } });
-    expect(normalizePickIssueInput({ id: "20261332", items: [{ productId: "a", group: "fresh" }] })).toEqual({ ok: false, message: "회차 날짜를 확인해 주세요(예: 2026-12-25)." });
+    // 날짜를 안 주면 이번 주 월요일(오늘 12/20 일요일 → 12/14)
+    const ok = normalizePickIssueInput({ id: "2026-12-28", title: "  이번 주  추천  ", items: [{ productId: "a", group: "fresh", note: " 산지 직송 " }] }, "20261220");
+    expect(ok).toEqual({ ok: true, value: { id: "20261228", title: "이번 주 추천", subtitle: expect.any(String), items: [{ productId: "a", group: "fresh", note: "산지 직송" }], published: true } });
+    expect(normalizePickIssueInput({ items: [{ productId: "a", group: "processed" }], published: false }, "20261220")).toMatchObject({ ok: true, value: { id: "20261214", published: false } });
+    expect(normalizePickIssueInput({ items: [{ productId: "a", group: "processed" }] }, "20261214")).toMatchObject({ ok: true, value: { id: "20261214" } });
+    // 월요일이 아닌 날은 거절 — 고치는 회차의 지금 번호(격주 전에 만든 회차)는 그대로 둘 수 있음
+    expect(normalizePickIssueInput({ id: "20261225", items: [{ productId: "a", group: "fresh" }] }, "20261220")).toEqual({ ok: false, message: PICK_MONDAY_MESSAGE });
+    expect(normalizePickIssueInput({ id: "20261225", items: [{ productId: "a", group: "fresh" }] }, "20261220", { keepId: "20261225" })).toMatchObject({ ok: true, value: { id: "20261225" } });
+    expect(normalizePickIssueInput({ id: "20261224", items: [{ productId: "a", group: "fresh" }] }, "20261220", { keepId: "20261225" })).toEqual({ ok: false, message: PICK_MONDAY_MESSAGE });
+    expect(normalizePickIssueInput({ id: "20261332", items: [{ productId: "a", group: "fresh" }] })).toEqual({ ok: false, message: "회차 날짜를 확인해 주세요(예: 2026-12-28)." });
     expect(normalizePickIssueInput({ items: [] })).toEqual({ ok: false, message: "추천할 상품을 한 개 이상 골라 주세요." });
     expect(normalizePickIssueInput({ items: [{ productId: "a", group: "fresh" }, { productId: "a", group: "processed" }] })).toEqual({ ok: false, message: "같은 상품을 두 번 골랐어요." });
     expect(normalizePickIssueInput({ items: ["a", "b", "c", "d"].map((productId) => ({ productId, group: "fresh" })) })).toEqual({ ok: false, message: "농·축·수산물은 3개까지 고를 수 있어요." });
     expect(normalizePickIssueInput({ items: [{ productId: "a", group: "meat" }] })).toEqual({ ok: false, message: "추천할 상품을 다시 골라 주세요." });
     expect(normalizePickIssueInput({ items: [{ productId: "a", group: "fresh", note: "가".repeat(61) }] })).toEqual({ ok: false, message: "한 줄 메모는 60자까지 쓸 수 있어요." });
 
-    const issues = [{ id: "20261218", published: true }, { id: "20261224", published: false }, { id: "20261105", published: true }];
-    expect(latestPublishedIssue(issues)?.id).toBe("20261218");
-    expect(latestPublishedIssue(issues, "202611")?.id).toBe("20261105");
-    expect(latestPublishedIssue(issues, "202701")).toBeNull();
-
-    const share = pickShareText({ title: "지금 잘 나가는 상품", month: 12, url: "https://doogofood.site/pick?set=20261225", names: { fresh: ["신고배 7.5kg", "부사 사과 5kg"], processed: ["간장게장 1kg"] } });
-    expect(share).toContain("12월");
+    const share = pickShareText({ title: "지금 잘 나가는 상품", period: pickRoundPeriodText("20261228"), url: "https://doogofood.site/pick?set=20261228", names: { fresh: ["신고배 7.5kg", "부사 사과 5kg"], processed: ["간장게장 1kg"] } });
+    expect(share.split("\n")[0]).toBe("[두고푸드 PICK] 12.28(월) ~ 1.10(일) 추천 상품");
     expect(share).toContain("1. 신고배 7.5kg");
     expect(share).toContain("2. 부사 사과 5kg");
     expect(share).toContain("1. 간장게장 1kg");
-    expect(share.trim().endsWith("https://doogofood.site/pick?set=20261225")).toBe(true);
+    expect(share.trim().endsWith("https://doogofood.site/pick?set=20261228")).toBe(true);
+    // 회차 없이 자동 추천을 보낼 때는 오늘 날짜
+    expect(pickShareText({ title: "t", period: pickDayText("20261225"), url: "u", names: { fresh: ["a"], processed: [] } }).split("\n")[0]).toBe("[두고푸드 PICK] 12.25(금) 추천 상품");
+  });
+
+  it("날짜 계산 · 월요일 · 2주 기간 글자 · 지금 회차(늦게 시작한 것) · 다음 보내는 날 · 새 회차 날짜", () => {
+    expect(pickIdAddDays("20261228", 14)).toBe("20270111");
+    expect(pickIdAddDays("20270101", -1)).toBe("20261231");
+    expect(pickIdAddDays("nope", 1)).toBe("");
+    expect(pickWeekdayOf("20261225")).toBe(5);
+    expect(pickWeekdayOf("20261227")).toBe(0);
+    expect(isPickMonday("20261228")).toBe(true);
+    expect(isPickMonday("20261225")).toBe(false);
+    expect(pickMondayOf("20261227")).toBe("20261221");
+    expect(pickMondayOf("20261221")).toBe("20261221");
+    expect(pickMondayOf("20270101")).toBe("20261228");
+    expect(pickMondayOnOrAfter("20261225")).toBe("20261228");
+    expect(pickMondayOnOrAfter("20261228")).toBe("20261228");
+    expect(pickRoundEnd("20261228")).toBe("20270110");
+    expect(pickDayText("20261228")).toBe("12.28(월)");
+    expect(pickDayText("20261228", "long")).toBe("12월 28일(월)");
+    expect(pickRoundPeriodText("20261228")).toBe("12.28(월) ~ 1.10(일)");
+    expect(pickRoundPeriodText("20261228", "long")).toBe("12월 28일(월) ~ 1월 10일(일)");
+    expect(pickRoundPeriodText("bad")).toBe("");
+    expect(pickDaysBetween("20261225", "20261228")).toBe(3);
+    expect(pickDaysBetween("20261228", "20261225")).toBe(-3);
+    expect(Number.isNaN(pickDaysBetween("x", "20261225"))).toBe(true);
+    // 2주 기간: 시작 월요일 ~ 다음 주 일요일
+    expect(isPickRoundActive("20261214", "20261214")).toBe(true);
+    expect(isPickRoundActive("20261214", "20261227")).toBe(true);
+    expect(isPickRoundActive("20261214", "20261228")).toBe(false);
+    expect(isPickRoundActive("20261214", "20261213")).toBe(false);
+    expect(pickRoundsOverlap("20261214", "20261221")).toBe(true);
+    expect(pickRoundsOverlap("20261214", "20261228")).toBe(false);
+    expect(pickRoundsOverlap("20261228", "20261214")).toBe(false);
+
+    const issues = [
+      { id: "20261228", published: true },
+      { id: "20261221", published: false },
+      { id: "20261214", published: true },
+      { id: "20261207", published: true },
+      { id: "20261130", published: true }
+    ];
+    // 12/25: 12/14 회차(12/14~12/27)가 지금 회차 — 게시 전 12/21은 빼고, 앞날 12/28은 아직
+    expect(activePickRound(issues, "20261225")?.id).toBe("20261214");
+    // 12/20: 12/7과 12/14가 겹치면 늦게 시작한 12/14
+    expect(activePickRound(issues, "20261220")?.id).toBe("20261214");
+    expect(activePickRound(issues, "20261228")?.id).toBe("20261228");
+    expect(activePickRound(issues, "20270111")).toBeNull();
+    expect(activePickRound([{ id: "20261214", published: false }], "20261220")).toBeNull();
+    // 다음 보내는 날 = 지금 회차 시작 + 14일, 지금 회차가 없으면 오늘(월요일) 또는 다음 월요일
+    expect(nextPickRoundStart(issues, "20261225")).toBe("20261228");
+    expect(nextPickRoundStart([], "20261225")).toBe("20261228");
+    expect(nextPickRoundStart([], "20261228")).toBe("20261228");
+    expect(nextPickRoundStart([{ id: "20261221", published: true }], "20261225")).toBe("20270104");
+    // 격주 전에 만든 월요일이 아닌 회차(12/23 수)가 지금 회차면 그 뒤 첫 월요일
+    expect(nextPickRoundStart([{ id: "20261223", published: true }], "20261225")).toBe("20270111");
+    // 새 회차 날짜 = 다음 보내는 날부터 2주씩, 아직 없는 첫 월요일
+    expect(newPickRoundId([], "20261225")).toBe("20261228");
+    expect(newPickRoundId(issues, "20261225")).toBe("20270111");
+    expect(newPickRoundId([{ id: "20261221", published: true }, { id: "20270104", published: false }], "20261225")).toBe("20270118");
   });
 });
 
@@ -219,8 +297,9 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
   it("점수 순 · 사진 있는 상품 · 한 카테고리 2개까지 · 품절/숨김/해외직구 빼기 · 옵션 묶음은 카드 하나 · 까닭(순위·가격 인하·제철)", async () => {
     await seedCatalog();
     const admin = await picks.getPicksAdmin(NOW);
-    expect(admin).toMatchObject({ today: "20261220", month: 12, sales: { monthFrom: "2026-12-01", weekFrom: "2026-12-14", to: "2026-12-20" }, issues: [] });
-    // 신고배(11, 이번 달 8) · 사과(11, 5) · 한우(10) · 감귤 묶음(6, 4) · 오징어(6, 2) · 청매실(1) — 절임배추(품절)·숨긴 귤·지운 수박 없음
+    expect(admin).toMatchObject({ today: "20261220", sales: { twoWeekFrom: "2026-12-07", weekFrom: "2026-12-14", to: "2026-12-20" }, issues: [] });
+    expect(admin).not.toHaveProperty("month");
+    // 신고배(11, 최근 2주 8) · 사과(11, 5) · 한우(10) · 감귤 묶음(6, 4) · 오징어(6, 2) · 청매실(1) — 절임배추(품절)·숨긴 귤·지운 수박 없음
     expect(admin.candidates.fresh.map((item) => item.productId)).toEqual(["p-pear", "p-apple", "p-beef", "p-citrus5", "p-squid", "p-plum"]);
     expect(admin.candidates.processed.map((item) => item.productId)).toEqual(["p-crab", "p-jeot", "p-vita", "p-ginseng", "p-shake"]);
     // 자동 추천: 한우는 사진이 없고 감귤은 농산이 이미 2개 → 오징어 · 가공은 식품 2개 + 해외 건강식품
@@ -229,21 +308,21 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     const citrus = admin.candidates.fresh.find((item) => item.cardKey === "group:g-citrus") as PickCandidate;
     expect(citrus).toMatchObject({
       productId: "p-citrus5", name: "제주 감귤", optionCount: 2, imageUrl: "https://img.example/g-citrus.jpg", categoryName: "🥕 농산",
-      generalPrice: 15000, studentPrice: 14000, status: "on_sale", monthOrders: 4, weekOrders: 1, monthRank: 4, weekRank: 3
+      generalPrice: 15000, studentPrice: 14000, status: "on_sale", twoWeekOrders: 4, weekOrders: 1, twoWeekRank: 4, weekRank: 3
     });
-    expect(citrus.reasons.map((reason) => reason.label)).toEqual(["이번 달 판매 4위", "최근 7일 판매 3위"]);
+    expect(citrus.reasons.map((reason) => reason.label)).toEqual(["최근 2주 판매 4위", "최근 7일 판매 3위"]);
     const pear = admin.candidates.fresh[0];
-    expect(pear).toMatchObject({ monthOrders: 8, weekOrders: 0, monthRank: 2, weekRank: null, previousPrice: 35000, score: 11 });
-    expect(pear.reasons.map((reason) => reason.kind)).toEqual(["month_rank", "price_down"]);
+    expect(pear).toMatchObject({ twoWeekOrders: 8, weekOrders: 0, twoWeekRank: 2, weekRank: null, previousPrice: 35000, score: 11 });
+    expect(pear.reasons.map((reason) => reason.kind)).toEqual(["two_week_rank", "price_down"]);
     const plum = admin.candidates.fresh.find((item) => item.productId === "p-plum")!;
-    expect(plum).toMatchObject({ inSeason: true, monthOrders: 0, score: 1 });
+    expect(plum).toMatchObject({ inSeason: true, twoWeekOrders: 0, score: 1 });
     expect(plum.reasons).toEqual([{ kind: "in_season", label: "12월 제철" }]);
     // 오징어는 가격을 올렸고, 사과는 30일 전 인하라 '가격 인하' 없음
     expect(admin.candidates.fresh.find((item) => item.productId === "p-squid")!.previousPrice).toBeNull();
     expect(admin.candidates.fresh.find((item) => item.productId === "p-apple")!.previousPrice).toBeNull();
-    expect(admin.candidates.processed.find((item) => item.productId === "p-ginseng")).toMatchObject({ previousPrice: 50000, monthOrders: 1, score: 4 });
-    // 지난달 판매(단백질 쉐이크)는 세지 않음
-    expect(admin.candidates.processed.find((item) => item.productId === "p-shake")).toMatchObject({ monthOrders: 0, monthRank: null, reasons: [] });
+    expect(admin.candidates.processed.find((item) => item.productId === "p-ginseng")).toMatchObject({ previousPrice: 50000, twoWeekOrders: 1, score: 4 });
+    // 최근 2주 앞 판매(단백질 쉐이크 12/6)는 세지 않음
+    expect(admin.candidates.processed.find((item) => item.productId === "p-shake")).toMatchObject({ twoWeekOrders: 0, twoWeekRank: null, reasons: [] });
 
     // 상품 찾기: 옵션 이름까지 · 품절도 상태와 함께 · 해외직구는 빼기
     expect((await picks.searchPickCandidates("3kg", NOW)).map((item) => item.cardKey)).toEqual(["group:g-citrus"]);
@@ -256,12 +335,13 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
   it("공개: 회차가 없으면 자동 추천(가격 · 내리기 전 가격 · 쓰는 배송 정책만) · 가격 잠금이면 0", async () => {
     await seedCatalog();
     const view = (await picks.getPublicPicks({ now: NOW })) as View;
-    expect(view).toMatchObject({ mode: "auto", issue: null, requested: null, fallback: false, month: 12, issues: [] });
+    expect(view).toMatchObject({ mode: "auto", issue: null, requested: null, fallback: false, issues: [] });
+    expect(view).not.toHaveProperty("month");
     expect(ids(view, "fresh")).toEqual(["p-pear", "p-apple", "p-squid"]);
     expect(ids(view, "processed")).toEqual(["p-crab", "p-jeot", "p-vita"]);
     expect(itemOf(view, "p-pear")).toMatchObject({ rank: 1, previousPrice: 35000, status: "on_sale", note: "" });
-    expect(itemOf(view, "p-pear").reasons.map((reason) => reason.label)).toEqual(["이번 달 판매 2위", "가격 인하"]);
-    expect(itemOf(view, "p-apple").reasons.map((reason) => reason.label)).toEqual(["이번 달 판매 3위", "최근 7일 판매 1위"]);
+    expect(itemOf(view, "p-pear").reasons.map((reason) => reason.label)).toEqual(["최근 2주 판매 2위", "가격 인하"]);
+    expect(itemOf(view, "p-apple").reasons.map((reason) => reason.label)).toEqual(["최근 2주 판매 3위", "최근 7일 판매 1위"]);
     expect(view.sections.map((section) => section.label)).toEqual(["농·축·수산물", "가공·건강식품"]);
     expect(view.products.map((product) => product.id).sort()).toEqual(["p-apple", "p-crab", "p-jeot", "p-pear", "p-squid", "p-vita"]);
     expect(view.products.find((product) => product.id === "p-pear")).toMatchObject({ generalPrice: 30000, aPrice: 29000 });
@@ -276,14 +356,14 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     expect(view.products.find((product) => product.id === "p-pear")!.generalPrice).toBe(30000);
   });
 
-  it("공개: 이번 달 마지막 게시 회차 · 옵션 묶음 카드(같은 카드 두 번 빼기) · 메모 · 게시 전 회차는 미리보기만 · 지난달 회차 · 모두 숨긴 상품이면 자동", async () => {
+  it("공개: 오늘이 든 게시 회차(2주) · 겹치면 늦게 시작한 회차 · 앞날 회차는 그 월요일부터 · 옵션 묶음 카드 · 메모 · 게시 전 회차는 미리보기만 · 지난 회차 링크 · 모두 숨긴 상품이면 자동", async () => {
     await seedCatalog();
-    await saveIssue({ id: "20261105", title: "11월 추천", items: [{ productId: "p-apple", group: "fresh", note: "" }] });
-    // 11월 회차만 있으면 12월에는 자동 추천(주소 없이)
+    await saveIssue({ id: "20261123", title: "11월 넷째 주 추천", items: [{ productId: "p-apple", group: "fresh", note: "" }] });
+    // 11/23 회차는 12/6에 끝남 → 12/20에는 자동 추천(주소 없이)
     expect((await picks.getPublicPicks({ now: NOW })).mode).toBe("auto");
 
     await saveIssue({
-      id: "20261218",
+      id: "20261207",
       title: "연말 선물 추천",
       items: [
         { productId: "p-citrus3", group: "fresh", note: "새콤달콤 제철 감귤" },
@@ -293,10 +373,12 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
         { productId: "p-shake", group: "processed", note: "" }
       ]
     });
-    await saveIssue({ id: "20261219", title: "준비 중", published: false, items: [{ productId: "p-plum", group: "fresh", note: "" }] });
+    await saveIssue({ id: "20261214", title: "준비 중", published: false, items: [{ productId: "p-plum", group: "fresh", note: "" }] });
+    await saveIssue({ id: "20261221", title: "다음 회차", items: [{ productId: "p-squid", group: "fresh", note: "" }] });
 
+    // 12/20(일): 12/7 회차(12/7~12/20)가 메뉴에 — 게시 전 12/14는 빼고, 앞날 12/21은 아직
     const latest = (await picks.getPublicPicks({ now: NOW })) as View;
-    expect(latest).toMatchObject({ mode: "issue", title: "연말 선물 추천", month: 12, fallback: false, issue: { id: "20261218", published: true } });
+    expect(latest).toMatchObject({ mode: "issue", title: "연말 선물 추천", fallback: false, requested: null, issue: { id: "20261207", published: true } });
     // 감귤 3kg·5kg는 같은 카드 → 하나만, 순번은 다시 1부터
     expect(ids(latest, "fresh")).toEqual(["p-citrus3", "p-beef"]);
     expect(itemOf(latest, "p-citrus3")).toMatchObject({ rank: 1, note: "새콤달콤 제철 감귤" });
@@ -306,40 +388,74 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     // 옵션 묶음이면 옵션 상품 모두 + 묶음
     expect(latest.products.map((product) => product.id).sort()).toEqual(["p-beef", "p-citrus3", "p-citrus5", "p-ginseng", "p-shake"]);
     expect(latest.groups).toMatchObject([{ id: "g-citrus", productIds: ["p-citrus3", "p-citrus5"] }]);
-    // 지난 회차 목록은 게시한 것만(최근 것부터)
-    expect(latest.issues.map((issue) => issue.id)).toEqual(["20261218", "20261105"]);
+    // 지난 회차 목록은 시작한 게시 회차만(최근 것부터) — 앞날 12/21·게시 전 12/14 없음
+    expect(latest.issues.map((issue) => issue.id)).toEqual(["20261207", "20261123"]);
 
-    // 게시 전 회차: 주소로 열면 마지막 게시 회차로(fallback) · 관리자 미리보기만 그 회차
-    const hidden = (await picks.getPublicPicks({ set: "20261219", now: NOW })) as View;
-    expect(hidden).toMatchObject({ requested: "20261219", fallback: true, issue: { id: "20261218" } });
-    const preview = (await picks.getPublicPicks({ set: "20261219", preview: true, now: NOW })) as View;
-    expect(preview).toMatchObject({ requested: "20261219", fallback: false, mode: "issue", issue: { id: "20261219", published: false } });
+    // 앞날 회차도 카톡 링크(?set=)로는 바로 보임 · 12/21(월)부터는 메뉴에도
+    const future = (await picks.getPublicPicks({ set: "20261221", now: NOW })) as View;
+    expect(future).toMatchObject({ mode: "issue", requested: "20261221", fallback: false, issue: { id: "20261221" } });
+    expect(ids(future, "fresh")).toEqual(["p-squid"]);
+    const monday = Date.parse("2026-12-21T03:00:00Z");
+    const nextRound = (await picks.getPublicPicks({ now: monday })) as View;
+    expect(nextRound).toMatchObject({ mode: "issue", issue: { id: "20261221" } });
+    expect(nextRound.issues.map((issue) => issue.id)).toEqual(["20261221", "20261207", "20261123"]);
+
+    // 게시 전 회차: 주소로 열면 메뉴와 같은 회차로(fallback) · 관리자 미리보기만 그 회차
+    const hidden = (await picks.getPublicPicks({ set: "20261214", now: NOW })) as View;
+    expect(hidden).toMatchObject({ requested: "20261214", fallback: true, issue: { id: "20261207" } });
+    const preview = (await picks.getPublicPicks({ set: "20261214", preview: true, now: NOW })) as View;
+    expect(preview).toMatchObject({ requested: "20261214", fallback: false, mode: "issue", issue: { id: "20261214", published: false } });
     expect(ids(preview, "fresh")).toEqual(["p-plum"]);
     expect(itemOf(preview, "p-plum").reasons).toEqual([{ kind: "in_season", label: "12월 제철" }]);
 
-    // 지난달 회차를 주소로 · 잘못된 주소는 이번 달 마지막 게시 회차
-    const november = (await picks.getPublicPicks({ set: "20261105", now: NOW })) as View;
-    expect(november).toMatchObject({ mode: "issue", month: 11, issue: { id: "20261105" }, fallback: false });
-    expect(await picks.getPublicPicks({ set: "abc", now: NOW })).toMatchObject({ requested: null, fallback: true, issue: { id: "20261218" } });
+    // 12/14를 게시하면 12/7과 겹치는 날(12/14~12/20)에는 늦게 시작한 12/14가 메뉴에
+    await picks.setPickIssuePublished("20261214", true, "테스트", NOW);
+    expect(await picks.getPublicPicks({ now: NOW })).toMatchObject({ mode: "issue", issue: { id: "20261214" } });
+    await picks.setPickIssuePublished("20261214", false, "테스트", NOW);
+
+    // 끝난 회차도 주소로는 그 회차 · 잘못된 주소는 메뉴와 같은 회차
+    const november = (await picks.getPublicPicks({ set: "20261123", now: NOW })) as View;
+    expect(november).toMatchObject({ mode: "issue", issue: { id: "20261123" }, fallback: false });
+    expect(await picks.getPublicPicks({ set: "abc", now: NOW })).toMatchObject({ requested: null, fallback: true, issue: { id: "20261207" } });
+    expect(await picks.getPublicPicks({ set: "20261130", now: NOW })).toMatchObject({ requested: "20261130", fallback: true, issue: { id: "20261207" } });
 
     // 모두 숨긴·지운·없는 상품이면 자동 추천으로(fallback)
-    await saveIssue({ id: "20261220", items: [{ productId: "p-hidden", group: "fresh", note: "" }, { productId: "p-gone", group: "fresh", note: "" }, { productId: "nope", group: "processed", note: "" }] });
-    const empty = (await picks.getPublicPicks({ set: "20261220", now: NOW })) as View;
-    expect(empty).toMatchObject({ mode: "auto", fallback: true, issue: null, requested: "20261220" });
+    await saveIssue({ id: "20261130", items: [{ productId: "p-hidden", group: "fresh", note: "" }, { productId: "p-gone", group: "fresh", note: "" }, { productId: "nope", group: "processed", note: "" }] });
+    const empty = (await picks.getPublicPicks({ set: "20261130", now: NOW })) as View;
+    expect(empty).toMatchObject({ mode: "auto", fallback: true, issue: null, requested: "20261130" });
     expect(ids(empty, "fresh")).toEqual(["p-pear", "p-apple", "p-squid"]);
 
     // 관리자 화면: 회차 상품 요약(숨김·지운 상품도 이름으로)
     const admin = (await picks.getPicksAdmin(NOW)) as PickAdminView;
-    expect(admin.issues.map((issue) => issue.id)).toEqual(["20261220", "20261219", "20261218", "20261105"]);
+    expect(admin.issues.map((issue) => issue.id)).toEqual(["20261221", "20261214", "20261207", "20261130", "20261123"]);
     expect(admin.products["p-hidden"]).toMatchObject({ name: "숨긴 귤 5kg", status: "hidden", group: "fresh" });
     expect(admin.products["p-gone"]).toMatchObject({ name: "지운 수박 8kg", status: "hidden" });
     expect(admin.products["nope"]).toMatchObject({ name: "지운 상품", status: "hidden", group: null });
     expect(admin.products["p-citrus3"]).toMatchObject({ name: "제주 감귤", optionCount: 2, status: "on_sale", group: "fresh" });
   });
+
+  it("격주 전에 만든 월요일이 아닌 회차: 메뉴·주소 그대로 · 날짜를 두면 고치기 · 다른 월요일이 아닌 날로는 못 옮김 · 월요일로 옮기기", async () => {
+    await seedCatalog();
+    // 예전(이번 달 추천) 모양으로 저장된 회차 — 12/16(수) 시작
+    const legacy = { id: "20261216", title: "예전 회차", subtitle: "", items: [{ productId: "p-pear", group: "fresh", note: "" }], published: true, createdAt: "2026-12-16T00:00:00.000Z", updatedAt: "2026-12-16T00:00:00.000Z", publishedAt: "2026-12-16T00:00:00.000Z", updatedBy: "예전" };
+    await executeSql("INSERT INTO baljuora_sync_store (key, value, updatedAt) VALUES (?, ?, ?)", [picks.MONTHLY_PICKS_KEY, JSON.stringify({ issues: [legacy] }), "2026-12-16T00:00:00.000Z"]);
+    picks.resetMonthlyPicksForTest();
+
+    // 12/16 ~ 12/29가 기간 — 12/20 메뉴에 보이고 주소로도
+    expect(await picks.getPublicPicks({ now: NOW })).toMatchObject({ mode: "issue", issue: { id: "20261216" } });
+    expect(await picks.getPublicPicks({ set: "20261216", now: NOW })).toMatchObject({ mode: "issue", fallback: false });
+
+    const kept = await picks.updatePickIssue("20261216", { title: "고친 예전 회차", items: [{ productId: "p-apple", group: "fresh" }] }, "테스트", NOW);
+    expect(kept).toMatchObject({ id: "20261216", title: "고친 예전 회차", items: [{ productId: "p-apple" }], published: true, publishedAt: "2026-12-16T00:00:00.000Z" });
+    await expect(picks.updatePickIssue("20261216", { id: "20261217", items: [{ productId: "p-apple", group: "fresh" }] }, "테스트", NOW)).rejects.toMatchObject({ status: 400, message: PICK_MONDAY_MESSAGE });
+    const moved = await picks.updatePickIssue("20261216", { id: "2026-12-14", items: [{ productId: "p-apple", group: "fresh" }] }, "테스트", NOW);
+    expect(moved).toMatchObject({ id: "20261214", published: true, publishedAt: "2026-12-16T00:00:00.000Z" });
+    expect((await picks.getPicksAdmin(NOW)).issues.map((issue) => issue.id)).toEqual(["20261214"]);
+  });
 });
 
 describe("추천 상품 API(관리자 회차 · 공개)", () => {
-  it("관리자만 · 만들기 201 · 같은 날짜 409 · 검사 400 · 고치기(날짜 바꾸기) · 게시 켜기/끄기 · 지우기 · 후보 찾기 · 공개 단가표 바뀜 표시 그대로", async () => {
+  it("관리자만 · 만들기 201(날짜를 안 주면 이번 주 월요일) · 같은 월요일 409 · 월요일이 아니면 400 · 검사 400 · 고치기(날짜 바꾸기) · 게시 켜기/끄기 · 지우기 · 후보 찾기 · 공개 단가표 바뀜 표시 그대로", async () => {
     await seedCatalog();
     await openSellerGates();
     expect((await app.fetch(new Request("http://localhost/api/catalog/admin/picks"))).status).toBe(401);
@@ -348,7 +464,8 @@ describe("추천 상품 API(관리자 회차 · 공개)", () => {
 
     const token = await adminToken();
     const versionBefore = await json<{ version: string | null }>(await app.fetch(new Request("http://localhost/api/catalog/version")));
-    const today = pickIssueIdOf();
+    // 시험은 실제 오늘 날짜로 — 날짜를 안 주면 이번 주 월요일 회차
+    const monday = pickMondayOf(pickIssueIdOf());
 
     const bad = await call(token, "/api/catalog/admin/picks", "POST", { items: [] });
     expect(bad.status).toBe(400);
@@ -364,38 +481,48 @@ describe("추천 상품 API(관리자 회차 · 공개)", () => {
     });
     expect(created.status).toBe(201);
     const issue = (await json<{ issue: PickIssue }>(created)).data.issue;
-    expect(issue).toMatchObject({ id: today, title: "이번 주 두고푸드 PICK", published: true, updatedBy: "Test User", items: [{ productId: "p-pear", group: "fresh", note: "당도 좋아요" }, { productId: "p-crab", group: "processed", note: "" }] });
+    expect(issue).toMatchObject({ id: monday, title: "이번 주 두고푸드 PICK", published: true, updatedBy: "Test User", items: [{ productId: "p-pear", group: "fresh", note: "당도 좋아요" }, { productId: "p-crab", group: "processed", note: "" }] });
     expect(issue.publishedAt).toBeTruthy();
     const again = await call(token, "/api/catalog/admin/picks", "POST", { items: [{ productId: "p-pear", group: "fresh" }] });
     expect(again.status).toBe(409);
+    expect((await json(again)).error?.message).toBe("같은 월요일에 시작하는 회차가 이미 있어요. 그 회차를 고치거나 다른 월요일을 골라 주세요.");
 
-    // 다른 날짜 회차(게시 전)
-    const draft = await call(token, "/api/catalog/admin/picks", "POST", { id: "2026-11-01", published: false, items: [{ productId: "p-apple", group: "fresh" }] });
+    // 회차는 월요일에 시작 — 일요일(11/1)은 거절
+    const sunday = await call(token, "/api/catalog/admin/picks", "POST", { id: "2026-11-01", published: false, items: [{ productId: "p-apple", group: "fresh" }] });
+    expect(sunday.status).toBe(400);
+    expect((await json(sunday)).error?.message).toBe(PICK_MONDAY_MESSAGE);
+    // 다른 월요일 회차(게시 전)
+    const draft = await call(token, "/api/catalog/admin/picks", "POST", { id: "2026-11-02", published: false, items: [{ productId: "p-apple", group: "fresh" }] });
     expect(draft.status).toBe(201);
-    expect((await json<{ issue: PickIssue }>(draft)).data.issue).toMatchObject({ id: "20261101", published: false, publishedAt: null });
+    expect((await json<{ issue: PickIssue }>(draft)).data.issue).toMatchObject({ id: "20261102", published: false, publishedAt: null });
 
-    // 고치기: 게시 끄기 → publishedAt 없음 · 날짜를 이미 있는 회차로 바꾸면 409
-    const edited = await call(token, `/api/catalog/admin/picks/${today}`, "PUT", { title: "고친 제목", published: false, items: [{ productId: "p-apple", group: "fresh" }] });
+    // 고치기: 게시 끄기 → publishedAt 없음 · 날짜를 이미 있는 회차로 바꾸면 409 · 월요일이 아닌 날로 옮기면 400
+    const edited = await call(token, `/api/catalog/admin/picks/${monday}`, "PUT", { title: "고친 제목", published: false, items: [{ productId: "p-apple", group: "fresh" }] });
     expect(edited.status).toBe(200);
-    expect((await json<{ issue: PickIssue }>(edited)).data.issue).toMatchObject({ id: today, title: "고친 제목", published: false, publishedAt: null, items: [{ productId: "p-apple" }] });
-    expect((await call(token, `/api/catalog/admin/picks/${today}`, "PUT", { id: "20261101", items: [{ productId: "p-apple", group: "fresh" }] })).status).toBe(409);
-    expect((await call(token, "/api/catalog/admin/picks/20990101", "PUT", { items: [{ productId: "p-apple", group: "fresh" }] })).status).toBe(404);
+    expect((await json<{ issue: PickIssue }>(edited)).data.issue).toMatchObject({ id: monday, title: "고친 제목", published: false, publishedAt: null, items: [{ productId: "p-apple" }] });
+    const clash = await call(token, `/api/catalog/admin/picks/${monday}`, "PUT", { id: "20261102", items: [{ productId: "p-apple", group: "fresh" }] });
+    expect(clash.status).toBe(409);
+    expect((await json(clash)).error?.message).toBe("같은 월요일에 시작하는 회차가 이미 있어요. 다른 월요일을 골라 주세요.");
+    const notMonday = await call(token, `/api/catalog/admin/picks/${monday}`, "PUT", { id: pickIdAddDays(monday, 2), items: [{ productId: "p-apple", group: "fresh" }] });
+    expect(notMonday.status).toBe(400);
+    expect((await json(notMonday)).error?.message).toBe(PICK_MONDAY_MESSAGE);
+    expect((await call(token, "/api/catalog/admin/picks/20990105", "PUT", { items: [{ productId: "p-apple", group: "fresh" }] })).status).toBe(404);
 
     // 게시 켜기
-    expect((await call(token, `/api/catalog/admin/picks/${today}/published`, "PUT", { published: "yes" })).status).toBe(400);
-    const published = await call(token, `/api/catalog/admin/picks/${today}/published`, "PUT", { published: true });
+    expect((await call(token, `/api/catalog/admin/picks/${monday}/published`, "PUT", { published: "yes" })).status).toBe(400);
+    const published = await call(token, `/api/catalog/admin/picks/${monday}/published`, "PUT", { published: true });
     expect((await json<{ issue: PickIssue }>(published)).data.issue).toMatchObject({ published: true, publishedAt: expect.any(String) });
 
     // 목록 · 후보 찾기
     const listed = await json<PickAdminView>(await call(token, "/api/catalog/admin/picks"));
-    expect(listed.data.issues.map((item) => item.id)).toEqual([today, "20261101"]);
+    expect(listed.data.issues.map((item) => item.id)).toEqual([monday, "20261102"]);
     expect(listed.data.candidates.fresh.length).toBeGreaterThan(0);
     const found = await json<{ items: PickCandidate[] }>(await call(token, `/api/catalog/admin/picks/candidates?q=${encodeURIComponent("감귤")}`));
     expect(found.data.items.map((item) => item.cardKey)).toEqual(["group:g-citrus"]);
 
     // 지우기
-    expect((await call(token, "/api/catalog/admin/picks/20261101", "DELETE")).status).toBe(200);
-    expect((await call(token, "/api/catalog/admin/picks/20261101", "DELETE")).status).toBe(404);
+    expect((await call(token, "/api/catalog/admin/picks/20261102", "DELETE")).status).toBe(200);
+    expect((await call(token, "/api/catalog/admin/picks/20261102", "DELETE")).status).toBe(404);
 
     const versionAfter = await json<{ version: string | null }>(await app.fetch(new Request("http://localhost/api/catalog/version")));
     expect(versionAfter.data.version).toBe(versionBefore.data.version);
@@ -404,8 +531,10 @@ describe("추천 상품 API(관리자 회차 · 공개)", () => {
   it("공개 /api/catalog/picks: 손님은 가격 잠금(0 · 앞단 재사용 끔) · 잠금을 끄면 가격 · 게시 전 회차 미리보기는 관리자만", async () => {
     await seedCatalog();
     const token = await adminToken();
-    const today = pickIssueIdOf();
-    await call(token, "/api/catalog/admin/picks", "POST", { id: today, items: [{ productId: "p-pear", group: "fresh" }, { productId: "p-jeot", group: "processed", note: "밥도둑" }] });
+    // 이번 주 월요일 회차 = 오늘이 든 회차(2주)
+    const monday = pickMondayOf(pickIssueIdOf());
+    const createdRes = await call(token, "/api/catalog/admin/picks", "POST", { id: monday, items: [{ productId: "p-pear", group: "fresh" }, { productId: "p-jeot", group: "processed", note: "밥도둑" }] });
+    expect(createdRes.status).toBe(201);
     const draftId = "20261102";
     await call(token, "/api/catalog/admin/picks", "POST", { id: draftId, published: false, items: [{ productId: "p-squid", group: "fresh" }] });
 
@@ -414,7 +543,7 @@ describe("추천 상품 API(관리자 회차 · 공개)", () => {
     expect(guest.status).toBe(200);
     expect(guest.headers.get("cache-control")).toBe("private, no-store");
     const guestView = (await json<View>(guest)).data;
-    expect(guestView).toMatchObject({ mode: "issue", pricesLocked: true, issue: { id: today } });
+    expect(guestView).toMatchObject({ mode: "issue", pricesLocked: true, issue: { id: monday } });
     expect(ids(guestView, "processed")).toEqual(["p-jeot"]);
     expect(itemOf(guestView, "p-jeot").note).toBe("밥도둑");
     expect(guestView.products.every((product) => product.generalPrice === 0 && product.aPrice === 0)).toBe(true);
@@ -431,10 +560,10 @@ describe("추천 상품 API(관리자 회차 · 공개)", () => {
     expect(openView.pricesLocked).toBeUndefined();
     expect(openView.products.find((product) => product.id === "p-jeot")!.generalPrice).toBe(18000);
 
-    // 게시 전 회차: 손님 미리보기는 무시(마지막 게시 회차) · 관리자는 그 회차 + 재사용 끔
+    // 게시 전 회차: 손님 미리보기는 무시(지금 회차) · 관리자는 그 회차 + 재사용 끔
     const guestPreview = (await json<View>(await app.fetch(new Request(`http://localhost/api/catalog/picks?set=${draftId}&preview=1`)))).data;
     expect(guestPreview).toMatchObject({ requested: draftId, fallback: true });
-    expect(guestPreview.issue?.id).not.toBe(draftId);
+    expect(guestPreview.issue?.id).toBe(monday);
     const adminPreviewRes = await call(token, `/api/catalog/picks?set=${draftId}&preview=1`);
     expect(adminPreviewRes.headers.get("cache-control")).toBe("private, no-store");
     const adminPreview = (await json<View>(adminPreviewRes)).data;

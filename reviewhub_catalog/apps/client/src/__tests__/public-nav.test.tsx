@@ -53,10 +53,10 @@ async function renderHeader(path = "/") {
 const visibleLinks = (root: HTMLElement) => within(root).getAllByRole("link").map((link) => link.textContent?.trim());
 
 describe("위 메뉴 구성(lib/public-menu)", () => {
-  it("위탁셀러가 매일 보는 네 칸 · 판매 도구 다섯 개(맨 앞 이번 달 추천 상품) · 공급사 세 개 + 공식홈페이지", () => {
+  it("위탁셀러가 매일 보는 네 칸 · 판매 도구 다섯 개(맨 앞 격주 추천 상품) · 공급사 세 개 + 공식홈페이지", () => {
     expect(PUBLIC_MAIN_LINKS.map((item) => item.label)).toEqual(["단가표", "신규상품", "가격·품절", "키워드 분석"]);
     expect(PUBLIC_SELLER_TOOLS.items.map((item) => [item.label, item.to])).toEqual([
-      ["이번 달 추천 상품", "/pick"],
+      ["격주 추천 상품", "/pick"],
       ["백과사전", "/encyclopedia"],
       ["마진계산기", "/margin"],
       ["소싱 요청", "/sourcing"],
@@ -69,7 +69,7 @@ describe("위 메뉴 구성(lib/public-menu)", () => {
     ]);
     expect(PUBLIC_SUPPLIER_MENU.footer?.href).toBe("https://www.doogofood.com/");
     expect(PUBLIC_MORE_SECTIONS.map((section) => [section.title, section.items.map((item) => item.label)])).toEqual([
-      ["위탁셀러 판매 도구", ["이번 달 추천 상품", "백과사전", "마진계산기", "소싱 요청", "위탁셀러 사용방법"]],
+      ["위탁셀러 판매 도구", ["격주 추천 상품", "백과사전", "마진계산기", "소싱 요청", "위탁셀러 사용방법"]],
       ["안내", ["공지사항", "1:1 톡상담", "공식홈페이지"]],
       ["공급사(입점 업체)", ["공급사 센터 로그인", "입점 신청", "공급사 사용방법"]]
     ]);
@@ -126,7 +126,7 @@ describe("위 줄 화면(PublicHeader)", () => {
     expect(panel.hidden).toBe(false);
     expect(within(panel).getByText("위탁셀러 판매 도구")).toBeTruthy();
     expect(within(panel).getAllByRole("link").map((link) => [link.querySelector("b")?.textContent, link.getAttribute("href")])).toEqual([
-      ["이번 달 추천 상품", "/pick"],
+      ["격주 추천 상품", "/pick"],
       ["백과사전", "/encyclopedia"],
       ["마진계산기", "/margin"],
       ["소싱 요청", "/sourcing"],

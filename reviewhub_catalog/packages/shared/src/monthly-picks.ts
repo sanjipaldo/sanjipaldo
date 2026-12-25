@@ -1,9 +1,10 @@
-// 이번 달 추천 상품(2026-12-25 관리자 요청 — "JBTM PICK처럼 두고푸드 DB센터에도 '이번 달 추천 상품'. 오픈채팅 단톡방에
-// 일주일에 한 번 카톡으로 링크를 보내면, 누르면 지금 가장 좋은 가격으로 가장 잘 팔리는·이번 달 가장 잘 팔리는 상품을
-// 농·축·수산물 3개 + 가공·건강식품 3개로 보여 주게").
-// - 회차(issue) = 카톡으로 보낼 때마다 하나, 주소 /pick?set=YYYYMMDD. 관리자가 상품과 한 줄 메모를 고르고 게시합니다.
-// - 회차에는 상품 id·메모만 저장하고 가격·품절·사진·추천 까닭(이번 달 판매 순위 등)은 열 때마다 지금 값으로 보여 줍니다.
-// - /pick(메뉴)은 이번 달에 게시한 가장 최근 회차, 없으면 지금 판매로 고른 자동 추천을 보여 줍니다.
+// 격주 추천 상품(2026-12-25 관리자 요청 — "JBTM PICK처럼 두고푸드 DB센터에도 추천 상품. 오픈채팅 단톡방에 카톡으로 링크를
+// 보내면, 누르면 지금 가장 좋은 가격으로 가장 잘 팔리는 상품을 농·축·수산물 3개 + 가공·건강식품 3개로 보여 주게" → 같은 날
+// 두 번째 요청 "격주 단위로 — 2주 단위로 메시지를 (매주) 월요일에 보내게").
+// - 회차(issue) = 2주에 한 번 월요일에 카톡으로 보내는 추천 하나. 회차 번호 = 시작 월요일 날짜(YYYYMMDD), 주소 /pick?set=YYYYMMDD.
+//   회차는 그 월요일부터 다음 주 일요일까지 14일(PICK_ROUND_DAYS) 동안 추천 메뉴에 보입니다.
+// - 회차에는 상품 id·메모만 저장하고 가격·품절·사진·추천 까닭(최근 2주 판매 순위 등)은 열 때마다 지금 값으로 보여 줍니다.
+// - /pick(메뉴)은 오늘이 들어 있는 게시 회차(activePickRound), 없으면 최근 2주 판매로 고른 자동 추천을 보여 줍니다.
 import { plainCategoryName, type SupplyStatus } from "./supply-status";
 
 export type PickGroupKey = "fresh" | "processed";
@@ -71,9 +72,104 @@ export function pickIssueDateText(id: string) {
   return `${id.slice(0, 4)}년 ${Number(id.slice(4, 6))}월 ${Number(id.slice(6, 8))}일`;
 }
 
-/** 20261225 → 12 */
-export function pickIssueMonth(id: string) {
-  return isPickIssueId(id) ? Number(id.slice(4, 6)) : 0;
+// ── 격주 회차(월요일 시작 2주) ───────────────────────────────────────
+export const PICK_ROUND_DAYS = 14;
+export const PICK_MONDAY_MESSAGE = "회차는 월요일에 시작해요. 월요일 날짜를 골라 주세요(예: 2026-12-28).";
+const DAY_MS = 86_400_000;
+const WEEKDAY_NAMES = ["일", "월", "화", "수", "목", "금", "토"];
+
+function idTime(id: string) {
+  return Date.UTC(Number(id.slice(0, 4)), Number(id.slice(4, 6)) - 1, Number(id.slice(6, 8)));
+}
+
+function idOfTime(time: number) {
+  const date = new Date(time);
+  return `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, "0")}${String(date.getUTCDate()).padStart(2, "0")}`;
+}
+
+/** 20261228 + 14 → 20270111(잘못된 번호면 "") */
+export function pickIdAddDays(id: string, days: number) {
+  return isPickIssueId(id) ? idOfTime(idTime(id) + days * DAY_MS) : "";
+}
+
+/** 0 = 일요일, 1 = 월요일 … 6 = 토요일(잘못된 번호면 -1) */
+export function pickWeekdayOf(id: string) {
+  return isPickIssueId(id) ? new Date(idTime(id)).getUTCDay() : -1;
+}
+
+export function isPickMonday(id: string) {
+  return pickWeekdayOf(id) === 1;
+}
+
+/** 그날이 든 주의 월요일(그날이 월요일이면 그날) */
+export function pickMondayOf(id: string) {
+  const weekday = pickWeekdayOf(id);
+  return weekday < 0 ? "" : pickIdAddDays(id, -((weekday + 6) % 7));
+}
+
+/** 그날 또는 그 뒤 첫 월요일 */
+export function pickMondayOnOrAfter(id: string) {
+  const weekday = pickWeekdayOf(id);
+  return weekday < 0 ? "" : pickIdAddDays(id, (8 - weekday) % 7);
+}
+
+/** from → to 날 수(같은 날 0, 지난날이면 음수, 잘못된 번호면 NaN) */
+export function pickDaysBetween(from: string, to: string) {
+  return isPickIssueId(from) && isPickIssueId(to) ? Math.round((idTime(to) - idTime(from)) / DAY_MS) : Number.NaN;
+}
+
+/** 두 회차 기간(각 2주)이 겹치는지 */
+export function pickRoundsOverlap(a: string, b: string) {
+  return isPickIssueId(a) && isPickIssueId(b) && a <= pickIdAddDays(b, PICK_ROUND_DAYS - 1) && b <= pickIdAddDays(a, PICK_ROUND_DAYS - 1);
+}
+
+/** 회차 마지막 날(시작 월요일 + 13일 = 다음 주 일요일) */
+export function pickRoundEnd(id: string) {
+  return pickIdAddDays(id, PICK_ROUND_DAYS - 1);
+}
+
+/** 20261228 → short "12.28(월)" · long "12월 28일(월)" */
+export function pickDayText(id: string, style: "short" | "long" = "short") {
+  if (!isPickIssueId(id)) return "";
+  const month = Number(id.slice(4, 6));
+  const day = Number(id.slice(6, 8));
+  const weekday = WEEKDAY_NAMES[pickWeekdayOf(id)];
+  return style === "long" ? `${month}월 ${day}일(${weekday})` : `${month}.${day}(${weekday})`;
+}
+
+/** 회차 기간: short "12.28(월) ~ 1.10(일)" · long "12월 28일(월) ~ 1월 10일(일)" */
+export function pickRoundPeriodText(id: string, style: "short" | "long" = "short") {
+  if (!isPickIssueId(id)) return "";
+  return `${pickDayText(id, style)} ~ ${pickDayText(pickRoundEnd(id), style)}`;
+}
+
+/** 오늘이 그 회차 기간(시작 월요일 ~ 다음 주 일요일) 안인지 */
+export function isPickRoundActive(id: string, today: string) {
+  return isPickIssueId(id) && isPickIssueId(today) && id <= today && today <= pickRoundEnd(id);
+}
+
+/** 오늘 추천 메뉴에 보일 회차 = 기간 안 게시 회차 중 가장 늦게 시작한 것(앞날 회차는 시작일부터) */
+export function activePickRound<T extends Pick<PickIssue, "id" | "published">>(issues: T[], today: string): T | null {
+  let best: T | null = null;
+  for (const issue of issues) {
+    if (!issue.published || !isPickRoundActive(issue.id, today)) continue;
+    if (!best || issue.id > best.id) best = issue;
+  }
+  return best;
+}
+
+/** 다음에 보낼 월요일 = 지금 회차 시작 + 14일(지금 회차가 없으면 오늘 또는 다음 월요일) */
+export function nextPickRoundStart<T extends Pick<PickIssue, "id" | "published">>(issues: T[], today: string) {
+  const active = activePickRound(issues, today);
+  return pickMondayOnOrAfter(active ? pickIdAddDays(active.id, PICK_ROUND_DAYS) : today);
+}
+
+/** 새 회차 기본 날짜 = 다음에 보낼 월요일부터 2주씩, 아직 회차가 없는 첫 월요일 */
+export function newPickRoundId<T extends Pick<PickIssue, "id" | "published">>(issues: T[], today: string) {
+  const taken = new Set(issues.map((issue) => issue.id));
+  let id = nextPickRoundStart(issues, today);
+  for (let guard = 0; guard < PICK_ISSUE_LIMIT && taken.has(id); guard += 1) id = pickIdAddDays(id, PICK_ROUND_DAYS);
+  return id;
 }
 
 export function pickPagePath(id?: string | null) {
@@ -97,12 +193,16 @@ function text(value: unknown, limit: number) {
 
 export type PickIssueCheck = { ok: true; value: PickIssueValue } | { ok: false; message: string };
 
-/** 관리자가 보낸 회차 정리·검사(같은 상품 두 번 · 묶음마다 3개 넘음 · 상품 없음은 거절) */
-export function normalizePickIssueInput(input: unknown, today: string = pickIssueIdOf()): PickIssueCheck {
+/**
+ * 관리자가 보낸 회차 정리·검사(같은 상품 두 번 · 묶음마다 3개 넘음 · 상품 없음 · 월요일이 아닌 날은 거절).
+ * 날짜를 안 주면 이번 주 월요일. keepId = 고치는 회차의 지금 번호 — 격주 전에 만든 월요일이 아닌 회차도 날짜를 바꾸지 않으면 그대로 둡니다.
+ */
+export function normalizePickIssueInput(input: unknown, today: string = pickIssueIdOf(), options: { keepId?: string | null } = {}): PickIssueCheck {
   if (!input || typeof input !== "object") return { ok: false, message: "추천 내용을 확인해 주세요." };
   const raw = input as Record<string, unknown>;
-  const id = raw.id === undefined || raw.id === null || raw.id === "" ? today : String(raw.id).replace(/-/g, "").trim();
-  if (!isPickIssueId(id)) return { ok: false, message: "회차 날짜를 확인해 주세요(예: 2026-12-25)." };
+  const id = raw.id === undefined || raw.id === null || raw.id === "" ? pickMondayOf(today) : String(raw.id).replace(/-/g, "").trim();
+  if (!isPickIssueId(id)) return { ok: false, message: "회차 날짜를 확인해 주세요(예: 2026-12-28)." };
+  if (!isPickMonday(id) && id !== options.keepId) return { ok: false, message: PICK_MONDAY_MESSAGE };
   if (typeof raw.title === "string" && raw.title.trim().length > PICK_TITLE_MAX) return { ok: false, message: `제목은 ${PICK_TITLE_MAX}자까지 쓸 수 있어요.` };
   if (typeof raw.subtitle === "string" && raw.subtitle.trim().length > PICK_SUBTITLE_MAX) return { ok: false, message: `소개 글은 ${PICK_SUBTITLE_MAX}자까지 쓸 수 있어요.` };
   if (!Array.isArray(raw.items)) return { ok: false, message: "추천할 상품을 골라 주세요." };
@@ -135,25 +235,14 @@ export function normalizePickIssueInput(input: unknown, today: string = pickIssu
   };
 }
 
-/** 게시한 회차 중 가장 최근(번호가 큰) 것. month("YYYYMM")를 주면 그 달 회차만 */
-export function latestPublishedIssue<T extends Pick<PickIssue, "id" | "published">>(issues: T[], month?: string): T | null {
-  let best: T | null = null;
-  for (const issue of issues) {
-    if (!issue.published) continue;
-    if (month && !issue.id.startsWith(month)) continue;
-    if (!best || issue.id > best.id) best = issue;
-  }
-  return best;
-}
-
 // ── 추천 까닭(열 때마다 지금 판매로) ──────────────────────────────────
-export type PickReasonKind = "month_rank" | "week_rank" | "price_down" | "in_season";
+export type PickReasonKind = "two_week_rank" | "week_rank" | "price_down" | "in_season";
 export type PickReason = { kind: PickReasonKind; label: string };
 // 순위 표시는 묶음 안 10위까지만
 export const PICK_RANK_LABEL_LIMIT = 10;
 
 export function pickReasonLabel(kind: PickReasonKind, value = 0) {
-  if (kind === "month_rank") return `이번 달 판매 ${value}위`;
+  if (kind === "two_week_rank") return `최근 2주 판매 ${value}위`;
   if (kind === "week_rank") return `최근 7일 판매 ${value}위`;
   if (kind === "price_down") return "가격 인하";
   return `${value}월 제철`;
@@ -182,7 +271,6 @@ export type PublicPicksView<TProduct = unknown, TGroup = unknown, TCategory = un
   title: string;
   subtitle: string;
   generatedAt: string;
-  month: number;
   sections: PublicPickSection[];
   products: TProduct[];
   groups: TGroup[];
@@ -205,10 +293,11 @@ export type PickCandidate = {
   generalPrice: number;
   studentPrice: number;
   status: SupplyStatus;
-  monthOrders: number;
-  monthQuantity: number;
+  // 최근 2주(오늘 포함 14일) · 최근 7일 판매
+  twoWeekOrders: number;
+  twoWeekQuantity: number;
   weekOrders: number;
-  monthRank: number | null;
+  twoWeekRank: number | null;
   weekRank: number | null;
   previousPrice: number | null;
   inSeason: boolean;
@@ -233,14 +322,13 @@ export type PickAdminView = {
   candidates: Record<PickGroupKey, PickCandidate[]>;
   auto: Record<PickGroupKey, string[]>;
   today: string;
-  month: number;
   generatedAt: string;
-  sales: { monthFrom: string; weekFrom: string; to: string };
+  sales: { twoWeekFrom: string; weekFrom: string; to: string };
 };
 
-/** 카톡 단톡방에 붙여 넣을 글(상품 이름 + 링크). names는 묶음 순서대로 */
-export function pickShareText(input: { title: string; month: number; url: string; names: Record<PickGroupKey, string[]> }) {
-  const lines = [`[두고푸드 PICK] ${input.month}월 추천 상품`, input.title];
+/** 카톡 단톡방에 붙여 넣을 글(상품 이름 + 링크). period = 회차 기간("12.28(월) ~ 1.10(일)") 또는 오늘("12.25(금)"), names는 묶음 순서대로 */
+export function pickShareText(input: { title: string; period: string; url: string; names: Record<PickGroupKey, string[]> }) {
+  const lines = [`[두고푸드 PICK] ${input.period} 추천 상품`, input.title];
   for (const key of PICK_GROUP_KEYS) {
     const names = input.names[key].filter(Boolean);
     if (names.length === 0) continue;

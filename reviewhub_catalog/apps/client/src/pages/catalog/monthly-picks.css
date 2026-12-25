@@ -1,4 +1,4 @@
-/* 이번 달 추천 상품(/pick, 2026-12-25). MonthlyPicks.tsx가 불러올 때만 함께 받습니다(지연 로드).
+/* 격주 추천 상품(/pick, 2026-12-25 — 같은 날 '이번 달'에서 '월요일 시작 2주 회차'로). MonthlyPicks.tsx가 불러올 때만 함께 받습니다(지연 로드).
    두고푸드 색: 짙은 초록 #163300 · 연두 #9fe870 · 초록 #159565. PC 3칸 → 태블릿 2칸 → 휴대폰 1칸.
    다크 모드는 자동 다크 규칙(postcss-doogo-dark)이 만들고, 머리 칸(짙은 초록 판)만 아래 html[data-theme="dark"]에서 직접 고릅니다. */
 
@@ -58,7 +58,7 @@
 .pk-card-body { display: flex; flex: 1; flex-direction: column; gap: 10px; padding: 16px 18px 18px; }
 .pk-reasons { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .pk-reasons li { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; }
-.pk-reasons li.is-month_rank { color: #7a4f00; background: #fff1cc; }
+.pk-reasons li.is-two_week_rank { color: #7a4f00; background: #fff1cc; }
 .pk-reasons li.is-week_rank { color: #a93a0b; background: #ffe7dc; }
 .pk-reasons li.is-price_down { color: #0b5cad; background: #e3effd; }
 .pk-reasons li.is-in_season { color: #2f6b12; background: #e4f5d8; }

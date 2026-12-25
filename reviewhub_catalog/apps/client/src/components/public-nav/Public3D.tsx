@@ -47,7 +47,7 @@ export const PUBLIC_3D_NAMES = [
   "herb",
   "honey-pot",
   "blueberries",
-  // 판매 도구 ▾ '이번 달 추천 상품'(2026-12-25)
+  // 판매 도구 ▾ '격주 추천 상품'(2026-12-25)
   "trophy"
 ] as const;
 

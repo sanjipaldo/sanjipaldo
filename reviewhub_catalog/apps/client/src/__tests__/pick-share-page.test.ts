@@ -1,4 +1,4 @@
-// 이번 달 추천 상품(/pick) 카카오톡 링크 미리보기 페이지(2026-12-25).
+// 격주 추천 상품(/pick) 카카오톡 링크 미리보기 페이지(2026-12-25).
 // 빌드 때 index.html → pick.html(머리글만 바꿈, scripts/pick-share-page.mjs) · vercel.json /pick → /pick.html · og 그림 1200×630.
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -32,7 +32,7 @@ function jpegSize(bytes: Buffer) {
   throw new Error("JPEG 크기 칸을 찾지 못함");
 }
 
-describe("이번 달 추천 상품 카카오톡 미리보기(pick.html)", () => {
+describe("격주 추천 상품 카카오톡 미리보기(pick.html)", () => {
   const page = pickSharePage(indexHtml);
 
   it("index.html의 머리글을 모두 찾아 바꾼다(빠진 것 없음)", () => {
@@ -46,14 +46,17 @@ describe("이번 달 추천 상품 카카오톡 미리보기(pick.html)", () => 
   it("og·트위터 머리글은 추천 상품용(그림 1200×630)", () => {
     expect(metaContent(page.html, "property", "og:title")).toBe(PICK_SHARE.title);
     expect(metaContent(page.html, "property", "og:description")).toBe(PICK_SHARE.description);
-    expect(metaContent(page.html, "property", "og:image")).toBe("https://doogofood.site/og-pick.jpg");
-    expect(metaContent(page.html, "property", "og:image:secure_url")).toBe("https://doogofood.site/og-pick.jpg");
+    // 그림 주소 끝 ?v= 숫자는 그림을 바꿀 때 올림(카카오톡이 예전 그림을 기억하지 않게)
+    expect(PICK_SHARE.image).toMatch(/^https:\/\/doogofood\.site\/og-pick\.jpg\?v=\d+$/);
+    expect(PICK_SHARE.title).toBe("두고푸드 PICK · 격주 추천 상품");
+    expect(metaContent(page.html, "property", "og:image")).toBe(PICK_SHARE.image);
+    expect(metaContent(page.html, "property", "og:image:secure_url")).toBe(PICK_SHARE.image);
     expect(metaContent(page.html, "property", "og:image:width")).toBe("1200");
     expect(metaContent(page.html, "property", "og:image:height")).toBe("630");
     expect(metaContent(page.html, "property", "og:image:alt")).toBe(PICK_SHARE.imageAlt);
     expect(metaContent(page.html, "name", "twitter:title")).toBe(PICK_SHARE.title);
     expect(metaContent(page.html, "name", "twitter:description")).toBe(PICK_SHARE.description);
-    expect(metaContent(page.html, "name", "twitter:image")).toBe("https://doogofood.site/og-pick.jpg");
+    expect(metaContent(page.html, "name", "twitter:image")).toBe(PICK_SHARE.image);
     // 나머지 og 칸(사이트 이름·종류·그림 형식)은 그대로
     for (const key of ["og:type", "og:site_name", "og:locale", "og:image:type"]) {
       expect(metaContent(page.html, "property", key), key).toBe(metaContent(indexHtml, "property", key));

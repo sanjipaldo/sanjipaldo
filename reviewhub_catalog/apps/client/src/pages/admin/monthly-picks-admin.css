@@ -1,5 +1,5 @@
-/* 관리자 > 공지·팝업 > 추천 상품(2026-12-25, MonthlyPicksAdmin.tsx). 목록·편집 창 틀은 팝업 관리(site-popups-admin.css)와 같은 .spa-* 를 쓰고,
-   여기에는 추천 상품만의 칸(카톡 보내기 칸 · 날짜 칸 · 묶음 3칸 · 자동 후보)만 둡니다. 컨테이너 쿼리 없이 화면 폭(@media)으로만 바꿉니다. */
+/* 관리자 > 공지·팝업 > 추천 상품(2026-12-25, MonthlyPicksAdmin.tsx · 같은 날 격주 회차). 목록·편집 창 틀은 팝업 관리(site-popups-admin.css)와 같은 .spa-* 를 쓰고,
+   여기에는 추천 상품만의 칸(카톡 보내기 칸 · 격주 일정 · 회차 날짜 칸 · 묶음 3칸 · 자동 후보)만 둡니다. 컨테이너 쿼리 없이 화면 폭(@media)으로만 바꿉니다. */
 
 /* 카톡 단톡방에 보내기 */
 .mpa-share-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; gap: 20px; }
@@ -7,6 +7,7 @@
 .mpa-share-target { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .mpa-share-target > strong { color: var(--w-ink, #0e0f0c); font-size: 18px; font-weight: 900; letter-spacing: -.02em; line-height: 1.35; }
 .mpa-share-target > span:last-child { color: var(--w-body, #454745); font-size: 14px; line-height: 1.55; }
+.mpa-share-when { margin: 0; padding: 9px 12px; border-radius: 12px; color: #1d4f91; background: #e8f1fd; font-size: 13px; font-weight: 700; line-height: 1.5; }
 .mpa-share-warn { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0; padding: 10px 12px; border-radius: 12px; color: #7a4f00; background: #fff4d6; font-size: 13px; font-weight: 700; line-height: 1.5; }
 .mpa-share-warn .outline-button { min-height: 34px !important; padding: 0 12px !important; }
 .mpa-share-url { padding: 10px 12px; border: 1px dashed var(--w-line, #d8dcd4); border-radius: 12px; background: var(--w-soft-2, #f7f8f5); }
@@ -22,16 +23,27 @@
 .mpa-linkcard img { display: block; width: 100%; aspect-ratio: 1200 / 630; object-fit: cover; }
 .mpa-linkcard span { padding: 7px 10px; color: #6b6d69; font-size: 11.5px; font-weight: 700; }
 
+/* 격주 일정(지금 추천 메뉴 · 다음 보내는 날) */
+.mpa-schedule { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: -2px 0 14px; }
+.mpa-schedule-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 12px 14px; border: 1px solid var(--w-line, #e5e7e1); border-radius: 14px; background: var(--w-soft-2, #f7f8f5); }
+.mpa-schedule-cell.is-next { border-color: #b9dfa3; background: #f3fbed; }
+.mpa-schedule-label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--w-mute, #6b6d69); font-size: 12px; font-weight: 800; letter-spacing: .02em; }
+.mpa-schedule-cell > strong { color: var(--w-ink, #0e0f0c); font-size: 17px; font-weight: 900; letter-spacing: -.02em; line-height: 1.35; overflow-wrap: anywhere; }
+.mpa-schedule-cell > small { color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.5; }
+.mpa-dday { display: inline-flex; align-items: center; min-height: 20px; padding: 0 8px; border-radius: 999px; color: #fff; background: #2f6b12; font-size: 11.5px; font-weight: 900; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.mpa-dday.is-today { color: #163300; background: #9fe870; }
+.mpa-schedule-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.mpa-schedule-actions .outline-button { min-height: 36px; padding: 0 12px; font-size: 13px; }
+
 /* 회차 목록 */
-.mpa-live-note { margin: -2px 0 12px; padding: 10px 12px; border-radius: 12px; color: var(--w-body, #454745); background: var(--w-soft-2, #f4f6f1); font-size: 13px; line-height: 1.55; }
-.mpa-live-note b { color: var(--w-ink, #0e0f0c); }
 .mpa-row.is-target { border-color: #4b9a2f; box-shadow: 0 0 0 2px rgba(75, 154, 47, .18); }
 .mpa-date { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 64px; height: 64px; border-radius: 16px; color: #fff; background: linear-gradient(150deg, #163300 0%, #2f6b12 100%); text-decoration: none; }
 .mpa-date b { font-size: 23px; font-weight: 900; line-height: 1; letter-spacing: -.03em; }
-.mpa-date small { font-size: 10.5px; font-weight: 800; line-height: 1.2; opacity: .85; }
+.mpa-date small { font-size: 10.5px; font-weight: 800; line-height: 1.2; white-space: nowrap; opacity: .85; }
 .mpa-row.is-off .mpa-date { color: var(--w-body, #454745); background: #e6e9e2; }
 .mpa-chip-live { color: #163300 !important; background: #d8f3c3 !important; }
 .mpa-chip-warn { color: #8a3a00 !important; background: #ffe7d1 !important; }
+.mpa-chip-soon { color: #1d4f91 !important; background: #e3eefc !important; }
 .mpa-row .spa-title { white-space: normal; overflow-wrap: anywhere; }
 .mpa-row-thumbs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .mpa-row-thumbs img, .mpa-row-thumbs i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; object-fit: cover; background: var(--w-soft-2, #f1f3ee); color: var(--w-mute, #6b6d69); font-size: 12px; font-style: normal; font-weight: 800; }
@@ -41,7 +53,21 @@
 
 /* 만들기·고치기 창 */
 .mpa-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.mpa-form-top { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 12px; }
+.mpa-form-top { display: grid; grid-template-columns: minmax(250px, 300px) minmax(0, 1fr); gap: 12px; }
+.mpa-round-field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 34px 10px 12px;
+  border: 1px solid var(--w-line, #e5e7e1);
+  border-radius: 12px;
+  color: var(--w-ink, #0e0f0c);
+  background: var(--w-canvas, #fff);
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+}
+.mpa-round-field select:focus { border-color: var(--w-ink, #0e0f0c); outline: none; box-shadow: 0 0 0 3px rgba(159, 232, 112, .45); }
 .mpa-warn { color: #9a4a00 !important; font-weight: 700; }
 .mpa-muted { margin: 0; color: var(--w-mute, #6b6d69); font-size: 12.5px; line-height: 1.5; }
 
@@ -105,7 +131,7 @@
 .mpa-group-chip { display: inline-flex; align-items: center; min-height: 20px; padding: 0 7px; border-radius: 999px; color: #163300; background: #e2f6d5; font-size: 11px; font-weight: 800; }
 .mpa-reasons { display: flex; flex-wrap: wrap; gap: 4px; }
 .mpa-reason { display: inline-flex; align-items: center; min-height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 800; }
-.mpa-reason.is-month_rank { color: #7a4f00; background: #fff1cc; }
+.mpa-reason.is-two_week_rank { color: #7a4f00; background: #fff1cc; }
 .mpa-reason.is-week_rank { color: #a93a0b; background: #ffe7dc; }
 .mpa-reason.is-price_down { color: #0b5cad; background: #e3effd; }
 .mpa-reason.is-in_season { color: #2f6b12; background: #e4f5d8; }
@@ -122,6 +148,9 @@
   .mpa-groups { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
+  .mpa-schedule { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .mpa-schedule-cell { padding: 11px 12px; }
+  .mpa-schedule-cell > strong { font-size: 16px; }
   .mpa-date { width: 52px; height: 52px; border-radius: 13px; }
   .mpa-date b { font-size: 19px; }
   .mpa-date small { font-size: 9.5px; }

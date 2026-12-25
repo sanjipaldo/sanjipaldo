@@ -519,7 +519,7 @@ catalogRouter.get("/popups", publicRoute, async (c) => {
     return c.json(apiSuccess({ popups: [] }));
   }
 });
-// 이번 달 추천 상품(2026-12-25, 공개 /pick — 카톡 단톡방 링크): ?set=YYYYMMDD 회차(없으면 이번 달 가장 최근 게시 회차 → 자동 추천).
+// 격주 추천 상품(2026-12-25, 공개 /pick — 카톡 단톡방 링크): ?set=YYYYMMDD 회차(시작 월요일, 없으면 오늘이 든 게시 회차(월요일부터 2주) → 자동 추천).
 // preview=1은 관리자·공급사 계정만 게시 전 회차를 봄. 가격 잠금이면 공개 단가표와 같이 가격 0 · 사람마다 달라 앞단 재사용 끔.
 catalogRouter.get("/picks", publicRoute, async (c) => {
   const access = await sellerAccess(c);
@@ -1365,7 +1365,7 @@ catalogRouter.delete("/admin/popups/:id", adminRoute, async (c) => {
   }
 });
 
-// 이번 달 추천 상품 관리(2026-12-25, 관리자 > 공지·운영 > 추천 상품): 회차 목록·자동 후보 · 상품 찾기 · 만들기 · 고치기 · 게시 켜기/끄기 · 지우기.
+// 격주 추천 상품 관리(2026-12-25, 관리자 > 공지·운영 > 추천 상품): 회차(월요일 시작 2주) 목록·자동 후보 · 상품 찾기 · 만들기 · 고치기 · 게시 켜기/끄기 · 지우기.
 // 공개 단가표 상품 자료와 상관없어 바뀜 표시를 올리지 않습니다(catalog-version.ts NON_CATALOG_ADMIN_PATH).
 catalogRouter.get("/admin/picks", adminRoute, async (c) => {
   try {

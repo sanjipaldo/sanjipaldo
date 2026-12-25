@@ -75,7 +75,7 @@ export function catalogOptionCount(cards: CatalogCard[]) {
 
 export type OptionSummary = { index: number; product: Product; label: string; status: SupplyStatus; general: number; student: number };
 
-// 카드 가격·상태 요약(이번 달 추천 상품 카드도 같이 씀)
+// 카드 가격·상태 요약(격주 추천 상품 카드도 같이 씀)
 export function summarizeOptions(card: CatalogCard, categories: CatalogData["categories"], currentMonth: number) {
   const categoryName = (product: Product) => categories.find((category) => category.id === product.categoryId)?.name;
   const options: OptionSummary[] = card.options.map((product, index) => ({

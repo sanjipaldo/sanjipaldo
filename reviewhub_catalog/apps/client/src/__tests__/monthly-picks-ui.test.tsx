@@ -1,11 +1,12 @@
-// 공개 '이번 달 추천 상품'(/pick, 2026-12-25 관리자 요청 "단톡방에 일주일에 한 번 카톡으로 보내는 추천 — 농·축·수산물 3개 + 가공·건강식품 3개").
-// 서버 응답(/api/catalog/picks)을 흉내 내 화면을 그립니다: 머리(회차·묶음 수) · 묶음마다 카드(순위·추천 이유·메모·가격·내리기 전 가격·품절) ·
-// 지난 추천 · 미리보기/다른 회차 안내 · 가격 잠금 · 불러오기 실패 → 다시 · 비어 있음 · 옵션 팝업.
+// 공개 '격주 추천 상품'(/pick, 2026-12-25 관리자 요청 "단톡방에 카톡으로 보내는 추천 — 농·축·수산물 3개 + 가공·건강식품 3개",
+// 같은 날 "2주 단위로, 매주 월요일에 보내게"). 서버 응답(/api/catalog/picks)을 흉내 내 화면을 그립니다: 머리(회차 기간 = 월요일부터 2주 ·
+// 묶음 수) · 묶음마다 카드(순위·추천 이유·메모·가격·내리기 전 가격·품절) · 지난 추천(회차 기간) · 미리보기/다른 회차 안내 · 자동 추천(최근 2주) ·
+// 가격 잠금 · 불러오기 실패 → 다시 · 비어 있음 · 옵션 팝업.
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { pickIssueDateText } from "@repo/shared/monthly-picks";
+import { pickRoundPeriodText } from "@repo/shared/monthly-picks";
 import { MonthlyPicksPage, pickOptionLine, pickStampText } from "@/pages/catalog/MonthlyPicks";
 import { notePricesLocked } from "@/lib/price-lock";
 import { PUBLIC_SHOP_URL } from "@/lib/public-menu";
@@ -41,20 +42,20 @@ const item = (productId: string, group: Item["group"], rank: number, extra: Part
 function view(extra: Record<string, unknown> = {}) {
   return {
     mode: "issue",
-    issue: { id: "20261225", title: "12월 넷째 주 추천", subtitle: "이번 주 단톡방 추천이에요", publishedAt: "2026-12-25T01:00:00Z", updatedAt: "2026-12-25T01:00:00Z", published: true },
-    requested: "20261225",
+    // 회차 = 2026-12-21(월) ~ 2027-01-03(일) · 오늘 12/25가 든 게시 회차
+    issue: { id: "20261221", title: "연말 추천 상품", subtitle: "이번 회차 단톡방 추천이에요", publishedAt: "2026-12-21T01:00:00Z", updatedAt: "2026-12-25T01:00:00Z", published: true },
+    requested: "20261221",
     fallback: false,
-    title: "12월 넷째 주 추천",
-    subtitle: "이번 주 단톡방 추천이에요",
+    title: "연말 추천 상품",
+    subtitle: "이번 회차 단톡방 추천이에요",
     generatedAt: "2026-12-25T11:29:00Z",
-    month: 12,
     sections: [
       {
         key: "fresh", label: "농·축·수산물", lead: "산지에서 바로 보내는 신선 상품",
         items: [
           item("apple5", "fresh", 1, {
-            note: "이번 주 가장 많이 나갔어요",
-            reasons: [{ kind: "month_rank", label: "이번 달 판매 1위" }, { kind: "price_down", label: "가격 인하" }],
+            note: "2주 동안 가장 많이 나갔어요",
+            reasons: [{ kind: "two_week_rank", label: "최근 2주 판매 1위" }, { kind: "price_down", label: "가격 인하" }],
             previousPrice: 12000
           }),
           item("mackerel", "fresh", 2, { reasons: [{ kind: "week_rank", label: "최근 7일 판매 2위" }] }),
@@ -72,8 +73,8 @@ function view(extra: Record<string, unknown> = {}) {
     categories,
     shippingPolicies: [],
     issues: [
-      { id: "20261225", title: "12월 넷째 주 추천", publishedAt: "2026-12-25T01:00:00Z" },
-      { id: "20261218", title: "12월 셋째 주 추천", publishedAt: "2026-12-18T01:00:00Z" }
+      { id: "20261221", title: "연말 추천 상품", publishedAt: "2026-12-21T01:00:00Z" },
+      { id: "20261207", title: "12월 첫 회차 추천", publishedAt: "2026-12-07T01:00:00Z" }
     ],
     pricesLocked: false,
     ...extra
@@ -127,29 +128,29 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("이번 달 추천 상품(/pick)", () => {
-  it("머리·묶음 2개·카드(순위·추천 이유·메모·가격·품절)·지난 추천을 그리고, 탭 제목을 바꾼다", async () => {
+describe("격주 추천 상품(/pick)", () => {
+  it("머리(회차 기간)·묶음 2개·카드(순위·추천 이유·메모·가격·품절)·지난 추천을 그리고, 탭 제목을 바꾼다", async () => {
     const previousTitle = document.title;
     const calls = stubPicks(() => json({ ok: true, data: view() }));
     const { unmount } = renderAt("/pick");
 
-    expect(await screen.findByRole("heading", { level: 1, name: "12월 넷째 주 추천" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" })).toBeTruthy();
     expect(calls).toEqual(["/api/catalog/picks"]);
-    expect(document.title).toBe("이번 달 추천 상품 · 두고푸드");
-    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 2026년 12월");
-    expect(screen.getByText("이번 주 단톡방 추천이에요")).toBeTruthy();
+    expect(document.title).toBe("격주 추천 상품 · 두고푸드");
+    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 12.21(월) ~ 1.3(일)");
+    expect(screen.getByText("이번 회차 단톡방 추천이에요")).toBeTruthy();
     // 묶음 칩: 그릴 수 있는 카드 수(내린 상품 빼고)
     const chips = within(screen.getByRole("list", { name: "추천 상품 묶음" })).getAllByRole("listitem").map((node) => clean(node.textContent));
     expect(chips).toEqual(["농·축·수산물 2", "가공·건강식품 1", "판매 기록 · 지금 공급가 기준"]);
-    expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("2026년 12월 25일");
+    expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("추천 기간12월 21일(월) ~ 1월 3일(일)");
     expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("12/25 20:29");
 
     const fresh = sectionOf("농·축·수산물");
     expect(cardTitles(fresh)).toEqual(["부사 사과", "제주 고등어 10미"]);
     const apple = cardOf(fresh, "부사 사과");
     expect(clean(apple.querySelector(".pk-rank")?.textContent)).toBe("01");
-    expect(within(apple).getAllByRole("listitem").map((node) => clean(node.textContent))).toEqual(["이번 달 판매 1위", "가격 인하"]);
-    expect(clean(apple.querySelector(".pk-card-note")?.textContent)).toBe("이번 주 가장 많이 나갔어요");
+    expect(within(apple).getAllByRole("listitem").map((node) => clean(node.textContent))).toEqual(["최근 2주 판매 1위", "가격 인하"]);
+    expect(clean(apple.querySelector(".pk-card-note")?.textContent)).toBe("2주 동안 가장 많이 나갔어요");
     expect(clean(apple.querySelector(".pk-card-facts")?.textContent)).toBe("🥕 농산 · 경북 청송");
     expect(clean(apple.querySelector(".pk-card-options")?.textContent)).toMatch(/^옵션 2개/);
     expect(clean(apple.querySelector(".pk-card-count")?.textContent)).toBe("옵션 2");
@@ -177,13 +178,15 @@ describe("이번 달 추천 상품(/pick)", () => {
     expect(clean(ginseng.querySelector(".pk-card-status")?.textContent)).toBe("품절 · 주문 불가");
     expect(ginseng.querySelector(".pk-price-box")?.className).toContain("is-muted");
 
-    // 지난 추천: 지금 회차는 표시만, 다른 회차는 그 주소로
+    // 지난 추천: 회차 기간(월요일부터 2주) · 지금 회차는 표시만, 다른 회차는 그 주소로
     const past = screen.getByRole("navigation", { name: "지난 추천" });
     const links = within(past).getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/pick?set=20261225", "/pick?set=20261218"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/pick?set=20261221", "/pick?set=20261207"]);
+    expect(links.map((link) => clean(link.querySelector("b")?.textContent))).toEqual(["12.21(월) ~ 1.3(일)", "12.7(월) ~ 12.20(일)"]);
     expect(links[0].getAttribute("aria-current")).toBe("page");
     expect(links[1].getAttribute("aria-current")).toBeNull();
     expect(clean(document.querySelector(".pk-disclaimer")?.textContent)).toContain("12/25 20:29 기준");
+    expect(clean(document.querySelector(".pk-disclaimer")?.textContent)).toContain("최근 2주 · 최근 7일");
     expect(screen.queryByRole("note")).toBeNull();
 
     unmount();
@@ -192,31 +195,33 @@ describe("이번 달 추천 상품(/pick)", () => {
 
   it("주소의 회차·미리보기를 서버에 넘기고, 게시 전 회차는 미리보기 안내를 보인다", async () => {
     const calls = stubPicks(() => json({ ok: true, data: view({ issue: { ...view().issue, published: false } }) }));
-    renderAt("/pick?set=20261225&preview=1");
-    expect(await screen.findByRole("heading", { level: 1, name: "12월 넷째 주 추천" })).toBeTruthy();
-    expect(calls).toEqual(["/api/catalog/picks?set=20261225&preview=1"]);
+    renderAt("/pick?set=20261221&preview=1");
+    expect(await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" })).toBeTruthy();
+    expect(calls).toEqual(["/api/catalog/picks?set=20261221&preview=1"]);
     expect(clean(screen.getByRole("note").textContent)).toContain("게시 전 미리보기예요");
   });
 
   it("주소의 회차를 볼 수 없으면 최신 추천을 보여 준다는 안내", async () => {
-    stubPicks(() => json({ ok: true, data: view({ requested: "20261111", fallback: true }) }));
-    renderAt("/pick?set=20261111");
+    stubPicks(() => json({ ok: true, data: view({ requested: "20261109", fallback: true }) }));
+    renderAt("/pick?set=20261109");
     const note = await screen.findByRole("note");
-    expect(clean(note.textContent)).toBe(`${pickIssueDateText("20261111")} 추천은 지금 볼 수 없어 최신 추천을 보여 드려요.`);
+    expect(pickRoundPeriodText("20261109")).toBe("11.9(월) ~ 11.22(일)");
+    expect(clean(note.textContent)).toBe("11.9(월) ~ 11.22(일) 추천은 지금 볼 수 없어 최신 추천을 보여 드려요.");
   });
 
-  it("자동 추천(게시한 회차 없음)이면 추천 방식 '실시간 판매 순위'", async () => {
+  it("자동 추천(오늘이 든 게시 회차 없음)이면 '최근 2주 인기' · 추천 방식 '최근 2주 판매 순위'", async () => {
     stubPicks(() => json({ ok: true, data: view({ mode: "auto", issue: null, requested: null, issues: [], title: "지금 가장 잘 나가는 상품만 골랐어요" }) }));
     renderAt("/pick");
     expect(await screen.findByRole("heading", { level: 1, name: "지금 가장 잘 나가는 상품만 골랐어요" })).toBeTruthy();
-    expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("추천 방식실시간 판매 순위");
+    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 최근 2주 인기");
+    expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("추천 방식최근 2주 판매 순위");
     expect(screen.queryByRole("navigation", { name: "지난 추천" })).toBeNull();
   });
 
   it("가격 잠금이면 가격 대신 로그인 안내(내리기 전 가격도 숨김)", async () => {
     stubPicks(() => json({ ok: true, data: view({ pricesLocked: true }) }));
     renderAt("/pick");
-    await screen.findByRole("heading", { level: 1, name: "12월 넷째 주 추천" });
+    await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" });
     await waitFor(() => expect(document.querySelectorAll(".price-locked").length).toBe(3));
     expect(document.querySelector(".pk-prices")).toBeNull();
     expect(document.body.textContent).not.toContain("12,000원");
@@ -234,7 +239,7 @@ describe("이번 달 추천 상품(/pick)", () => {
     expect(clean(alert.textContent)).toContain("추천 상품을 잠시 불러오지 못했어요.");
     expect(within(alert).getByRole("link", { name: "전체 상품 단가표" }).getAttribute("href")).toBe("/");
     fireEvent.click(within(alert).getByRole("button", { name: /다시 불러오기/ }));
-    expect(await screen.findByRole("heading", { level: 1, name: "12월 넷째 주 추천" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" })).toBeTruthy();
     expect(calls).toHaveLength(2);
   });
 
@@ -249,7 +254,7 @@ describe("이번 달 추천 상품(/pick)", () => {
   it("'옵션·배송 확인'은 공개 단가표와 같은 옵션 팝업을 연다", async () => {
     stubPicks(() => json({ ok: true, data: view() }));
     renderAt("/pick");
-    await screen.findByRole("heading", { level: 1, name: "12월 넷째 주 추천" });
+    await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" });
     const apple = cardOf(sectionOf("농·축·수산물"), "부사 사과");
     fireEvent.click(within(apple).getByRole("button", { name: "옵션·배송 확인" }));
     const dialog = await screen.findByRole("dialog");

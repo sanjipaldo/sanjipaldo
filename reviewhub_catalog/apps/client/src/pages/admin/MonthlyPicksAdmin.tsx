@@ -1,9 +1,12 @@
-// 관리자 > 공지·팝업 > 추천 상품(2026-12-25 관리자 요청 "두고푸드 DB센터에 '이번 달 추천 상품' 서브메뉴 + 관리자 페이지에서 수정 —
-// 오픈채팅 단톡방에 일주일에 한 번 카톡으로 보냄. 농·축·수산물 3개, 가공식품 또는 건강식품 3개").
-// - 카톡 단톡방에 보내기: 고른 회차(처음에는 가장 최근 회차, 회차가 없으면 자동 추천)의 카톡 글·링크 복사 · 페이지 열기 · 게시 전이면 게시하기
-// - 회차 목록: 날짜(링크 /pick?set=YYYYMMDD) · 제목 · 묶음마다 고른 수 · 사진 · 품절·숨김 경고 · 카톡 보내기 · 고치기 · 게시 켜기/끄기 · 지우기
-// - 만들기·고치기 창: 날짜 · 제목 · 소개 글 · 묶음마다 3칸(순서 ▲▼ · 빼기 · 한 줄 메모) · 자동 후보(판매 순위·가격 인하·제철) ·
-//   상품 찾기 · 자동 추천으로 채우기 · 게시하기. 새 회차는 자동 추천 6가지로 채워서 엽니다.
+// 관리자 > 공지·팝업 > 추천 상품(2026-12-25 관리자 요청 "두고푸드 DB센터에 추천 상품 서브메뉴 + 관리자 페이지에서 수정 —
+// 오픈채팅 단톡방에 카톡으로 보냄. 농·축·수산물 3개, 가공식품 또는 건강식품 3개", 같은 날 "격주 단위로 — 2주마다 월요일에 보내기").
+// - 회차 = 월요일부터 다음 주 일요일까지 2주(번호 = 시작 월요일 YYYYMMDD, 링크 /pick?set=YYYYMMDD)
+// - 격주 일정: 지금 추천 메뉴(오늘이 든 게시 회차, 없으면 자동 추천) · 다음 보내는 월요일(D-day · 그 회차가 있는지)
+// - 카톡 단톡방에 보내기: 고른 회차(처음에는 오늘 시작한 회차 → 다음 보내는 회차 → 지금 회차 → 가장 최근 회차, 없으면 자동 추천)의
+//   카톡 글·링크 복사 · 페이지 열기 · 게시 전이면 게시하기
+// - 회차 목록: 기간 · 제목 · 묶음마다 고른 수 · 사진 · 예정·기간 끝남 · 품절·숨김 경고 · 카톡 보내기 · 고치기 · 게시 켜기/끄기 · 지우기
+// - 만들기·고치기 창: 회차(월요일 고르기) · 제목 · 소개 글 · 묶음마다 3칸(순서 ▲▼ · 빼기 · 한 줄 메모) · 자동 후보(판매 순위·가격 인하·제철) ·
+//   상품 찾기 · 자동 추천으로 채우기 · 게시하기. 새 회차는 다음 보내는 월요일 + 자동 추천 6가지로 채워서 엽니다.
 // 입력 검사는 서버와 같은 규칙(packages/shared/src/monthly-picks.ts normalizePickIssueInput). API: /api/catalog/admin/picks…(관리자만).
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowDown, ArrowUp, ExternalLink, Link2, MessageCircle, Pencil, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
@@ -20,12 +23,19 @@ import {
   PICK_PER_GROUP,
   PICK_SUBTITLE_MAX,
   PICK_TITLE_MAX,
-  latestPublishedIssue,
+  activePickRound,
+  isPickMonday,
+  newPickRoundId,
+  nextPickRoundStart,
   normalizePickIssueInput,
-  pickIssueDateText,
-  pickIssueInputValue,
-  pickIssueMonth,
+  pickDayText,
+  pickDaysBetween,
+  pickIdAddDays,
+  pickMondayOf,
   pickPagePath,
+  pickRoundEnd,
+  pickRoundPeriodText,
+  pickRoundsOverlap,
   pickShareText,
   pickShareUrl,
   type PickAdminView,
@@ -53,14 +63,14 @@ type ProductInfo = {
   generalPrice: number;
   optionCount: number;
   previousPrice: number | null;
-  monthOrders: number;
+  twoWeekOrders: number;
   reasons: PickReason[];
 };
 
 type DraftItem = { productId: string; note: string };
 type Draft = {
   originalId: string | null;
-  date: string;
+  roundId: string;
   title: string;
   subtitle: string;
   published: boolean;
@@ -69,7 +79,9 @@ type Draft = {
 
 const ISSUES_SHOWN = 8;
 const CANDIDATES_STEP = 6;
-const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+// 회차 고르기 칸: 이번 주 월요일 2주 전부터 12주 뒤까지 월요일마다
+const ROUND_WEEKS_BEFORE = 2;
+const ROUND_WEEKS_AFTER = 12;
 
 function infoOfCandidate(item: PickCandidate): ProductInfo {
   return {
@@ -83,7 +95,7 @@ function infoOfCandidate(item: PickCandidate): ProductInfo {
     generalPrice: item.generalPrice,
     optionCount: item.optionCount,
     previousPrice: item.previousPrice,
-    monthOrders: item.monthOrders,
+    twoWeekOrders: item.twoWeekOrders,
     reasons: item.reasons
   };
 }
@@ -100,7 +112,7 @@ function infoOfBrief(item: PickProductBrief): ProductInfo {
     generalPrice: item.generalPrice,
     optionCount: item.optionCount,
     previousPrice: null,
-    monthOrders: 0,
+    twoWeekOrders: 0,
     reasons: []
   };
 }
@@ -116,9 +128,40 @@ function knownOf(view: PickAdminView) {
   return known;
 }
 
-function weekdayOf(id: string) {
-  const date = new Date(Date.UTC(Number(id.slice(0, 4)), Number(id.slice(4, 6)) - 1, Number(id.slice(6, 8))));
-  return WEEKDAYS[date.getUTCDay()] ?? "";
+/** 20270110 → "1.10" */
+function monthDayText(id: string) {
+  return `${Number(id.slice(4, 6))}.${Number(id.slice(6, 8))}`;
+}
+
+function ddayText(days: number) {
+  return days <= 0 ? "오늘" : `D-${days}`;
+}
+
+/** 카톡 보내기 칸이 처음 고르는 회차: 오늘 시작한 회차 → 다음 보내는 회차 → 지금 회차 → 가장 최근 회차 */
+function defaultShareTarget(issues: PickIssue[], today: string) {
+  const startsToday = issues.find((issue) => issue.id === today);
+  if (startsToday) return startsToday;
+  const next = nextPickRoundStart(issues, today);
+  return issues.find((issue) => issue.id === next) ?? activePickRound(issues, today) ?? issues[0] ?? null;
+}
+
+/** 회차 고르기 칸 선택지(월요일마다 · 지금 값·원래 날짜가 목록에 없으면(예전 날짜) 함께 — 다른 월요일을 골랐다가 되돌릴 수 있게) */
+function roundOptions(today: string, current: string, issues: PickIssue[], originalId: string | null) {
+  const base = pickMondayOf(today);
+  const ids: string[] = [];
+  for (let week = -ROUND_WEEKS_BEFORE; week <= ROUND_WEEKS_AFTER; week += 1) ids.push(pickIdAddDays(base, week * 7));
+  for (const extra of [current, originalId]) if (extra && !ids.includes(extra)) ids.push(extra);
+  ids.sort();
+  const others = issues.filter((issue) => issue.id !== originalId);
+  const next = nextPickRoundStart(others, today);
+  return ids.map((id) => {
+    const tags: string[] = [];
+    if (id === next) tags.push("다음 보내는 날");
+    if (others.some((issue) => issue.id === id)) tags.push("이미 있음");
+    else if (pickRoundEnd(id) < today) tags.push("끝난 기간");
+    if (!isPickMonday(id)) tags.push("예전 날짜");
+    return { id, label: [pickRoundPeriodText(id), ...tags].join(" · ") };
+  });
 }
 
 function shortDay(value: string) {
@@ -209,18 +252,18 @@ function emptyItems(): Record<PickGroupKey, DraftItem[]> {
 function newDraft(view: PickAdminView): Draft {
   const items = emptyItems();
   for (const key of PICK_GROUP_KEYS) items[key] = view.auto[key].slice(0, PICK_PER_GROUP).map((productId) => ({ productId, note: "" }));
-  return { originalId: null, date: pickIssueInputValue(view.today), title: "", subtitle: "", published: true, items };
+  return { originalId: null, roundId: newPickRoundId(view.issues, view.today), title: "", subtitle: "", published: true, items };
 }
 
 function draftOf(issue: PickIssue): Draft {
   const items = emptyItems();
   for (const item of issue.items) items[item.group].push({ productId: item.productId, note: item.note });
-  return { originalId: issue.id, date: pickIssueInputValue(issue.id), title: issue.title, subtitle: issue.subtitle, published: issue.published, items };
+  return { originalId: issue.id, roundId: issue.id, title: issue.title, subtitle: issue.subtitle, published: issue.published, items };
 }
 
 function bodyOf(draft: Draft, today: string) {
   return {
-    id: draft.date ? draft.date.replace(/-/g, "") : today,
+    id: draft.roundId || pickMondayOf(today),
     title: draft.title,
     subtitle: draft.subtitle,
     published: draft.published,
@@ -253,8 +296,8 @@ export function MonthlyPicksAdmin() {
 
   const known = useMemo(() => (view ? knownOf(view) : new Map<string, ProductInfo>()), [view]);
   const issues = useMemo(() => [...(view?.issues ?? [])].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)), [view]);
-  const liveId = view ? latestPublishedIssue(issues, view.today.slice(0, 6))?.id ?? null : null;
-  const target = issues.find((issue) => issue.id === shareId) ?? issues[0] ?? null;
+  const liveId = view ? activePickRound(issues, view.today)?.id ?? null : null;
+  const target = issues.find((issue) => issue.id === shareId) ?? (view ? defaultShareTarget(issues, view.today) : null);
 
   const togglePublished = async (issue: PickIssue) => {
     setBusy(true);
@@ -262,8 +305,8 @@ export function MonthlyPicksAdmin() {
       const updated = (await readData<{ issue: PickIssue }>(await apiFetch(`/catalog/admin/picks/${issue.id}/published`, { ...jsonInit("PUT", { published: !issue.published }), silent: true }))).issue;
       setView((current) => current && { ...current, issues: current.issues.map((item) => (item.id === updated.id ? updated : item)) });
       toast.success(updated.published
-        ? `${pickIssueDateText(updated.id)} 회차를 게시했어요. 이제 링크로 누구나 볼 수 있어요.`
-        : `${pickIssueDateText(updated.id)} 회차 게시를 껐어요. 관리자 미리보기에서만 보여요.`);
+        ? `${pickRoundPeriodText(updated.id)} 회차를 게시했어요. 이제 링크로 누구나 볼 수 있어요.`
+        : `${pickRoundPeriodText(updated.id)} 회차 게시를 껐어요. 관리자 미리보기에서만 보여요.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "게시를 바꾸지 못했어요.");
     } finally {
@@ -272,7 +315,7 @@ export function MonthlyPicksAdmin() {
   };
 
   const remove = async (issue: PickIssue) => {
-    if (!window.confirm(`${pickIssueDateText(issue.id)} 회차를 지울까요? 이미 보낸 링크는 다른 회차(또는 자동 추천)를 보여 줘요. 되돌릴 수 없어요.`)) return;
+    if (!window.confirm(`${pickRoundPeriodText(issue.id)} 회차를 지울까요? 이미 보낸 링크는 다른 회차(또는 자동 추천)를 보여 줘요. 되돌릴 수 없어요.`)) return;
     setBusy(true);
     try {
       await readData(await apiFetch(`/catalog/admin/picks/${issue.id}`, { method: "DELETE", silent: true }));
@@ -330,18 +373,20 @@ export function MonthlyPicksAdmin() {
           <Icon3D name="trophy" tone="page" size="sm" className="card-heading-3d" />
           <div>
             <h2>추천 회차</h2>
-            <p>카톡으로 보낸 링크(/pick?set=날짜)는 늘 그 회차를 보여 줘요. 공개 메뉴 '이번 달 추천 상품'에는 이번 달 게시한 회차 중 가장 최근 것이 보여요.</p>
+            <p>회차는 월요일에 시작해 다음 주 일요일까지 2주예요. 공개 메뉴 '격주 추천 상품'에는 오늘이 든 게시 회차가 보이고, 없으면 자동 추천이 보여요. 카톡으로 보낸 링크(/pick?set=날짜)는 늘 그 회차를 보여 줘요.</p>
           </div>
         </div>
-        <p className="mpa-live-note">
-          {liveId
-            ? <>지금 추천 메뉴에는 <b>{pickIssueDateText(liveId)} 회차</b>가 보여요.</>
-            : <>지금 추천 메뉴에는 <b>자동 추천</b>(이번 달 판매 순위로 고른 6가지)이 보여요. 이번 달 회차를 게시하면 그 회차로 바뀌어요.</>}
-        </p>
+        <RoundSchedule
+          issues={issues}
+          today={view.today}
+          liveId={liveId}
+          onNew={openNew}
+          onShare={shareIssue}
+        />
         {issues.length === 0 ? (
           <div className="spa-empty">
             <strong>아직 만든 회차가 없어요</strong>
-            <span>'새 회차'를 누르면 자동 추천 6가지가 채워진 창이 열려요. 바꿀 상품만 바꾸고 저장하면 돼요.</span>
+            <span>'새 회차'를 누르면 다음 보내는 월요일과 자동 추천 6가지가 채워진 창이 열려요. 바꿀 상품만 바꾸고 저장하면 돼요.</span>
             <button type="button" className="outline-button" onClick={openNew}><Plus size={15} aria-hidden="true" /> 새 회차 만들기</button>
           </div>
         ) : (
@@ -351,6 +396,7 @@ export function MonthlyPicksAdmin() {
                 key={issue.id}
                 issue={issue}
                 products={view.products}
+                today={view.today}
                 isLive={issue.id === liveId}
                 isTarget={issue.id === target?.id}
                 busy={busy}
@@ -386,13 +432,57 @@ export function MonthlyPicksAdmin() {
   );
 }
 
+/** 격주 일정: 지금 추천 메뉴에 보이는 것 · 다음에 카톡을 보낼 월요일(D-day · 그 회차가 있는지) */
+function RoundSchedule({ issues, today, liveId, onNew, onShare }: {
+  issues: PickIssue[];
+  today: string;
+  liveId: string | null;
+  onNew: () => void;
+  onShare: (issue: PickIssue) => void;
+}) {
+  const next = nextPickRoundStart(issues, today);
+  const nextIssue = issues.find((issue) => issue.id === next) ?? null;
+  const days = pickDaysBetween(today, next);
+  return (
+    <div className="mpa-schedule" role="group" aria-label="격주 일정">
+      <div className="mpa-schedule-cell">
+        <span className="mpa-schedule-label">지금 추천 메뉴</span>
+        <strong>{liveId ? `${pickRoundPeriodText(liveId)} 회차` : "자동 추천"}</strong>
+        <small>
+          {liveId
+            ? liveId === today
+              ? "오늘 시작했어요 · 오늘 카톡으로 보내 주세요"
+              : `${pickDayText(pickRoundEnd(liveId), "long")}까지 보여요`
+            : "최근 2주 판매 순위로 고른 6가지 · 게시한 회차가 시작하면 그 회차로 바뀌어요"}
+        </small>
+      </div>
+      <div className="mpa-schedule-cell is-next">
+        <span className="mpa-schedule-label">다음 보내는 날 <b className={`mpa-dday${days <= 0 ? " is-today" : ""}`}>{ddayText(days)}</b></span>
+        <strong>{pickDayText(next, "long")}</strong>
+        <small>
+          {nextIssue
+            ? nextIssue.published
+              ? `회차 준비 완료 · ${pickRoundPeriodText(next)} 게시 중`
+              : `회차를 만들어 뒀어요 · 아직 게시 전`
+            : "아직 이 회차가 없어요"}
+        </small>
+        <div className="mpa-schedule-actions">
+          {nextIssue
+            ? <button type="button" className="outline-button" onClick={() => onShare(nextIssue)}><MessageCircle size={15} aria-hidden="true" /> 카톡 보내기</button>
+            : <button type="button" className="outline-button" onClick={onNew}><Plus size={15} aria-hidden="true" /> {pickDayText(next)} 회차 만들기</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function PageHeading({ onNew, disabled = false }: { onNew: () => void; disabled?: boolean }) {
   return (
     <div className="admin-page-heading spa-heading">
       <div>
         <span>PICK</span>
         <h1>추천 상품</h1>
-        <p>매주 오픈채팅 단톡방에 보낼 '이번 달 추천 상품'이에요. 농·축·수산물 3가지, 가공·건강식품 3가지를 골라 회차를 만들고 카톡 글을 복사해 보내면 돼요. 가격은 링크를 연 때의 공급가로 보여요.</p>
+        <p>2주에 한 번, 월요일에 오픈채팅 단톡방에 보낼 '격주 추천 상품'이에요. 농·축·수산물 3가지, 가공·건강식품 3가지를 골라 회차를 만들고 카톡 글을 복사해 보내면 돼요. 회차는 월요일부터 다음 주 일요일까지 추천 메뉴에 보이고, 가격은 링크를 연 때의 공급가로 보여요.</p>
       </div>
       <button type="button" className="primary-action spa-new" onClick={onNew} disabled={disabled}><Plus size={16} aria-hidden="true" /> 새 회차</button>
     </div>
@@ -411,11 +501,13 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
   const url = pickShareUrl(target?.id ?? null);
   const text = pickShareText({
     title: target?.title || PICK_DEFAULT_TITLE,
-    month: target ? pickIssueMonth(target.id) : view.month,
+    period: target ? pickRoundPeriodText(target.id) : pickDayText(view.today),
     url,
     names: shareNamesOf(target, view, known)
   });
   const problems = target ? issueProblems(target, view.products) : { soldOut: 0, hidden: 0 };
+  const upcoming = Boolean(target && target.id > view.today);
+  const ended = Boolean(target && pickRoundEnd(target.id) < view.today);
   return (
     <section ref={refObject} className="admin-card mpa-share" aria-label="카톡 단톡방에 보내기">
       <div className="card-heading">
@@ -432,11 +524,19 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
               {target
                 ? <span className={`spa-status ${target.published ? "is-live" : "is-off"}`}>{target.published ? "게시 중" : "게시 전"}</span>
                 : <span className="spa-status is-scheduled">자동 추천</span>}
-              {target && target.id === liveId && <span className="spa-chip mpa-chip-live">추천 메뉴 첫 화면</span>}
+              {target && target.id === liveId && <span className="spa-chip mpa-chip-live">지금 추천 메뉴</span>}
+              {upcoming && <span className="spa-chip mpa-chip-soon">예정</span>}
+              {ended && <span className="spa-chip">기간 끝남</span>}
             </div>
-            <strong>{target ? `${pickIssueDateText(target.id)} (${weekdayOf(target.id)}) 회차` : `${view.month}월 자동 추천`}</strong>
-            <span>{target ? target.title : "회차를 만들지 않아도 이번 달 판매 순위로 고른 6가지를 보여 줘요."}</span>
+            <strong>{target ? `${pickRoundPeriodText(target.id)} 회차` : "자동 추천 · 최근 2주 판매 순위"}</strong>
+            <span>{target ? target.title : "회차를 만들지 않아도 최근 2주 판매 순위로 고른 6가지를 보여 줘요."}</span>
           </div>
+          {upcoming && target && (
+            <p className="mpa-share-when">{pickDayText(target.id, "long")}부터 추천 메뉴에 보여요. 링크로는 지금도 볼 수 있어요.</p>
+          )}
+          {ended && target && (
+            <p className="mpa-share-when">이 회차 기간({pickRoundPeriodText(target.id)})이 끝나 추천 메뉴에는 보이지 않아요. 링크로는 계속 볼 수 있어요.</p>
+          )}
           {target && !target.published && (
             <div className="mpa-share-warn" role="note">
               <span>아직 게시 전이에요. 게시해야 단톡방 사람들이 링크로 볼 수 있어요.</span>
@@ -474,9 +574,10 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
   );
 }
 
-function IssueRow({ issue, products, isLive, isTarget, busy, onShare, onEdit, onToggle, onRemove }: {
+function IssueRow({ issue, products, today, isLive, isTarget, busy, onShare, onEdit, onToggle, onRemove }: {
   issue: PickIssue;
   products: Record<string, PickProductBrief>;
+  today: string;
   isLive: boolean;
   isTarget: boolean;
   busy: boolean;
@@ -485,26 +586,30 @@ function IssueRow({ issue, products, isLive, isTarget, busy, onShare, onEdit, on
   onToggle: () => void;
   onRemove: () => void;
 }) {
-  const dateText = pickIssueDateText(issue.id);
+  const dateText = pickRoundPeriodText(issue.id);
   const problems = issueProblems(issue, products);
+  const upcoming = issue.id > today;
+  const ended = pickRoundEnd(issue.id) < today;
   const counts = PICK_GROUP_KEYS.map((key) => ({ key, count: issue.items.filter((item) => item.group === key).length }));
   return (
     <li className={`spa-row mpa-row${issue.published ? "" : " is-off"}${isTarget ? " is-target" : ""}`}>
       <a className="mpa-date" href={openHrefOf(issue)} target="_blank" rel="noopener noreferrer" aria-label={`${dateText} 회차 페이지 열기`} title="페이지 열기">
         <small>{Number(issue.id.slice(4, 6))}월</small>
         <b>{Number(issue.id.slice(6, 8))}</b>
-        <small>{weekdayOf(issue.id)}요일</small>
+        <small>~ {monthDayText(pickRoundEnd(issue.id))}</small>
       </a>
       <div className="spa-main">
         <div className="spa-chips">
           <span className={`spa-status ${issue.published ? "is-live" : "is-off"}`}>{issue.published ? "게시 중" : "게시 전"}</span>
-          {isLive && <span className="spa-chip mpa-chip-live">추천 메뉴 첫 화면</span>}
+          {isLive && <span className="spa-chip mpa-chip-live">지금 추천 메뉴</span>}
+          {upcoming && <span className="spa-chip mpa-chip-soon">예정</span>}
+          {ended && <span className="spa-chip">기간 끝남</span>}
           {problems.soldOut > 0 && <span className="spa-chip mpa-chip-warn">품절 {problems.soldOut}</span>}
           {problems.hidden > 0 && <span className="spa-chip mpa-chip-warn">공개 안 됨 {problems.hidden}</span>}
         </div>
         <strong className="spa-title">{issue.title}</strong>
         <span className="spa-meta">
-          <span>{dateText} ({weekdayOf(issue.id)})</span>
+          <span>{dateText}</span>
           {counts.map(({ key, count }) => <span key={key}>{PICK_GROUPS[key].label} {count}/{PICK_PER_GROUP}</span>)}
           {issue.updatedBy && <span>{issue.updatedBy}</span>}
         </span>
@@ -547,9 +652,11 @@ function PickEditor({ initial, view, issues, onClose, onSaved }: {
   const update = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
 
-  const dateId = draft.date.replace(/-/g, "");
-  const conflict = Boolean(dateId) && issues.some((issue) => issue.id === dateId && issue.id !== draft.originalId);
-  const moved = Boolean(draft.originalId) && Boolean(dateId) && dateId !== draft.originalId;
+  const roundId = draft.roundId;
+  const conflict = Boolean(roundId) && issues.some((issue) => issue.id === roundId && issue.id !== draft.originalId);
+  const moved = Boolean(draft.originalId) && Boolean(roundId) && roundId !== draft.originalId;
+  const overlaps = conflict ? [] : issues.filter((issue) => issue.id !== draft.originalId && issue.id !== roundId && pickRoundsOverlap(issue.id, roundId));
+  const options = useMemo(() => roundOptions(view.today, roundId, issues, draft.originalId), [view.today, roundId, issues, draft.originalId]);
   const chosenIds = new Set(PICK_GROUP_KEYS.flatMap((key) => draft.items[key].map((item) => item.productId)));
   const chosenCards = new Set([...chosenIds].map((id) => known.get(id)?.cardKey).filter((key): key is string => Boolean(key)));
   const isChosen = (info: ProductInfo) => chosenIds.has(info.productId) || (info.cardKey !== null && chosenCards.has(info.cardKey));
@@ -632,20 +739,20 @@ function PickEditor({ initial, view, issues, onClose, onSaved }: {
 
   const save = async () => {
     const body = bodyOf(draft, view.today);
-    const checked = normalizePickIssueInput(body, view.today);
+    const checked = normalizePickIssueInput(body, view.today, { keepId: draft.originalId });
     if (!checked.ok) {
       toast.error(checked.message);
       return;
     }
     if (conflict) {
-      toast.error("같은 날짜의 추천 회차가 이미 있어요. 그 회차를 고치거나 다른 날짜를 골라 주세요.");
+      toast.error("같은 월요일에 시작하는 회차가 이미 있어요. 그 회차를 고치거나 다른 월요일을 골라 주세요.");
       return;
     }
     setSaving(true);
     try {
       const path = draft.originalId ? `/catalog/admin/picks/${draft.originalId}` : "/catalog/admin/picks";
       const saved = (await readData<{ issue: PickIssue }>(await apiFetch(path, { ...jsonInit(draft.originalId ? "PUT" : "POST", body), silent: true }))).issue;
-      const dateText = pickIssueDateText(saved.id);
+      const dateText = pickRoundPeriodText(saved.id);
       toast.success(draft.originalId
         ? `${dateText} 회차를 고쳤어요.`
         : saved.published
@@ -662,8 +769,8 @@ function PickEditor({ initial, view, issues, onClose, onSaved }: {
   return (
     <AdminSheetModal
       kicker="PICK"
-      title={draft.originalId ? `${pickIssueDateText(draft.originalId)} 회차 고치기` : "새 추천 회차"}
-      description="농·축·수산물과 가공·건강식품에서 3가지씩 골라요. 가격·품절은 링크를 연 때의 공개 단가표 값으로 보여요."
+      title={draft.originalId ? `${pickRoundPeriodText(draft.originalId)} 회차 고치기` : "새 추천 회차"}
+      description="농·축·수산물과 가공·건강식품에서 3가지씩 골라요. 회차는 고른 월요일부터 2주 동안 추천 메뉴에 보이고, 가격·품절은 링크를 연 때의 공개 단가표 값으로 보여요."
       onClose={close}
       wide
       className="spa-editor mpa-editor"
@@ -676,14 +783,22 @@ function PickEditor({ initial, view, issues, onClose, onSaved }: {
     >
       <div className="mpa-form">
         <div className="mpa-form-top">
-          <label className="spa-field mpa-date-field">
-            <span>회차 날짜 <b>*</b></span>
-            <input type="date" value={draft.date} onChange={(event) => update({ date: event.target.value })} />
+          <label className="spa-field mpa-round-field">
+            <span>회차(월요일부터 2주) <b>*</b></span>
+            <select value={roundId} onChange={(event) => update({ roundId: event.target.value })}>
+              {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+            </select>
             {conflict
-              ? <small className="mpa-warn">이 날짜 회차가 이미 있어요. 목록에서 그 회차를 고치거나 다른 날짜를 골라 주세요.</small>
+              ? <small className="mpa-warn">이 월요일에 시작하는 회차가 이미 있어요. 목록에서 그 회차를 고치거나 다른 월요일을 골라 주세요.</small>
               : moved
-                ? <small className="mpa-warn">날짜를 바꾸면 링크가 /pick?set={dateId}(으)로 바뀌어요. 예전 링크는 다른 회차를 보여 줘요.</small>
-                : <small>링크 /pick?set={dateId || view.today}</small>}
+                ? <small className="mpa-warn">월요일을 바꾸면 링크가 /pick?set={roundId}(으)로 바뀌어요. 예전 링크는 다른 회차를 보여 줘요.</small>
+                : <small>링크 /pick?set={roundId} · 추천 메뉴 {pickRoundPeriodText(roundId, "long")}</small>}
+            {overlaps.length > 0 && (
+              <small className="mpa-warn">{overlaps.map((issue) => pickRoundPeriodText(issue.id)).join(", ")} 회차와 기간이 겹쳐요. 겹치는 날에는 늦게 시작한 회차가 추천 메뉴에 보여요.</small>
+            )}
+            {!isPickMonday(roundId) && roundId === draft.originalId && (
+              <small>월요일 시작 전에 만든 회차예요. 이 날짜 그대로 저장할 수 있어요.</small>
+            )}
           </label>
           <label className="spa-field">
             <span>제목</span>
@@ -821,7 +936,7 @@ function GroupPanel({ group, view, known, items, isChosen, onAdd, onFill, onMove
       <div className="mpa-cands">
         <div className="mpa-cands-head">
           <strong>자동 후보</strong>
-          <span>점수 = 이번 달 주문 + 최근 7일 주문 × 2 + 가격 인하·제철 · {shortDay(view.sales.monthFrom)}~{shortDay(view.sales.to)} 판매 기준</span>
+          <span>점수 = 최근 2주 주문 + 최근 7일 주문 × 2 + 가격 인하·제철 · {shortDay(view.sales.twoWeekFrom)}~{shortDay(view.sales.to)} 판매 기준</span>
         </div>
         {candidates.length === 0 ? <p className="mpa-muted">판매중인 상품이 없어요. 상품 찾기로 골라 주세요.</p> : (
           <ul className="mpa-cand-list">
@@ -858,7 +973,7 @@ function CandidateRow({ info, chosen, full, showGroup = false, onAdd }: { info: 
           <span>
             {info.previousPrice !== null && info.previousPrice > info.generalPrice && <s>{won(info.previousPrice)}</s>} {priceText(info)}
           </span>
-          {info.monthOrders > 0 && <span>이번 달 {info.monthOrders.toLocaleString("ko-KR")}건</span>}
+          {info.twoWeekOrders > 0 && <span>최근 2주 {info.twoWeekOrders.toLocaleString("ko-KR")}건</span>}
           {info.status !== "on_sale" && <span className="mpa-status-chip">{statusLabel(info.status)}</span>}
         </span>
         {info.reasons.length > 0 && (

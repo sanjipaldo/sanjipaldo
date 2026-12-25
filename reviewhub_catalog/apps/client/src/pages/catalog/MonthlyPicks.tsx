@@ -1,15 +1,16 @@
-// 공개 '이번 달 추천 상품'(/pick, 2026-12-25 관리자 요청 "오픈 채팅 단톡방에 일주일에 한 번 카톡으로 보내는 추천 — 누르면
-// 지금 두고푸드에서 가장 잘 팔리고 이번 달 가장 잘 나가는 상품을, 농·축·수산물 3개 + 가공·건강식품 3개로"). 위 메뉴 판매 도구 ▾ 맨 위.
-// 자료: 서버 /api/catalog/picks — 관리자가 게시한 회차(?set=YYYYMMDD, 관리자 미리보기 ?preview=1) → 없으면 이번 달 가장 최근 게시 회차 →
-// 그것도 없으면 판매 기록으로 자동 추천. 카드 안 옵션 팝업·배송비 안내·가격 잠금은 공개 단가표와 같은 부품(product-cards·catalog-format)을 씁니다.
+// 공개 '격주 추천 상품'(/pick, 2026-12-25 관리자 요청 "오픈 채팅 단톡방에 카톡으로 보내는 추천 — 누르면 지금 두고푸드에서 가장 잘
+// 팔리는 상품을, 농·축·수산물 3개 + 가공·건강식품 3개로", 같은 날 두 번째 요청 "2주 단위로, 매주 월요일에 보내게"). 위 메뉴 판매 도구 ▾ 맨 위.
+// 자료: 서버 /api/catalog/picks — 관리자가 게시한 회차(?set=YYYYMMDD = 시작 월요일, 관리자 미리보기 ?preview=1) → 없으면 오늘이 든 게시 회차
+// (월요일 ~ 다음 주 일요일) → 그것도 없으면 최근 2주 판매로 자동 추천. 카드 안 옵션 팝업·배송비 안내·가격 잠금은 공개 단가표와 같은 부품
+// (product-cards·catalog-format)을 씁니다.
 // 카카오톡 링크 미리보기(제목·그림)는 빌드 때 만드는 pick.html(vite.config.ts pickSharePage)이 맡습니다.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, Ban, CircleHelp, Clock3, Eye, Flame, History, Layers, Leaf, MessageSquareQuote, RefreshCw, TrendingDown, Trophy, Truck, type LucideIcon } from "lucide-react";
 import { GENERAL_PRICE_LABEL, STUDENT_PRICE_LABEL, type PublicProductGroup } from "@repo/shared/product-groups";
 import {
-  pickIssueDateText,
   pickPagePath,
+  pickRoundPeriodText,
   type PickGroupKey,
   type PickReasonKind,
   type PublicPickItem,
@@ -32,9 +33,9 @@ type PicksView = PublicPicksView<Product, PublicProductGroup, Category, PublicSh
 type LoadState = { kind: "loading" } | { kind: "ready"; view: PicksView } | { kind: "error"; message: string };
 type ShippingInfo = { product: Product; policy?: PublicShippingPolicy };
 
-const PAGE_TITLE = "이번 달 추천 상품 · 두고푸드";
+const PAGE_TITLE = "격주 추천 상품 · 두고푸드";
 const SECTION_ART: Record<PickGroupKey, Public3DName> = { fresh: "leafy-green", processed: "honey-pot" };
-const REASON_ICONS: Record<PickReasonKind, LucideIcon> = { month_rank: Trophy, week_rank: Flame, price_down: TrendingDown, in_season: Leaf };
+const REASON_ICONS: Record<PickReasonKind, LucideIcon> = { two_week_rank: Trophy, week_rank: Flame, price_down: TrendingDown, in_season: Leaf };
 
 /** 한국 시각 조각(연·월·일·시·분) */
 export function seoulParts(value: Date) {
@@ -169,7 +170,7 @@ function PicksContent({ view }: { view: PicksView }) {
       {view.fallback && (
         <p className="pk-notice" role="note">
           <History size={15} aria-hidden="true" />
-          {view.requested ? `${pickIssueDateText(view.requested)} 추천은 지금 볼 수 없어 최신 추천을 보여 드려요.` : "주소의 추천 회차를 찾지 못해 최신 추천을 보여 드려요."}
+          {view.requested ? `${pickRoundPeriodText(view.requested)} 추천은 지금 볼 수 없어 최신 추천을 보여 드려요.` : "주소의 추천 회차를 찾지 못해 최신 추천을 보여 드려요."}
         </p>
       )}
       {sections.length === 0 ? (
@@ -198,11 +199,12 @@ function PicksContent({ view }: { view: PicksView }) {
 }
 
 function PickHero({ view, sections, stamp }: { view: PicksView; sections: PublicPickSection[]; stamp: string }) {
-  const year = view.issue ? Number(view.issue.id.slice(0, 4)) : seoulParts(new Date(view.generatedAt)).year;
+  // 회차: 월요일 ~ 다음 주 일요일(2주) · 자동 추천: 최근 2주 판매 순위
+  const issueId = view.issue?.id ?? null;
   return (
     <section className="pk-hero" aria-labelledby="pk-title">
       <div className="pk-hero-main">
-        <p className="pk-eyebrow"><Trophy size={14} aria-hidden="true" /> 두고푸드 PICK · {year}년 {view.month}월</p>
+        <p className="pk-eyebrow"><Trophy size={14} aria-hidden="true" /> 두고푸드 PICK · {issueId ? pickRoundPeriodText(issueId) : "최근 2주 인기"}</p>
         <h1 id="pk-title">{view.title}</h1>
         <p className="pk-sub">{view.subtitle}</p>
         {sections.length > 0 && (
@@ -222,8 +224,8 @@ function PickHero({ view, sections, stamp }: { view: PicksView; sections: Public
         <Public3D name="trophy" size={84} className="pk-hero-art" />
         <dl className="pk-hero-facts">
           <div>
-            <dt>{view.issue ? "추천일" : "추천 방식"}</dt>
-            <dd>{view.issue ? pickIssueDateText(view.issue.id) : "실시간 판매 순위"}</dd>
+            <dt>{issueId ? "추천 기간" : "추천 방식"}</dt>
+            <dd>{issueId ? pickRoundPeriodText(issueId, "long") : "최근 2주 판매 순위"}</dd>
           </div>
           {stamp && (
             <div>
@@ -310,7 +312,8 @@ function PickCard({ item, card, categories, policyById, currentMonth, onOpen, on
         {item.reasons.length > 0 && (
           <ul className="pk-reasons" aria-label="추천 이유">
             {item.reasons.map((reason) => {
-              const Icon = REASON_ICONS[reason.kind];
+              // 예전 응답의 모르는 까닭도 트로피로(화면이 멈추지 않게)
+              const Icon = REASON_ICONS[reason.kind] ?? Trophy;
               return <li key={reason.kind} className={`is-${reason.kind}`}><Icon size={12} aria-hidden="true" />{reason.label}</li>;
             })}
           </ul>
@@ -379,7 +382,7 @@ function PickEnd({ view, stamp }: { view: PicksView; stamp: string }) {
             {view.issues.map((issue) => (
               <li key={issue.id}>
                 <Link to={pickPagePath(issue.id)} className={issue.id === currentId ? "is-current" : undefined} aria-current={issue.id === currentId ? "page" : undefined}>
-                  <b>{pickIssueDateText(issue.id)}</b>
+                  <b>{pickRoundPeriodText(issue.id)}</b>
                   <small>{issue.title}</small>
                 </Link>
               </li>
@@ -389,7 +392,7 @@ function PickEnd({ view, stamp }: { view: PicksView; stamp: string }) {
       )}
       <p className="pk-disclaimer">
         가격·품절은 {stamp ? `${stamp} ` : ""}기준이에요. 가격은 바뀔 수 있으니 주문 전 두고푸드 도매몰에서 한 번 더 확인해 주세요.
-        판매 순위는 두고푸드 주문 기록(이번 달 1일부터 · 최근 7일)으로 같은 묶음(농·축·수산물 / 가공·건강식품) 안에서 셉니다.
+        판매 순위는 두고푸드 주문 기록(최근 2주 · 최근 7일)으로 같은 묶음(농·축·수산물 / 가공·건강식품) 안에서 셉니다.
       </p>
     </>
   );

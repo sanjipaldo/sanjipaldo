@@ -1,10 +1,10 @@
-// 이번 달 추천 상품(2026-12-25 관리자 요청 — 오픈채팅 단톡방에 일주일에 한 번 보내는 '두고푸드 PICK' 링크, 공용 규칙은
-// packages/shared/src/monthly-picks.ts).
+// 격주 추천 상품(2026-12-25 관리자 요청 — 오픈채팅 단톡방에 보내는 '두고푸드 PICK' 링크, 같은 날 두 번째 요청으로 2주에 한 번
+// 월요일에 보내는 회차(월요일 ~ 다음 주 일요일), 공용 규칙은 packages/shared/src/monthly-picks.ts).
 // - 저장: baljuora_sync_store "monthly_picks" = { issues: PickIssue[] } — 새 표·마이그레이션 없이 씁니다(팝업과 같은 방식:
 //   읽은 때(updatedAt)가 그대로일 때만 쓰고, 아니면 다시 읽어 다시 적용).
 // - 상품 정보는 공개 단가표가 만들어 둔 응답(publicCatalogBody, 단가표 버전마다 한 번 만듦)을 그대로 씁니다 — 노출·삭제·가격·
 //   품절·옵션 묶음이 공개 단가표와 늘 같고, 숨긴 상품·원가는 들어오지 않습니다.
-// - 판매: 주문 동기화로 가져온 발주오라 판매 줄(잘 팔리는 순 자동 진열과 같은 셈 loadProductSalesStats) — 이번 달 1일 ~ 오늘,
+// - 판매: 주문 동기화로 가져온 발주오라 판매 줄(잘 팔리는 순 자동 진열과 같은 셈 loadProductSalesStats) — 최근 2주(오늘 포함 14일),
 //   최근 7일. 가격 인하: 최근 30일 일반공급가 변경 이력. 같은 서버에서 10분 기억합니다.
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { DatabaseError, getDb } from "../_core/db";
@@ -18,12 +18,12 @@ import {
   PICK_PER_GROUP,
   PICK_RANK_LABEL_LIMIT,
   PICK_RECENT_ISSUES,
+  PICK_ROUND_DAYS,
+  activePickRound,
   isPickIssueId,
-  latestPublishedIssue,
   normalizePickIssueInput,
   pickGroupOfCategory,
   pickIssueIdOf,
-  pickIssueMonth,
   pickReasonLabel,
   type PickAdminView,
   type PickCandidate,
@@ -95,9 +95,9 @@ async function catalogParts(): Promise<CatalogParts> {
 // ── 판매·가격 인하(10분 기억) ────────────────────────────────────────
 type PickStats = {
   today: string;
-  monthFrom: string;
+  twoWeekFrom: string;
   weekFrom: string;
-  month: Map<string, AutoOrderStat>;
+  twoWeek: Map<string, AutoOrderStat>;
   week: Map<string, AutoOrderStat>;
   // 상품 id → 최근 30일 안 처음 바꾸기 전 일반공급가
   before: Map<string, number>;
@@ -129,13 +129,14 @@ async function loadPriceBefore(today: string) {
 async function loadPickStats(now: number): Promise<PickStats> {
   const today = seoulDateKey(new Date(now));
   if (statsCache && statsCache.key === today && now - statsCache.at < STATS_MS) return statsCache.promise;
-  const monthFrom = `${today.slice(0, 7)}-01`;
+  // 회차 하나(2주)와 같은 길이로 셉니다 — 달이 바뀐 첫날에도 판매 순위가 비지 않게
+  const twoWeekFrom = autoOrderPeriod(PICK_ROUND_DAYS, today).from;
   const weekFrom = autoOrderPeriod(7, today).from;
   const promise = Promise.all([
-    loadProductSalesStats(monthFrom, today),
+    loadProductSalesStats(twoWeekFrom, today),
     loadProductSalesStats(weekFrom, today),
     loadPriceBefore(today)
-  ]).then(([month, week, before]) => ({ today, monthFrom, weekFrom, month, week, before }));
+  ]).then(([twoWeek, week, before]) => ({ today, twoWeekFrom, weekFrom, twoWeek, week, before }));
   statsCache = { key: today, at: now, promise };
   promise.catch(() => { if (statsCache?.promise === promise) statsCache = null; });
   return promise;
@@ -157,12 +158,12 @@ type PickCard = {
   // 가장 잘 팔린 판매중 옵션(자동 추천·후보의 상품 id) · 화면 가격 기준(판매중 옵션 중 가장 낮은 일반공급가)
   rep: CatalogProduct;
   basis: CatalogProduct;
-  monthOrders: number;
-  monthQuantity: number;
+  twoWeekOrders: number;
+  twoWeekQuantity: number;
   weekOrders: number;
   previousPrice: number | null;
   inSeason: boolean;
-  monthRank: number | null;
+  twoWeekRank: number | null;
   weekRank: number | null;
   score: number;
 };
@@ -170,6 +171,7 @@ type PickCard = {
 type PickContext = {
   parts: CatalogParts;
   stats: PickStats;
+  // 제철·판매기간 판단에 쓰는 오늘의 달(1~12)
   month: number;
   cards: PickCard[];
   byProduct: Map<string, PickCard>;
@@ -187,7 +189,7 @@ function buildContext(parts: CatalogParts, stats: PickStats, month: number): Pic
     for (const productId of group.productIds ?? []) if (!groupOf.has(productId)) groupOf.set(productId, group);
   }
   const statusOf = (product: CatalogProduct) => supplyStatus(product, seasonApplies(product, categoryNames.get(product.categoryId)), month);
-  const monthOf = (product: CatalogProduct) => stats.month.get(product.id) ?? null;
+  const twoWeekOf = (product: CatalogProduct) => stats.twoWeek.get(product.id) ?? null;
   const weekOf = (product: CatalogProduct) => stats.week.get(product.id) ?? null;
   const cards: PickCard[] = [];
   const byKey = new Map<string, PickCard>();
@@ -208,7 +210,7 @@ function buildContext(parts: CatalogParts, stats: PickStats, month: number): Pic
     const status: SupplyStatus = statuses.includes("on_sale") ? "on_sale" : statuses.includes("season_ended") ? "season_ended" : "sold_out";
     const onSale = options.filter((option, at) => statuses[at] === "on_sale" && option.generalPrice > 0);
     const pool = onSale.length > 0 ? onSale : options;
-    const weight = (option: CatalogProduct) => (monthOf(option)?.orders ?? 0) + 2 * (weekOf(option)?.orders ?? 0);
+    const weight = (option: CatalogProduct) => (twoWeekOf(option)?.orders ?? 0) + 2 * (weekOf(option)?.orders ?? 0);
     const rep = pool.reduce((best, option) => {
       const diff = weight(option) - weight(best);
       if (diff !== 0) return diff > 0 ? option : best;
@@ -234,16 +236,16 @@ function buildContext(parts: CatalogParts, stats: PickStats, month: number): Pic
       onSale,
       rep,
       basis,
-      monthOrders: options.reduce((sum, option) => sum + (monthOf(option)?.orders ?? 0), 0),
-      monthQuantity: options.reduce((sum, option) => sum + (monthOf(option)?.quantity ?? 0), 0),
+      twoWeekOrders: options.reduce((sum, option) => sum + (twoWeekOf(option)?.orders ?? 0), 0),
+      twoWeekQuantity: options.reduce((sum, option) => sum + (twoWeekOf(option)?.quantity ?? 0), 0),
       weekOrders: options.reduce((sum, option) => sum + (weekOf(option)?.orders ?? 0), 0),
       previousPrice,
       inSeason,
-      monthRank: null,
+      twoWeekRank: null,
       weekRank: null,
       score: 0
     };
-    card.score = card.monthOrders + 2 * card.weekOrders + (previousPrice ? 3 : 0) + (inSeason ? 1 : 0);
+    card.score = card.twoWeekOrders + 2 * card.weekOrders + (previousPrice ? 3 : 0) + (inSeason ? 1 : 0);
     cards.push(card);
     byKey.set(key, card);
     for (const option of options) if (!byProduct.has(option.id)) byProduct.set(option.id, card);
@@ -252,9 +254,9 @@ function buildContext(parts: CatalogParts, stats: PickStats, month: number): Pic
   // 순위: 같은 묶음(농·축·수산 / 가공·건강) 판매중 카드끼리
   for (const groupKey of PICK_GROUP_KEYS) {
     const pool = cards.filter((card) => card.pickGroup === groupKey && card.onSale.length > 0);
-    const byMonth = pool.filter((card) => card.monthOrders > 0)
-      .sort((a, b) => b.monthOrders - a.monthOrders || b.monthQuantity - a.monthQuantity || a.index - b.index);
-    byMonth.forEach((card, at) => { card.monthRank = at + 1; });
+    const byTwoWeeks = pool.filter((card) => card.twoWeekOrders > 0)
+      .sort((a, b) => b.twoWeekOrders - a.twoWeekOrders || b.twoWeekQuantity - a.twoWeekQuantity || a.index - b.index);
+    byTwoWeeks.forEach((card, at) => { card.twoWeekRank = at + 1; });
     const byWeek = pool.filter((card) => card.weekOrders > 0).sort((a, b) => b.weekOrders - a.weekOrders || a.index - b.index);
     byWeek.forEach((card, at) => { card.weekRank = at + 1; });
   }
@@ -263,7 +265,7 @@ function buildContext(parts: CatalogParts, stats: PickStats, month: number): Pic
 
 function reasonsOf(card: PickCard, month: number): PickReason[] {
   const reasons: PickReason[] = [];
-  if (card.monthRank && card.monthRank <= PICK_RANK_LABEL_LIMIT) reasons.push({ kind: "month_rank", label: pickReasonLabel("month_rank", card.monthRank) });
+  if (card.twoWeekRank && card.twoWeekRank <= PICK_RANK_LABEL_LIMIT) reasons.push({ kind: "two_week_rank", label: pickReasonLabel("two_week_rank", card.twoWeekRank) });
   if (card.weekRank && card.weekRank <= PICK_RANK_LABEL_LIMIT) reasons.push({ kind: "week_rank", label: pickReasonLabel("week_rank", card.weekRank) });
   if (card.previousPrice) reasons.push({ kind: "price_down", label: pickReasonLabel("price_down") });
   if (card.inSeason) reasons.push({ kind: "in_season", label: pickReasonLabel("in_season", month) });
@@ -271,14 +273,14 @@ function reasonsOf(card: PickCard, month: number): PickReason[] {
 }
 
 function byScore(a: PickCard, b: PickCard) {
-  return b.score - a.score || b.monthOrders - a.monthOrders || a.index - b.index;
+  return b.score - a.score || b.twoWeekOrders - a.twoWeekOrders || a.index - b.index;
 }
 
 function rankedPool(context: PickContext, groupKey: PickGroupKey) {
   return context.cards.filter((card) => card.pickGroup === groupKey && card.onSale.length > 0).sort(byScore);
 }
 
-/** 자동 추천: 점수(이번 달 주문 + 최근 7일 주문 × 2 + 가격 인하·제철) 순, 사진 있는 상품 · 한 카테고리 2개까지 → 모자라면 채움 */
+/** 자동 추천: 점수(최근 2주 주문 + 최근 7일 주문 × 2 + 가격 인하·제철) 순, 사진 있는 상품 · 한 카테고리 2개까지 → 모자라면 채움 */
 function autoPicks(context: PickContext, groupKey: PickGroupKey): PickCard[] {
   const pool = rankedPool(context, groupKey);
   const chosen: PickCard[] = [];
@@ -313,10 +315,10 @@ function candidateOf(card: PickCard, month: number): PickCandidate | null {
     generalPrice: card.basis.generalPrice,
     studentPrice: studentPrice(card.basis),
     status: card.status,
-    monthOrders: card.monthOrders,
-    monthQuantity: card.monthQuantity,
+    twoWeekOrders: card.twoWeekOrders,
+    twoWeekQuantity: card.twoWeekQuantity,
     weekOrders: card.weekOrders,
-    monthRank: card.monthRank,
+    twoWeekRank: card.twoWeekRank,
     weekRank: card.weekRank,
     previousPrice: card.previousPrice,
     inSeason: card.inSeason,
@@ -479,11 +481,13 @@ function assemble(context: PickContext, picks: Array<{ card: PickCard; productId
 }
 
 /**
- * 공개 화면 응답. set이 있으면 그 회차(게시한 것만, preview면 게시 전도) → 없으면 이번 달 가장 최근 게시 회차 → 그것도 없으면 자동 추천.
- * 회차 상품 중 공개 단가표에 없는 상품(숨김·삭제)은 뺍니다.
+ * 공개 화면 응답. set이 있으면 그 회차(게시한 것만, preview면 게시 전도 — 카톡으로 보낸 주소는 기간이 지나도 늘 그 회차) → 없으면
+ * 오늘이 든 게시 회차(시작 월요일 ~ 다음 주 일요일, 앞날 회차는 그 월요일부터) → 그것도 없으면 최근 2주 판매로 고른 자동 추천.
+ * 주소의 회차를 못 찾았을 때도 메뉴와 같은 것을 보여 줍니다. 회차 상품 중 공개 단가표에 없는 상품(숨김·삭제)은 뺍니다.
  */
 export async function getPublicPicks(options: { set?: string | null; preview?: boolean; now?: number } = {}): Promise<PublicPicks> {
   const now = options.now ?? Date.now();
+  const today = pickIssueIdOf(new Date(now));
   const requested = isPickIssueId(options.set) ? options.set : null;
   const [issues, context] = await Promise.all([cachedIssues(now), loadContext(now)]);
   let issue: PickIssue | null = null;
@@ -493,9 +497,7 @@ export async function getPublicPicks(options: { set?: string | null; preview?: b
     if (found && (found.published || options.preview)) issue = found;
     else fallback = true;
   }
-  if (!issue) {
-    issue = requested ? latestPublishedIssue(issues) : latestPublishedIssue(issues, pickIssueIdOf(new Date(now)).slice(0, 6));
-  }
+  if (!issue) issue = activePickRound(issues, today);
   const picks: Array<{ card: PickCard; productId: string; group: PickGroupKey; note: string }> = [];
   if (issue) {
     for (const item of issue.items) {
@@ -521,13 +523,13 @@ export async function getPublicPicks(options: { set?: string | null; preview?: b
     title: shown?.title || PICK_DEFAULT_TITLE,
     subtitle: shown?.subtitle || PICK_DEFAULT_SUBTITLE,
     generatedAt: new Date(now).toISOString(),
-    month: shown ? pickIssueMonth(shown.id) : context.month,
     sections: parts.sections,
     products: parts.products,
     groups: parts.groups,
     categories: parts.categories,
     shippingPolicies: parts.shippingPolicies,
-    issues: issues.filter((item) => item.published).slice(0, PICK_RECENT_ISSUES).map(summaryOf)
+    // '지난 추천'은 시작한 게시 회차만(앞날 회차는 그 월요일부터)
+    issues: issues.filter((item) => item.published && item.id <= today).slice(0, PICK_RECENT_ISSUES).map(summaryOf)
   };
 }
 
@@ -617,9 +619,8 @@ export async function getPicksAdmin(now = Date.now()): Promise<PickAdminView> {
     candidates,
     auto,
     today: pickIssueIdOf(new Date(now)),
-    month: context.month,
     generatedAt: new Date(now).toISOString(),
-    sales: { monthFrom: context.stats.monthFrom, weekFrom: context.stats.weekFrom, to: context.stats.today }
+    sales: { twoWeekFrom: context.stats.twoWeekFrom, weekFrom: context.stats.weekFrom, to: context.stats.today }
   };
 }
 
@@ -639,8 +640,9 @@ export async function searchPickCandidates(query: string, now = Date.now()): Pro
   return found.slice(0, SEARCH_LIMIT).map((card) => candidateOf(card, context.month)).filter((item): item is PickCandidate => item !== null);
 }
 
-function checkInput(input: unknown, now: number) {
-  const checked = normalizePickIssueInput(input, pickIssueIdOf(new Date(now)));
+// keepId: 고치는 회차의 지금 번호(격주 전에 만든 월요일이 아닌 회차도 날짜를 그대로 두면 저장됨)
+function checkInput(input: unknown, now: number, keepId: string | null = null) {
+  const checked = normalizePickIssueInput(input, pickIssueIdOf(new Date(now)), { keepId });
   if (!checked.ok) invalid(checked.message);
   return checked.value;
 }
@@ -650,7 +652,7 @@ export async function createPickIssue(input: unknown, by: string | null, now = D
   const at = new Date(now).toISOString();
   return writeIssues((issues) => {
     if (issues.some((issue) => issue.id === value.id)) {
-      throw new DatabaseError("DATABASE_QUERY_FAILED", "같은 날짜의 추천 회차가 이미 있어요. 그 회차를 고치거나 다른 날짜를 골라 주세요.", 409);
+      throw new DatabaseError("DATABASE_QUERY_FAILED", "같은 월요일에 시작하는 회차가 이미 있어요. 그 회차를 고치거나 다른 월요일을 골라 주세요.", 409);
     }
     const issue: PickIssue = { ...value, createdAt: at, updatedAt: at, publishedAt: value.published ? at : null, updatedBy: by };
     return { issues: [issue, ...issues], result: issue };
@@ -660,13 +662,13 @@ export async function createPickIssue(input: unknown, by: string | null, now = D
 export async function updatePickIssue(id: string, input: unknown, by: string | null, now = Date.now()) {
   if (!isPickIssueId(id)) notFound();
   const raw = input && typeof input === "object" ? { id, ...(input as Record<string, unknown>) } : input;
-  const value = checkInput(raw, now);
+  const value = checkInput(raw, now, id);
   const at = new Date(now).toISOString();
   return writeIssues((issues) => {
     const current = issues.find((issue) => issue.id === id);
     if (!current) notFound();
     if (value.id !== id && issues.some((issue) => issue.id === value.id)) {
-      throw new DatabaseError("DATABASE_QUERY_FAILED", "같은 날짜의 추천 회차가 이미 있어요. 다른 날짜를 골라 주세요.", 409);
+      throw new DatabaseError("DATABASE_QUERY_FAILED", "같은 월요일에 시작하는 회차가 이미 있어요. 다른 월요일을 골라 주세요.", 409);
     }
     const next: PickIssue = {
       ...current,
