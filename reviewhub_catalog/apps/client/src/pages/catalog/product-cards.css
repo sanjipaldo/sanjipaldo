@@ -147,7 +147,8 @@
 }
 
 /* ── 옵션 팝업 아래쪽 — 두고푸드 카드(2026-12-21 관리자 요청 "참고했던 사이트와 너무 똑같아 두고푸드식으로") ─────
-   상품 안내·배송 안내는 아이콘 칸이 달린 둥근 카드(PC 두 칸) · 배송 안내는 칸(타일) · 가격 흐름은 지금 가격 표(티켓) +
+   배송 안내는 아이콘 칸이 달린 둥근 카드(한 줄 전체 — 2026-12-25 '상품 안내 및 참고사항' 카드는 없앰) · 배송 안내는 칸(타일,
+   PC 세 칸) · 가격 흐름은 지금 가격 표(티켓) +
    하루 마감 가격 계단 그래프. 그래프 두 색(일반공급가 초록 · 수강생 단가 보라)은 색약 구분 검사를 통과한 값이고
    다크 모드 값은 맨 아래 html[data-theme="dark"]에서 따로 고릅니다(수강생 단가는 점선으로도 구분). */
 .pox {
@@ -162,7 +163,6 @@
   gap: 14px;
   padding: 18px 0 4px;
 }
-.pox-info { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; }
 .pox-card { min-width: 0; padding: 16px; border: 1px solid var(--w-line); border-radius: 18px; background: var(--w-canvas); }
 .pox-head { display: flex; align-items: center; gap: 10px; }
 .pox-icon { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 11px; color: var(--w-ink-deep); background: var(--w-primary-pale); }
@@ -172,7 +172,6 @@
 .pox-head-link { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 1px; padding: 6px 8px 6px 11px; border: 1px solid var(--w-ink-deep); border-radius: 999px; color: var(--w-ink-deep); background: var(--w-primary); font-size: 12px; font-weight: 800; white-space: nowrap; cursor: pointer; }
 .pox-head-link:hover, .pox-head-link:focus-visible { background: #b4f08c; }
 .pox-muted { margin: 12px 0 0; color: var(--w-mute); font-size: 13px; }
-.pox-note-text { margin: 12px 0 0; color: var(--w-body); font-size: 14px; line-height: 1.7; white-space: pre-line; word-break: keep-all; overflow-wrap: anywhere; }
 
 .pox-ship-note { display: flex; align-items: flex-start; gap: 7px; margin: 12px 0 0; padding: 9px 12px; border-radius: 12px; color: #6b4a00; background: #fff6dc; font-size: 13px; font-weight: 700; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
 .pox-ship-note svg { flex: 0 0 auto; margin-top: 2px; }
@@ -283,7 +282,7 @@
 .pox-footnote { margin: 10px 0 0; color: var(--w-mute); font-size: 12px; line-height: 1.6; word-break: keep-all; }
 
 @media (min-width: 760px) {
-  .pox-info { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); }
+  .pox-ship-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
   .pox { gap: 12px; padding-top: 16px; }

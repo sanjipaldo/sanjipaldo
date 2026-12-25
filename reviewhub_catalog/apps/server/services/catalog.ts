@@ -287,6 +287,9 @@ function publicProductView(
     void _deletedAt;
     return {
       ...publicProduct,
+      // 참고사항·포장은 관리용 메모라 공개 응답에 보내지 않습니다(2026-12-25 관리자 요청 — 상품 창 '공개 단가표에는 보이지 않아요'와 같게).
+      notes: null,
+      packaging: null,
       options: options.map(({ costPrice: _optionCostPrice, ...option }) => {
         void _optionCostPrice;
         return option;

@@ -140,7 +140,13 @@ describe("옵션 묶음 관리자 API", () => {
     const group = (await json<{ group: { id: string; items: Array<{ productId: string }> } }>(created)).data.group;
     expect(group.items.map((item) => item.productId)).toEqual(["pg-2", "pg-1", "pg-hidden", "pg-3"]);
 
-    const catalog = await json<{ groups: Array<{ id: string; name: string; productIds: string[]; optionLabels?: Record<string, string>; materialsUrl?: string }> }>(await app.fetch(new Request("http://localhost/api/catalog")));
+    const catalogRes = await app.fetch(new Request("http://localhost/api/catalog"));
+    const catalogText = await catalogRes.clone().text();
+    const catalog = await json<{ groups: Array<{ id: string; name: string; productIds: string[]; optionLabels?: Record<string, string>; materialsUrl?: string }>; products: Array<{ id: string; notes: string | null; packaging: string | null }> }>(catalogRes);
+    // 상품 참고사항·포장·묶음 상품 안내는 관리용이라 공개 응답에 없습니다(2026-12-25 관리자 요청).
+    expect(catalog.data.products.find((item) => item.id === "pg-1")).toMatchObject({ notes: null, packaging: null });
+    expect(catalogText).not.toContain("숙성 후 보내요");
+    expect(catalogText).not.toContain("여주 황토밭");
     const summary = catalog.data.groups.find((item) => item.id === group.id)!;
     expect(summary.productIds).toEqual(["pg-2", "pg-1", "pg-3"]);
     expect(summary.optionLabels).toEqual({ "pg-1": "중 3kg(가정용)" });
@@ -151,8 +157,9 @@ describe("옵션 묶음 관리자 API", () => {
     const optionsText = await optionsRes.clone().text();
     expect(optionsText).not.toContain("costPrice");
     expect(optionsText).not.toContain("changedBy");
-    const options = (await json<{ group: { name: string; shippingNote: string }; productIds: string[]; days: string[]; trends: Record<string, { current: { general: number; student: number } }> }>(optionsRes)).data;
-    expect(options.group).toMatchObject({ name: "(테스트) 여주 꿀고구마", shippingNote: "제주·도서산간 배송 불가" });
+    expect(optionsText).not.toContain("여주 황토밭");
+    const options = (await json<{ group: { name: string; shippingNote: string; description: string | null }; productIds: string[]; days: string[]; trends: Record<string, { current: { general: number; student: number } }> }>(optionsRes)).data;
+    expect(options.group).toMatchObject({ name: "(테스트) 여주 꿀고구마", shippingNote: "제주·도서산간 배송 불가", description: null });
     expect(options.productIds).toEqual(["pg-2", "pg-1", "pg-3"]);
     expect(options.days).toHaveLength(7);
     // 수강생 단가 0이면 일반공급가
@@ -178,6 +185,12 @@ describe("옵션 묶음 관리자 API", () => {
     expect(allValues).not.toContain("7000");
     expect(allValues.join(" ")).toContain("제주·도서산간 배송 불가");
     expect(allValues.join(" ")).toContain("https://example.com/sweet-potato");
+    // 상품 안내·참고사항(묶음 설명·상품 참고사항)은 엑셀에도 넣지 않습니다(2026-12-25 관리자 요청).
+    expect(allValues).toContain("DOOGO FOOD · 배송 안내 · 자료");
+    expect(allValues.join(" ")).not.toContain("상품 설명");
+    expect(allValues.join(" ")).not.toContain("상품안내 및 참고사항");
+    expect(allValues.join(" ")).not.toContain("여주 황토밭");
+    expect(allValues.join(" ")).not.toContain("숙성 후 보내요");
   });
 
   it("다른 묶음에 있던 상품은 옮겨지고, 비게 된 묶음은 지워집니다. 넣기·빼기도 같은 규칙입니다", async () => {

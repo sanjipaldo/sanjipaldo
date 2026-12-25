@@ -9,8 +9,9 @@ import { publicShippingPolicyRows } from "./catalog";
 import { RATE_TYPE_LABELS, rateSummaryLabel, type ShippingRateTiers, type ShippingRateType } from "./shipping-rates";
 
 // "이 상품 엑셀 다운로드"(공개 옵션 팝업): 상품(옵션 묶음) 하나의 옵션별 공급가 표.
-// 칸: 옵션 | 일반공급가(원) | 수강생 단가(원) | 판매상태 | 공급가 적용일 | 배송, 아래에 상품안내·배송 안내·자료 링크.
-// 원가·매입처는 넣지 않습니다. 시간은 한국 시간입니다.
+// 칸: 옵션 | 일반공급가(원) | 수강생 단가(원) | 판매상태 | 공급가 적용일 | 배송, 아래에 배송 안내·자료 링크.
+// 원가·매입처는 넣지 않습니다. 상품 안내·참고사항(묶음 설명·상품 참고사항·포장)은 관리용이라 넣지 않습니다(2026-12-25 관리자 요청).
+// 시간은 한국 시간입니다.
 
 const COLUMN_COUNT = 6;
 const BRAND = "(주)두고홀딩스 · DOOGO FOOD · 공식 상품안내";
@@ -80,8 +81,6 @@ export async function buildProductOptionsWorkbook(productId: string, siteOrigin:
       shippingFee: products.shippingFee,
       courier: products.courier,
       releaseInfo: products.releaseInfo,
-      notes: products.notes,
-      packaging: products.packaging,
       isSoldOut: products.isSoldOut,
       isSeasonEnded: products.isSeasonEnded,
       isAlwaysOnSale: products.isAlwaysOnSale,
@@ -164,9 +163,6 @@ export async function buildProductOptionsWorkbook(productId: string, siteOrigin:
   sheet.autoFilter = { from: { row: 5, column: 1 }, to: { row: lastOptionRow, column: COLUMN_COUNT } };
 
   sheet.addRow([]);
-  const notes = detail.group?.description?.trim()
-    || [first.notes?.trim(), first.packaging?.trim() ? `포장: ${first.packaging.trim()}` : ""].filter(Boolean).join("\n")
-    || "등록된 상품 설명이 없습니다.";
   const shippingNotes = [
     detail.group?.shippingNote?.trim(),
     shippingText(firstPolicy, first.shippingFee),
@@ -175,9 +171,8 @@ export async function buildProductOptionsWorkbook(productId: string, siteOrigin:
     firstPolicy?.description?.trim()
   ].filter(Boolean).join("\n");
   const footerStyle = { fill: { type: "pattern" as const, pattern: "solid" as const, fgColor: { argb: COLORS.footer } } };
-  mergedRow("DOOGO FOOD · 상품안내 및 참고사항", 28, { ...footerStyle, font: { ...font, size: 11, bold: true, color: { argb: COLORS.deep } } });
+  mergedRow("DOOGO FOOD · 배송 안내 · 자료", 28, { ...footerStyle, font: { ...font, size: 11, bold: true, color: { argb: COLORS.deep } } });
   const lineHeight = (text: string) => Math.min(300, Math.max(30, 16 * (text.split("\n").reduce((total, line) => total + Math.max(1, Math.ceil(line.length / 70)), 0) + 1)));
-  mergedRow(`상품 설명: ${notes}`, lineHeight(notes), { ...footerStyle, alignment: { vertical: "top", wrapText: true, indent: 1 } });
   mergedRow(`배송 안내: ${shippingNotes}`, lineHeight(shippingNotes), { ...footerStyle, alignment: { vertical: "top", wrapText: true, indent: 1 } });
   mergedRow(`상세페이지·사진 자료: ${detail.group?.materialsUrl || "준비 중"}`, 30, footerStyle);
 

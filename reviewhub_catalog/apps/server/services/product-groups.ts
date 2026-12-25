@@ -228,7 +228,6 @@ async function findGroupForProduct(productId: string): Promise<{ group: GroupDet
         id: productGroups.id,
         name: productGroups.name,
         imageUrl: productGroups.imageUrl,
-        description: productGroups.description,
         shippingNote: productGroups.shippingNote,
         materialsUrl: productGroups.materialsUrl
       }).from(productGroups).where(eq(productGroups.id, groupId)).limit(1),
@@ -238,7 +237,8 @@ async function findGroupForProduct(productId: string): Promise<{ group: GroupDet
         .orderBy(asc(productGroupItems.sortOrder), asc(productGroupItems.createdAt))
     ]);
     if (!groupRows[0]) return null;
-    return { group: groupRows[0], items: itemRows };
+    // 묶음 '상품 안내'(description)는 관리용이라 공개 옵션 팝업에 보내지 않습니다(2026-12-25 관리자 요청).
+    return { group: { ...groupRows[0], description: null }, items: itemRows };
   } catch (error) {
     if (isMissingGroupColumn(error)) return null;
     throw error;

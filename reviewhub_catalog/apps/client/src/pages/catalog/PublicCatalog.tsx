@@ -1871,7 +1871,7 @@ export function CatalogHome() {
         </section>
         <section className="catalog-panel" id="price-table">
           <div className="section-heading table-heading">
-            <div><span className="section-kicker">PRODUCT LIST</span><h2>상품 단가표</h2><p>상품을 누르면 옵션별 공급가·최근 7일 가격 흐름·상품 안내를 한 번에 볼 수 있습니다.</p></div>
+            <div><span className="section-kicker">PRODUCT LIST</span><h2>상품 단가표</h2><p>상품을 누르면 옵션별 공급가·최근 7일 가격 흐름·배송 안내를 한 번에 볼 수 있습니다.</p></div>
             <div className="catalog-table-tools">
               <span className="result-count">총 {catalogCards.length.toLocaleString("ko-KR")}개 상품{catalogOptionTotal > catalogCards.length && <small> · 옵션 {catalogOptionTotal.toLocaleString("ko-KR")}개</small>}</span>
               <PageSizeInput value={catalogPageSize} onChange={setCatalogPageSize} label="페이지당 상품 수" suffix="개" max={200} presets={[8, 12, 20, 40, 80]} storageKey="public-catalog" className="page-size-control" />

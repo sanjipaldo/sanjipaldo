@@ -4,7 +4,8 @@
 // - 저장한 묶음: 이름·옵션 이름·안내 문구를 바꾼 묶음(수정·풀기, 풀면 다시 자동 묶음)
 // - 자동 묶음: 지금 자동으로 묶여 보이는 묶음(이대로 저장·고쳐서 저장·따로 보이기), 기존 묶음에 넣을 새 상품,
 //   "따로 보이기"로 뺀 상품(다시 자동으로)
-// - 편집 창: 이름·대표 이미지·카테고리·상품 안내·배송 안내·자료 링크, 옵션 순서·옵션 이름, 상품 찾아 넣기
+// - 편집 창: 이름·대표 이미지·카테고리·상품 안내 메모(관리용 — 2026-12-25부터 공개 화면·엑셀에 안 보임)·배송 안내·자료 링크,
+//   옵션 순서·옵션 이름, 상품 찾아 넣기
 // 상품 하나는 묶음 하나에만 들어갑니다(다른 묶음에 넣으면 옮겨지고, 비게 된 묶음은 지워집니다).
 // 2026-11-30: 맨 위 '발주오라 묶음상품' 칸(BaljuoraBundlesCard) — 저장한 묶음 = 발주오라 묶음상품, 자동 묶음 모두 저장,
 //   발주오라 묶음상품 리스트와 같은지 비교(줄마다 '발주오라 같음/다름/없음/겹침' 칩).
@@ -339,7 +340,7 @@ export function ProductGroupsAdmin() {
         <div>
           <span>OPTION GROUPS</span>
           <h1>옵션 묶음 관리</h1>
-          <p>사이즈·등급별로 따로 등록한 상품은 이름이 비슷하면(무게·개수·등급만 다르면) 공개 단가표에서 <strong>자동으로 묶여</strong> 카드 하나로 보여요. 카드를 누르면 옵션별 공급가·최근 7일 가격 흐름·상품 안내가 팝업으로 열립니다. 묶음 이름·옵션 이름·안내 문구를 바꾸려면 저장하고, 따로 보여야 하는 상품은 “따로 보이기”로 뺍니다. 상품코드·가격·품절은 상품마다 그대로입니다.</p>
+          <p>사이즈·등급별로 따로 등록한 상품은 이름이 비슷하면(무게·개수·등급만 다르면) 공개 단가표에서 <strong>자동으로 묶여</strong> 카드 하나로 보여요. 카드를 누르면 옵션별 공급가·최근 7일 가격 흐름·배송 안내가 팝업으로 열립니다. 묶음 이름·옵션 이름·안내 문구를 바꾸려면 저장하고, 따로 보여야 하는 상품은 “따로 보이기”로 뺍니다. 상품코드·가격·품절은 상품마다 그대로입니다.</p>
         </div>
         <button className="primary-action group-new-button" type="button" onClick={() => setDraft(draftFromProducts([]))} disabled={!ready}><Plus size={16} /> 새 묶음 만들기</button>
       </div>
@@ -589,7 +590,7 @@ export function ProductGroupEditorModal({ initial, products, categories, members
               {previewImage && <span className="group-image-preview" aria-label="대표 이미지 미리보기"><AdminThumb key={previewImage} src={previewImage} size={20} /></span>}
             </span>
           </label>
-          <label className="full">상품 안내 및 참고사항<textarea rows={4} value={draft.description} onChange={(event) => update({ description: event.target.value })} placeholder="비우면 첫 옵션 상품의 참고사항을 보여 줍니다. 예: 수확 직후 선별해 보내며, 크기에 따라 개수가 달라질 수 있어요." maxLength={4000} /></label>
+          <label className="full">상품 안내 메모 (관리용 · 공개 화면·엑셀에는 보이지 않아요)<textarea rows={3} value={draft.description} onChange={(event) => update({ description: event.target.value })} placeholder="관리자만 보는 메모예요. 예: 수확 직후 선별해 보내며, 크기에 따라 개수가 달라질 수 있어요." maxLength={4000} /></label>
           <label className="full">배송 안내 덧붙임<textarea rows={2} value={draft.shippingNote} onChange={(event) => update({ shippingNote: event.target.value })} placeholder="예: 제주·도서산간 배송 불가 / 주문 마감 오전 10시" maxLength={1000} /><small>배송 정책(배송비·제주·도서산간·택배사)은 상품의 배송 정책에서 자동으로 보여 주고, 여기 적은 문구를 맨 위에 덧붙입니다.</small></label>
         </div>
         <section className="group-editor-options" aria-label="옵션 목록">

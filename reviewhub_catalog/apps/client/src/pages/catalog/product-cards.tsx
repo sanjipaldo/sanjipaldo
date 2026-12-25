@@ -1,11 +1,12 @@
 // 공개 단가표 상품 카드 + 옵션 팝업(2026-11-21 관리자 요청).
 // 두고푸드는 사이즈·등급마다 상품을 따로 등록하고(발주오라 상품코드 1:1), 관리자 "옵션 묶음"으로 묶은 상품은
-// 카드 하나로 보여 줍니다. 카드를 누르면 팝업에서 전체 옵션(일반공급가·수강생 단가·상태), 상품 안내, 배송 안내,
+// 카드 하나로 보여 줍니다. 카드를 누르면 팝업에서 전체 옵션(일반공급가·수강생 단가·상태), 배송 안내,
 // 상세페이지·사진 자료, 최근 7일 가격 흐름(이전·현재 공급가 + 그래프), 이 상품 엑셀 다운로드를 봅니다.
+// 상품 안내·참고사항(묶음 설명·상품 참고사항·포장)은 관리용이라 공개 화면에 보이지 않습니다(2026-12-25 관리자 요청).
 // 묶지 않은 상품은 옵션 1개짜리 카드입니다. 원가·매입처는 다루지 않습니다.
 import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, ArrowUpRight, Ban, CalendarDays, CalendarRange, Calculator, ChartLine, ChevronDown, ChevronRight, CircleHelp, Clock, Download, FileImage, Info, Layers, Lock, Minus, NotebookText, Package, Plane, Receipt, RefreshCw, Ship, Table2, TrendingDown, TrendingUp, Truck, Undo2, X, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, ArrowUpRight, Ban, CalendarDays, CalendarRange, Calculator, ChartLine, ChevronDown, ChevronRight, CircleHelp, Clock, Download, FileImage, Info, Layers, Lock, Minus, Package, Plane, Receipt, RefreshCw, Ship, Table2, TrendingDown, TrendingUp, Truck, Undo2, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { SUPPLY_STATUS_LABELS, supplyStatus, type SupplyStatus } from "@/lib/supply-status";
@@ -188,7 +189,7 @@ function ProductCard({ card, categories, policyById, currentMonth, onOpen, onShi
         </div>
         </>}
         <button type="button" className="product-card-open" onClick={onOpen}>
-          <span>{multi ? `전체 옵션 ${card.options.length}개 · 상품 안내` : "가격 흐름 · 상품 안내 보기"}</span><ChevronRight size={16} aria-hidden="true" />
+          <span>{multi ? `전체 옵션 ${card.options.length}개 · 가격 흐름` : "가격 흐름 · 배송 안내 보기"}</span><ChevronRight size={16} aria-hidden="true" />
         </button>
       </div>
       {card.group?.materialsUrl && (
@@ -313,8 +314,6 @@ export function ProductOptionsModal({ card, categories, policyById, currentMonth
   };
 
   const group = detail?.group ?? null;
-  const description = group?.description?.trim()
-    || [first.notes?.trim(), first.packaging?.trim() ? `포장: ${first.packaging.trim()}` : ""].filter(Boolean).join("\n");
   const shippingNote = group?.shippingNote?.trim() ?? "";
   const shippingTiles = shippingTilesOf(shippingInfoRows(first, policy), first.releaseInfo);
   const materialsUrl = group?.materialsUrl ?? card.group?.materialsUrl ?? null;
@@ -373,36 +372,25 @@ export function ProductOptionsModal({ card, categories, policyById, currentMonth
             <p className="product-options-hint">{anyFixedSale ? "지정 판매가가 있는 옵션은 옵션 이름 아래에 적었어요." : "판매가는 판매자가 자율로 정합니다."} 옵션을 누르면 아래 가격 흐름이 그 옵션으로 바뀝니다.</p>
           </section>
 
-          {/* 아래쪽(상품 안내·배송 안내·자료·가격 흐름)은 두고푸드 카드 모양(2026-12-21 관리자 요청 — 참고했던 사이트와 다르게) */}
+          {/* 아래쪽(배송 안내·자료·가격 흐름)은 두고푸드 카드 모양(2026-12-21 관리자 요청 — 참고했던 사이트와 다르게).
+              '상품 안내 및 참고사항' 카드는 쓰지 않아 없앴습니다(2026-12-25 관리자 요청) — 배송 안내가 한 줄을 다 씁니다. */}
           <div className="pox">
-            <div className="pox-info">
-              <section className="pox-card pox-note" aria-labelledby={`${titleId}-note`}>
-                <header className="pox-head">
-                  <span className="pox-icon" aria-hidden="true"><NotebookText size={17} /></span>
-                  <div className="pox-head-title"><h3 id={`${titleId}-note`}>상품 안내 및 참고사항</h3></div>
-                </header>
-                {loadState === "loading" && !description
-                  ? <p className="pox-muted">불러오는 중…</p>
-                  : description ? <p className="pox-note-text">{description}</p> : <p className="pox-muted">등록된 상품 안내가 없습니다.</p>}
-              </section>
-
-              <section className="pox-card pox-ship" aria-labelledby={`${titleId}-ship`}>
-                <header className="pox-head">
-                  <span className="pox-icon" aria-hidden="true"><Truck size={17} /></span>
-                  <div className="pox-head-title"><h3 id={`${titleId}-ship`}>배송 안내</h3></div>
-                  <button type="button" className="pox-head-link" onClick={() => onShipping({ product: first, policy })}>배송비 자세히 <ChevronRight size={14} aria-hidden="true" /></button>
-                </header>
-                {shippingNote && <p className="pox-ship-note"><Info size={15} aria-hidden="true" /><span>{shippingNote}</span></p>}
-                <dl className="pox-ship-grid">
-                  {shippingTiles.map(({ label, value, Icon, tone }) => (
-                    <div key={label} className={`pox-ship-tile${tone ? ` is-${tone}` : ""}`}>
-                      <dt><Icon size={14} aria-hidden="true" />{label}</dt>
-                      <dd>{value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            </div>
+            <section className="pox-card pox-ship" aria-labelledby={`${titleId}-ship`}>
+              <header className="pox-head">
+                <span className="pox-icon" aria-hidden="true"><Truck size={17} /></span>
+                <div className="pox-head-title"><h3 id={`${titleId}-ship`}>배송 안내</h3></div>
+                <button type="button" className="pox-head-link" onClick={() => onShipping({ product: first, policy })}>배송비 자세히 <ChevronRight size={14} aria-hidden="true" /></button>
+              </header>
+              {shippingNote && <p className="pox-ship-note"><Info size={15} aria-hidden="true" /><span>{shippingNote}</span></p>}
+              <dl className="pox-ship-grid">
+                {shippingTiles.map(({ label, value, Icon, tone }) => (
+                  <div key={label} className={`pox-ship-tile${tone ? ` is-${tone}` : ""}`}>
+                    <dt><Icon size={14} aria-hidden="true" />{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
 
             {materialsUrl && (
               <a className="pox-materials" href={materialsUrl} target="_blank" rel="noopener noreferrer">

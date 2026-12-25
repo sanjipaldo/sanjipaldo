@@ -1,8 +1,9 @@
 // 옵션 팝업(단가표·신규상품·백과사전 공용, 2026-11-22 관리자 신고 "확인할 옵션을 누르면 계속 꺼진다")
 // - 단가표는 시계 때문에 1초마다 다시 그려져 닫기 함수가 매번 새로 옵니다. 그래도 열어 둔 옵션 목록의 포커스를 빼앗지 않아야 합니다.
 // - 지정 판매가(이름표 + 금액)와 마진은 각각 한 줄로 보여 줍니다.
-// - 아래쪽(2026-12-21 두고푸드 카드 모양): 상품 안내 카드 · 배송 안내 칸 · 지금 가격 표(이전 가격·올랐어요/내렸어요·바뀐 날) ·
+// - 아래쪽(2026-12-21 두고푸드 카드 모양): 배송 안내 칸 · 지금 가격 표(이전 가격·올랐어요/내렸어요·바뀐 날) ·
 //   계단 그래프의 바뀐 날 표시 · 날짜별 표의 ▲/▼.
+// - '상품 안내 및 참고사항' 카드는 쓰지 않아 없앴습니다(2026-12-25 관리자 요청) — 묶음 설명·상품 참고사항·포장이 있어도 보이지 않습니다.
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -142,23 +143,31 @@ describe("옵션 팝업", () => {
     expect(screen.getByRole("img", { name: /7일 동안 같은 가격/ })).toBeTruthy();
   });
 
-  it("상품 안내는 카드, 배송 안내는 칸(배송비 넓게 · 제주 · 도서산간 · 반품 · 교환 · 택배사 · 출고 안내)으로 보여 줍니다", async () => {
+  it("상품 안내 카드는 없고(참고사항·포장이 있어도), 배송 안내는 칸(배송비 넓게 · 제주 · 도서산간 · 반품 · 교환 · 택배사 · 출고 안내)으로 보여 줍니다", async () => {
+    // 예전 응답처럼 묶음 설명이 와도, 상품에 참고사항·포장이 있어도 공개 팝업에는 보이지 않아야 합니다.
     served = { ...detail, group: { ...detail.group, description: "청송 사과예요.\n냉장 보관하세요.", shippingNote: "제주·도서산간은 추가 배송비가 있어요.", materialsUrl: "https://example.com/m" } };
     const policy = {
       id: "sp1", name: "기본 배송", shippingType: "domestic", courier: "CJ대한통운", fee: 3000, feeLabel: "3,000원", freeShippingThreshold: null,
       feeType: "paid", feeBasis: "order", jejuExtraFee: 3000, islandExtraFee: 5000, returnFee: 3000, exchangeFee: 6000, description: null,
       rateType: "fixed", rateTiers: null, unitLabel: null, freeWholeOrder: false, policyCode: null
     } as PublicShippingPolicy;
-    const withPolicy = apples.map((item) => ({ ...item, shippingPolicyId: "sp1", releaseInfo: "오후 2시 주문 마감 · 당일 출고" }));
+    const withPolicy = apples.map((item) => ({ ...item, shippingPolicyId: "sp1", releaseInfo: "오후 2시 주문 마감 · 당일 출고", notes: "관리용 메모: 매입가 협의 중", packaging: "스티로폼 박스" }));
     const [card] = buildCatalogCards(withPolicy, withPolicy, [group]);
     const onShipping = vi.fn();
     render(<ProductOptionsModal card={card} categories={categories} policyById={new Map([["sp1", policy]])} currentMonth={11} onShipping={onShipping} onClose={() => undefined} />);
-    const note = await waitFor(() => {
-      const element = document.querySelector(".pox-note-text");
-      if (!element) throw new Error("상품 안내가 없습니다");
-      return element as HTMLElement;
+    await waitFor(() => {
+      if (!document.querySelector(".pox-ship-tile")) throw new Error("배송 안내가 아직 없습니다");
     });
-    expect(note.textContent).toBe("청송 사과예요.\n냉장 보관하세요.");
+    // 상품 안내 카드·글이 어디에도 없음
+    expect(document.querySelector(".pox-note")).toBeNull();
+    expect(document.querySelector(".pox-note-text")).toBeNull();
+    expect(document.body.textContent).not.toContain("상품 안내 및 참고사항");
+    expect(document.body.textContent).not.toContain("등록된 상품 안내가 없습니다");
+    expect(document.body.textContent).not.toContain("청송 사과예요");
+    expect(document.body.textContent).not.toContain("매입가 협의 중");
+    expect(document.body.textContent).not.toContain("스티로폼 박스");
+    // 카드 버튼 이름에도 '상품 안내'가 없음
+    expect(screen.getByRole("dialog").textContent ?? "").not.toContain("상품 안내");
     expect(document.querySelector(".pox-ship-note")?.textContent).toBe("제주·도서산간은 추가 배송비가 있어요.");
     const tiles = Array.from(document.querySelectorAll(".pox-ship-tile")).map((tile) => [tile.querySelector("dt")?.textContent, tile.querySelector("dd")?.textContent, tile.className]);
     expect(tiles).toEqual([

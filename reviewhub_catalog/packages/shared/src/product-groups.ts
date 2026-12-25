@@ -54,6 +54,7 @@ export type ProductOptionsDetail = {
     id: string;
     name: string;
     imageUrl: string | null;
+    // 묶음 '상품 안내'는 관리용이라 공개 응답에서는 늘 null입니다(2026-12-25 관리자 요청 — 공개 화면·엑셀에 보이지 않음).
     description: string | null;
     shippingNote: string | null;
     materialsUrl: string | null;
