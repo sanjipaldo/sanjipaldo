@@ -1,5 +1,6 @@
 // 격주 추천 상품(2026-12-25 관리자 요청 — 오픈채팅 단톡방에 보내는 '두고푸드 PICK' 링크, 같은 날 두 번째 요청으로 2주에 한 번
-// 월요일에 보내는 회차(월요일 ~ 다음 주 일요일), 공용 규칙은 packages/shared/src/monthly-picks.ts).
+// 월요일에 보내는 회차(월요일 ~ 다음 주 일요일), 공용 규칙은 packages/shared/src/monthly-picks.ts). 2026-12-26부터 묶음마다 TOP 10
+// (농·축·수산물 · 가공·건강식품 그대로, PICK_PER_GROUP).
 // - 저장: baljuora_sync_store "monthly_picks" = { issues: PickIssue[] } — 새 표·마이그레이션 없이 씁니다(팝업과 같은 방식:
 //   읽은 때(updatedAt)가 그대로일 때만 쓰고, 아니면 다시 읽어 다시 적용).
 // - 상품 정보는 공개 단가표가 만들어 둔 응답(publicCatalogBody, 단가표 버전마다 한 번 만듦)을 그대로 씁니다 — 노출·삭제·가격·
@@ -50,8 +51,8 @@ const ISSUE_CACHE_MS = 20_000;
 const PRICE_DROP_DAYS = 30;
 const CANDIDATE_LIMIT = 40;
 const SEARCH_LIMIT = 40;
-// 자동 추천은 한 카테고리에서 2개까지(예: 농산만 3개가 되지 않게) — 모자라면 채움
-const AUTO_PER_CATEGORY = 2;
+// 자동 추천은 한 카테고리에서 묶음 수의 절반까지(TOP 10이면 5개 — 예: 농산만 10개가 되지 않게) — 모자라면 채움
+const AUTO_PER_CATEGORY = Math.ceil(PICK_PER_GROUP / 2);
 
 // ── 공개 단가표 응답에서 쓰는 칸 ─────────────────────────────────────
 type CatalogProduct = {
@@ -280,7 +281,10 @@ function rankedPool(context: PickContext, groupKey: PickGroupKey) {
   return context.cards.filter((card) => card.pickGroup === groupKey && card.onSale.length > 0).sort(byScore);
 }
 
-/** 자동 추천: 점수(최근 2주 주문 + 최근 7일 주문 × 2 + 가격 인하·제철) 순, 사진 있는 상품 · 한 카테고리 2개까지 → 모자라면 채움 */
+/**
+ * 자동 추천 TOP 10: 점수(최근 2주 주문 + 최근 7일 주문 × 2 + 가격 인하·제철) 순, 사진 있는 상품 · 한 카테고리 절반(5개)까지 →
+ * 모자라면 채움. 고른 뒤 다시 점수 순으로 줄 세워 01~10위가 점수 순서와 같게 합니다.
+ */
 function autoPicks(context: PickContext, groupKey: PickGroupKey): PickCard[] {
   const pool = rankedPool(context, groupKey);
   const chosen: PickCard[] = [];
@@ -298,7 +302,7 @@ function autoPicks(context: PickContext, groupKey: PickGroupKey): PickCard[] {
       perCategory.set(card.categoryName, (perCategory.get(card.categoryName) ?? 0) + 1);
     }
   }
-  return chosen;
+  return chosen.sort(byScore);
 }
 
 function candidateOf(card: PickCard, month: number): PickCandidate | null {

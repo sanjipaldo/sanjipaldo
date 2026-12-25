@@ -1,6 +1,7 @@
 // 격주 추천 상품(2026-12-25 관리자 요청 — "JBTM PICK처럼 두고푸드 DB센터에도 추천 상품. 오픈채팅 단톡방에 카톡으로 링크를
 // 보내면, 누르면 지금 가장 좋은 가격으로 가장 잘 팔리는 상품을 농·축·수산물 3개 + 가공·건강식품 3개로 보여 주게" → 같은 날
-// 두 번째 요청 "격주 단위로 — 2주 단위로 메시지를 (매주) 월요일에 보내게").
+// 두 번째 요청 "격주 단위로 — 2주 단위로 메시지를 (매주) 월요일에 보내게" → 2026-12-26 "여기서 TOP 10을 — 카테고리는 똑같이
+// 농축수산물 / 건강식품(가공식품) 2개로": 묶음마다 TOP 10, 01~10위).
 // - 회차(issue) = 2주에 한 번 월요일에 카톡으로 보내는 추천 하나. 회차 번호 = 시작 월요일 날짜(YYYYMMDD), 주소 /pick?set=YYYYMMDD.
 //   회차는 그 월요일부터 다음 주 일요일까지 14일(PICK_ROUND_DAYS) 동안 추천 메뉴에 보입니다.
 // - 회차에는 상품 id·메모만 저장하고 가격·품절·사진·추천 까닭(최근 2주 판매 순위 등)은 열 때마다 지금 값으로 보여 줍니다.
@@ -9,7 +10,8 @@ import { plainCategoryName, type SupplyStatus } from "./supply-status";
 
 export type PickGroupKey = "fresh" | "processed";
 export const PICK_GROUP_KEYS: readonly PickGroupKey[] = ["fresh", "processed"];
-export const PICK_PER_GROUP = 3;
+// 묶음마다 TOP 10(2026-12-26 — 그 전 회차는 3개씩이고 그대로 보입니다)
+export const PICK_PER_GROUP = 10;
 // 저장해 두는 회차 수(넘으면 오래된 회차부터 지움) · 공개 화면 '지난 추천'에 보이는 수
 export const PICK_ISSUE_LIMIT = 60;
 export const PICK_RECENT_ISSUES = 6;
@@ -24,7 +26,9 @@ export const PICK_GROUPS: Record<PickGroupKey, { label: string; lead: string }> 
 };
 
 export const PICK_DEFAULT_TITLE = "지금 가장 잘 나가는 상품만 골랐어요";
-export const PICK_DEFAULT_SUBTITLE = "두고푸드 판매 기록과 지금 공급가로 고른 추천이에요. 농·축·수산물 3가지, 가공·건강식품 3가지를 확인해 보세요.";
+// 기본 소개 글에는 개수를 넣지 않습니다(2026-12-26 TOP 10 — 덜 고른 회차·숨김 상품이 빠진 회차·예전 3개 회차도 어긋나지 않게,
+// 묶음마다 몇 개인지는 바로 아래 칩 "농·축·수산물 TOP 10"이 실제 수로 보여 줌). 비워 두고 저장하면 이 글이 회차에 저장됩니다.
+export const PICK_DEFAULT_SUBTITLE = "두고푸드 판매 기록과 지금 공급가로 고른 추천이에요. 농·축·수산물과 가공·건강식품 인기 순위를 확인해 보세요.";
 
 // 농·축·수산물 = 농산·수산·축산·선물세트(과일 선물세트). 해외직구(생활용품)는 추천하지 않습니다. 나머지는 가공·건강식품.
 const FRESH_CATEGORY_NAMES = new Set(["농산", "수산", "축산", "선물세트"]);
@@ -194,7 +198,7 @@ function text(value: unknown, limit: number) {
 export type PickIssueCheck = { ok: true; value: PickIssueValue } | { ok: false; message: string };
 
 /**
- * 관리자가 보낸 회차 정리·검사(같은 상품 두 번 · 묶음마다 3개 넘음 · 상품 없음 · 월요일이 아닌 날은 거절).
+ * 관리자가 보낸 회차 정리·검사(같은 상품 두 번 · 묶음마다 PICK_PER_GROUP(10)개 넘음 · 상품 없음 · 월요일이 아닌 날은 거절).
  * 날짜를 안 주면 이번 주 월요일. keepId = 고치는 회차의 지금 번호 — 격주 전에 만든 월요일이 아닌 회차도 날짜를 바꾸지 않으면 그대로 둡니다.
  */
 export function normalizePickIssueInput(input: unknown, today: string = pickIssueIdOf(), options: { keepId?: string | null } = {}): PickIssueCheck {
@@ -326,13 +330,16 @@ export type PickAdminView = {
   sales: { twoWeekFrom: string; weekFrom: string; to: string };
 };
 
-/** 카톡 단톡방에 붙여 넣을 글(상품 이름 + 링크). period = 회차 기간("12.28(월) ~ 1.10(일)") 또는 오늘("12.25(금)"), names는 묶음 순서대로 */
+/**
+ * 카톡 단톡방에 붙여 넣을 글(상품 이름 + 링크). period = 회차 기간("12.28(월) ~ 1.10(일)") 또는 오늘("12.25(금)"), names는 묶음 순서대로.
+ * 묶음 머리는 "■ 농·축·수산물 TOP 10"(고른 수 그대로 — 예전 3개 회차는 TOP 3).
+ */
 export function pickShareText(input: { title: string; period: string; url: string; names: Record<PickGroupKey, string[]> }) {
   const lines = [`[두고푸드 PICK] ${input.period} 추천 상품`, input.title];
   for (const key of PICK_GROUP_KEYS) {
     const names = input.names[key].filter(Boolean);
     if (names.length === 0) continue;
-    lines.push("", `■ ${PICK_GROUPS[key].label}`);
+    lines.push("", `■ ${PICK_GROUPS[key].label} TOP ${names.length}`);
     names.forEach((name, index) => lines.push(`${index + 1}. ${name}`));
   }
   lines.push("", "▶ 가격·옵션·배송 확인", input.url);

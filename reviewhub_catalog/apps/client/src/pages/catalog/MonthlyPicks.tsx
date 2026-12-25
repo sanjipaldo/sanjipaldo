@@ -1,12 +1,13 @@
 // 공개 '격주 추천 상품'(/pick, 2026-12-25 관리자 요청 "오픈 채팅 단톡방에 카톡으로 보내는 추천 — 누르면 지금 두고푸드에서 가장 잘
-// 팔리는 상품을, 농·축·수산물 3개 + 가공·건강식품 3개로", 같은 날 두 번째 요청 "2주 단위로, 매주 월요일에 보내게"). 위 메뉴 판매 도구 ▾ 맨 위.
+// 팔리는 상품을, 농·축·수산물 3개 + 가공·건강식품 3개로", 같은 날 두 번째 요청 "2주 단위로, 매주 월요일에 보내게", 2026-12-26 "TOP 10으로 —
+// 카테고리는 똑같이 두 묶음" → 묶음마다 TOP 10, 1~3위 번호 강조, 머리 칸 묶음 칩을 누르면 그 묶음으로). 위 메뉴 판매 도구 ▾ 맨 위.
 // 자료: 서버 /api/catalog/picks — 관리자가 게시한 회차(?set=YYYYMMDD = 시작 월요일, 관리자 미리보기 ?preview=1) → 없으면 오늘이 든 게시 회차
 // (월요일 ~ 다음 주 일요일) → 그것도 없으면 최근 2주 판매로 자동 추천. 카드 안 옵션 팝업·배송비 안내·가격 잠금은 공개 단가표와 같은 부품
 // (product-cards·catalog-format)을 씁니다.
 // 카카오톡 링크 미리보기(제목·그림)는 빌드 때 만드는 pick.html(vite.config.ts pickSharePage)이 맡습니다.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowUpRight, Ban, CircleHelp, Clock3, Eye, Flame, History, Layers, Leaf, MessageSquareQuote, RefreshCw, TrendingDown, Trophy, Truck, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, Ban, ChevronDown, CircleHelp, Clock3, Eye, Flame, History, Layers, Leaf, MessageSquareQuote, RefreshCw, TrendingDown, Trophy, Truck, type LucideIcon } from "lucide-react";
 import { GENERAL_PRICE_LABEL, STUDENT_PRICE_LABEL, type PublicProductGroup } from "@repo/shared/product-groups";
 import {
   pickPagePath,
@@ -36,6 +37,26 @@ type ShippingInfo = { product: Product; policy?: PublicShippingPolicy };
 const PAGE_TITLE = "격주 추천 상품 · 두고푸드";
 const SECTION_ART: Record<PickGroupKey, Public3DName> = { fresh: "leafy-green", processed: "honey-pot" };
 const REASON_ICONS: Record<PickReasonKind, LucideIcon> = { two_week_rank: Trophy, week_rank: Flame, price_down: TrendingDown, in_season: Leaf };
+// 1~3위는 번호를 연두로(TOP 10 안에서 눈에 띄게, 2026-12-26)
+const TOP_RANK_HIGHLIGHT = 3;
+
+/** 묶음 칸 주소 이름(머리 칸 칩이 이리로 옮겨 줌) */
+function sectionAnchorId(key: PickGroupKey) {
+  return `pk-group-${key}`;
+}
+
+/**
+ * 머리 칸 묶음 칩 → 그 묶음으로(휴대폰은 카드가 한 줄에 하나라 TOP 10이면 길어서, 2026-12-26). 주소(#)는 바꾸지 않고 옮긴 뒤
+ * 그 묶음에 포커스를 줘 다음 Tab이 그 묶음 카드부터 가게 합니다. 칸을 못 찾으면 링크 그대로(#) 옮겨 갑니다.
+ */
+function jumpToSection(event: ReactMouseEvent<HTMLAnchorElement>, key: PickGroupKey) {
+  const target = document.getElementById(sectionAnchorId(key));
+  if (!target) return;
+  event.preventDefault();
+  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+  target.focus({ preventScroll: true });
+}
 
 /** 한국 시각 조각(연·월·일·시·분) */
 export function seoulParts(value: Date) {
@@ -208,9 +229,14 @@ function PickHero({ view, sections, stamp }: { view: PicksView; sections: Public
         <h1 id="pk-title">{view.title}</h1>
         <p className="pk-sub">{view.subtitle}</p>
         {sections.length > 0 && (
-          <ul className="pk-chips" aria-label="추천 상품 묶음">
+          <ul className="pk-chips" aria-label="추천 상품 묶음 — 누르면 그 묶음으로 가요">
             {sections.map((section) => (
-              <li key={section.key} className={`is-${section.key}`}>{section.label} <b>{section.items.length}</b></li>
+              <li key={section.key} className={`is-${section.key} is-jump`}>
+                <a href={`#${sectionAnchorId(section.key)}`} onClick={(event) => jumpToSection(event, section.key)}>
+                  {section.label} <b>TOP {section.items.length}</b>
+                  <ChevronDown size={14} strokeWidth={2.6} aria-hidden="true" />
+                </a>
+              </li>
             ))}
             <li className="is-basis">판매 기록 · 지금 공급가 기준</li>
           </ul>
@@ -251,16 +277,18 @@ type SectionProps = {
 
 function PickSectionView({ section, cards, categories, policyById, currentMonth, onOpen, onShipping }: SectionProps) {
   const headingId = `pk-sec-${section.key}`;
+  // PC 3칸에서 마지막 줄에 카드 하나만 남으면(10·7·4개) 1위 카드를 한 줄 전체로 넓혀 빈칸을 없앱니다(2026-12-26 TOP 10, 태블릿·휴대폰은 그대로).
+  const leadRow = section.items.length % 3 === 1;
   return (
-    <section className={`pk-section is-${section.key}`} aria-labelledby={headingId}>
+    <section id={sectionAnchorId(section.key)} className={`pk-section is-${section.key}`} aria-labelledby={headingId} tabIndex={-1}>
       <header className="pk-section-head">
         <span className="pk-section-art"><Public3D name={SECTION_ART[section.key]} size={34} /></span>
         <div>
-          <h2 id={headingId}>{section.label} <span className="pk-section-count">{section.items.length}</span></h2>
+          <h2 id={headingId}>{section.label} <span className="pk-section-count">TOP {section.items.length}</span></h2>
           <p>{section.lead}</p>
         </div>
       </header>
-      <div className="pk-grid">
+      <div className={`pk-grid${leadRow ? " has-lead" : ""}`}>
         {section.items.map((item) => {
           const card = cards.get(item.productId);
           return card ? (
@@ -302,7 +330,7 @@ function PickCard({ item, card, categories, policyById, currentMonth, onOpen, on
     <article className={`pk-card is-${status}`}>
       <button type="button" className="pk-card-media" onClick={onOpen} aria-label={`추천 ${item.rank}위 ${card.name} 옵션·배송 확인`}>
         <ProductThumb product={card.imageProduct} src={card.group?.imageUrl} className="pk-card-image" size={360} alt="" />
-        <span className="pk-rank" aria-hidden="true">{rank}</span>
+        <span className={`pk-rank${item.rank <= TOP_RANK_HIGHLIGHT ? " is-top" : ""}`} aria-hidden="true">{rank}</span>
         {unavailable && (
           <span className={`pk-card-status is-${status}`}>{status === "sold_out" && <Ban size={12} strokeWidth={2.6} aria-hidden="true" />}{SUPPLY_STATUS_LABELS[status]} · 주문 불가</span>
         )}

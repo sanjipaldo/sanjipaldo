@@ -1,12 +1,14 @@
 // 관리자 > 공지·팝업 > 추천 상품(2026-12-25 관리자 요청 "두고푸드 DB센터에 추천 상품 서브메뉴 + 관리자 페이지에서 수정 —
-// 오픈채팅 단톡방에 카톡으로 보냄. 농·축·수산물 3개, 가공식품 또는 건강식품 3개", 같은 날 "격주 단위로 — 2주마다 월요일에 보내기").
+// 오픈채팅 단톡방에 카톡으로 보냄. 농·축·수산물 3개, 가공식품 또는 건강식품 3개", 같은 날 "격주 단위로 — 2주마다 월요일에 보내기",
+// 2026-12-26 "TOP 10으로 — 카테고리는 똑같이 두 묶음" → 묶음마다 10칸).
 // - 회차 = 월요일부터 다음 주 일요일까지 2주(번호 = 시작 월요일 YYYYMMDD, 링크 /pick?set=YYYYMMDD)
 // - 격주 일정: 지금 추천 메뉴(오늘이 든 게시 회차, 없으면 자동 추천) · 다음 보내는 월요일(D-day · 그 회차가 있는지)
 // - 카톡 단톡방에 보내기: 고른 회차(처음에는 오늘 시작한 회차 → 다음 보내는 회차 → 지금 회차 → 가장 최근 회차, 없으면 자동 추천)의
 //   카톡 글·링크 복사 · 페이지 열기 · 게시 전이면 게시하기
 // - 회차 목록: 기간 · 제목 · 묶음마다 고른 수 · 사진 · 예정·기간 끝남 · 품절·숨김 경고 · 카톡 보내기 · 고치기 · 게시 켜기/끄기 · 지우기
-// - 만들기·고치기 창: 회차(월요일 고르기) · 제목 · 소개 글 · 묶음마다 3칸(순서 ▲▼ · 빼기 · 한 줄 메모) · 자동 후보(판매 순위·가격 인하·제철) ·
-//   상품 찾기 · 자동 추천으로 채우기 · 게시하기. 새 회차는 다음 보내는 월요일 + 자동 추천 6가지로 채워서 엽니다.
+// - 만들기·고치기 창: 회차(월요일 고르기) · 제목 · 소개 글 · 묶음마다 10칸(순서 ▲▼ · 빼기 · 한 줄 메모 · 빈 칸은 한 줄로 모음) ·
+//   자동 후보(판매 순위·가격 인하·제철) · 상품 찾기 · 자동 추천으로 채우기 · 게시하기. 새 회차는 다음 보내는 월요일 + 자동 추천
+//   (묶음마다 TOP 10)으로 채워서 엽니다. 회차 목록 사진은 묶음마다 4장까지 + 남은 수.
 // 입력 검사는 서버와 같은 규칙(packages/shared/src/monthly-picks.ts normalizePickIssueInput). API: /api/catalog/admin/picks…(관리자만).
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowDown, ArrowUp, ExternalLink, Link2, MessageCircle, Pencil, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
@@ -78,7 +80,10 @@ type Draft = {
 };
 
 const ISSUES_SHOWN = 8;
-const CANDIDATES_STEP = 6;
+// 자동 후보는 묶음 칸 수 + 2개씩(TOP 10이면 12개 — 자동 추천으로 채운 10개 뒤 다른 후보도 바로 보이게)
+const CANDIDATES_STEP = PICK_PER_GROUP + 2;
+// 회차 목록 줄 사진: 묶음마다 4장까지(TOP 10이면 20장이라 + 남은 수로)
+const ROW_THUMBS_PER_GROUP = 4;
 // 회차 고르기 칸: 이번 주 월요일 2주 전부터 12주 뒤까지 월요일마다
 const ROUND_WEEKS_BEFORE = 2;
 const ROUND_WEEKS_AFTER = 12;
@@ -386,7 +391,7 @@ export function MonthlyPicksAdmin() {
         {issues.length === 0 ? (
           <div className="spa-empty">
             <strong>아직 만든 회차가 없어요</strong>
-            <span>'새 회차'를 누르면 다음 보내는 월요일과 자동 추천 6가지가 채워진 창이 열려요. 바꿀 상품만 바꾸고 저장하면 돼요.</span>
+            <span>'새 회차'를 누르면 다음 보내는 월요일과 자동 추천(묶음마다 TOP {PICK_PER_GROUP})이 채워진 창이 열려요. 바꿀 상품만 바꾸고 저장하면 돼요.</span>
             <button type="button" className="outline-button" onClick={openNew}><Plus size={15} aria-hidden="true" /> 새 회차 만들기</button>
           </div>
         ) : (
@@ -453,7 +458,7 @@ function RoundSchedule({ issues, today, liveId, onNew, onShare }: {
             ? liveId === today
               ? "오늘 시작했어요 · 오늘 카톡으로 보내 주세요"
               : `${pickDayText(pickRoundEnd(liveId), "long")}까지 보여요`
-            : "최근 2주 판매 순위로 고른 6가지 · 게시한 회차가 시작하면 그 회차로 바뀌어요"}
+            : `최근 2주 판매 순위로 고른 묶음마다 TOP ${PICK_PER_GROUP} · 게시한 회차가 시작하면 그 회차로 바뀌어요`}
         </small>
       </div>
       <div className="mpa-schedule-cell is-next">
@@ -482,7 +487,7 @@ function PageHeading({ onNew, disabled = false }: { onNew: () => void; disabled?
       <div>
         <span>PICK</span>
         <h1>추천 상품</h1>
-        <p>2주에 한 번, 월요일에 오픈채팅 단톡방에 보낼 '격주 추천 상품'이에요. 농·축·수산물 3가지, 가공·건강식품 3가지를 골라 회차를 만들고 카톡 글을 복사해 보내면 돼요. 회차는 월요일부터 다음 주 일요일까지 추천 메뉴에 보이고, 가격은 링크를 연 때의 공급가로 보여요.</p>
+        <p>2주에 한 번, 월요일에 오픈채팅 단톡방에 보낼 '격주 추천 상품'이에요. 농·축·수산물 TOP {PICK_PER_GROUP}, 가공·건강식품 TOP {PICK_PER_GROUP}을 골라 회차를 만들고 카톡 글을 복사해 보내면 돼요. 회차는 월요일부터 다음 주 일요일까지 추천 메뉴에 보이고, 가격은 링크를 연 때의 공급가로 보여요.</p>
       </div>
       <button type="button" className="primary-action spa-new" onClick={onNew} disabled={disabled}><Plus size={16} aria-hidden="true" /> 새 회차</button>
     </div>
@@ -529,7 +534,7 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
               {ended && <span className="spa-chip">기간 끝남</span>}
             </div>
             <strong>{target ? `${pickRoundPeriodText(target.id)} 회차` : "자동 추천 · 최근 2주 판매 순위"}</strong>
-            <span>{target ? target.title : "회차를 만들지 않아도 최근 2주 판매 순위로 고른 6가지를 보여 줘요."}</span>
+            <span>{target ? target.title : `회차를 만들지 않아도 최근 2주 판매 순위로 고른 묶음마다 TOP ${PICK_PER_GROUP}을 보여 줘요.`}</span>
           </div>
           {upcoming && target && (
             <p className="mpa-share-when">{pickDayText(target.id, "long")}부터 추천 메뉴에 보여요. 링크로는 지금도 볼 수 있어요.</p>
@@ -591,6 +596,8 @@ function IssueRow({ issue, products, today, isLive, isTarget, busy, onShare, onE
   const upcoming = issue.id > today;
   const ended = pickRoundEnd(issue.id) < today;
   const counts = PICK_GROUP_KEYS.map((key) => ({ key, count: issue.items.filter((item) => item.group === key).length }));
+  const thumbs = PICK_GROUP_KEYS.flatMap((key) => issue.items.filter((item) => item.group === key).slice(0, ROW_THUMBS_PER_GROUP));
+  const moreThumbs = issue.items.length - thumbs.length;
   return (
     <li className={`spa-row mpa-row${issue.published ? "" : " is-off"}${isTarget ? " is-target" : ""}`}>
       <a className="mpa-date" href={openHrefOf(issue)} target="_blank" rel="noopener noreferrer" aria-label={`${dateText} 회차 페이지 열기`} title="페이지 열기">
@@ -614,12 +621,13 @@ function IssueRow({ issue, products, today, isLive, isTarget, busy, onShare, onE
           {issue.updatedBy && <span>{issue.updatedBy}</span>}
         </span>
         <span className="mpa-row-thumbs" aria-hidden="true">
-          {issue.items.map((item) => {
+          {thumbs.map((item) => {
             const brief = products[item.productId];
             return brief?.imageUrl
               ? <img key={item.productId} src={brief.imageUrl} alt="" loading="lazy" decoding="async" />
               : <i key={item.productId}>{(brief?.name ?? "?").slice(0, 1)}</i>;
           })}
+          {moreThumbs > 0 && <i className="is-more">+{moreThumbs}</i>}
         </span>
       </div>
       <div className="spa-actions">
@@ -770,7 +778,7 @@ function PickEditor({ initial, view, issues, onClose, onSaved }: {
     <AdminSheetModal
       kicker="PICK"
       title={draft.originalId ? `${pickRoundPeriodText(draft.originalId)} 회차 고치기` : "새 추천 회차"}
-      description="농·축·수산물과 가공·건강식품에서 3가지씩 골라요. 회차는 고른 월요일부터 2주 동안 추천 메뉴에 보이고, 가격·품절은 링크를 연 때의 공개 단가표 값으로 보여요."
+      description={`농·축·수산물과 가공·건강식품에서 ${PICK_PER_GROUP}가지씩(TOP ${PICK_PER_GROUP}) 골라요 — 덜 골라도 저장돼요. 회차는 고른 월요일부터 2주 동안 추천 메뉴에 보이고, 가격·품절은 링크를 연 때의 공개 단가표 값으로 보여요.`}
       onClose={close}
       wide
       className="spa-editor mpa-editor"
@@ -890,17 +898,8 @@ function GroupPanel({ group, view, known, items, isChosen, onAdd, onFill, onMove
         <button type="button" className="outline-button" disabled={full} onClick={onFill}><Sparkles size={15} aria-hidden="true" /> 자동 추천으로 채우기</button>
       </div>
       <ol className="mpa-slots">
-        {Array.from({ length: PICK_PER_GROUP }, (_, index) => {
-          const item = items[index];
+        {items.map((item, index) => {
           const number = String(index + 1).padStart(2, "0");
-          if (!item) {
-            return (
-              <li key={`empty-${index}`} className="mpa-slot is-empty">
-                <span className="mpa-slot-no">{number}</span>
-                <span className="mpa-muted">빈 칸 — 아래 후보나 상품 찾기에서 넣어 주세요</span>
-              </li>
-            );
-          }
           const info = known.get(item.productId);
           const off = !info || info.status !== "on_sale";
           return (
@@ -932,6 +931,12 @@ function GroupPanel({ group, view, known, items, isChosen, onAdd, onFill, onMove
             </li>
           );
         })}
+        {items.length < PICK_PER_GROUP && (
+          <li className="mpa-slot is-empty">
+            <span className="mpa-slot-no">{String(items.length + 1).padStart(2, "0")}</span>
+            <span className="mpa-muted">{emptySlotsText(items.length)}</span>
+          </li>
+        )}
       </ol>
       <div className="mpa-cands">
         <div className="mpa-cands-head">
@@ -952,6 +957,13 @@ function GroupPanel({ group, view, known, items, isChosen, onAdd, onFill, onMove
       </div>
     </section>
   );
+}
+
+/** 빈 칸 한 줄(TOP 10이면 빈 칸이 많아 칸마다 줄을 두지 않고 모아서, 2026-12-26) */
+function emptySlotsText(filled: number) {
+  const empty = PICK_PER_GROUP - filled;
+  const range = empty === 1 ? `${filled + 1}위` : `${filled + 1}~${PICK_PER_GROUP}위`;
+  return `빈 칸 ${empty}개(${range}) — 아래 후보나 상품 찾기에서 넣어 주세요`;
 }
 
 function Thumb({ info }: { info: ProductInfo | undefined }) {

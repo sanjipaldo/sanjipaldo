@@ -1,9 +1,11 @@
 // 관리자 > 공지·팝업 > 추천 상품(2026-12-25 관리자 요청 "오픈채팅 단톡방에 카톡으로 보내는 추천 — 관리자 페이지에서 수정",
-// 같은 날 "격주 단위로 — 2주마다 월요일에 보내기"): 격주 일정(지금 추천 메뉴 · 다음 보내는 월요일 D-day · 그 회차 만들기) ·
+// 같은 날 "격주 단위로 — 2주마다 월요일에 보내기", 2026-12-26 "TOP 10으로 — 카테고리는 똑같이 두 묶음" → 묶음마다 10칸):
+// 격주 일정(지금 추천 메뉴 · 다음 보내는 월요일 D-day · 그 회차 만들기) ·
 // 카톡 단톡방에 보내기(자동 추천·회차 기간 · 카톡 글/링크 복사 · 게시 전이면 지금 게시하기 · 예정·기간 끝남 · 빠지는 상품) ·
 // 회차 목록(게시 켜기/끄기 · 지우기 확인 · 카톡 보내기로 다른 회차 · 지난 회차 더 보기) ·
-// 만들기·고치기 창(다음 보내는 월요일 + 자동 추천 6가지로 채움 · 월요일만 고르기 · 메모·순서·빼기·후보 넣기 · 상품 찾기 ·
-// 자동 추천으로 채우기 · 검사 · 같은 월요일 막음 · 기간 겹침 안내 · 월요일 시작 전 회차는 날짜 그대로 저장 · 닫기 확인).
+// 만들기·고치기 창(다음 보내는 월요일 + 자동 추천(묶음마다 TOP 10)으로 채움 · 월요일만 고르기 · 메모·순서·빼기·후보 넣기 · 상품 찾기 ·
+// 자동 추천으로 채우기 · 빈 칸 한 줄 · 후보 12개씩 더 보기 · 검사 · 같은 월요일 막음 · 기간 겹침 안내 · 월요일 시작 전 회차는 날짜 그대로 저장 ·
+// 닫기 확인) · TOP 10(10칸이 다 차면 넣기·자동 채우기 막힘 · 카톡 글 묶음 머리 'TOP 10' · 회차 목록 사진 묶음마다 4장 + 남은 수).
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -73,9 +75,12 @@ const FRESH = ["f1", "f2", "f3", "f4"].map((id) => cand(id, "fresh"));
 const PROCESSED = ["p1", "p2", "p3", "p4"].map((id) => cand(id, "processed"));
 
 function brief(id: string, overrides: Partial<PickProductBrief> = {}): PickProductBrief {
-  const source = [...FRESH, ...PROCESSED].find((item) => item.productId === id)!;
+  return briefOf([...FRESH, ...PROCESSED].find((item) => item.productId === id)!, overrides);
+}
+
+function briefOf(source: PickCandidate, overrides: Partial<PickProductBrief> = {}): PickProductBrief {
   return {
-    productId: id,
+    productId: source.productId,
     name: source.name,
     imageUrl: source.imageUrl,
     categoryName: source.categoryName,
@@ -230,7 +235,7 @@ describe("추천 상품 — 격주 일정", () => {
 
     const box = schedule();
     expect(within(box).getByText("자동 추천")).toBeTruthy();
-    expect(within(box).getByText(/최근 2주 판매 순위로 고른 6가지/)).toBeTruthy();
+    expect(within(box).getByText(/최근 2주 판매 순위로 고른 묶음마다 TOP 10/)).toBeTruthy();
     expect(within(box).getByText("D-3")).toBeTruthy();
     expect(within(box).getByText("12월 28일(월)")).toBeTruthy();
     expect(within(box).getByText("아직 이 회차가 없어요")).toBeTruthy();
@@ -275,7 +280,7 @@ describe("추천 상품 — 격주 일정", () => {
 });
 
 describe("추천 상품 — 카톡 단톡방에 보내기", () => {
-  it("회차가 없으면 자동 추천 6가지로 카톡 글(오늘 날짜 · 묶음마다 3가지 · 운영 주소) · 카톡 글/링크 복사 · 빈 목록 안내", async () => {
+  it("회차가 없으면 자동 추천으로 카톡 글(오늘 날짜 · 묶음 머리 'TOP n' · 운영 주소) · 카톡 글/링크 복사 · 빈 목록 안내", async () => {
     stubServer(view());
     const writeText = stubClipboard(async () => undefined);
     render(<MonthlyPicksAdmin />);
@@ -291,12 +296,12 @@ describe("추천 상품 — 카톡 단톡방에 보내기", () => {
       "[두고푸드 PICK] 12.25(금) 추천 상품",
       "지금 가장 잘 나가는 상품만 골랐어요",
       "",
-      "■ 농·축·수산물",
+      "■ 농·축·수산물 TOP 3",
       "1. 꿀부사 사과 5kg",
       "2. 제주 감귤 10kg",
       "3. 절임배추 20kg",
       "",
-      "■ 가공·건강식품",
+      "■ 가공·건강식품 TOP 3",
       "1. 천마 70ml 30포",
       "2. 시서스 다이어트 60정",
       "3. 유기농 들기름 300ml",
@@ -463,7 +468,7 @@ describe("추천 상품 — 회차 목록", () => {
 });
 
 describe("추천 상품 — 만들기·고치기 창", () => {
-  it("새 회차는 다음 보내는 월요일 + 자동 추천 6가지로 채워 열림 → 메모·순서·빼고 후보 넣기 → 만들기(POST) → 목록·카톡 글이 새 회차로", async () => {
+  it("새 회차는 다음 보내는 월요일 + 자동 추천(묶음마다 TOP 10, 후보가 적으면 있는 만큼)으로 채워 열림 → 메모·순서·빼고 후보 넣기 → 만들기(POST) → 목록·카톡 글이 새 회차로", async () => {
     stubServer(view());
     render(<MonthlyPicksAdmin />);
     const dialog = await openNewEditor();
@@ -482,10 +487,13 @@ describe("추천 상품 — 만들기·고치기 창", () => {
     const processed = groupOf(dialog, "가공·건강식품");
     expect(slotNames(fresh)).toEqual(["꿀부사 사과 5kg", "제주 감귤 10kg", "절임배추 20kg"]);
     expect(slotNames(processed)).toEqual(["천마 70ml 30포", "시서스 다이어트 60정", "유기농 들기름 300ml"]);
-    expect(within(fresh).getByRole("heading", { level: 3 }).textContent).toContain("3/3");
-    // 칸이 다 차면 후보 넣기·자동 채우기는 막힘
-    expect((within(fresh).getByRole("button", { name: "국내산 생굴 1kg 넣기" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(fresh).getByRole("button", { name: "자동 추천으로 채우기" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(fresh).getByRole("heading", { level: 3 }).textContent).toContain("3/10");
+    expect(within(dialog).getByText(/10가지씩\(TOP 10\) 골라요/)).toBeTruthy();
+    // 칸이 남으면(3/10) 빈 칸은 한 줄로 모아 보이고, 후보 넣기·자동 채우기는 열림 · 이미 넣은 상품은 '넣음'
+    expect(fresh.querySelectorAll(".mpa-slot.is-empty")).toHaveLength(1);
+    expect(within(fresh).getByText("빈 칸 7개(4~10위) — 아래 후보나 상품 찾기에서 넣어 주세요")).toBeTruthy();
+    expect((within(fresh).getByRole("button", { name: "국내산 생굴 1kg 넣기" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(fresh).getByRole("button", { name: "자동 추천으로 채우기" }) as HTMLButtonElement).disabled).toBe(false);
     expect((within(fresh).getByRole("button", { name: "꿀부사 사과 5kg 넣음" }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(fresh).getAllByText("최근 2주 판매 1위").length).toBeGreaterThan(0);
     expect(within(fresh).getByText(/12월 12일~12월 25일 판매 기준/)).toBeTruthy();
@@ -497,8 +505,8 @@ describe("추천 상품 — 만들기·고치기 창", () => {
     expect((within(fresh).getByRole("button", { name: "제주 감귤 10kg 아래로" }) as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.click(within(processed).getByRole("button", { name: "유기농 들기름 300ml 빼기" }));
-    expect(within(processed).getByRole("heading", { level: 3 }).textContent).toContain("2/3");
-    expect(within(processed).getByText(/빈 칸/)).toBeTruthy();
+    expect(within(processed).getByRole("heading", { level: 3 }).textContent).toContain("2/10");
+    expect(within(processed).getByText("빈 칸 8개(3~10위) — 아래 후보나 상품 찾기에서 넣어 주세요")).toBeTruthy();
     fireEvent.click(within(processed).getByRole("button", { name: "명란젓 500g 넣기" }));
     expect(slotNames(processed)).toEqual(["천마 70ml 30포", "시서스 다이어트 60정", "명란젓 500g"]);
 
@@ -532,7 +540,7 @@ describe("추천 상품 — 만들기·고치기 창", () => {
       "[두고푸드 PICK] 12.28(월) ~ 1.10(일) 추천 상품",
       "연말연시 추천",
       "",
-      "■ 농·축·수산물",
+      "■ 농·축·수산물 TOP 3",
       "1. 꿀부사 사과 5kg",
       "2. 절임배추 20kg",
       "3. 제주 감귤 10kg"
@@ -540,7 +548,11 @@ describe("추천 상품 — 만들기·고치기 창", () => {
     expect(bubble).toContain("3. 명란젓 500g");
     expect(bubble.endsWith("https://doogofood.site/pick?set=20261228")).toBe(true);
     const row = rowOf("12.28(월) ~ 1.10(일)");
-    expect(within(row).getByText("농·축·수산물 3/3")).toBeTruthy();
+    expect(within(row).getByText("농·축·수산물 3/10")).toBeTruthy();
+    expect(within(row).getByText("가공·건강식품 3/10")).toBeTruthy();
+    // 회차 목록 사진: 묶음마다 4장까지(여기서는 3 + 3장) · 남은 수 없음
+    expect(row.querySelectorAll(".mpa-row-thumbs img")).toHaveLength(6);
+    expect(row.querySelector(".mpa-row-thumbs .is-more")).toBeNull();
     expect(within(row).getByText("예정")).toBeTruthy();
     expect(within(schedule()).getByText("회차 준비 완료 · 12.28(월) ~ 1.10(일) 게시 중")).toBeTruthy();
   });
@@ -671,14 +683,18 @@ describe("추천 상품 — 만들기·고치기 창", () => {
     const processed = groupOf(dialog, "가공·건강식품");
     for (const id of ["f1", "f2", "f3"]) fireEvent.click(within(fresh).getByRole("button", { name: `${NAMES[id]} 빼기` }));
     for (const id of ["p1", "p2", "p3"]) fireEvent.click(within(processed).getByRole("button", { name: `${NAMES[id]} 빼기` }));
-    expect(fresh.querySelectorAll(".mpa-slot.is-empty")).toHaveLength(3);
+    // 모두 빼도 빈 칸은 한 줄(1~10위)
+    expect(fresh.querySelectorAll(".mpa-slot.is-empty")).toHaveLength(1);
+    expect(within(fresh).getByText("빈 칸 10개(1~10위) — 아래 후보나 상품 찾기에서 넣어 주세요")).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "회차 만들기" }));
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("추천할 상품을 한 개 이상 골라 주세요."));
     expect(api.calls.some((call) => call.method === "POST")).toBe(false);
 
+    // 자동 추천(3개) 다음은 사진 있는 판매중 후보로 이어 채움 — 후보가 4개뿐이라 4/10
     fireEvent.click(within(fresh).getByRole("button", { name: "자동 추천으로 채우기" }));
-    expect(slotNames(fresh)).toEqual(["꿀부사 사과 5kg", "제주 감귤 10kg", "절임배추 20kg"]);
+    expect(slotNames(fresh)).toEqual(["꿀부사 사과 5kg", "제주 감귤 10kg", "절임배추 20kg", "국내산 생굴 1kg"]);
+    expect(within(fresh).getByRole("heading", { level: 3 }).textContent).toContain("4/10");
 
     const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
     vi.stubGlobal("confirm", confirm);
@@ -707,5 +723,105 @@ describe("추천 상품 — 만들기·고치기 창", () => {
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("12.28(월) ~ 1.10(일) 회차를 저장했어요(게시 전). 게시하면 링크로 볼 수 있어요."));
     expect((api.calls.find((call) => call.method === "POST")?.body as { published: boolean }).published).toBe(false);
     expect(await within(shareCard()).findByRole("button", { name: "지금 게시하기" })).toBeTruthy();
+  });
+});
+
+describe("추천 상품 — TOP 10(묶음마다 10칸)", () => {
+  // 후보: 농·축·수산물 14개 · 가공·건강식품 12개 · 자동 추천은 묶음마다 점수 순 10개
+  function topTenView(): PickAdminView {
+    const fresh = Array.from({ length: 14 }, (_, index) => cand(`tf${index + 1}`, "fresh", {
+      name: `농산 추천 ${index + 1}`,
+      twoWeekRank: index + 1,
+      score: 60 - index,
+      reasons: [{ kind: "two_week_rank", label: `최근 2주 판매 ${index + 1}위` }]
+    }));
+    const processed = Array.from({ length: 12 }, (_, index) => cand(`tp${index + 1}`, "processed", {
+      name: `건강 추천 ${index + 1}`,
+      twoWeekRank: index + 1,
+      score: 50 - index,
+      reasons: [{ kind: "two_week_rank", label: `최근 2주 판매 ${index + 1}위` }]
+    }));
+    return view({
+      products: Object.fromEntries([...fresh, ...processed].map((item) => [item.productId, briefOf(item)])),
+      candidates: { fresh, processed },
+      auto: { fresh: fresh.slice(0, 10).map((item) => item.productId), processed: processed.slice(0, 10).map((item) => item.productId) }
+    });
+  }
+  const freshName = (n: number) => `농산 추천 ${n}`;
+  const healthName = (n: number) => `건강 추천 ${n}`;
+  const candNames = (group: HTMLElement) => Array.from(group.querySelectorAll(".mpa-cands .mpa-cand strong")).map((node) => node.textContent);
+  const button = (group: HTMLElement, name: string) => within(group).getByRole("button", { name }) as HTMLButtonElement;
+
+  it("10칸이 다 차면 넣기·자동 채우기 막힘 · 후보 12개씩 더 보기 · 빼면 빈 칸 한 줄 → 다시 넣기 · 자동 채우기는 빈 칸만 · 20개 저장 · 카톡 글 TOP 10 · 목록 사진 4장씩 + 남은 수", async () => {
+    stubServer(topTenView());
+    render(<MonthlyPicksAdmin />);
+    const dialog = await openNewEditor();
+    const fresh = groupOf(dialog, "농·축·수산물");
+    const processed = groupOf(dialog, "가공·건강식품");
+
+    // 자동 추천 10개씩으로 채워 열림 · 10/10(다 참 표시) · 빈 칸 줄 없음
+    expect(slotNames(fresh)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(freshName));
+    expect(slotNames(processed)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(healthName));
+    const freshCount = within(fresh).getByRole("heading", { level: 3 }).querySelector("span");
+    expect([freshCount?.textContent, freshCount?.className]).toEqual(["10/10", "is-full"]);
+    expect(fresh.querySelectorAll(".mpa-slot.is-empty")).toHaveLength(0);
+    expect(Array.from(fresh.querySelectorAll(".mpa-slot-no")).map((node) => node.textContent)).toEqual(["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"]);
+    // 다 찼으면 11번째 후보 넣기 · 자동 채우기 막힘
+    expect(button(fresh, `${freshName(11)} 넣기`).disabled).toBe(true);
+    expect(button(fresh, "자동 추천으로 채우기").disabled).toBe(true);
+    expect(button(fresh, `${freshName(1)} 넣음`).disabled).toBe(true);
+
+    // 후보는 12개씩 · '후보 더 보기(2개 더)' → 14개 · 후보가 12개뿐인 묶음은 더 보기 없음
+    expect(candNames(fresh)).toHaveLength(12);
+    fireEvent.click(button(fresh, "후보 더 보기(2개 더)"));
+    expect(candNames(fresh)).toEqual(Array.from({ length: 14 }, (_, index) => freshName(index + 1)));
+    expect(within(fresh).queryByRole("button", { name: /후보 더 보기/ })).toBeNull();
+    expect(candNames(processed)).toHaveLength(12);
+    expect(within(processed).queryByRole("button", { name: /후보 더 보기/ })).toBeNull();
+
+    // 한 칸 빼면 9/10 · 빈 칸 한 줄(10위) · 넣기 열림 → 11번째를 넣으면 다시 10/10
+    fireEvent.click(button(fresh, `${freshName(3)} 빼기`));
+    expect(within(fresh).getByRole("heading", { level: 3 }).textContent).toContain("9/10");
+    expect(within(fresh).getByText("빈 칸 1개(10위) — 아래 후보나 상품 찾기에서 넣어 주세요")).toBeTruthy();
+    expect(fresh.querySelector(".mpa-slot.is-empty .mpa-slot-no")?.textContent).toBe("10");
+    expect(button(fresh, "자동 추천으로 채우기").disabled).toBe(false);
+    fireEvent.click(button(fresh, `${freshName(11)} 넣기`));
+    expect(slotNames(fresh)).toEqual([1, 2, 4, 5, 6, 7, 8, 9, 10, 11].map(freshName));
+    expect(fresh.querySelectorAll(".mpa-slot.is-empty")).toHaveLength(0);
+    expect(button(fresh, `${freshName(3)} 넣기`).disabled).toBe(true);
+
+    // 가공·건강식품 두 칸 빼면 '빈 칸 2개(9~10위)' → 자동 추천으로 채우기 = 빈 칸만 자동 추천 순서로(맨 뒤에)
+    fireEvent.click(button(processed, `${healthName(1)} 빼기`));
+    fireEvent.click(button(processed, `${healthName(2)} 빼기`));
+    expect(within(processed).getByRole("heading", { level: 3 }).textContent).toContain("8/10");
+    expect(within(processed).getByText("빈 칸 2개(9~10위) — 아래 후보나 상품 찾기에서 넣어 주세요")).toBeTruthy();
+    fireEvent.click(button(processed, "자동 추천으로 채우기"));
+    expect(slotNames(processed)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 1, 2].map(healthName));
+    expect(button(processed, "자동 추천으로 채우기").disabled).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "회차 만들기" }));
+    await waitFor(() => expect(api.calls.some((call) => call.method === "POST")).toBe(true));
+    const post = api.calls.find((call) => call.method === "POST") as Call;
+    const items = (post.body as { items: Array<{ productId: string; group: PickGroupKey }> }).items;
+    expect(items).toHaveLength(20);
+    expect(items.filter((item) => item.group === "fresh").map((item) => item.productId)).toEqual(["tf1", "tf2", "tf4", "tf5", "tf6", "tf7", "tf8", "tf9", "tf10", "tf11"]);
+    expect(items.filter((item) => item.group === "processed").map((item) => item.productId)).toEqual(["tp3", "tp4", "tp5", "tp6", "tp7", "tp8", "tp9", "tp10", "tp1", "tp2"]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // 카톡 글: 묶음 머리 'TOP 10' · 1~10번
+    expect(await within(shareCard()).findByText("12.28(월) ~ 1.10(일) 회차")).toBeTruthy();
+    const lines = (within(shareCard()).getByLabelText("카톡에 붙여 넣을 글").textContent ?? "").split("\n");
+    const freshAt = lines.indexOf("■ 농·축·수산물 TOP 10");
+    const healthAt = lines.indexOf("■ 가공·건강식품 TOP 10");
+    expect([freshAt > 0, healthAt > freshAt]).toEqual([true, true]);
+    expect(lines.slice(freshAt + 1, freshAt + 11)).toEqual([1, 2, 4, 5, 6, 7, 8, 9, 10, 11].map((n, index) => `${index + 1}. ${freshName(n)}`));
+    expect(lines.slice(healthAt + 1, healthAt + 11)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 1, 2].map((n, index) => `${index + 1}. ${healthName(n)}`));
+
+    // 회차 목록: 10/10 · 사진은 묶음마다 4장(8장) + 남은 수 +12
+    const row = rowOf("12.28(월) ~ 1.10(일)");
+    expect(within(row).getByText("농·축·수산물 10/10")).toBeTruthy();
+    expect(within(row).getByText("가공·건강식품 10/10")).toBeTruthy();
+    expect(row.querySelectorAll(".mpa-row-thumbs img")).toHaveLength(8);
+    expect(row.querySelector(".mpa-row-thumbs .is-more")?.textContent).toBe("+12");
   });
 });
