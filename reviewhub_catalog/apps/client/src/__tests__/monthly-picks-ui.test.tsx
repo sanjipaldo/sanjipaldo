@@ -2,13 +2,14 @@
 // 같은 날 "2주 단위로, 매주 월요일에 보내게", 2026-12-26 "TOP 10으로 — 카테고리는 똑같이 두 묶음"). 서버 응답(/api/catalog/picks)을 흉내 내
 // 화면을 그립니다: 머리(회차 기간 = 월요일부터 2주 · 묶음 칩 'TOP N' → 누르면 그 묶음으로) · 묶음마다 카드(순위(1~3위 강조)·추천 이유·메모·
 // 가격·내리기 전 가격·품절) · 지난 추천(회차 기간) · 미리보기/다른 회차 안내 · 자동 추천(최근 2주) · 가격 잠금 · 불러오기 실패 → 다시 ·
-// 비어 있음 · 옵션 팝업 · 묶음마다 TOP 10.
+// 비어 있음 · 옵션 팝업 · 묶음마다 TOP 10 · 같은 날 두 번째 "여기서 슬라이드로 넘길 수 있게" → 묶음 슬라이드(보이는 카드 셈 · 좌우 화살표 ·
+// 아래 점 · 끝이면 흐리게 · 화면 읽기 안내).
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { pickRoundPeriodText } from "@repo/shared/monthly-picks";
-import { MonthlyPicksPage, pickOptionLine, pickStampText } from "@/pages/catalog/MonthlyPicks";
+import { MonthlyPicksPage, pickOptionLine, pickSlideAnnounce, pickSlideState, pickSlideTarget, pickStampText, type PickSlideMetrics } from "@/pages/catalog/MonthlyPicks";
 import { notePricesLocked } from "@/lib/price-lock";
 import { PUBLIC_SHOP_URL } from "@/lib/public-menu";
 
@@ -87,6 +88,24 @@ function json(data: unknown, status = 200) {
 }
 
 // /api/catalog/picks 응답을 차례로 돌려주고(마지막 것을 되풀이), 부른 주소(경로 + 쿼리)를 모읍니다. 다른 API는 503.
+// 묶음마다 TOP 10(농·축·수산물 10개 · 가공·건강식품 10개)
+function topTenView() {
+  const freshNames = ["청송 사과", "나주 배", "성주 참외", "논산 딸기", "제주 한라봉", "해남 고구마", "완도 전복", "통영 굴", "한우 등심", "제주 갈치"];
+  const healthNames = ["6년근 홍삼정", "유기농 들기름", "명란젓", "간장게장", "천마 진액", "시서스 정", "도라지청", "흑마늘 진액", "프로폴리스", "루테인"];
+  const topProducts = [
+    ...freshNames.map((name, index) => product(`tf${index + 1}`, `${name} ${index + 1}kg`, index < 6 ? "c-farm" : "c-sea", 10000 + index * 1000, 9000 + index * 1000)),
+    ...healthNames.map((name, index) => product(`tp${index + 1}`, `${name} ${index + 1}박스`, "c-health", 20000 + index * 1000, 18000 + index * 1000))
+  ];
+  return view({
+    sections: [
+      { key: "fresh", label: "농·축·수산물", lead: "산지에서 바로 보내는 신선 상품", items: freshNames.map((_, index) => item(`tf${index + 1}`, "fresh", index + 1)) },
+      { key: "processed", label: "가공·건강식품", lead: "꾸준히 다시 찾는 가공식품·건강식품", items: healthNames.map((_, index) => item(`tp${index + 1}`, "processed", index + 1)) }
+    ],
+    products: topProducts,
+    groups: []
+  });
+}
+
 function stubPicks(...responses: Array<() => Response>) {
   const calls: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -151,8 +170,12 @@ describe("격주 추천 상품(/pick)", () => {
     const fresh = sectionOf("농·축·수산물");
     expect(fresh.id).toBe("pk-group-fresh");
     expect(clean(fresh.querySelector(".pk-section-count")?.textContent)).toBe("TOP 2");
-    // 1위 카드 한 줄(PC 3칸)은 마지막 줄에 카드 하나만 남을 때만 — 2개는 그대로
-    expect(fresh.querySelector(".pk-grid")?.classList.contains("has-lead")).toBe(false);
+    // 묶음 슬라이드: 카드는 옆으로 넘기는 칸(.pk-track) 안 — 화면 크기가 없는 시험 화면에서는 넘칠 카드가 없어 화살표·점 없음
+    const freshTrack = fresh.querySelector(".pk-track");
+    expect(freshTrack?.id).toBe("pk-track-fresh");
+    expect(Array.from(freshTrack?.children ?? []).map((node) => node.matches("article.pk-card"))).toEqual([true, true]);
+    expect(fresh.querySelector(".pk-slide-btn")).toBeNull();
+    expect(fresh.querySelector(".pk-dots")).toBeNull();
     expect(cardTitles(fresh)).toEqual(["부사 사과", "제주 고등어 10미"]);
     const apple = cardOf(fresh, "부사 사과");
     expect(clean(apple.querySelector(".pk-rank")?.textContent)).toBe("01");
@@ -180,7 +203,7 @@ describe("격주 추천 상품(/pick)", () => {
     expect(mackerel.querySelector(".pk-card-count")).toBeNull();
 
     const processed = sectionOf("가공·건강식품");
-    expect(processed.querySelector(".pk-grid")?.classList.contains("has-lead")).toBe(true);
+    expect(processed.querySelector(".pk-track")?.id).toBe("pk-track-processed");
     const ginseng = cardOf(processed, "6년근 홍삼정 240g");
     expect(clean(ginseng.querySelector(".pk-rank")?.textContent)).toBe("01");
     expect(ginseng.className).toContain("is-sold_out");
@@ -261,23 +284,7 @@ describe("격주 추천 상품(/pick)", () => {
   });
 
   it("묶음마다 TOP 10: 순위 01~10 · 1~3위만 강조 · 칩 'TOP 10' · 칩을 누르면 그 묶음으로 옮기고 포커스", async () => {
-    const freshNames = ["청송 사과", "나주 배", "성주 참외", "논산 딸기", "제주 한라봉", "해남 고구마", "완도 전복", "통영 굴", "한우 등심", "제주 갈치"];
-    const healthNames = ["6년근 홍삼정", "유기농 들기름", "명란젓", "간장게장", "천마 진액", "시서스 정", "도라지청", "흑마늘 진액", "프로폴리스", "루테인"];
-    const topProducts = [
-      ...freshNames.map((name, index) => product(`tf${index + 1}`, `${name} ${index + 1}kg`, index < 6 ? "c-farm" : "c-sea", 10000 + index * 1000, 9000 + index * 1000)),
-      ...healthNames.map((name, index) => product(`tp${index + 1}`, `${name} ${index + 1}박스`, "c-health", 20000 + index * 1000, 18000 + index * 1000))
-    ];
-    stubPicks(() => json({
-      ok: true,
-      data: view({
-        sections: [
-          { key: "fresh", label: "농·축·수산물", lead: "산지에서 바로 보내는 신선 상품", items: freshNames.map((_, index) => item(`tf${index + 1}`, "fresh", index + 1)) },
-          { key: "processed", label: "가공·건강식품", lead: "꾸준히 다시 찾는 가공식품·건강식품", items: healthNames.map((_, index) => item(`tp${index + 1}`, "processed", index + 1)) }
-        ],
-        products: topProducts,
-        groups: []
-      })
-    }));
+    stubPicks(() => json({ ok: true, data: topTenView() }));
     renderAt("/pick");
     await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" });
 
@@ -288,9 +295,9 @@ describe("격주 추천 상품(/pick)", () => {
     expect(clean(fresh.querySelector(".pk-section-count")?.textContent)).toBe("TOP 10");
     expect(clean(processed.querySelector(".pk-section-count")?.textContent)).toBe("TOP 10");
     expect(document.querySelectorAll("article.pk-card")).toHaveLength(20);
-    // 10개 = PC 3칸에서 1위 카드가 한 줄 전체(1 + 3·3·3, 빈칸 없음)
-    expect(fresh.querySelector(".pk-grid")?.classList.contains("has-lead")).toBe(true);
-    expect(processed.querySelector(".pk-grid")?.classList.contains("has-lead")).toBe(true);
+    // 10개 모두 묶음 슬라이드 한 줄(.pk-track) 안 — 옆으로 넘겨 봄
+    expect(fresh.querySelectorAll(".pk-track > article.pk-card")).toHaveLength(10);
+    expect(processed.querySelectorAll(".pk-track > article.pk-card")).toHaveLength(10);
     const ranks = Array.from(fresh.querySelectorAll(".pk-rank"));
     expect(ranks.map((node) => clean(node.textContent))).toEqual(["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"]);
     expect(ranks.map((node) => node.classList.contains("is-top"))).toEqual([true, true, true, false, false, false, false, false, false, false]);
@@ -315,6 +322,82 @@ describe("격주 추천 상품(/pick)", () => {
     }
   });
 
+  it("묶음 슬라이드: 카드가 넘치면 좌우 화살표·점 — 다음은 다 보이는 마지막 카드 다음 · 끝이면 흐리게 · 넘긴 뒤 화면 읽기 안내", async () => {
+    stubPicks(() => json({ ok: true, data: topTenView() }));
+    renderAt("/pick");
+    await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" });
+    const fresh = sectionOf("농·축·수산물");
+    const track = fresh.querySelector<HTMLElement>(".pk-track");
+    if (!track) throw new Error("슬라이드 칸이 없습니다");
+    // PC 1200px 본문: 칸 폭 1220(양옆 안쪽 여백 10) · 카드 388 · 사이 18 → 3장씩 보임 · 끝까지 넘기면 2842
+    const layout = { scrollLeft: 0 };
+    const maxScroll = 4062 - 1220;
+    Object.defineProperty(track, "clientWidth", { configurable: true, get: () => 1220 });
+    Object.defineProperty(track, "scrollWidth", { configurable: true, get: () => 4062 });
+    Object.defineProperty(track, "scrollLeft", { configurable: true, get: () => layout.scrollLeft, set: (value: number) => { layout.scrollLeft = value; } });
+    Array.from(track.children).forEach((card, index) => {
+      Object.defineProperty(card, "offsetLeft", { configurable: true, get: () => 10 + index * 406 });
+      Object.defineProperty(card, "offsetWidth", { configurable: true, get: () => 388 });
+    });
+    const scrollTo = vi.fn((options: ScrollToOptions) => {
+      layout.scrollLeft = Math.min(maxScroll, Math.max(0, options.left ?? 0));
+      track.dispatchEvent(new Event("scroll"));
+    });
+    Object.defineProperty(track, "scrollTo", { configurable: true, value: scrollTo });
+    window.dispatchEvent(new Event("resize"));
+
+    const prev = await within(fresh).findByRole("button", { name: "농·축·수산물 앞 순위 보기" });
+    const next = within(fresh).getByRole("button", { name: "농·축·수산물 다음 순위 보기" });
+    const onDots = () => Array.from(fresh.querySelectorAll(".pk-dots span")).flatMap((dot, index) => (dot.classList.contains("is-on") ? [index + 1] : []));
+    expect(fresh.querySelector(".pk-slider")?.classList.contains("is-scrollable")).toBe(true);
+    expect(next.getAttribute("aria-controls")).toBe("pk-track-fresh");
+    expect(prev.getAttribute("aria-disabled")).toBe("true");
+    expect(prev.className).toContain("is-off");
+    expect(next.getAttribute("aria-disabled")).toBe("false");
+    expect(fresh.querySelectorAll(".pk-dots span")).toHaveLength(10);
+    expect(onDots()).toEqual([1, 2, 3]);
+    // 처음 열 때는 화면 읽기 안내 없음 · 넘칠 카드가 없는 다른 묶음은 화살표 없음
+    expect(clean(fresh.querySelector(".pk-sr")?.textContent)).toBe("");
+    expect(sectionOf("가공·건강식품").querySelector(".pk-slide-btn")).toBeNull();
+
+    // 맨 앞에서 '앞'은 아무 일 없음(버튼은 그대로 — 포커스가 사라지지 않게 disabled 대신 aria-disabled)
+    fireEvent.click(prev);
+    expect(scrollTo).not.toHaveBeenCalled();
+    fireEvent.click(next);
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 1218 }));
+    await waitFor(() => expect(onDots()).toEqual([4, 5, 6]));
+    expect(prev.getAttribute("aria-disabled")).toBe("false");
+    await waitFor(() => expect(clean(fresh.querySelector(".pk-sr")?.textContent)).toBe("농·축·수산물 4~6위를 보고 있어요(전체 10개)"));
+
+    fireEvent.click(next);
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 2436 }));
+    await waitFor(() => expect(onDots()).toEqual([7, 8, 9]));
+    // 10위 카드로 — 끝까지만 넘어가 08~10 · '다음' 흐리게
+    fireEvent.click(next);
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 3654 }));
+    await waitFor(() => expect(onDots()).toEqual([8, 9, 10]));
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(next.className).toContain("is-off");
+    fireEvent.click(next);
+    expect(scrollTo).toHaveBeenCalledTimes(3);
+    // 앞으로는 보이는 수(3장)만큼 → 05~07
+    fireEvent.click(prev);
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 1624 }));
+    await waitFor(() => expect(onDots()).toEqual([5, 6, 7]));
+    expect(next.getAttribute("aria-disabled")).toBe("false");
+    await waitFor(() => expect(clean(fresh.querySelector(".pk-sr")?.textContent)).toBe("농·축·수산물 5~7위를 보고 있어요(전체 10개)"));
+
+    // 화살표 없이 손가락·트랙패드로 넘기면 점만 바뀌고 화면 읽기 안내는 그대로(화살표를 누를 때마다 한 번만)
+    layout.scrollLeft = 2436;
+    track.dispatchEvent(new Event("scroll"));
+    await waitFor(() => expect(onDots()).toEqual([7, 8, 9]));
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(clean(fresh.querySelector(".pk-sr")?.textContent)).toBe("농·축·수산물 5~7위를 보고 있어요(전체 10개)");
+    fireEvent.click(next);
+    await waitFor(() => expect(onDots()).toEqual([8, 9, 10]));
+    await waitFor(() => expect(clean(fresh.querySelector(".pk-sr")?.textContent)).toBe("농·축·수산물 8~10위를 보고 있어요(전체 10개)"));
+  });
+
   it("'옵션·배송 확인'은 공개 단가표와 같은 옵션 팝업을 연다", async () => {
     stubPicks(() => json({ ok: true, data: view() }));
     renderAt("/pick");
@@ -323,6 +406,57 @@ describe("격주 추천 상품(/pick)", () => {
     fireEvent.click(within(apple).getByRole("button", { name: "옵션·배송 확인" }));
     const dialog = await screen.findByRole("dialog");
     expect(clean(dialog.textContent)).toContain("부사 사과");
+  });
+});
+
+describe("묶음 슬라이드 계산(보이는 카드 · 화살표가 옮겨 갈 카드)", () => {
+  // 카드 count장 · 칸 폭 client · 안쪽 여백 inset · 카드 폭 width · 사이 gap
+  const metrics = (scrollLeft: number, { count = 10, client = 1220, inset = 10, width = 388, gap = 18 } = {}): PickSlideMetrics => {
+    const starts = Array.from({ length: count }, (_, index) => inset + index * (width + gap));
+    return { scrollLeft, clientWidth: client, scrollWidth: inset * 2 + count * width + (count - 1) * gap, starts, widths: starts.map(() => width) };
+  };
+
+  it("PC 3장: 01~03 → 04~06 → 07~09 → 08~10(끝) · 앞으로는 보이는 수만큼", () => {
+    const start = pickSlideState(metrics(0));
+    expect(start).toEqual({ overflow: true, canPrev: false, canNext: true, first: 0, last: 2 });
+    expect(pickSlideTarget(start, 10, 1)).toBe(3);
+    expect(pickSlideTarget(start, 10, -1)).toBe(0);
+    const second = pickSlideState(metrics(1218));
+    expect(second).toEqual({ overflow: true, canPrev: true, canNext: true, first: 3, last: 5 });
+    expect(pickSlideTarget(second, 10, 1)).toBe(6);
+    expect(pickSlideTarget(second, 10, -1)).toBe(0);
+    const third = pickSlideState(metrics(2436));
+    expect([third.first, third.last]).toEqual([6, 8]);
+    expect(pickSlideTarget(third, 10, 1)).toBe(9);
+    const end = pickSlideState(metrics(2842));
+    expect(end).toEqual({ overflow: true, canPrev: true, canNext: false, first: 7, last: 9 });
+    expect(pickSlideTarget(end, 10, 1)).toBe(9);
+    expect(pickSlideTarget(end, 10, -1)).toBe(4);
+  });
+
+  it("태블릿 2장 · 휴대폰 1장(+ 다음 카드 살짝) · 손가락으로 옮기는 중이면 왼쪽 끝에 가까운 카드", () => {
+    // 태블릿 820: 본문 780 · 칸 800(여백 10) · 카드 383 · 사이 14
+    const tablet = pickSlideState(metrics(0, { client: 800, width: 383, gap: 14 }));
+    expect([tablet.first, tablet.last, tablet.canNext]).toEqual([0, 1, true]);
+    expect(pickSlideTarget(tablet, 10, 1)).toBe(2);
+    // 휴대폰 390: 칸 390(화면 끝까지 · 여백 12) · 카드 84% = 307 · 사이 12
+    const phone = { client: 390, inset: 12, width: 307, gap: 12 };
+    const first = pickSlideState(metrics(0, phone));
+    expect([first.first, first.last]).toEqual([0, 0]);
+    expect(pickSlideTarget(first, 10, 1)).toBe(1);
+    expect([pickSlideState(metrics(150, phone)).first, pickSlideState(metrics(150, phone)).last]).toEqual([0, 0]);
+    expect([pickSlideState(metrics(250, phone)).first, pickSlideState(metrics(250, phone)).last]).toEqual([1, 1]);
+  });
+
+  it("다 들어가면(예전 3개 회차 PC) 화살표 없음 · 한 장뿐이면 넘길 것 없음 · 카드가 없으면 빈 상태", () => {
+    expect(pickSlideState(metrics(0, { count: 3 }))).toEqual({ overflow: false, canPrev: false, canNext: false, first: 0, last: 2 });
+    expect(pickSlideState(metrics(0, { count: 1, client: 300, width: 400 })).overflow).toBe(false);
+    expect(pickSlideState({ scrollLeft: 0, clientWidth: 1220, scrollWidth: 1220, starts: [], widths: [] })).toEqual({ overflow: false, canPrev: false, canNext: false, first: 0, last: 0 });
+  });
+
+  it("화면 읽기 안내: 보이는 순위 범위 · 한 장이면 그 순위", () => {
+    expect(pickSlideAnnounce("농·축·수산물", { overflow: true, canPrev: true, canNext: true, first: 3, last: 5 }, 10)).toBe("농·축·수산물 4~6위를 보고 있어요(전체 10개)");
+    expect(pickSlideAnnounce("가공·건강식품", { overflow: true, canPrev: true, canNext: true, first: 3, last: 3 }, 10)).toBe("가공·건강식품 4위를 보고 있어요(전체 10개)");
   });
 });
 

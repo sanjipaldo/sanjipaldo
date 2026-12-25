@@ -1,13 +1,15 @@
 // 공개 '격주 추천 상품'(/pick, 2026-12-25 관리자 요청 "오픈 채팅 단톡방에 카톡으로 보내는 추천 — 누르면 지금 두고푸드에서 가장 잘
 // 팔리는 상품을, 농·축·수산물 3개 + 가공·건강식품 3개로", 같은 날 두 번째 요청 "2주 단위로, 매주 월요일에 보내게", 2026-12-26 "TOP 10으로 —
-// 카테고리는 똑같이 두 묶음" → 묶음마다 TOP 10, 1~3위 번호 강조, 머리 칸 묶음 칩을 누르면 그 묶음으로). 위 메뉴 판매 도구 ▾ 맨 위.
+// 카테고리는 똑같이 두 묶음" → 묶음마다 TOP 10, 1~3위 번호 강조, 머리 칸 묶음 칩을 누르면 그 묶음으로, 같은 날 두 번째 "10개씩 보여 주고 여기서
+// 슬라이드로 넘길 수 있게 — 1위 2위 3위는 좋아" → 묶음마다 옆으로 넘기는 슬라이드 `PickSlider`(PC 3장 · 태블릿 2장 · 휴대폰 1장 + 다음 카드 살짝,
+// 좌우 화살표 · 손가락으로 밀기 · 아래 점)). 위 메뉴 판매 도구 ▾ 맨 위.
 // 자료: 서버 /api/catalog/picks — 관리자가 게시한 회차(?set=YYYYMMDD = 시작 월요일, 관리자 미리보기 ?preview=1) → 없으면 오늘이 든 게시 회차
 // (월요일 ~ 다음 주 일요일) → 그것도 없으면 최근 2주 판매로 자동 추천. 카드 안 옵션 팝업·배송비 안내·가격 잠금은 공개 단가표와 같은 부품
 // (product-cards·catalog-format)을 씁니다.
 // 카카오톡 링크 미리보기(제목·그림)는 빌드 때 만드는 pick.html(vite.config.ts pickSharePage)이 맡습니다.
-import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowUpRight, Ban, ChevronDown, CircleHelp, Clock3, Eye, Flame, History, Layers, Leaf, MessageSquareQuote, RefreshCw, TrendingDown, Trophy, Truck, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, Ban, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Eye, Flame, History, Layers, Leaf, MessageSquareQuote, RefreshCw, TrendingDown, Trophy, Truck, type LucideIcon } from "lucide-react";
 import { GENERAL_PRICE_LABEL, STUDENT_PRICE_LABEL, type PublicProductGroup } from "@repo/shared/product-groups";
 import {
   pickPagePath,
@@ -53,9 +55,68 @@ function jumpToSection(event: ReactMouseEvent<HTMLAnchorElement>, key: PickGroup
   const target = document.getElementById(sectionAnchorId(key));
   if (!target) return;
   event.preventDefault();
-  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+  if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
   target.focus({ preventScroll: true });
+}
+
+function prefersReducedMotion() {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** 슬라이드 칸에서 읽은 크기(px) — 지금 보이는 카드·화살표를 셈(화면 없이 시험할 수 있게 따로) */
+export type PickSlideMetrics = { scrollLeft: number; clientWidth: number; scrollWidth: number; starts: number[]; widths: number[] };
+/** overflow: 옆으로 넘길 카드가 있음 · first~last: 다 보이는 카드(0부터) */
+export type PickSlideState = { overflow: boolean; canPrev: boolean; canNext: boolean; first: number; last: number };
+
+const SLIDE_SLACK = 2;
+const NO_SLIDE: PickSlideState = { overflow: false, canPrev: false, canNext: false, first: 0, last: 0 };
+
+/**
+ * 지금 보이는 카드와 화살표 상태(2026-12-26 슬라이드). 카드 위치(starts)는 슬라이드 칸 안 위치 — 첫 카드 위치가 칸 안쪽 여백이라
+ * 보이는 곳 = [넘긴 만큼 + 여백, 넘긴 만큼 + 칸 폭 − 여백]. 다 보이는 카드가 없으면(손가락으로 옮기는 중 등) 왼쪽 끝에 가장 가까운 카드.
+ */
+export function pickSlideState(metrics: PickSlideMetrics): PickSlideState {
+  const count = metrics.starts.length;
+  if (count === 0) return NO_SLIDE;
+  const overflow = count > 1 && metrics.scrollWidth > metrics.clientWidth + SLIDE_SLACK;
+  const inset = metrics.starts[0];
+  const viewStart = metrics.scrollLeft + inset;
+  const viewEnd = metrics.scrollLeft + metrics.clientWidth - inset;
+  let first = -1;
+  let last = -1;
+  metrics.starts.forEach((start, index) => {
+    if (start >= viewStart - SLIDE_SLACK && start + (metrics.widths[index] ?? 0) <= viewEnd + SLIDE_SLACK) {
+      if (first < 0) first = index;
+      last = index;
+    }
+  });
+  if (first < 0) {
+    first = metrics.starts.reduce((best, start, index) => (Math.abs(start - viewStart) < Math.abs(metrics.starts[best] - viewStart) ? index : best), 0);
+    last = first;
+  }
+  return {
+    overflow,
+    canPrev: overflow && metrics.scrollLeft > SLIDE_SLACK,
+    canNext: overflow && metrics.scrollLeft + metrics.clientWidth < metrics.scrollWidth - SLIDE_SLACK,
+    first,
+    last
+  };
+}
+
+/** 화살표로 옮겨 갈 카드: 다음 = 다 보이는 마지막 카드 다음 · 이전 = 보이는 수만큼 앞(PC 01~03 → 04~06 → 07~09 → 08~10) */
+export function pickSlideTarget(state: PickSlideState, count: number, direction: 1 | -1) {
+  const perView = Math.max(1, state.last - state.first + 1);
+  return direction > 0 ? Math.min(count - 1, state.last + 1) : Math.max(0, state.first - perView);
+}
+
+function sameSlide(a: PickSlideState, b: PickSlideState) {
+  return a.overflow === b.overflow && a.canPrev === b.canPrev && a.canNext === b.canNext && a.first === b.first && a.last === b.last;
+}
+
+/** 화면 읽기 안내: "농·축·수산물 4~6위를 보고 있어요(전체 10개)" · 한 장이면 "4위" */
+export function pickSlideAnnounce(label: string, state: PickSlideState, count: number) {
+  const range = state.first === state.last ? `${state.first + 1}위` : `${state.first + 1}~${state.last + 1}위`;
+  return `${label} ${range}를 보고 있어요(전체 ${count}개)`;
 }
 
 /** 한국 시각 조각(연·월·일·시·분) */
@@ -277,8 +338,6 @@ type SectionProps = {
 
 function PickSectionView({ section, cards, categories, policyById, currentMonth, onOpen, onShipping }: SectionProps) {
   const headingId = `pk-sec-${section.key}`;
-  // PC 3칸에서 마지막 줄에 카드 하나만 남으면(10·7·4개) 1위 카드를 한 줄 전체로 넓혀 빈칸을 없앱니다(2026-12-26 TOP 10, 태블릿·휴대폰은 그대로).
-  const leadRow = section.items.length % 3 === 1;
   return (
     <section id={sectionAnchorId(section.key)} className={`pk-section is-${section.key}`} aria-labelledby={headingId} tabIndex={-1}>
       <header className="pk-section-head">
@@ -288,15 +347,122 @@ function PickSectionView({ section, cards, categories, policyById, currentMonth,
           <p>{section.lead}</p>
         </div>
       </header>
-      <div className={`pk-grid${leadRow ? " has-lead" : ""}`}>
+      <PickSlider sectionKey={section.key} label={section.label} count={section.items.length}>
         {section.items.map((item) => {
           const card = cards.get(item.productId);
           return card ? (
             <PickCard key={item.productId} item={item} card={card} categories={categories} policyById={policyById} currentMonth={currentMonth} onOpen={() => onOpen(item.productId)} onShipping={onShipping} />
           ) : null;
         })}
-      </div>
+      </PickSlider>
     </section>
+  );
+}
+
+/**
+ * 묶음 슬라이드(2026-12-26 관리자 요청 "10개씩 보여 주고 여기서 슬라이드로 넘길 수 있게"): 카드는 옆으로 한 줄(PC 3장 · 태블릿 2장 · 휴대폰
+ * 1장 + 다음 카드 살짝 — 손가락·트랙패드로 밀면 카드 맞춰 멈춤), 좌우 화살표는 보이는 수만큼 넘기고(끝이면 흐리게) 사진 한가운데 높이에,
+ * 아래 점은 지금 보이는 순위. 다 들어가면(예전 3개 회차 PC) 화살표·점 없음. 순위 배지(1~3위 연두)는 카드 그대로.
+ */
+function PickSlider({ sectionKey, label, count, children }: { sectionKey: PickGroupKey; label: string; count: number; children: ReactNode }) {
+  const sliderRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [slide, setSlide] = useState<PickSlideState>(NO_SLIDE);
+  const [navTop, setNavTop] = useState(0);
+  const [announce, setAnnounce] = useState("");
+  // 화살표를 누른 뒤에만, 넘기기가 멈추면 한 번 알림(처음 열 때·손가락으로 넘기는 중에는 조용히)
+  const announceArmed = useRef(false);
+  const trackId = `pk-track-${sectionKey}`;
+
+  const measure = useCallback(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const cards = Array.from(track.children) as HTMLElement[];
+    const next = pickSlideState({
+      scrollLeft: track.scrollLeft,
+      clientWidth: track.clientWidth,
+      scrollWidth: track.scrollWidth,
+      starts: cards.map((card) => card.offsetLeft),
+      widths: cards.map((card) => card.offsetWidth)
+    });
+    setSlide((previous) => (sameSlide(previous, next) ? previous : next));
+    const media = track.querySelector<HTMLElement>(".pk-card-media");
+    const slider = sliderRef.current;
+    if (media && slider && media.offsetHeight > 0) {
+      const top = Math.round(media.getBoundingClientRect().top - slider.getBoundingClientRect().top + media.offsetHeight / 2);
+      setNavTop((previous) => (previous === top ? previous : top));
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    measure();
+    const track = trackRef.current;
+    if (!track) return undefined;
+    const raf = typeof window.requestAnimationFrame === "function" ? window.requestAnimationFrame.bind(window) : (run: FrameRequestCallback) => window.setTimeout(() => run(Date.now()), 16);
+    const cancel = typeof window.cancelAnimationFrame === "function" ? window.cancelAnimationFrame.bind(window) : window.clearTimeout.bind(window);
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = raf(() => {
+        frame = 0;
+        measure();
+      });
+    };
+    track.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
+    observer?.observe(track);
+    return () => {
+      track.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      observer?.disconnect();
+      if (frame) cancel(frame);
+    };
+  }, [measure, count]);
+
+  useEffect(() => {
+    if (!announceArmed.current || !slide.overflow) return undefined;
+    const timer = window.setTimeout(() => {
+      // 한 번 알리면 끔 — 그 뒤 손가락·트랙패드로 넘길 때는 조용히(다음 화살표에서 다시 켬)
+      announceArmed.current = false;
+      setAnnounce(pickSlideAnnounce(label, slide, count));
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [slide, label, count]);
+
+  const go = (direction: 1 | -1) => {
+    const track = trackRef.current;
+    if (!track || !(direction > 0 ? slide.canNext : slide.canPrev)) return;
+    const cards = Array.from(track.children) as HTMLElement[];
+    const target = cards[pickSlideTarget(slide, cards.length, direction)];
+    if (!target || typeof track.scrollTo !== "function") return;
+    announceArmed.current = true;
+    track.scrollTo({ left: Math.max(0, target.offsetLeft - (cards[0]?.offsetLeft ?? 0)), behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  };
+
+  const style = navTop > 0 ? ({ "--pk-nav-top": `${navTop}px` } as CSSProperties) : undefined;
+  return (
+    <div ref={sliderRef} className={`pk-slider${slide.overflow ? " is-scrollable" : ""}`} style={style}>
+      <div ref={trackRef} id={trackId} className="pk-track">
+        {children}
+      </div>
+      {slide.overflow && (
+        <>
+          <button type="button" className={`pk-slide-btn is-prev${slide.canPrev ? "" : " is-off"}`} aria-controls={trackId} aria-disabled={!slide.canPrev} aria-label={`${label} 앞 순위 보기`} onClick={() => go(-1)}>
+            <ChevronLeft size={22} strokeWidth={2.6} aria-hidden="true" />
+          </button>
+          <button type="button" className={`pk-slide-btn is-next${slide.canNext ? "" : " is-off"}`} aria-controls={trackId} aria-disabled={!slide.canNext} aria-label={`${label} 다음 순위 보기`} onClick={() => go(1)}>
+            <ChevronRight size={22} strokeWidth={2.6} aria-hidden="true" />
+          </button>
+          <div className="pk-dots" aria-hidden="true">
+            {Array.from({ length: count }, (_, index) => (
+              <span key={index} className={index >= slide.first && index <= slide.last ? "is-on" : undefined} />
+            ))}
+          </div>
+          <p className="pk-sr" aria-live="polite">{announce}</p>
+        </>
+      )}
+    </div>
   );
 }
 
