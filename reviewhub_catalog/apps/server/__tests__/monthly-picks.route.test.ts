@@ -1,6 +1,6 @@
 // 격주 추천 상품(2026-12-25 관리자 요청 — 오픈채팅 단톡방에 보내는 '두고푸드 PICK' 링크, 같은 날 '이번 달'에서 '월요일마다 2주 회차'로):
 // 공용 규칙(월요일 회차·2주 기간·지금 회차·다음 보내는 날·새 회차 날짜·회차 검사·같은 상품·묶음마다 TOP 10(2026-12-26, 그 전 3개)) ·
-// 자동 추천(최근 2주 판매 + 최근 7일 × 2 + 가격 인하 + 제철, 사진 있는 상품, 한 카테고리 절반(5개)까지 → 모자라면 채움 → 점수 순, 해외직구 빼기, 품절·시즌종료 빼기,
+// 자동 추천(최근 2주 판매 + 최근 7일 × 2 + 가격 인하 + 제철, 사진 있는 상품, 한 카테고리 절반(5개)까지 — 그 몫은 까닭 있는 상품만 → 모자라면 채움 → 점수 순, 해외직구 빼기, 품절·시즌종료 빼기,
 // 옵션 묶음은 카드 하나) · 회차 저장(만들기·고치기·게시·지우기, 관리자만, 월요일만 — 격주 전 회차는 날짜를 그대로 두면 고칠 수 있음) ·
 // 공개 읽기(주소의 회차 → 오늘이 든 게시 회차 → 자동 추천, 게시 전 회차는 관리자 미리보기만, 앞날 회차는 그 월요일부터 메뉴에) ·
 // 가격 잠금 · 공개 단가표 바뀜 표시 안 올림.
@@ -343,35 +343,62 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     expect(await picks.searchPickCandidates("   ", NOW)).toEqual([]);
   });
 
-  it("자동 추천 TOP 10: 한 카테고리는 절반(5개)까지 먼저 · 모자라면 사진 있는 상품으로 채움 · 사진 없는 상품은 빼기 · 01~10위는 점수 순", async () => {
+  it("자동 추천 TOP 10: 한 카테고리는 절반(5개)까지 · 그 몫은 까닭(판매 10위 안·가격 인하·제철)이 있는 상품만 · 모자라면 사진 있는 상품으로 채움 · 사진 없는 상품은 빼기 · 01~10위는 점수 순", async () => {
     await addCategory("c-farm", "🥕 농산", "domestic", 10);
     await addCategory("c-sea", "🐟 수산", "domestic", 20);
     await addCategory("c-meat", "🥩 축산", "domestic", 30);
-    // 농산 8개(10~3점) · 수산 3개(2~0점) · 축산 1개(사진 없음, 12점) — 이름이 비슷하면 옵션 카드 하나로 묶이므로 모두 다른 이름
+    // 농산 8개(10~3점 · 최근 2주 판매 2~9위) · 수산 6개 · 축산 1개(사진 없음, 12점 · 1위) — 이름이 비슷하면 옵션 카드 하나로 묶이므로 모두 다른 이름
     const farmNames = ["부사 사과", "신고배", "샤인머스캣", "한라봉", "꿀고구마", "대저 토마토", "성주 참외", "논산 딸기"];
     for (const [index, name] of farmNames.entries()) {
       await addProduct({ id: `f${index + 1}`, name: `${name} 2kg`, categoryId: "c-farm", price: 10000, order: 10 + index });
       await addSales(`f${index + 1}`, 10 - index);
     }
-    const seaNames = ["완도 전복", "제주 갈치", "통영 굴"];
-    for (const [index, name] of seaNames.entries()) {
-      await addProduct({ id: `s${index + 1}`, name: `${name} 1kg`, categoryId: "c-sea", price: 10000, order: 30 + index });
-      await addSales(`s${index + 1}`, 2 - index);
+    // 수산: s1 2점(판매 10위) · s2 1점(판매 11위 — 까닭 없음) · s3~s5 12월 제철(판매 없음, 1점) · s6 0점(까닭 없음)
+    const sea: Array<[string, number, boolean]> = [
+      ["완도 전복", 2, false], ["제주 갈치", 1, false], ["통영 굴", 0, true], ["여수 새조개", 0, true], ["포항 과메기", 0, true], ["남해 멸치", 0, false]
+    ];
+    for (const [index, [name, sold, season]] of sea.entries()) {
+      await addProduct({ id: `s${index + 1}`, name: `${name} 1kg`, categoryId: "c-sea", price: 10000, order: 30 + index, season: season ? [12, 12] : undefined });
+      await addSales(`s${index + 1}`, sold);
     }
     await addProduct({ id: "m1", name: "한돈 삼겹살 1kg", categoryId: "c-meat", price: 10000, order: 40, image: false });
     await addSales("m1", 12);
 
     const admin = await picks.getPicksAdmin(NOW);
-    // 농산은 5개(f1~f5)까지 먼저 → 수산 3개 → 남은 두 칸은 사진 있는 농산 f6·f7로 채움 — f8(3점)은 수산 s1(2점)보다 높아도 빠지고,
-    // 사진 없는 축산(12점)은 사진 있는 상품으로 10칸이 차서 빠짐
-    expect(admin.auto.fresh).toEqual(["f1", "f2", "f3", "f4", "f5", "f6", "f7", "s1", "s2", "s3"]);
+    // 농산은 5개(f1~f5)까지 먼저 → 까닭이 있는 수산(s1 판매 10위 · s3~s5 제철) → 남은 한 칸은 사진 있는 상품 점수 순(f6) —
+    // f7·f8(4·3점)은 수산 제철(1점)보다 높아도 농산 몫이 차서 빠지고, s2(1점)·s6(0점)은 까닭이 없어 빠지고, 사진 없는 축산(12점)도 빠짐
+    expect(admin.auto.fresh).toEqual(["f1", "f2", "f3", "f4", "f5", "f6", "s1", "s3", "s4", "s5"]);
     expect(admin.auto.processed).toEqual([]);
     expect(admin.candidates.fresh.map((item) => item.productId).slice(0, 3)).toEqual(["m1", "f1", "f2"]);
 
     const view = (await picks.getPublicPicks({ now: NOW })) as View;
-    expect(ids(view, "fresh")).toEqual(["f1", "f2", "f3", "f4", "f5", "f6", "f7", "s1", "s2", "s3"]);
-    expect(view.sections.find((section) => section.key === "fresh")!.items.map((item) => item.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(ids(view, "fresh")).toEqual(["f1", "f2", "f3", "f4", "f5", "f6", "s1", "s3", "s4", "s5"]);
+    const fresh = view.sections.find((section) => section.key === "fresh")!;
+    expect(fresh.items.map((item) => item.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // 고른 10개 모두 까닭 칩이 있음(빈 카드 없음)
+    expect(fresh.items.every((item) => item.reasons.length > 0)).toBe(true);
+    expect(itemOf(view, "s1").reasons.map((reason) => reason.label)).toEqual(["최근 2주 판매 10위"]);
+    expect(itemOf(view, "s3").reasons.map((reason) => reason.label)).toEqual(["12월 제철"]);
     expect(ids(view, "processed")).toEqual([]);
+  });
+
+  it("자동 추천 TOP 10: 다른 카테고리에 까닭 있는 상품이 없으면 몫이 찬 카테고리라도 점수 순으로 채움 — 판매 없는 식품(까닭 없음)보다 국내 건강식품 6~10위", async () => {
+    await addCategory("c-food", "🥫 식품", "domestic", 50);
+    await addCategory("c-health", "🚚 국내 건강식품", "domestic", 60);
+    // 국내 건강식품 12개 중 사진 있는 11개(판매 12~2 · 판매 1~11위) + 사진 없는 1개 · 식품 3개(판매 없음 · 까닭 없음)
+    const healthNames = ["홍삼정", "녹용진액", "흑마늘즙", "도라지청", "양배추즙", "석류즙", "배도라지즙", "생강청", "유자청", "마카정", "프로폴리스", "쏘팔메토"];
+    for (const [index, name] of healthNames.entries()) {
+      await addProduct({ id: `h${index + 1}`, name: `${name} 1박스`, categoryId: "c-health", price: 30000, order: 10 + index, image: index !== 11 });
+      await addSales(`h${index + 1}`, 12 - index);
+    }
+    for (const [index, name] of ["간장게장", "백명란젓", "어리굴젓"].entries()) {
+      await addProduct({ id: `d${index + 1}`, name: `${name} 1kg`, categoryId: "c-food", price: 20000, order: 40 + index });
+    }
+    const admin = await picks.getPicksAdmin(NOW);
+    // 국내 건강식품은 판매 10위 안 5개(h1~h5)만 먼저 → 식품은 까닭이 없어 그 몫에 들지 않음 → 사진 있는 상품 점수 순(h6~h10)
+    expect(admin.auto.processed).toEqual(["h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9", "h10"]);
+    const view = (await picks.getPublicPicks({ now: NOW })) as View;
+    expect(view.sections.find((section) => section.key === "processed")!.items.every((item) => item.reasons.length > 0)).toBe(true);
   });
 
   it("공개: 회차가 없으면 자동 추천(가격 · 내리기 전 가격 · 쓰는 배송 정책만) · 가격 잠금이면 0", async () => {

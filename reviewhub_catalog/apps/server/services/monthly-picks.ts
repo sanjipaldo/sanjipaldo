@@ -51,7 +51,8 @@ const ISSUE_CACHE_MS = 20_000;
 const PRICE_DROP_DAYS = 30;
 const CANDIDATE_LIMIT = 40;
 const SEARCH_LIMIT = 40;
-// 자동 추천은 한 카테고리에서 묶음 수의 절반까지(TOP 10이면 5개 — 예: 농산만 10개가 되지 않게) — 모자라면 채움
+// 자동 추천은 한 카테고리에서 묶음 수의 절반까지(TOP 10이면 5개 — 예: 농산만 10개가 되지 않게) — 모자라면 채움.
+// 이 몫으로 먼저 고르는 상품은 추천 까닭(판매 순위 10위 안 · 가격 인하 · 제철)이 있는 상품만(까닭 칩이 빈 카드가 TOP 10에 끼지 않게)
 const AUTO_PER_CATEGORY = Math.ceil(PICK_PER_GROUP / 2);
 
 // ── 공개 단가표 응답에서 쓰는 칸 ─────────────────────────────────────
@@ -282,15 +283,17 @@ function rankedPool(context: PickContext, groupKey: PickGroupKey) {
 }
 
 /**
- * 자동 추천 TOP 10: 점수(최근 2주 주문 + 최근 7일 주문 × 2 + 가격 인하·제철) 순, 사진 있는 상품 · 한 카테고리 절반(5개)까지 →
- * 모자라면 채움. 고른 뒤 다시 점수 순으로 줄 세워 01~10위가 점수 순서와 같게 합니다.
+ * 자동 추천 TOP 10: 점수(최근 2주 주문 + 최근 7일 주문 × 2 + 가격 인하·제철) 순, 사진 있고 추천 까닭이 있는 상품 · 한 카테고리 절반(5개)까지 →
+ * 모자라면 사진 있는 상품으로 채움(카테고리 상관없이 점수 순) → 그래도 모자라면 아무 상품.
+ * 고른 뒤 다시 점수 순으로 줄 세워 01~10위가 점수 순서와 같게 합니다.
+ * (2026-12-26 미리보기: 카테고리 몫 때문에 판매 순위 10위 밖 상품이 까닭 칩 없이 8~10위에 들어가던 것 — 이제 그 자리는 까닭이 있는 상품이 채움)
  */
 function autoPicks(context: PickContext, groupKey: PickGroupKey): PickCard[] {
   const pool = rankedPool(context, groupKey);
   const chosen: PickCard[] = [];
   const perCategory = new Map<string, number>();
   const passes: Array<(card: PickCard) => boolean> = [
-    (card) => Boolean(card.imageUrl) && (perCategory.get(card.categoryName) ?? 0) < AUTO_PER_CATEGORY,
+    (card) => Boolean(card.imageUrl) && (perCategory.get(card.categoryName) ?? 0) < AUTO_PER_CATEGORY && reasonsOf(card, context.month).length > 0,
     (card) => Boolean(card.imageUrl),
     () => true
   ];
