@@ -84,6 +84,7 @@
 .mpa-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
 .mpa-group { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--w-line, #e5e7e1); border-top: 4px solid #4b9a2f; border-radius: 16px; background: var(--w-canvas, #fff); }
 .mpa-group.is-processed { border-top-color: #e0a100; }
+.mpa-group.is-health { border-top-color: #8b5cf6; }
 .mpa-group-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .mpa-group-head h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--w-ink, #0e0f0c); font-size: 16px; font-weight: 900; }
 .mpa-group-head h3 span { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: 999px; color: var(--w-body, #454745); background: var(--w-soft-2, #f1f3ee); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }

@@ -83,7 +83,7 @@ export const PUBLIC_SELLER_TOOLS: PublicMenuGroup = {
   lead: "상품을 고르고 팔 때 쓰는 도구예요",
   items: [
     // 격주 추천 상품(2026-12-25 관리자 요청 — 오픈 채팅 단톡방에 카톡으로 보내는 링크, 같은 날 "2주마다 월요일에"):
-    // 2026-12-26부터 농·축·수산물 TOP 10 + 가공·건강식품 TOP 10
+    // 2026-12-26부터 묶음마다 TOP 10 — 같은 날 세 번째 요청으로 농·축·수산물 / 가공식품 / 건강식품 세 묶음 · 회원 전용(서버 /api/catalog/picks)
     { key: "pick", label: "격주 추천 상품", desc: "2주마다 고르는 인기 상품 TOP 10", icon: "pick", tone: "rose", to: "/pick" },
     { key: "encyclopedia", label: "백과사전", desc: "제철·산지·보관법 등 상품 지식", icon: "book", tone: "green", to: "/encyclopedia", match: ["/encyclopedia"] },
     { key: "margin", label: "마진계산기", desc: "판매가·수수료로 남는 돈 계산", icon: "calculator", tone: "amber", to: "/margin" },

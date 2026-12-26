@@ -1,15 +1,20 @@
 // 격주 추천 상품(2026-12-25 관리자 요청 — "JBTM PICK처럼 두고푸드 DB센터에도 추천 상품. 오픈채팅 단톡방에 카톡으로 링크를
 // 보내면, 누르면 지금 가장 좋은 가격으로 가장 잘 팔리는 상품을 농·축·수산물 3개 + 가공·건강식품 3개로 보여 주게" → 같은 날
 // 두 번째 요청 "격주 단위로 — 2주 단위로 메시지를 (매주) 월요일에 보내게" → 2026-12-26 "여기서 TOP 10을 — 카테고리는 똑같이
-// 농축수산물 / 건강식품(가공식품) 2개로": 묶음마다 TOP 10, 01~10위).
+// 농축수산물 / 건강식품(가공식품) 2개로": 묶음마다 TOP 10, 01~10위 → 같은 날 세 번째 "농축수산물 / 가공식품 / 건강식품 세 가지로 나누고,
+// TOP 10은 회원 가입한 사람만 · 건강식품은 국내/해외 배송을 정확하게": 묶음 3개(fresh · processed · health) · 카드마다 배송(delivery)).
 // - 회차(issue) = 2주에 한 번 월요일에 카톡으로 보내는 추천 하나. 회차 번호 = 시작 월요일 날짜(YYYYMMDD), 주소 /pick?set=YYYYMMDD.
 //   회차는 그 월요일부터 다음 주 일요일까지 14일(PICK_ROUND_DAYS) 동안 추천 메뉴에 보입니다.
 // - 회차에는 상품 id·메모만 저장하고 가격·품절·사진·추천 까닭(최근 2주 판매 순위 등)은 열 때마다 지금 값으로 보여 줍니다.
 // - /pick(메뉴)은 오늘이 들어 있는 게시 회차(activePickRound), 없으면 최근 2주 판매로 고른 자동 추천을 보여 줍니다.
 import { plainCategoryName, type SupplyStatus } from "./supply-status";
 
-export type PickGroupKey = "fresh" | "processed";
-export const PICK_GROUP_KEYS: readonly PickGroupKey[] = ["fresh", "processed"];
+export type PickGroupKey = "fresh" | "processed" | "health";
+export const PICK_GROUP_KEYS: readonly PickGroupKey[] = ["fresh", "processed", "health"];
+
+export function isPickGroupKey(value: unknown): value is PickGroupKey {
+  return typeof value === "string" && (PICK_GROUP_KEYS as readonly string[]).includes(value);
+}
 // 묶음마다 TOP 10(2026-12-26 — 그 전 회차는 3개씩이고 그대로 보입니다)
 export const PICK_PER_GROUP = 10;
 // 저장해 두는 회차 수(넘으면 오래된 회차부터 지움) · 공개 화면 '지난 추천'에 보이는 수
@@ -20,24 +25,55 @@ export const PICK_SUBTITLE_MAX = 140;
 export const PICK_NOTE_MAX = 60;
 export const PICK_PATH = "/pick";
 
+// 2026-12-26 세 번째 요청부터 묶음 3개(그 전 회차의 'processed' 가공·건강식품 상품은 지금 카테고리로 다시 나눠 보여 줌 — 서버 getPublicPicks)
 export const PICK_GROUPS: Record<PickGroupKey, { label: string; lead: string }> = {
   fresh: { label: "농·축·수산물", lead: "산지에서 바로 보내는 신선 상품" },
-  processed: { label: "가공·건강식품", lead: "꾸준히 다시 찾는 가공식품·건강식품" }
+  processed: { label: "가공식품", lead: "꾸준히 다시 찾는 가공식품" },
+  health: { label: "건강식품", lead: "국내·해외 건강식품을 함께 골랐어요 · 카드마다 국내 배송/해외 배송 표시" }
 };
 
 export const PICK_DEFAULT_TITLE = "지금 가장 잘 나가는 상품만 골랐어요";
 // 기본 소개 글에는 개수를 넣지 않습니다(2026-12-26 TOP 10 — 덜 고른 회차·숨김 상품이 빠진 회차·예전 3개 회차도 어긋나지 않게,
 // 묶음마다 몇 개인지는 바로 아래 칩 "농·축·수산물 TOP 10"이 실제 수로 보여 줌). 비워 두고 저장하면 이 글이 회차에 저장됩니다.
-export const PICK_DEFAULT_SUBTITLE = "두고푸드 판매 기록과 지금 공급가로 고른 추천이에요. 농·축·수산물과 가공·건강식품 인기 순위를 확인해 보세요.";
+// 2026-12-26 세 번째 요청 "TOP 10만 격주로 우리가 추천해 준다는 형태로" → '2주마다 … 골라 드리는 추천'(머리 칸 작은 글 '격주 추천 TOP 10'과 함께).
+export const PICK_DEFAULT_SUBTITLE = "두고푸드가 2주마다 판매 기록과 지금 공급가로 골라 드리는 추천이에요. 농·축·수산물 · 가공식품 · 건강식품 인기 순위를 확인해 보세요.";
+// 예전 기본 소개 글(비워 두고 저장한 회차에 그대로 들어 있음) — 보여 줄 때 지금 기본 글로 바꿉니다(묶음 이름이 바뀌어서)
+export const PICK_PREVIOUS_DEFAULT_SUBTITLES: readonly string[] = [
+  "두고푸드 판매 기록과 지금 공급가로 고른 추천이에요. 농·축·수산물 3가지, 가공·건강식품 3가지를 확인해 보세요.",
+  "두고푸드 판매 기록과 지금 공급가로 고른 추천이에요. 농·축·수산물과 가공·건강식품 인기 순위를 확인해 보세요."
+];
 
-// 농·축·수산물 = 농산·수산·축산·선물세트(과일 선물세트). 해외직구(생활용품)는 추천하지 않습니다. 나머지는 가공·건강식품.
+/** 회차 소개 글 — 비었거나 예전 기본 글이면 지금 기본 글 */
+export function pickSubtitleOf(subtitle?: string | null) {
+  const value = subtitle?.trim() ?? "";
+  return !value || PICK_PREVIOUS_DEFAULT_SUBTITLES.includes(value) ? PICK_DEFAULT_SUBTITLE : value;
+}
+
+// 농·축·수산물 = 농산·수산·축산·선물세트(과일 선물세트). 해외직구(생활용품)는 추천하지 않습니다. 건강식품 = 이름에 '건강식품'이 든
+// 카테고리(🚚 국내 건강식품 · ✈️ 해외 건강식품 · 예전 💊 건강식품 — 상품 정보 칸 과세 규칙 product-extras.ts와 같은 찾기). 나머지는 가공식품.
 const FRESH_CATEGORY_NAMES = new Set(["농산", "수산", "축산", "선물세트"]);
 const EXCLUDED_CATEGORY_NAMES = new Set(["해외직구"]);
+
+function compactName(name?: string | null) {
+  return String(name ?? "").normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
+}
 
 export function pickGroupOfCategory(categoryName?: string | null): PickGroupKey | null {
   const name = plainCategoryName(categoryName);
   if (!name || EXCLUDED_CATEGORY_NAMES.has(name)) return null;
-  return FRESH_CATEGORY_NAMES.has(name) ? "fresh" : "processed";
+  if (FRESH_CATEGORY_NAMES.has(name)) return "fresh";
+  return compactName(name).includes("건강식품") ? "health" : "processed";
+}
+
+// ── 배송(국내/해외) ─────────────────────────────────────────────────
+// 2026-12-26 "건강식품은 국내·해외가 같이 TOP 10 — 해외 배송인지 국내 배송인지 정확하게": 상품 배송유형(products.shippingType —
+// 발주오라 배송유형과 같은 칸)이 해외이거나, 카테고리 배송유형(categories.shippingType)이 해외이거나, 카테고리 이름이 '해외 …'(✈️ 해외 건강식품)면 해외 배송.
+export type PickDelivery = "domestic" | "overseas";
+export const PICK_DELIVERY_LABELS: Record<PickDelivery, string> = { domestic: "국내 배송", overseas: "해외 배송" };
+
+export function pickDeliveryOf(input: { productShippingType?: unknown; categoryShippingType?: unknown; categoryName?: string | null }): PickDelivery {
+  if (input.productShippingType === "overseas" || input.categoryShippingType === "overseas") return "overseas";
+  return compactName(plainCategoryName(input.categoryName)).startsWith("해외") ? "overseas" : "domestic";
 }
 
 // ── 회차 ─────────────────────────────────────────────────────────────
@@ -212,12 +248,12 @@ export function normalizePickIssueInput(input: unknown, today: string = pickIssu
   if (!Array.isArray(raw.items)) return { ok: false, message: "추천할 상품을 골라 주세요." };
   const items: PickIssueItem[] = [];
   const seen = new Set<string>();
-  const counts: Record<PickGroupKey, number> = { fresh: 0, processed: 0 };
+  const counts: Record<PickGroupKey, number> = { fresh: 0, processed: 0, health: 0 };
   for (const entry of raw.items) {
     if (!entry || typeof entry !== "object") return { ok: false, message: "추천할 상품을 다시 골라 주세요." };
     const item = entry as Record<string, unknown>;
     const productId = typeof item.productId === "string" ? item.productId.trim() : "";
-    const group = item.group === "fresh" || item.group === "processed" ? item.group : null;
+    const group = isPickGroupKey(item.group) ? item.group : null;
     if (!productId || productId.length > 80 || !group) return { ok: false, message: "추천할 상품을 다시 골라 주세요." };
     if (seen.has(productId)) return { ok: false, message: "같은 상품을 두 번 골랐어요." };
     if (typeof item.note === "string" && item.note.trim().length > PICK_NOTE_MAX) return { ok: false, message: `한 줄 메모는 ${PICK_NOTE_MAX}자까지 쓸 수 있어요.` };
@@ -263,6 +299,8 @@ export type PublicPickItem = {
   // 최근 30일 안 가격을 내린 상품의 내리기 전 일반공급가(가격 잠금이면 null)
   previousPrice: number | null;
   status: SupplyStatus;
+  // 국내 배송 / 해외 배송(2026-12-26 — 예전 응답에는 없음)
+  delivery?: PickDelivery;
 };
 export type PublicPickSection = { key: PickGroupKey; label: string; lead: string; items: PublicPickItem[] };
 export type PickIssueSummary = { id: string; title: string; publishedAt: string | null };
@@ -307,6 +345,7 @@ export type PickCandidate = {
   inSeason: boolean;
   reasons: PickReason[];
   score: number;
+  delivery?: PickDelivery;
 };
 export type PickProductBrief = {
   productId: string;
@@ -328,20 +367,23 @@ export type PickAdminView = {
   today: string;
   generatedAt: string;
   sales: { twoWeekFrom: string; weekFrom: string; to: string };
+  // 공개 /pick이 회원 전용인지(2026-12-26 세 번째 요청 — 관리자 > 셀러 회원 잠금 '추천 상품', 관리자 API만 채움)
+  membersOnly?: boolean;
 };
 
 /**
  * 카톡 단톡방에 붙여 넣을 글(상품 이름 + 링크). period = 회차 기간("12.28(월) ~ 1.10(일)") 또는 오늘("12.25(금)"), names는 묶음 순서대로.
- * 묶음 머리는 "■ 농·축·수산물 TOP 10"(고른 수 그대로 — 예전 3개 회차는 TOP 3).
+ * 묶음 머리는 "■ 농·축·수산물 TOP 10"(고른 수 그대로 — 예전 3개 회차는 TOP 3). 회원 전용(membersOnly)이면 끝 줄이
+ * "▶ 회원 로그인하고 가격·옵션·배송 확인"(2026-12-26 세 번째 요청 — 가입 유도).
  */
-export function pickShareText(input: { title: string; period: string; url: string; names: Record<PickGroupKey, string[]> }) {
+export function pickShareText(input: { title: string; period: string; url: string; names: Partial<Record<PickGroupKey, string[]>>; membersOnly?: boolean }) {
   const lines = [`[두고푸드 PICK] ${input.period} 추천 상품`, input.title];
   for (const key of PICK_GROUP_KEYS) {
-    const names = input.names[key].filter(Boolean);
+    const names = (input.names[key] ?? []).filter(Boolean);
     if (names.length === 0) continue;
     lines.push("", `■ ${PICK_GROUPS[key].label} TOP ${names.length}`);
     names.forEach((name, index) => lines.push(`${index + 1}. ${name}`));
   }
-  lines.push("", "▶ 가격·옵션·배송 확인", input.url);
+  lines.push("", input.membersOnly ? "▶ 회원 로그인하고 가격·옵션·배송 확인" : "▶ 가격·옵션·배송 확인", input.url);
   return lines.join("\n");
 }

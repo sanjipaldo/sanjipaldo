@@ -267,16 +267,19 @@ export type SellerGateSettings = {
   encyclopedia: boolean;
   // 입점 신청을 회원가입 뒤에만
   partner: boolean;
+  // 격주 추천 TOP 10(/pick)을 로그인한 회원에게만(2026-12-26 관리자 요청 "TOP 10은 회원 가입한 사람만 — 가입 유도").
+  // 이 칸이 없는 예전 저장 값(v 2)은 기본값(켬)으로 봅니다.
+  picks: boolean;
 };
-export const DEFAULT_SELLER_GATE: SellerGateSettings = { prices: true, keyword: true, encyclopedia: true, partner: true };
+export const DEFAULT_SELLER_GATE: SellerGateSettings = { prices: true, keyword: true, encyclopedia: true, partner: true, picks: true };
 /** 저장된 잠금 설정의 판(v). 2026-12-19 네 번째 요청 전에 저장한 설정(v 없음 — 가격 잠금 기본 꺼짐 때)은 새 기본으로 봅니다. */
 export const SELLER_GATE_VERSION = 2;
 
-/** 화면·관리자 입력을 네 칸으로(모르는 칸은 기본값) */
+/** 화면·관리자 입력을 다섯 칸으로(모르는 칸은 기본값) */
 export function cleanSellerGate(input: unknown): SellerGateSettings {
   const value = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const flag = (key: keyof SellerGateSettings) => (typeof value[key] === "boolean" ? (value[key] as boolean) : DEFAULT_SELLER_GATE[key]);
-  return { prices: flag("prices"), keyword: flag("keyword"), encyclopedia: flag("encyclopedia"), partner: flag("partner") };
+  return { prices: flag("prices"), keyword: flag("keyword"), encyclopedia: flag("encyclopedia"), partner: flag("partner"), picks: flag("picks") };
 }
 
 /** DB에 저장된 값 → 잠금 설정(예전 판이면 새 기본) */
@@ -316,11 +319,13 @@ export type SellerStatusView = {
   staff: "admin" | "supplier" | null;
   // 두고푸드 카카오톡 채널 친구 추가 주소(있을 때만)
   channelUrl: string | null;
-  // 이 화면 사람이 가격을 볼 수 있는지 · 키워드 분석을 쓸 수 있는지 · 백과사전을 볼 수 있는지 · 입점 신청을 할 수 있는지
+  // 이 화면 사람이 가격을 볼 수 있는지 · 키워드 분석을 쓸 수 있는지 · 백과사전을 볼 수 있는지 · 입점 신청을 할 수 있는지 ·
+  // 격주 추천 TOP 10을 볼 수 있는지(예전 서버 응답에는 없음 — 화면은 없으면 볼 수 있는 것으로)
   canSeePrices: boolean;
   canUseKeyword: boolean;
   canReadEncyclopedia: boolean;
   canApplyPartner: boolean;
+  canSeePicks?: boolean;
 };
 
 export const SELLER_MEMBER_STATUSES = ["active", "blocked", "withdrawn"] as const;

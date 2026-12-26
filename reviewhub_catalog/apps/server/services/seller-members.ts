@@ -233,6 +233,9 @@ export type SellerAccess = {
   canUseKeyword: boolean;
   canReadEncyclopedia: boolean;
   canApplyPartner: boolean;
+  // 격주 추천 TOP 10(/pick) 잠금이 실제로 걸렸는지(응답을 사람마다 다르게 → 앞단 재사용 끔) · 볼 수 있는지(2026-12-26)
+  picksGated: boolean;
+  canSeePicks: boolean;
 };
 
 const ACCESS_KEY = "doogoSellerAccess";
@@ -268,7 +271,9 @@ export async function sellerAccess(c: Context): Promise<SellerAccess> {
     // 키워드 분석은 설정만 보고 잠금(회원 표가 없으면 관리자·공급사 계정만 — 네이버 API 하루 한도를 지키려고)
     canUseKeyword: !gate.keyword || open,
     canReadEncyclopedia: !enforced(gate.encyclopedia) || open,
-    canApplyPartner: !enforced(gate.partner) || open
+    canApplyPartner: !enforced(gate.partner) || open,
+    picksGated: enforced(gate.picks),
+    canSeePicks: !enforced(gate.picks) || open
   };
   (c as unknown as { set: (key: string, value: unknown) => void }).set(ACCESS_KEY, access);
   return access;

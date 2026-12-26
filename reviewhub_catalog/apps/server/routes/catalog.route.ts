@@ -521,12 +521,20 @@ catalogRouter.get("/popups", publicRoute, async (c) => {
 });
 // 격주 추천 상품(2026-12-25, 공개 /pick — 카톡 단톡방 링크): ?set=YYYYMMDD 회차(시작 월요일, 없으면 오늘이 든 게시 회차(월요일부터 2주) → 자동 추천).
 // preview=1은 관리자·공급사 계정만 게시 전 회차를 봄. 가격 잠금이면 공개 단가표와 같이 가격 0 · 사람마다 달라 앞단 재사용 끔.
+// 2026-12-26 세 번째 요청("TOP 10은 회원 가입한 사람만 — 가입 유도"): 잠금(관리자 > 셀러 회원 '추천 상품', 기본 켬)이 걸리면 로그인한
+// 회원·관리자·공급사 계정만 상품을 받고, 손님에게는 상품 없이 401 SELLER_LOGIN_REQUIRED(화면은 가입 안내). 카톡 링크 미리보기는 그대로.
+const PICKS_LOGIN_MESSAGE = "격주 추천 TOP 10은 회원만 볼 수 있어요. 로그인하거나 회원가입해 주세요.";
 catalogRouter.get("/picks", publicRoute, async (c) => {
   const access = await sellerAccess(c);
+  if (!access.canSeePicks) {
+    c.header("Cache-Control", "private, no-store");
+    return c.json(apiFailure("SELLER_LOGIN_REQUIRED", PICKS_LOGIN_MESSAGE), 401);
+  }
   const preview = c.req.query("preview") === "1" && Boolean(access.staff);
   try {
     const view = await getPublicPicks({ set: c.req.query("set") || null, preview });
-    c.header("Cache-Control", access.pricesGated || preview ? "private, no-store" : "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
+    const personal = access.pricesGated || access.picksGated || preview;
+    c.header("Cache-Control", personal ? "private, no-store" : "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
     return c.json(apiSuccess(access.canSeePrices ? view : lockPicksView(view)));
   } catch (error) {
     c.header("Cache-Control", "no-store");
@@ -1369,7 +1377,9 @@ catalogRouter.delete("/admin/popups/:id", adminRoute, async (c) => {
 // 공개 단가표 상품 자료와 상관없어 바뀜 표시를 올리지 않습니다(catalog-version.ts NON_CATALOG_ADMIN_PATH).
 catalogRouter.get("/admin/picks", adminRoute, async (c) => {
   try {
-    return c.json(apiSuccess(await getPicksAdmin()));
+    // membersOnly: 공개 /pick 회원 전용 잠금이 걸려 있는지(카톡 글 끝 줄·안내, 2026-12-26)
+    const access = await sellerAccess(c);
+    return c.json(apiSuccess({ ...(await getPicksAdmin()), membersOnly: access.picksGated }));
   } catch (error) {
     return errorResponse(c, error);
   }

@@ -28,7 +28,7 @@ const fail = (code: number, errorCode: string, message: string, field?: string) 
 const baseStatus = (patch: Partial<SellerStatusView> = {}): SellerStatusView => ({
   signupReady: true,
   kakaoReady: true,
-  gate: { prices: false, keyword: true, encyclopedia: true, partner: true },
+  gate: { prices: false, keyword: true, encyclopedia: true, partner: true, picks: true },
   member: null,
   staff: null,
   channelUrl: null,
@@ -100,7 +100,7 @@ const listView = (patch: Partial<SellerAdminListView> = {}): SellerAdminListView
   page: 1,
   size: 20,
   counts: { all: 4, active: 3, blocked: 1, withdrawn: 0, marketing: 1, today: 1, pending: 1, kakao: 2, channel: 1, channelKnown: 1 },
-  gate: { prices: false, keyword: true, encyclopedia: true, partner: true },
+  gate: { prices: false, keyword: true, encyclopedia: true, partner: true, picks: true },
   kakao: { ready: true, missing: [], redirectUri: "https://doogofood.site/api/seller-auth/kakao/callback", channel: false, channelId: null, adminKey: false, webhookUrl: "https://doogofood.site/api/seller-auth/kakao/channel-webhook", webhook: null, unlinkWebhookUrl: "https://doogofood.site/api/seller-auth/kakao/unlink-webhook", unlinkWebhook: null },
   popular: [{ keyword: "고구마", count: 9 }, { keyword: "샤인머스캣", count: 4 }],
   ...patch
@@ -951,6 +951,23 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
     await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ encyclopedia: true }));
     fireEvent.click(screen.getByRole("switch", { name: /입점 신청은 회원가입 뒤에/ }));
     await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ partner: false }));
+  });
+
+  it("추천 상품(격주 TOP 10) 잠금 스위치(2026-12-26, 기본 켜짐) → 끄면 {picks:false}(묻지 않음) · 켤 때 확인 뒤 {picks:true}", async () => {
+    const confirm = vi.fn<(message?: string) => boolean>(() => true);
+    vi.stubGlobal("confirm", confirm);
+    await renderAdmin();
+    await screen.findByText("김셀러");
+    const picks = () => screen.getByRole("switch", { name: /추천 상품\(격주 TOP 10\)은 로그인한 회원만/ }) as HTMLInputElement;
+    expect(picks().checked).toBe(true);
+    fireEvent.click(picks());
+    await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ picks: false }));
+    expect(confirm).not.toHaveBeenCalled();
+    await waitFor(() => expect(picks().checked).toBe(false));
+    fireEvent.click(picks());
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain("추천 상품(격주 TOP 10)을 로그인한 회원에게만");
+    await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ picks: true }));
+    await waitFor(() => expect(picks().checked).toBe(true));
   });
 
   it("카카오톡 채널 친구(2026-12-20): 숫자 카드 · '채널 친구' 탭 · 채널 웹훅 주소(복사) · 어드민 키가 없으면 '채널 친구 다시 확인' 막힘", async () => {

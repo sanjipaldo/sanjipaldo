@@ -1,7 +1,9 @@
 /* 격주 추천 상품(/pick, 2026-12-25 — 같은 날 '이번 달'에서 '월요일 시작 2주 회차'로, 2026-12-26 묶음마다 TOP 10). MonthlyPicks.tsx가 불러올 때만
    함께 받습니다(지연 로드). TOP 10: 1~3위 번호는 연두(.pk-rank.is-top) · 머리 칸 묶음 칩은 그 묶음으로 옮기는 링크(.pk-chips li.is-jump).
    두고푸드 색: 짙은 초록 #163300 · 연두 #9fe870 · 초록 #159565. 묶음마다 옆으로 넘기는 슬라이드(같은 날 두 번째 요청 — .pk-slider·.pk-track):
-   PC 3장 → 태블릿 2장 → 휴대폰 1장 + 다음 카드 살짝(화면 끝까지), 좌우 화살표(.pk-slide-btn, 휴대폰은 숨기고 손가락으로) · 아래 점(.pk-dots).
+   PC 3장 → 태블릿 2장 → 휴대폰 1장 + 다음 카드 살짝(화면 끝까지), 좌우 화살표(.pk-slide-btn) · 아래 점(.pk-dots). 같은 날 세 번째 요청
+   "슬라이드로 넘기지 말고 왼쪽·오른쪽 화살표를 눌러 넘기게"로 손가락 밀기는 끄고(.pk-track overflow: hidden — 화살표·Tab 이동만 칸을 옮김)
+   화살표는 PC·태블릿·휴대폰 모두(휴대폰은 사진 위 양 끝). 같은 요청: 묶음 셋(건강식품 .is-health) · 국내/해외 배송 표시(.pk-deliv) · 회원 전용 안내(.pk-lock).
    다크 모드는 자동 다크 규칙(postcss-doogo-dark)이 만들고, 머리 칸(짙은 초록 판)·화살표·점만 아래 html[data-theme="dark"]에서 직접 고릅니다. */
 
 .pick-page { padding-bottom: 56px; }
@@ -47,6 +49,7 @@
 .pk-section-head { display: flex; align-items: center; gap: 12px; }
 .pk-section-art { display: grid; flex: none; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: #e9f7df; }
 .pk-section.is-processed .pk-section-art { background: #fff2d4; }
+.pk-section.is-health .pk-section-art { background: #efe8fb; }
 .pk-section-art .p3d { width: 34px; height: 34px; }
 .pk-section-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--w-ink); font-size: 23px; font-weight: 900; letter-spacing: -.03em; }
 .pk-section-count { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 9px; border-radius: 999px; color: #163300; background: #9fe870; font-size: 13.5px; font-weight: 900; letter-spacing: -.01em; white-space: nowrap; }
@@ -54,10 +57,10 @@
 .pk-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 16px; }
 
 /* ---------- 묶음 슬라이드(2026-12-26 "10개씩 보여 주고 여기서 슬라이드로 넘길 수 있게") ----------
-   칸(.pk-track)은 옆으로만 넘김 · 카드 맞춰 멈춤. 카드 그림자가 잘리지 않게 칸에 안쪽 여백 + 같은 만큼 바깥 여백을 빼서 카드 줄은 제목과 같은 자리.
+   칸(.pk-track)은 화살표로만 옮김(같은 날 세 번째 요청 — 손가락으로 밀어도 움직이지 않게 overflow: hidden, MonthlyPicks.tsx가 scrollTo로 옮김) · 카드 맞춰 멈춤. 카드 그림자가 잘리지 않게 칸에 안쪽 여백 + 같은 만큼 바깥 여백을 빼서 카드 줄은 제목과 같은 자리.
    첫 카드의 왼쪽 위치 = 안쪽 여백(MonthlyPicks.tsx pickSlideState가 이것으로 보이는 곳을 셈). 화살표 높이 = 사진 한가운데(--pk-nav-top, 화면이 잼). */
 .pk-slider { position: relative; margin-top: 16px; }
-.pk-track { position: relative; display: flex; gap: 18px; margin: -6px -10px -14px; padding: 6px 10px 26px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-padding-inline: 10px; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.pk-track { position: relative; display: flex; gap: 18px; margin: -6px -10px -14px; padding: 6px 10px 26px; overflow: hidden; scroll-padding-inline: 10px; scroll-snap-type: x mandatory; scrollbar-width: none; }
 .pk-track::-webkit-scrollbar { display: none; }
 .pk-track > .pk-card { flex: 0 0 calc((100% - 36px) / 3); scroll-snap-align: start; }
 .pk-slide-btn { position: absolute; top: var(--pk-nav-top, 30%); z-index: 2; display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 1px solid #d3dccd; border-radius: 50%; color: #163300; background: #ffffff; box-shadow: 0 8px 20px rgba(14, 15, 12, .16); cursor: pointer; transform: translateY(-50%); transition: background .15s ease, color .15s ease, opacity .15s ease; }
@@ -89,6 +92,15 @@
 .pk-reasons li.is-price_down { color: #0b5cad; background: #e3effd; }
 .pk-reasons li.is-in_season { color: #2f6b12; background: #e4f5d8; }
 .pk-card-facts { margin: 0; color: var(--w-mute); font-size: 12.5px; font-weight: 600; line-height: 1.4; }
+/* 국내 배송 / 해외 배송(2026-12-26 세 번째 요청 "건강식품은 해외 배송인지 국내 배송인지 정확하게") — 건강식품 카드는 모두, 다른 묶음은 해외 배송일 때만.
+   건강식품 묶음 머리에는 국내 N개 · 해외 N개(.pk-deliv-sum). 추천 까닭 칩(.pk-reasons, 테두리 없음)과 헷갈리지 않게 테두리 + 집·비행기 아이콘. */
+.pk-card-where { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.pk-deliv { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 10px; border: 1px solid #bfe0a8; border-radius: 999px; color: #1d5c0c; background: #eef8e6; font-size: 12.5px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap; }
+.pk-deliv svg { flex: none; }
+.pk-deliv.is-overseas { border-color: #a9cbf0; color: #0b4f8a; background: #e9f3fe; }
+.pk-deliv-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0 0; padding: 0; list-style: none; }
+.pk-deliv-sum li { display: inline-flex; align-items: center; gap: 5px; color: var(--w-body); font-size: 13px; }
+.pk-deliv-sum b { color: var(--w-ink); font-weight: 900; font-variant-numeric: tabular-nums; }
 .pk-card-title { margin: 0; font-size: 17px; line-height: 1.4; }
 .pk-card-title button { display: -webkit-box; padding: 0; overflow: hidden; border: 0; color: var(--w-ink); background: transparent; font: inherit; font-weight: 850; letter-spacing: -.02em; text-align: left; word-break: keep-all; cursor: pointer; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .pk-card-title button:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -215,11 +227,14 @@
   .pk-section-head h2 { font-size: 20px; }
   .pk-section-head p { font-size: 13px; }
   .pk-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 12px; }
-  /* 휴대폰 슬라이드: 화면 끝까지(본문 양옆 여백 12px만큼 밖으로) · 카드 한 장 + 다음 카드 살짝 · 화살표 없이 손가락으로 */
+  /* 휴대폰 슬라이드: 화면 끝까지(본문 양옆 여백 12px만큼 밖으로) · 카드 한 장 + 다음 카드 살짝 · 화살표로 넘김(같은 날 세 번째 요청 — 손가락 밀기 없음)
+     화살표는 사진 위 양 끝(사진 한가운데 높이 --pk-nav-top), 조금 작게 */
   .pk-slider { margin-top: 12px; }
   .pk-track { gap: 12px; margin: -6px -12px -14px; padding: 6px 12px 24px; scroll-padding-inline: 12px; }
   .pk-track > .pk-card { flex-basis: 84%; }
-  .pk-slide-btn { display: none; }
+  .pk-slide-btn { width: 42px; height: 42px; }
+  .pk-slide-btn.is-prev { left: -4px; }
+  .pk-slide-btn.is-next { right: -4px; }
   .pk-card { border-radius: 20px; }
   .pk-card-body { gap: 9px; padding: 14px 15px 16px; }
   .pk-card-title { font-size: 16.5px; }

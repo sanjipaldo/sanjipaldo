@@ -194,7 +194,7 @@ function issueProblems(issue: PickIssue, products: Record<string, PickProductBri
 }
 
 function shareNamesOf(issue: PickIssue | null, view: PickAdminView, known: Map<string, ProductInfo>) {
-  const names: Record<PickGroupKey, string[]> = { fresh: [], processed: [] };
+  const names: Record<PickGroupKey, string[]> = { fresh: [], processed: [], health: [] };
   if (!issue) {
     for (const key of PICK_GROUP_KEYS) {
       for (const productId of view.auto[key]) {
@@ -251,7 +251,7 @@ async function copyText(text: string, done: string) {
 }
 
 function emptyItems(): Record<PickGroupKey, DraftItem[]> {
-  return { fresh: [], processed: [] };
+  return { fresh: [], processed: [], health: [] };
 }
 
 function newDraft(view: PickAdminView): Draft {
@@ -310,7 +310,7 @@ export function MonthlyPicksAdmin() {
       const updated = (await readData<{ issue: PickIssue }>(await apiFetch(`/catalog/admin/picks/${issue.id}/published`, { ...jsonInit("PUT", { published: !issue.published }), silent: true }))).issue;
       setView((current) => current && { ...current, issues: current.issues.map((item) => (item.id === updated.id ? updated : item)) });
       toast.success(updated.published
-        ? `${pickRoundPeriodText(updated.id)} 회차를 게시했어요. 이제 링크로 누구나 볼 수 있어요.`
+        ? `${pickRoundPeriodText(updated.id)} 회차를 게시했어요. ${view?.membersOnly ? "이제 링크로 회원이 로그인하면 볼 수 있어요." : "이제 링크로 누구나 볼 수 있어요."}`
         : `${pickRoundPeriodText(updated.id)} 회차 게시를 껐어요. 관리자 미리보기에서만 보여요.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "게시를 바꾸지 못했어요.");
@@ -487,7 +487,7 @@ function PageHeading({ onNew, disabled = false }: { onNew: () => void; disabled?
       <div>
         <span>PICK</span>
         <h1>추천 상품</h1>
-        <p>2주에 한 번, 월요일에 오픈채팅 단톡방에 보낼 '격주 추천 상품'이에요. 농·축·수산물 TOP {PICK_PER_GROUP}, 가공·건강식품 TOP {PICK_PER_GROUP}을 골라 회차를 만들고 카톡 글을 복사해 보내면 돼요. 회차는 월요일부터 다음 주 일요일까지 추천 메뉴에 보이고, 가격은 링크를 연 때의 공급가로 보여요.</p>
+        <p>2주에 한 번, 월요일에 오픈채팅 단톡방에 보낼 '격주 추천 상품'이에요. 농·축·수산물 · 가공식품 · 건강식품에서 TOP {PICK_PER_GROUP}씩 골라 회차를 만들고 카톡 글을 복사해 보내면 돼요. 회차는 월요일부터 다음 주 일요일까지 추천 메뉴에 보이고, 가격은 링크를 연 때의 공급가로 보여요.</p>
       </div>
       <button type="button" className="primary-action spa-new" onClick={onNew} disabled={disabled}><Plus size={16} aria-hidden="true" /> 새 회차</button>
     </div>
@@ -508,7 +508,8 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
     title: target?.title || PICK_DEFAULT_TITLE,
     period: target ? pickRoundPeriodText(target.id) : pickDayText(view.today),
     url,
-    names: shareNamesOf(target, view, known)
+    names: shareNamesOf(target, view, known),
+    membersOnly: view.membersOnly
   });
   const problems = target ? issueProblems(target, view.products) : { soldOut: 0, hidden: 0 };
   const upcoming = Boolean(target && target.id > view.today);
@@ -542,6 +543,9 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
           {ended && target && (
             <p className="mpa-share-when">이 회차 기간({pickRoundPeriodText(target.id)})이 끝나 추천 메뉴에는 보이지 않아요. 링크로는 계속 볼 수 있어요.</p>
           )}
+          {view.membersOnly && (
+            <p className="mpa-share-when">회원 전용으로 켜져 있어요. 링크를 연 사람은 로그인·회원가입을 해야 상품이 보이고, 카톡 글 끝 줄도 '회원 로그인하고 가격·옵션·배송 확인'이에요(끄기: 셀러 회원 › 공개 화면 잠금).</p>
+          )}
           {target && !target.published && (
             <div className="mpa-share-warn" role="note">
               <span>아직 게시 전이에요. 게시해야 단톡방 사람들이 링크로 볼 수 있어요.</span>
@@ -569,7 +573,8 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
           <div className="mpa-chat">
             <pre className="mpa-bubble" aria-label="카톡에 붙여 넣을 글">{text}</pre>
             <div className="mpa-linkcard" aria-hidden="true">
-              <img src="/og-pick.jpg" alt="" loading="lazy" decoding="async" />
+              {/* 링크 미리보기 그림이 바뀔 때마다 ?v= 를 올림(브라우저가 예전 그림을 기억해 두지 않게 — scripts/pick-share-page.mjs 와 같은 번호) */}
+              <img src="/og-pick.jpg?v=4" alt="" loading="lazy" decoding="async" />
               <span>doogofood.site</span>
             </div>
           </div>
@@ -778,7 +783,7 @@ function PickEditor({ initial, view, issues, onClose, onSaved }: {
     <AdminSheetModal
       kicker="PICK"
       title={draft.originalId ? `${pickRoundPeriodText(draft.originalId)} 회차 고치기` : "새 추천 회차"}
-      description={`농·축·수산물과 가공·건강식품에서 ${PICK_PER_GROUP}가지씩(TOP ${PICK_PER_GROUP}) 골라요 — 덜 골라도 저장돼요. 회차는 고른 월요일부터 2주 동안 추천 메뉴에 보이고, 가격·품절은 링크를 연 때의 공개 단가표 값으로 보여요.`}
+      description={`농·축·수산물 · 가공식품 · 건강식품에서 ${PICK_PER_GROUP}가지씩(TOP ${PICK_PER_GROUP}) 골라요 — 덜 골라도 저장돼요. 회차는 고른 월요일부터 2주 동안 추천 메뉴에 보이고, 가격·품절은 링크를 연 때의 공개 단가표 값으로 보여요.`}
       onClose={close}
       wide
       className="spa-editor mpa-editor"

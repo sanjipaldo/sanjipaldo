@@ -3,20 +3,29 @@
 // 화면을 그립니다: 머리(회차 기간 = 월요일부터 2주 · 묶음 칩 'TOP N' → 누르면 그 묶음으로) · 묶음마다 카드(순위(1~3위 강조)·추천 이유·메모·
 // 가격·내리기 전 가격·품절) · 지난 추천(회차 기간) · 미리보기/다른 회차 안내 · 자동 추천(최근 2주) · 가격 잠금 · 불러오기 실패 → 다시 ·
 // 비어 있음 · 옵션 팝업 · 묶음마다 TOP 10 · 같은 날 두 번째 "여기서 슬라이드로 넘길 수 있게" → 묶음 슬라이드(보이는 카드 셈 · 좌우 화살표 ·
-// 아래 점 · 끝이면 흐리게 · 화면 읽기 안내).
+// 아래 점 · 끝이면 흐리게 · 화면 읽기 안내) · 같은 날 세 번째 "화살표를 눌렀을 때만 넘어가게 · 농·축·수산물 / 가공식품 / 건강식품 세 묶음 ·
+// TOP 10은 회원만 · 건강식품은 국내 배송/해외 배송 정확하게" → 묶음 3개 · 배송 표시 · 회원이 아니면 가입 안내(서버 401) · 칸은 손가락으로 밀리지 않음(CSS).
 import React from "react";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { pickRoundPeriodText } from "@repo/shared/monthly-picks";
+import { PICK_GROUPS, pickRoundPeriodText } from "@repo/shared/monthly-picks";
+import type { SellerStatusView } from "@repo/shared/keyword-analysis";
 import { MonthlyPicksPage, pickOptionLine, pickSlideAnnounce, pickSlideState, pickSlideTarget, pickStampText, type PickSlideMetrics } from "@/pages/catalog/MonthlyPicks";
+import { PickTopBanner } from "@/pages/catalog/home-operations";
 import { notePricesLocked } from "@/lib/price-lock";
 import { PUBLIC_SHOP_URL } from "@/lib/public-menu";
+import { SELLER_LOGIN_EVENT, setSellerStatusForTest } from "@/lib/seller-session";
 
 const categories = [
   { id: "c-farm", name: "🥕 농산", shippingType: "domestic", sortOrder: 1, isActive: true },
   { id: "c-sea", name: "🐟 수산", shippingType: "domestic", sortOrder: 2, isActive: true },
-  { id: "c-health", name: "💊 국내 건강식품", shippingType: "domestic", sortOrder: 3, isActive: true }
+  { id: "c-food", name: "🥫 식품", shippingType: "domestic", sortOrder: 3, isActive: true },
+  { id: "c-brand", name: "🌍 브랜드별", shippingType: "domestic", sortOrder: 4, isActive: true },
+  { id: "c-health", name: "🚚 국내 건강식품", shippingType: "domestic", sortOrder: 5, isActive: true },
+  { id: "c-health-world", name: "✈️ 해외 건강식품", shippingType: "overseas", sortOrder: 6, isActive: true }
 ];
 
 function product(id: string, name: string, categoryId: string, generalPrice: number, aPrice: number, extra: Record<string, unknown> = {}) {
@@ -32,11 +41,18 @@ const products = [
   product("apple5", "부사 사과 5kg", "c-farm", 10000, 9000, { origin: "경북 청송" }),
   product("apple10", "부사 사과 10kg", "c-farm", 18000, 16500, { origin: "경북 청송" }),
   product("mackerel", "제주 고등어 10미", "c-sea", 25000, 23000, { courier: "CJ대한통운" }),
-  product("ginseng", "6년근 홍삼정 240g", "c-health", 52000, 48000, { isSoldOut: true })
+  product("kimchi", "포기김치 5kg", "c-food", 30000, 27000),
+  // 브랜드별에 든 해외 상품(가공식품 묶음이지만 해외 배송)
+  product("matcha", "일본 말차 파우더 100g", "c-brand", 15000, 13500, { shippingType: "overseas" }),
+  product("ginseng", "6년근 홍삼정 240g", "c-health", 52000, 48000, { isSoldOut: true }),
+  product("rhodiola", "로디올라 60캡슐", "c-health-world", 22000, 20000, { shippingType: "overseas" })
 ];
 const groups = [{ id: "g-apple", name: "부사 사과", imageUrl: null, categoryId: "c-farm", productIds: ["apple5", "apple10"] }];
 
-type Item = { productId: string; group: "fresh" | "processed"; rank: number; note: string; reasons: Array<{ kind: string; label: string }>; previousPrice: number | null; status: string };
+type Item = {
+  productId: string; group: "fresh" | "processed" | "health"; rank: number; note: string; reasons: Array<{ kind: string; label: string }>;
+  previousPrice: number | null; status: string; delivery?: "domestic" | "overseas";
+};
 const item = (productId: string, group: Item["group"], rank: number, extra: Partial<Item> = {}): Item => ({
   productId, group, rank, note: "", reasons: [], previousPrice: null, status: "on_sale", ...extra
 });
@@ -66,8 +82,16 @@ function view(extra: Record<string, unknown> = {}) {
         ]
       },
       {
-        key: "processed", label: "가공·건강식품", lead: "꾸준히 다시 찾는 가공식품·건강식품",
-        items: [item("ginseng", "processed", 1, { reasons: [{ kind: "in_season", label: "12월 제철" }], status: "sold_out" })]
+        key: "processed", label: PICK_GROUPS.processed.label, lead: PICK_GROUPS.processed.lead,
+        items: [item("kimchi", "processed", 1), item("matcha", "processed", 2, { delivery: "overseas" })]
+      },
+      {
+        key: "health", label: PICK_GROUPS.health.label, lead: PICK_GROUPS.health.lead,
+        // 홍삼정: 서버 배송 값이 없는 예전 응답(상품 배송유형으로 정함) · 로디올라: 서버가 정한 해외 배송
+        items: [
+          item("ginseng", "health", 1, { reasons: [{ kind: "in_season", label: "12월 제철" }], status: "sold_out" }),
+          item("rhodiola", "health", 2, { delivery: "overseas" })
+        ]
       }
     ],
     products,
@@ -87,25 +111,35 @@ function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 }
 
-// /api/catalog/picks 응답을 차례로 돌려주고(마지막 것을 되풀이), 부른 주소(경로 + 쿼리)를 모읍니다. 다른 API는 503.
-// 묶음마다 TOP 10(농·축·수산물 10개 · 가공·건강식품 10개)
+// 묶음마다 TOP 10(농·축·수산물 10개 · 가공식품 10개 · 건강식품 10개 — 건강식품 7~10위는 해외 건강식품)
 function topTenView() {
   const freshNames = ["청송 사과", "나주 배", "성주 참외", "논산 딸기", "제주 한라봉", "해남 고구마", "완도 전복", "통영 굴", "한우 등심", "제주 갈치"];
-  const healthNames = ["6년근 홍삼정", "유기농 들기름", "명란젓", "간장게장", "천마 진액", "시서스 정", "도라지청", "흑마늘 진액", "프로폴리스", "루테인"];
+  const processedNames = ["유기농 들기름", "명란젓", "간장게장", "도라지청", "흑마늘 진액", "김자반", "누룽지", "참기름", "매실청", "재래 된장"];
+  const healthNames = ["6년근 홍삼정", "천마 진액", "시서스 정", "프로폴리스", "루테인", "밀크씨슬", "오메가3", "유산균", "비타민C", "콜라겐"];
+  const overseas = (index: number) => index >= 6;
   const topProducts = [
     ...freshNames.map((name, index) => product(`tf${index + 1}`, `${name} ${index + 1}kg`, index < 6 ? "c-farm" : "c-sea", 10000 + index * 1000, 9000 + index * 1000)),
-    ...healthNames.map((name, index) => product(`tp${index + 1}`, `${name} ${index + 1}박스`, "c-health", 20000 + index * 1000, 18000 + index * 1000))
+    ...processedNames.map((name, index) => product(`tp${index + 1}`, `${name} ${index + 1}병`, "c-food", 15000 + index * 1000, 13000 + index * 1000)),
+    ...healthNames.map((name, index) => product(
+      `th${index + 1}`, `${name} ${index + 1}박스`, overseas(index) ? "c-health-world" : "c-health", 20000 + index * 1000, 18000 + index * 1000,
+      overseas(index) ? { shippingType: "overseas" } : {}
+    ))
   ];
   return view({
     sections: [
       { key: "fresh", label: "농·축·수산물", lead: "산지에서 바로 보내는 신선 상품", items: freshNames.map((_, index) => item(`tf${index + 1}`, "fresh", index + 1)) },
-      { key: "processed", label: "가공·건강식품", lead: "꾸준히 다시 찾는 가공식품·건강식품", items: healthNames.map((_, index) => item(`tp${index + 1}`, "processed", index + 1)) }
+      { key: "processed", label: "가공식품", lead: PICK_GROUPS.processed.lead, items: processedNames.map((_, index) => item(`tp${index + 1}`, "processed", index + 1)) },
+      {
+        key: "health", label: "건강식품", lead: PICK_GROUPS.health.lead,
+        items: healthNames.map((_, index) => item(`th${index + 1}`, "health", index + 1, { delivery: overseas(index) ? "overseas" : "domestic" }))
+      }
     ],
     products: topProducts,
     groups: []
   });
 }
 
+// /api/catalog/picks 응답을 차례로 돌려주고(마지막 것을 되풀이), 부른 주소(경로 + 쿼리)를 모읍니다. 다른 API는 503.
 function stubPicks(...responses: Array<() => Response>) {
   const calls: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -129,6 +163,12 @@ function renderAt(path: string) {
 }
 
 const clean = (value: string | null | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+// 셀러 회원 상태(가입 안내 화면의 버튼 · 문구) — 회원 상태 API(/seller-auth/me)를 부르지 않게 미리 넣어 둠
+const sellerStatus = (patch: Partial<SellerStatusView> = {}): SellerStatusView => ({
+  signupReady: true, kakaoReady: false, gate: { prices: true, keyword: true, encyclopedia: true, partner: true, picks: true }, member: null, staff: null,
+  channelUrl: null, canSeePrices: false, canUseKeyword: false, canReadEncyclopedia: false, canApplyPartner: false, canSeePicks: false, ...patch
+});
+const membersOnly = () => json({ ok: false, error: { code: "SELLER_LOGIN_REQUIRED", message: "격주 추천 TOP 10은 회원만 볼 수 있어요. 로그인하거나 회원가입해 주세요." } }, 401);
 const sectionOf = (label: string) => {
   const heading = screen.getByRole("heading", { level: 2, name: new RegExp(`^${label}`) });
   const section = heading.closest("section");
@@ -145,11 +185,12 @@ const cardOf = (section: HTMLElement, title: string) => {
 afterEach(() => {
   vi.unstubAllGlobals();
   notePricesLocked(false);
+  setSellerStatusForTest(null);
   document.body.innerHTML = "";
 });
 
 describe("격주 추천 상품(/pick)", () => {
-  it("머리(회차 기간)·묶음 2개·카드(순위·추천 이유·메모·가격·품절)·지난 추천을 그리고, 탭 제목을 바꾼다", async () => {
+  it("머리(격주 추천 TOP 10 · 회차 기간)·묶음 3개·카드(순위·추천 이유·메모·가격·품절)·지난 추천을 그리고, 탭 제목을 바꾼다", async () => {
     const previousTitle = document.title;
     const calls = stubPicks(() => json({ ok: true, data: view() }));
     const { unmount } = renderAt("/pick");
@@ -157,13 +198,14 @@ describe("격주 추천 상품(/pick)", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" })).toBeTruthy();
     expect(calls).toEqual(["/api/catalog/picks"]);
     expect(document.title).toBe("격주 추천 상품 · 두고푸드");
-    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 12.21(월) ~ 1.3(일)");
+    // 머리 작은 글은 늘 '격주 추천 TOP 10'(2026-12-26 세 번째 요청) — 회차 기간은 오른쪽 '추천 기간' 칸
+    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 격주 추천 TOP 10");
     expect(screen.getByText("이번 회차 단톡방 추천이에요")).toBeTruthy();
     // 묶음 칩: 'TOP' + 그릴 수 있는 카드 수(내린 상품 빼고) · 누르면 그 묶음으로 가는 링크
     const chipList = screen.getByRole("list", { name: /^추천 상품 묶음/ });
     const chips = within(chipList).getAllByRole("listitem").map((node) => clean(node.textContent));
-    expect(chips).toEqual(["농·축·수산물 TOP 2", "가공·건강식품 TOP 1", "판매 기록 · 지금 공급가 기준"]);
-    expect(within(chipList).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["#pk-group-fresh", "#pk-group-processed"]);
+    expect(chips).toEqual(["농·축·수산물 TOP 2", "가공식품 TOP 2", "건강식품 TOP 2", "판매 기록 · 지금 공급가 기준"]);
+    expect(within(chipList).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["#pk-group-fresh", "#pk-group-processed", "#pk-group-health"]);
     expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("추천 기간12월 21일(월) ~ 1월 3일(일)");
     expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("12/25 20:29");
 
@@ -202,9 +244,15 @@ describe("격주 추천 상품(/pick)", () => {
     expect(clean(mackerel.querySelector(".pk-courier")?.textContent)).toBe("CJ대한통운");
     expect(mackerel.querySelector(".pk-card-count")).toBeNull();
 
-    const processed = sectionOf("가공·건강식품");
+    const processed = sectionOf("가공식품");
+    expect(processed.id).toBe("pk-group-processed");
     expect(processed.querySelector(".pk-track")?.id).toBe("pk-track-processed");
-    const ginseng = cardOf(processed, "6년근 홍삼정 240g");
+    expect(cardTitles(processed)).toEqual(["포기김치 5kg", "일본 말차 파우더 100g"]);
+    const health = sectionOf("건강식품");
+    expect(health.id).toBe("pk-group-health");
+    expect(health.querySelector(".pk-track")?.id).toBe("pk-track-health");
+    expect(clean(health.querySelector(".pk-section-head p")?.textContent)).toBe(PICK_GROUPS.health.lead);
+    const ginseng = cardOf(health, "6년근 홍삼정 240g");
     expect(clean(ginseng.querySelector(".pk-rank")?.textContent)).toBe("01");
     expect(ginseng.className).toContain("is-sold_out");
     expect(clean(ginseng.querySelector(".pk-card-status")?.textContent)).toBe("품절 · 주문 불가");
@@ -241,11 +289,11 @@ describe("격주 추천 상품(/pick)", () => {
     expect(clean(note.textContent)).toBe("11.9(월) ~ 11.22(일) 추천은 지금 볼 수 없어 최신 추천을 보여 드려요.");
   });
 
-  it("자동 추천(오늘이 든 게시 회차 없음)이면 '최근 2주 인기' · 추천 방식 '최근 2주 판매 순위'", async () => {
+  it("자동 추천(오늘이 든 게시 회차 없음)이어도 머리는 '격주 추천 TOP 10' · 추천 방식 '최근 2주 판매 순위'", async () => {
     stubPicks(() => json({ ok: true, data: view({ mode: "auto", issue: null, requested: null, issues: [], title: "지금 가장 잘 나가는 상품만 골랐어요" }) }));
     renderAt("/pick");
     expect(await screen.findByRole("heading", { level: 1, name: "지금 가장 잘 나가는 상품만 골랐어요" })).toBeTruthy();
-    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 최근 2주 인기");
+    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 격주 추천 TOP 10");
     expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("추천 방식최근 2주 판매 순위");
     expect(screen.queryByRole("navigation", { name: "지난 추천" })).toBeNull();
   });
@@ -254,10 +302,132 @@ describe("격주 추천 상품(/pick)", () => {
     stubPicks(() => json({ ok: true, data: view({ pricesLocked: true }) }));
     renderAt("/pick");
     await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" });
-    await waitFor(() => expect(document.querySelectorAll(".price-locked").length).toBe(3));
+    await waitFor(() => expect(document.querySelectorAll(".price-locked").length).toBe(6));
     expect(document.querySelector(".pk-prices")).toBeNull();
     expect(document.body.textContent).not.toContain("12,000원");
     expect(document.body.textContent).toContain("공급가는 로그인 후 보여요");
+  });
+
+  it("배송 표시: 건강식품은 카드마다 국내 배송/해외 배송 + 묶음 머리에 나눠 센 수 · 다른 묶음은 해외 배송일 때만", async () => {
+    stubPicks(() => json({ ok: true, data: view() }));
+    renderAt("/pick");
+    await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" });
+    const badgeOf = (card: HTMLElement) => card.querySelector(".pk-deliv");
+
+    const health = sectionOf("건강식품");
+    const ginseng = cardOf(health, "6년근 홍삼정 240g");
+    const rhodiola = cardOf(health, "로디올라 60캡슐");
+    // 홍삼정: 서버 배송 값이 없으면 상품 배송유형(국내) · 로디올라: 서버가 정한 해외 배송
+    expect(clean(badgeOf(ginseng)?.textContent)).toBe("국내 배송");
+    expect(badgeOf(ginseng)?.className).toContain("is-domestic");
+    expect(clean(badgeOf(rhodiola)?.textContent)).toBe("해외 배송");
+    expect(badgeOf(rhodiola)?.className).toContain("is-overseas");
+    // 배송 표시는 카테고리·원산지 줄과 한 칸(.pk-card-where)
+    expect(badgeOf(rhodiola)?.parentElement?.className).toBe("pk-card-where");
+    expect(clean(rhodiola.querySelector(".pk-card-facts")?.textContent)).toBe("✈️ 해외 건강식품");
+    const sum = within(health).getByRole("list", { name: "건강식품 배송 나눠 보기" });
+    expect(within(sum).getAllByRole("listitem").map((node) => clean(node.textContent))).toEqual(["국내 배송 1개", "해외 배송 1개"]);
+
+    // 다른 묶음: 국내 상품은 표시 없음 · 해외 상품(브랜드별에 든 일본 말차)만 '해외 배송' · 나눠 보기는 건강식품만
+    const processed = sectionOf("가공식품");
+    expect(badgeOf(cardOf(processed, "포기김치 5kg"))).toBeNull();
+    expect(clean(badgeOf(cardOf(processed, "일본 말차 파우더 100g"))?.textContent)).toBe("해외 배송");
+    expect(processed.querySelector(".pk-deliv-sum")).toBeNull();
+    const fresh = sectionOf("농·축·수산물");
+    expect(fresh.querySelector(".pk-deliv")).toBeNull();
+    expect(fresh.querySelector(".pk-deliv-sum")).toBeNull();
+  });
+
+  it("배송 표시: 예전 서버 응답(카드 배송 값 없음)이면 상품 배송유형으로 · TOP 10 건강식품은 국내 6개 · 해외 4개", async () => {
+    const old = view();
+    for (const section of old.sections) for (const entry of section.items) delete entry.delivery;
+    stubPicks(() => json({ ok: true, data: old }), () => json({ ok: true, data: topTenView() }));
+    const { unmount } = renderAt("/pick");
+    await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" });
+    expect(clean(cardOf(sectionOf("건강식품"), "로디올라 60캡슐").querySelector(".pk-deliv")?.textContent)).toBe("해외 배송");
+    expect(clean(cardOf(sectionOf("가공식품"), "일본 말차 파우더 100g").querySelector(".pk-deliv")?.textContent)).toBe("해외 배송");
+    unmount();
+
+    renderAt("/pick");
+    await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" });
+    const health = sectionOf("건강식품");
+    const sum = within(health).getByRole("list", { name: "건강식품 배송 나눠 보기" });
+    expect(within(sum).getAllByRole("listitem").map((node) => clean(node.textContent))).toEqual(["국내 배송 6개", "해외 배송 4개"]);
+    expect(Array.from(health.querySelectorAll("article.pk-card")).map((card) => clean(card.querySelector(".pk-deliv")?.textContent))).toEqual([
+      "국내 배송", "국내 배송", "국내 배송", "국내 배송", "국내 배송", "국내 배송", "해외 배송", "해외 배송", "해외 배송", "해외 배송"
+    ]);
+  });
+
+  it("회원 전용: 서버가 401(SELLER_LOGIN_REQUIRED)이면 상품 없이 가입 안내 — 묶음 셋 · 로그인 / 회원가입 버튼", async () => {
+    setSellerStatusForTest(sellerStatus());
+    const calls = stubPicks(membersOnly);
+    const asked: unknown[] = [];
+    const listen = (event: Event) => asked.push((event as CustomEvent).detail);
+    window.addEventListener(SELLER_LOGIN_EVENT, listen);
+    try {
+      renderAt("/pick");
+      const title = await screen.findByRole("heading", { level: 1, name: /두고푸드에서 가장 잘 팔리는\s*TOP 10은 회원만 볼 수 있어요/ });
+      expect(calls).toEqual(["/api/catalog/picks"]);
+      expect(document.title).toBe("격주 추천 상품 · 두고푸드");
+      const lock = title.closest("section");
+      if (!lock) throw new Error("가입 안내 칸이 없습니다");
+      expect(lock.className).toContain("pk-lock");
+      expect(document.querySelector("main")?.className).toContain("enc-lock-page");
+      expect(clean(lock.querySelector(".enc-lock-eyebrow")?.textContent)).toBe("두고푸드 PICK · 격주 추천 TOP 10 · 회원 전용");
+      expect(Array.from(lock.querySelectorAll(".enc-lock-features b")).map((node) => clean(node.textContent))).toEqual(["농·축·수산물 TOP 10", "가공식품 TOP 10", "건강식품 TOP 10"]);
+      // 상품·가격·불러오기 실패 안내는 하나도 없음
+      expect(document.querySelectorAll("article.pk-card")).toHaveLength(0);
+      expect(document.querySelector(".pk-hero")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(document.body.textContent).not.toContain("불러오지 못했어요");
+
+      fireEvent.click(within(lock).getByRole("button", { name: "로그인 / 회원가입" }));
+      fireEvent.click(within(lock).getByRole("button", { name: "회원가입하기" }));
+      expect(asked).toEqual([{ reason: "picks", tab: "login" }, { reason: "picks", tab: "join" }]);
+      expect(within(lock).getByRole("link", { name: "상품 단가표" }).getAttribute("href")).toBe("/");
+    } finally {
+      window.removeEventListener(SELLER_LOGIN_EVENT, listen);
+    }
+  });
+
+  it("회원 전용: 카카오로 가입하고 동의 전이면 '가입 마무리하기' · 다른 401(관리자 로그인 만료 등)은 불러오기 실패 안내", async () => {
+    setSellerStatusForTest(sellerStatus({ member: {
+      id: "m-1", provider: "kakao", username: null, name: null, nickname: "해남농부", email: null, phone: null, profileImage: null,
+      tempPassword: false, consented: false, marketingAgreed: false, channelRelation: null, createdAt: "2026-12-26T00:00:00.000Z"
+    } }));
+    stubPicks(membersOnly, () => json({ ok: false, error: { code: "UNAUTHORIZED", message: "다시 로그인해 주세요." } }, 401));
+    const asked: unknown[] = [];
+    const listen = (event: Event) => asked.push((event as CustomEvent).detail);
+    window.addEventListener(SELLER_LOGIN_EVENT, listen);
+    try {
+      const { unmount } = renderAt("/pick");
+      expect(await screen.findByRole("heading", { level: 1, name: /가입 마무리만 하면\s*바로 볼 수 있어요/ })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "로그인 / 회원가입" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "가입 마무리하기" }));
+      expect(asked).toEqual([{ reason: "picks" }]);
+      unmount();
+
+      renderAt("/pick");
+      const alert = await screen.findByRole("alert");
+      expect(clean(alert.textContent)).toContain("다시 로그인해 주세요.");
+      expect(document.querySelector(".pk-lock")).toBeNull();
+    } finally {
+      window.removeEventListener(SELLER_LOGIN_EVENT, listen);
+    }
+  });
+
+  it("칸은 손가락으로 밀리지 않음(CSS): 슬라이드 칸 overflow hidden · 화살표는 휴대폰에서도 보임", () => {
+    // 설명(/* */)은 빼고 규칙만 봄
+    const css = readFileSync(path.resolve(__dirname, "../pages/catalog/monthly-picks.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (selector: string, from = 0) => {
+      const start = css.indexOf(`${selector} {`, from);
+      if (start < 0) throw new Error(`${selector} 규칙이 없습니다`);
+      return css.slice(start, css.indexOf("}", start));
+    };
+    expect(rule(".pk-track")).toMatch(/overflow(-x)?:\s*hidden/);
+    expect(css).not.toMatch(/\.pk-track[^{}]*\{[^}]*overflow(-x)?:\s*(auto|scroll)/);
+    // 휴대폰(640px 아래)에서도 화살표를 숨기지 않음
+    expect(css).not.toMatch(/\.pk-slide-btn[^{}]*\{[^}]*display:\s*none/);
   });
 
   it("불러오지 못하면 이유와 '다시 불러오기' → 다시 부르면 화면", async () => {
@@ -289,19 +459,19 @@ describe("격주 추천 상품(/pick)", () => {
     await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" });
 
     const chipList = screen.getByRole("list", { name: /^추천 상품 묶음/ });
-    expect(within(chipList).getAllByRole("listitem").map((node) => clean(node.textContent))).toEqual(["농·축·수산물 TOP 10", "가공·건강식품 TOP 10", "판매 기록 · 지금 공급가 기준"]);
+    expect(within(chipList).getAllByRole("listitem").map((node) => clean(node.textContent))).toEqual(["농·축·수산물 TOP 10", "가공식품 TOP 10", "건강식품 TOP 10", "판매 기록 · 지금 공급가 기준"]);
     const fresh = sectionOf("농·축·수산물");
-    const processed = sectionOf("가공·건강식품");
-    expect(clean(fresh.querySelector(".pk-section-count")?.textContent)).toBe("TOP 10");
-    expect(clean(processed.querySelector(".pk-section-count")?.textContent)).toBe("TOP 10");
-    expect(document.querySelectorAll("article.pk-card")).toHaveLength(20);
-    // 10개 모두 묶음 슬라이드 한 줄(.pk-track) 안 — 옆으로 넘겨 봄
-    expect(fresh.querySelectorAll(".pk-track > article.pk-card")).toHaveLength(10);
-    expect(processed.querySelectorAll(".pk-track > article.pk-card")).toHaveLength(10);
+    const processed = sectionOf("가공식품");
+    const health = sectionOf("건강식품");
+    for (const section of [fresh, processed, health]) expect(clean(section.querySelector(".pk-section-count")?.textContent)).toBe("TOP 10");
+    expect(document.querySelectorAll("article.pk-card")).toHaveLength(30);
+    // 10개 모두 묶음 슬라이드 한 줄(.pk-track) 안 — 화살표로 옆으로 넘겨 봄
+    for (const section of [fresh, processed, health]) expect(section.querySelectorAll(".pk-track > article.pk-card")).toHaveLength(10);
     const ranks = Array.from(fresh.querySelectorAll(".pk-rank"));
     expect(ranks.map((node) => clean(node.textContent))).toEqual(["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"]);
     expect(ranks.map((node) => node.classList.contains("is-top"))).toEqual([true, true, true, false, false, false, false, false, false, false]);
-    expect(cardTitles(processed)[9]).toBe("루테인 10박스");
+    expect(cardTitles(processed)[9]).toBe("재래 된장 10병");
+    expect(cardTitles(health)[9]).toBe("콜라겐 10박스");
 
     // 칩 → 그 묶음으로(주소 #는 바꾸지 않고 옮긴 뒤 묶음에 포커스 — 다음 Tab은 그 묶음 카드부터)
     const scrolled: Element[] = [];
@@ -309,12 +479,15 @@ describe("격주 추천 상품(/pick)", () => {
     const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, writable: true, value: scrollIntoView });
     try {
-      fireEvent.click(within(chipList).getByRole("link", { name: /가공·건강식품/ }));
-      expect(scrolled).toEqual([processed]);
+      fireEvent.click(within(chipList).getByRole("link", { name: /^건강식품/ }));
+      expect(scrolled).toEqual([health]);
       expect(scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: "start" }));
+      expect(document.activeElement).toBe(health);
+      fireEvent.click(within(chipList).getByRole("link", { name: /^가공식품/ }));
+      expect(scrolled).toEqual([health, processed]);
       expect(document.activeElement).toBe(processed);
       fireEvent.click(within(chipList).getByRole("link", { name: /농·축·수산물/ }));
-      expect(scrolled).toEqual([processed, fresh]);
+      expect(scrolled).toEqual([health, processed, fresh]);
       expect(document.activeElement).toBe(fresh);
     } finally {
       if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);
@@ -358,7 +531,7 @@ describe("격주 추천 상품(/pick)", () => {
     expect(onDots()).toEqual([1, 2, 3]);
     // 처음 열 때는 화면 읽기 안내 없음 · 넘칠 카드가 없는 다른 묶음은 화살표 없음
     expect(clean(fresh.querySelector(".pk-sr")?.textContent)).toBe("");
-    expect(sectionOf("가공·건강식품").querySelector(".pk-slide-btn")).toBeNull();
+    expect(sectionOf("건강식품").querySelector(".pk-slide-btn")).toBeNull();
 
     // 맨 앞에서 '앞'은 아무 일 없음(버튼은 그대로 — 포커스가 사라지지 않게 disabled 대신 aria-disabled)
     fireEvent.click(prev);
@@ -387,7 +560,8 @@ describe("격주 추천 상품(/pick)", () => {
     expect(next.getAttribute("aria-disabled")).toBe("false");
     await waitFor(() => expect(clean(fresh.querySelector(".pk-sr")?.textContent)).toBe("농·축·수산물 5~7위를 보고 있어요(전체 10개)"));
 
-    // 화살표 없이 손가락·트랙패드로 넘기면 점만 바뀌고 화면 읽기 안내는 그대로(화살표를 누를 때마다 한 번만)
+    // 화살표 없이 넘어가면(손가락으로는 밀리지 않지만 Tab으로 가려진 카드의 버튼에 가면 브라우저가 옮겨 줌) 점만 바뀌고
+    // 화면 읽기 안내는 그대로(화살표를 누를 때마다 한 번만)
     layout.scrollLeft = 2436;
     track.dispatchEvent(new Event("scroll"));
     await waitFor(() => expect(onDots()).toEqual([7, 8, 9]));
@@ -398,6 +572,53 @@ describe("격주 추천 상품(/pick)", () => {
     await waitFor(() => expect(clean(fresh.querySelector(".pk-sr")?.textContent)).toBe("농·축·수산물 8~10위를 보고 있어요(전체 10개)"));
   });
 
+  it("묶음 슬라이드: 넘어가는 동안 또 누르면 가는 곳에서부터 셈 — 같은 칸으로 다시 가지 않고 안내는 다 넘어간 뒤 순위", async () => {
+    stubPicks(() => json({ ok: true, data: topTenView() }));
+    renderAt("/pick");
+    await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" });
+    const fresh = sectionOf("농·축·수산물");
+    const track = fresh.querySelector<HTMLElement>(".pk-track");
+    if (!track) throw new Error("슬라이드 칸이 없습니다");
+    const layout = { scrollLeft: 0 };
+    Object.defineProperty(track, "clientWidth", { configurable: true, get: () => 1220 });
+    Object.defineProperty(track, "scrollWidth", { configurable: true, get: () => 4062 });
+    Object.defineProperty(track, "scrollLeft", { configurable: true, get: () => layout.scrollLeft, set: (value: number) => { layout.scrollLeft = value; } });
+    Array.from(track.children).forEach((card, index) => {
+      Object.defineProperty(card, "offsetLeft", { configurable: true, get: () => 10 + index * 406 });
+      Object.defineProperty(card, "offsetWidth", { configurable: true, get: () => 388 });
+    });
+    // 부드럽게 넘어가는 중을 흉내: 누를 때마다 200px만 옮겨 가고 멈춤(다 넘어가기 전 — 중간 카드만 다 보임)
+    const scrollTo = vi.fn(() => {
+      layout.scrollLeft += 200;
+      track.dispatchEvent(new Event("scroll"));
+    });
+    Object.defineProperty(track, "scrollTo", { configurable: true, value: scrollTo });
+    window.dispatchEvent(new Event("resize"));
+
+    const next = await within(fresh).findByRole("button", { name: "농·축·수산물 다음 순위 보기" });
+    const onDots = () => Array.from(fresh.querySelectorAll(".pk-dots span")).flatMap((dot, index) => (dot.classList.contains("is-on") ? [index + 1] : []));
+    const spoken = () => clean(fresh.querySelector(".pk-sr")?.textContent);
+    fireEvent.click(next);
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 1218 }));
+    // 안내는 누르자마자 다 넘어간 뒤 보일 순위(움직이는 중간 카드가 아님)
+    expect(spoken()).toBe("농·축·수산물 4~6위를 보고 있어요(전체 10개)");
+    await waitFor(() => expect(onDots()).toEqual([2, 3]));
+    // 아직 2~3위에 있어도 가는 곳(4~6위) 다음 → 7위 칸으로(같은 칸으로 다시 가지 않음)
+    fireEvent.click(next);
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 2436 }));
+    expect(spoken()).toBe("농·축·수산물 7~9위를 보고 있어요(전체 10개)");
+    fireEvent.click(next);
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 3654 }));
+    expect(spoken()).toBe("농·축·수산물 8~10위를 보고 있어요(전체 10개)");
+    // 끝으로 가는 중이면 '다음'을 또 눌러도 더 가지 않음
+    fireEvent.click(next);
+    expect(scrollTo).toHaveBeenCalledTimes(3);
+    // 앞으로는 가는 곳(8~10위)에서 보이는 수만큼 → 5~7위
+    fireEvent.click(within(fresh).getByRole("button", { name: "농·축·수산물 앞 순위 보기" }));
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 1624 }));
+    expect(spoken()).toBe("농·축·수산물 5~7위를 보고 있어요(전체 10개)");
+  });
+
   it("'옵션·배송 확인'은 공개 단가표와 같은 옵션 팝업을 연다", async () => {
     stubPicks(() => json({ ok: true, data: view() }));
     renderAt("/pick");
@@ -406,6 +627,59 @@ describe("격주 추천 상품(/pick)", () => {
     fireEvent.click(within(apple).getByRole("button", { name: "옵션·배송 확인" }));
     const dialog = await screen.findByRole("dialog");
     expect(clean(dialog.textContent)).toContain("부사 사과");
+  });
+});
+
+// 메인 홈 TOP 10 배너(2026-12-26 세 번째 요청 "메인 화면 빨간 부분에 '두고푸드에서 가장 잘 팔리는 TOP 10' — 회원 가입 유도")
+describe("메인 홈 TOP 10 배너(PickTopBanner)", () => {
+  const renderBanner = () => render(<MemoryRouter><PickTopBanner /></MemoryRouter>);
+  const bannerOf = () => {
+    const banner = screen.getByRole("heading", { level: 2, name: /두고푸드에서 가장 잘 팔리는\s*TOP 10/ }).closest("section");
+    if (!banner) throw new Error("배너가 없습니다");
+    return banner as HTMLElement;
+  };
+
+  it("회원(볼 수 있음)이면 'TOP 10 보러 가기' → /pick · 묶음 셋 · 잠금 표시 없음", () => {
+    setSellerStatusForTest(sellerStatus({ canSeePicks: true }));
+    renderBanner();
+    const banner = bannerOf();
+    expect(banner.className).not.toContain("is-locked");
+    expect(Array.from(banner.querySelectorAll(".ptb-groups li")).map((node) => clean(node.textContent))).toEqual(["농·축·수산물 TOP 10", "가공식품 TOP 10", "건강식품 TOP 10"]);
+    expect(clean(banner.querySelector(".ptb-eyebrow")?.textContent)).toBe("두고푸드 PICK · 격주 추천");
+    expect(within(banner).queryByText("회원 전용")).toBeNull();
+    expect(within(banner).getByRole("link", { name: "TOP 10 보러 가기" }).getAttribute("href")).toBe("/pick");
+  });
+
+  it("회원이 아니면 '회원 전용' · '로그인·회원가입하고 보기'(가는 곳은 /pick — 그 화면이 가입 안내) · 가입 마무리 전이면 '가입 마무리하고 보기'", () => {
+    setSellerStatusForTest(sellerStatus());
+    const { unmount } = renderBanner();
+    const banner = bannerOf();
+    expect(banner.className).toContain("is-locked");
+    expect(within(banner).getByText("회원 전용")).toBeTruthy();
+    expect(clean(banner.querySelector(".ptb-note")?.textContent)).toContain("회원만 볼 수 있어요");
+    expect(within(banner).getByRole("link", { name: "로그인·회원가입하고 보기" }).getAttribute("href")).toBe("/pick");
+    unmount();
+
+    setSellerStatusForTest(sellerStatus({ member: {
+      id: "m-1", provider: "kakao", username: null, name: null, nickname: "해남농부", email: null, phone: null, profileImage: null,
+      tempPassword: false, consented: false, marketingAgreed: false, channelRelation: null, createdAt: "2026-12-26T00:00:00.000Z"
+    } }));
+    renderBanner();
+    expect(within(bannerOf()).getByRole("link", { name: "가입 마무리하고 보기" }).getAttribute("href")).toBe("/pick");
+  });
+
+  it("회원 상태를 읽지 못하면 잠금 표시 없이 'TOP 10 보러 가기'(잠겼는지는 /pick이 서버 답으로 정함)", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      asked.push(new URL(String(input), "https://doogofood.site").pathname);
+      return json({ ok: false }, 503);
+    }));
+    renderBanner();
+    await waitFor(() => expect(asked).toContain("/api/seller-auth/me"));
+    const banner = bannerOf();
+    expect(banner.className).not.toContain("is-locked");
+    expect(within(banner).queryByText("회원 전용")).toBeNull();
+    expect(within(banner).getByRole("link", { name: "TOP 10 보러 가기" }).getAttribute("href")).toBe("/pick");
   });
 });
 
@@ -456,7 +730,7 @@ describe("묶음 슬라이드 계산(보이는 카드 · 화살표가 옮겨 갈
 
   it("화면 읽기 안내: 보이는 순위 범위 · 한 장이면 그 순위", () => {
     expect(pickSlideAnnounce("농·축·수산물", { overflow: true, canPrev: true, canNext: true, first: 3, last: 5 }, 10)).toBe("농·축·수산물 4~6위를 보고 있어요(전체 10개)");
-    expect(pickSlideAnnounce("가공·건강식품", { overflow: true, canPrev: true, canNext: true, first: 3, last: 3 }, 10)).toBe("가공·건강식품 4위를 보고 있어요(전체 10개)");
+    expect(pickSlideAnnounce("건강식품", { overflow: true, canPrev: true, canNext: true, first: 3, last: 3 }, 10)).toBe("건강식품 4위를 보고 있어요(전체 10개)");
   });
 });
 

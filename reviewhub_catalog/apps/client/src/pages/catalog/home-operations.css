@@ -1,5 +1,6 @@
 /* 메인 홈 위 카드(2026-12-19 네 번째 요청) — 부품: home-operations.tsx
-   ① 날씨 카드: 날짜·시간 크게 + 3D 날씨 그림(.wx-*) ② '오늘 두고푸드 운영'(.today-op-*).
+   ① 날씨 카드: 날짜·시간 크게 + 3D 날씨 그림(.wx-*) ② '오늘 두고푸드 운영'(.today-op-*)
+   ③ 격주 추천 TOP 10 배너(.pick-top-banner · .ptb-*, 2026-12-26 세 번째 요청).
    카드 틀(.operations-card · 칸 나누기 .operations-overview)과 지역 고르기(.weather-region-list)는 catalog.css · wise-theme.css 그대로.
    3D 그림에는 그림자·필터·움직임을 넣지 않습니다(휴대폰 그리기 속도). */
 
@@ -116,6 +117,71 @@
   .wx-now-copy strong { font-size: 25px; }
 }
 
+/* ─── ③ 격주 추천 TOP 10 배너(2026-12-26 세 번째 요청) — 부품 home-operations.tsx PickTopBanner ───
+   짙은 초록 띠 + 3D 트로피 · 묶음 칩 3개 · 연두 버튼(버튼 링크가 배너 전체를 덮어 어디를 눌러도 /pick).
+   휴대폰은 글 흐름 그대로 '오늘 두고푸드 운영'과 '이번 달 상품 현황' 사이, PC·태블릿(721px~)은 세 카드가 한 줄이라 카드 줄 아래 한 줄 전체(order). */
+.pick-top-banner {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "art copy cta";
+  align-items: center;
+  gap: 8px 20px;
+  min-width: 0;
+  padding: 18px 24px 18px 18px;
+  overflow: hidden;
+  border: 1px solid #163300;
+  border-radius: 24px;
+  color: #ffffff;
+  background:
+    radial-gradient(circle at 92% 0%, rgba(159, 232, 112, .3) 0%, rgba(159, 232, 112, 0) 46%),
+    radial-gradient(circle at 4% 110%, rgba(159, 232, 112, .16) 0%, rgba(159, 232, 112, 0) 40%),
+    linear-gradient(118deg, #163300 0%, #1d4406 55%, #2b640f 100%);
+  box-shadow: 0 1px 3px rgba(22, 51, 0, .12), 0 16px 34px rgba(22, 51, 0, .16);
+}
+@media (min-width: 721px) {
+  .operations-overview > .pick-top-banner { grid-column: 1 / -1; order: 1; }
+}
+.ptb-art { position: relative; grid-area: art; display: grid; place-items: center; width: 84px; height: 84px; border-radius: 50%; background: radial-gradient(circle, rgba(159, 232, 112, .34) 0%, rgba(159, 232, 112, .08) 58%, rgba(159, 232, 112, 0) 72%); }
+.ptb-trophy { width: 64px; height: 64px; }
+.ptb-art-lock { position: absolute; right: 0; bottom: 2px; display: grid; place-items: center; width: 34px; height: 34px; border: 2px solid #1d4406; border-radius: 50%; background: #fff6d8; }
+.ptb-art-lock img { width: 22px; height: 22px; }
+.ptb-copy { grid-area: copy; display: grid; gap: 6px; min-width: 0; }
+.ptb-eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; color: #c9f5a8; font-size: 12.5px; font-weight: 800; letter-spacing: .01em; }
+.ptb-lock { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 0 9px; border-radius: 999px; color: #3d2c00; background: #ffd66b; font-size: 11.5px; font-weight: 900; letter-spacing: 0; }
+.pick-top-banner .ptb-title { margin: 0; color: #ffffff; font-size: 22px; font-weight: 900; letter-spacing: -.03em; line-height: 1.25; }
+.pick-top-banner .ptb-title em { color: #9fe870; font-style: normal; }
+.ptb-groups { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 0; padding: 0; list-style: none; }
+.ptb-groups li { display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 999px; color: #f1ffe8; background: rgba(255, 255, 255, .09); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.ptb-note { margin: 0; color: rgba(255, 255, 255, .78); font-size: 12.5px; font-weight: 500; line-height: 1.45; }
+.ptb-cta { grid-area: cta; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 0 20px; border-radius: 999px; color: #163300; background: #9fe870; font-size: 15px; font-weight: 900; letter-spacing: -.02em; text-decoration: none; white-space: nowrap; box-shadow: 0 6px 16px rgba(0, 0, 0, .18); }
+/* 배너 어디를 눌러도 /pick(배너 둥근 모서리는 overflow: hidden이 자름) */
+.ptb-cta::after { content: ""; position: absolute; inset: 0; z-index: 1; }
+.pick-top-banner:hover .ptb-cta { background: #b4f28a; }
+.ptb-cta:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; }
+/* 태블릿·좁은 PC: 제목 조금 작게 */
+@media (min-width: 721px) and (max-width: 1050px) {
+  .pick-top-banner .ptb-title { font-size: 20px; }
+}
+/* 휴대폰: 그림 + 글 한 줄, 버튼은 아래 한 줄 전체 */
+@media (max-width: 720px) {
+  .pick-top-banner { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "art copy" "cta cta"; gap: 12px 14px; padding: 16px; border-radius: 20px; }
+  .ptb-art { align-self: start; width: 64px; height: 64px; }
+  .ptb-trophy { width: 50px; height: 50px; }
+  .ptb-art-lock { right: -4px; bottom: -2px; width: 28px; height: 28px; }
+  .ptb-art-lock img { width: 18px; height: 18px; }
+  .pick-top-banner .ptb-title { font-size: 18.5px; }
+  .ptb-groups { gap: 5px; }
+  .ptb-groups li { min-height: 24px; padding: 0 8px; font-size: 11.5px; }
+  .ptb-note { font-size: 12px; }
+  .ptb-cta { width: 100%; }
+}
+@media (max-width: 360px) {
+  .pick-top-banner { padding: 14px 12px; }
+  .pick-top-banner .ptb-title { font-size: 17px; }
+  .ptb-cta { padding: 0 14px; font-size: 14.5px; }
+}
+
 /* 다크 모드(손으로 정한 색 — 자동 다크 규칙은 data-theme 선택자를 건너뜀) */
 html[data-theme="dark"] .wx-main { --wx-ink: #eef3ff; --wx-sub: #a9b6cf; --wx-accent: #8fc3ff; background: linear-gradient(135deg, #172133 0%, #1b2a42 60%, #22344f 100%); }
 html[data-theme="dark"] .wx-main.wx-theme-cloud { --wx-ink: #eef3ff; --wx-sub: #a9b6cf; --wx-accent: #b8c6d6; background: linear-gradient(135deg, #1a2029 0%, #222a35 60%, #2a3341 100%); }
@@ -138,3 +204,16 @@ html[data-theme="dark"] .today-op-icon { background: rgba(255, 255, 255, .1); }
 html[data-theme="dark"] .today-op.is-closed .today-op-chip { color: #e4dcff; background: #3d3370; }
 html[data-theme="dark"] .today-op.is-open .today-op-chip { color: #c6f6a3; background: #24452a; }
 html[data-theme="dark"] .today-op-talk { color: rgba(0, 0, 0, .85); background: #fee500; }
+/* 격주 추천 TOP 10 배너 — 다크 모드에서도 짙은 초록 띠 + 연두 버튼 그대로(자동 다크 규칙이 버튼을 어둡게 바꾸지 않게) */
+html[data-theme="dark"] .pick-top-banner { border-color: rgba(159, 232, 112, .3); color: #ffffff; background: radial-gradient(circle at 92% 0%, rgba(159, 232, 112, .2) 0%, rgba(159, 232, 112, 0) 46%), linear-gradient(118deg, #10240a 0%, #173508 55%, #21500d 100%); box-shadow: 0 16px 34px rgba(0, 0, 0, .45); }
+html[data-theme="dark"] .ptb-art { background: radial-gradient(circle, rgba(159, 232, 112, .26) 0%, rgba(159, 232, 112, .06) 58%, rgba(159, 232, 112, 0) 72%); }
+html[data-theme="dark"] .ptb-art-lock { border-color: #173508; background: #fff6d8; }
+html[data-theme="dark"] .ptb-eyebrow { color: #c9f5a8; }
+html[data-theme="dark"] .ptb-lock { color: #3d2c00; background: #ffd66b; }
+html[data-theme="dark"] .pick-top-banner .ptb-title { color: #ffffff; }
+html[data-theme="dark"] .pick-top-banner .ptb-title em { color: #9fe870; }
+html[data-theme="dark"] .ptb-groups li { border-color: rgba(255, 255, 255, .18); color: #f1ffe8; background: rgba(255, 255, 255, .08); }
+html[data-theme="dark"] .ptb-note { color: rgba(255, 255, 255, .76); }
+html[data-theme="dark"] .ptb-cta { color: #163300; background: #9fe870; box-shadow: 0 6px 16px rgba(0, 0, 0, .35); }
+html[data-theme="dark"] .pick-top-banner:hover .ptb-cta { background: #b4f28a; }
+html[data-theme="dark"] .ptb-cta:focus-visible { outline-color: #ffffff; }

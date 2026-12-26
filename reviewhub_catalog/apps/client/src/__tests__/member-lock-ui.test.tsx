@@ -20,7 +20,7 @@ const fail = (code: number, errorCode: string, message: string) => new Response(
 const baseStatus = (patch: Partial<SellerStatusView> = {}): SellerStatusView => ({
   signupReady: true,
   kakaoReady: true,
-  gate: { prices: true, keyword: true, encyclopedia: true, partner: true },
+  gate: { prices: true, keyword: true, encyclopedia: true, partner: true, picks: true },
   member: null,
   staff: null,
   channelUrl: null,

@@ -23,7 +23,7 @@ const TOKEN = "eyJ2IjoxLCJtIjoibS0xIn0.c2lnbmF0dXJl";
 const baseStatus = (patch: Partial<SellerStatusView> = {}): SellerStatusView => ({
   signupReady: true,
   kakaoReady: false,
-  gate: { prices: true, keyword: true, encyclopedia: true, partner: true },
+  gate: { prices: true, keyword: true, encyclopedia: true, partner: true, picks: true },
   member: null,
   staff: null,
   channelUrl: null,

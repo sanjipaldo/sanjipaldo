@@ -103,7 +103,7 @@ async function kakaoLogin(user: KakaoUser, returnPath = "/keyword?q=고구마", 
 
 async function me(cookie: string | null, token?: string) {
   const response = await app.request("/api/seller-auth/me", { headers: { host: HOST, ...(cookie ? { cookie } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
-  return ((await response.json()) as { data: { member: { consented: boolean; marketingAgreed: boolean; nickname: string | null; channelRelation: string | null } | null; gate: Record<string, boolean>; canSeePrices: boolean; canUseKeyword: boolean; canReadEncyclopedia: boolean; canApplyPartner: boolean; kakaoReady: boolean; staff: string | null; channelUrl: string | null } }).data;
+  return ((await response.json()) as { data: { member: { consented: boolean; marketingAgreed: boolean; nickname: string | null; channelRelation: string | null } | null; gate: Record<string, boolean>; canSeePrices: boolean; canUseKeyword: boolean; canReadEncyclopedia: boolean; canApplyPartner: boolean; canSeePicks?: boolean; kakaoReady: boolean; staff: string | null; channelUrl: string | null } }).data;
 }
 
 async function consent(cookie: string, marketing = true) {
@@ -814,12 +814,12 @@ describe("회원 잠금 기본값 · 카카오 키 · 백과사전 · 입점 신
 
   it("저장한 설정이 없으면 네 잠금 모두 켜짐 · 카카오 키가 있으면 로그인 전엔 모두 잠김 · 가입 마무리한 회원은 모두 열림", async () => {
     const guest = await me(null);
-    expect(guest.gate).toEqual({ prices: true, keyword: true, encyclopedia: true, partner: true });
-    expect(guest).toMatchObject({ kakaoReady: true, canSeePrices: false, canUseKeyword: false, canReadEncyclopedia: false, canApplyPartner: false });
+    expect(guest.gate).toEqual({ prices: true, keyword: true, encyclopedia: true, partner: true, picks: true });
+    expect(guest).toMatchObject({ kakaoReady: true, canSeePrices: false, canUseKeyword: false, canReadEncyclopedia: false, canApplyPartner: false, canSeePicks: false });
     const login = await kakaoLogin({ id: 4001, nickname: "잠금확인" });
-    expect(await me(login.session)).toMatchObject({ canSeePrices: false, canReadEncyclopedia: false, canApplyPartner: false });
+    expect(await me(login.session)).toMatchObject({ canSeePrices: false, canReadEncyclopedia: false, canApplyPartner: false, canSeePicks: false });
     await consent(login.session!, false);
-    expect(await me(login.session)).toMatchObject({ canSeePrices: true, canUseKeyword: true, canReadEncyclopedia: true, canApplyPartner: true });
+    expect(await me(login.session)).toMatchObject({ canSeePrices: true, canUseKeyword: true, canReadEncyclopedia: true, canApplyPartner: true, canSeePicks: true });
   });
 
   it("카카오 키가 없어도 아이디 가입이 되므로 네 가지 모두 잠김(2026-12-20) · 회원 표(046)가 없는 DB만 열어 두고 단가표는 예전처럼 캐시", async () => {
@@ -854,17 +854,28 @@ describe("회원 잠금 기본값 · 카카오 키 · 백과사전 · 입점 신
   it("예전에 저장한 설정(v 없음)은 새 기본값으로 · 관리자가 바꾸면 v2로 저장 · 백과사전 잠금 끄기", async () => {
     await executeSql("INSERT INTO content_settings (key, value) VALUES ('seller_gate', ?)", [JSON.stringify({ prices: false, keyword: true })]);
     resetSellerMembersForTest();
-    expect((await me(null)).gate).toEqual({ prices: true, keyword: true, encyclopedia: true, partner: true });
+    expect((await me(null)).gate).toEqual({ prices: true, keyword: true, encyclopedia: true, partner: true, picks: true });
     const token = await adminToken();
     const saved = await app.request("/api/seller-auth/admin/settings", { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ encyclopedia: false }) });
     expect(saved.status).toBe(200);
-    expect(((await saved.json()) as { data: { gate: Record<string, boolean> } }).data.gate).toEqual({ prices: true, keyword: true, encyclopedia: false, partner: true });
+    expect(((await saved.json()) as { data: { gate: Record<string, boolean> } }).data.gate).toEqual({ prices: true, keyword: true, encyclopedia: false, partner: true, picks: true });
     const row = (await executeSql("SELECT value FROM content_settings WHERE key = 'seller_gate'")).rows[0];
-    expect(JSON.parse(String(row.value))).toEqual({ prices: true, keyword: true, encyclopedia: false, partner: true, v: 2 });
+    expect(JSON.parse(String(row.value))).toEqual({ prices: true, keyword: true, encyclopedia: false, partner: true, picks: true, v: 2 });
     resetSellerMembersForTest();
     expect(await me(null)).toMatchObject({ canReadEncyclopedia: true, canSeePrices: false, canApplyPartner: false });
     const bad = await app.request("/api/seller-auth/admin/settings", { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ encyclopedia: "yes" }) });
     expect(bad.status).toBe(400);
+
+    // 추천 상품 잠금(2026-12-26 세 번째 요청): '추천 상품' 칸이 없던 v2 설정은 켜짐(회원 전용) · 관리자가 끄고 켬
+    await executeSql("UPDATE content_settings SET value = ? WHERE key = 'seller_gate'", [JSON.stringify({ prices: false, keyword: true, encyclopedia: true, partner: true, v: 2 })]);
+    resetSellerMembersForTest();
+    expect(await me(null)).toMatchObject({ gate: { prices: false, picks: true }, canSeePrices: true, canSeePicks: false });
+    const picksOff = await app.request("/api/seller-auth/admin/settings", { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ picks: false }) });
+    expect(picksOff.status).toBe(200);
+    expect(((await picksOff.json()) as { data: { gate: Record<string, boolean> } }).data.gate).toEqual({ prices: false, keyword: true, encyclopedia: true, partner: true, picks: false });
+    expect(await me(null)).toMatchObject({ canSeePicks: true });
+    const badPicks = await app.request("/api/seller-auth/admin/settings", { method: "PUT", headers: { Authorization: `Bearer ${token}`, host: HOST, "Content-Type": "application/json" }, body: JSON.stringify({ picks: "on" }) });
+    expect(badPicks.status).toBe(400);
   });
 
   it("입점 신청: 로그인 전·가입 마무리 전은 401 · 회원이면 접수(신청 내용에 카카오 회원 한 줄) · 잠금을 끄면 누구나", async () => {

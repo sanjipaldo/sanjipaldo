@@ -155,6 +155,7 @@ const REASON_TEXT: Record<SellerLoginReason, string> = {
   keyword: "키워드 분석은 회원만 쓸 수 있어요.",
   encyclopedia: "백과사전은 회원만 볼 수 있어요.",
   partner: "입점 신청은 회원가입 뒤에 할 수 있어요. 가입을 마치면 신청서가 바로 열려요.",
+  picks: "격주 추천 TOP 10은 회원만 볼 수 있어요.",
   menu: "가입하면 공급가·키워드 분석·백과사전을 바로 볼 수 있어요."
 };
 
@@ -172,8 +173,12 @@ const PARTNER_PERKS: Perk[] = [
   { key: "talk", art: "speech-balloon", label: "담당 MD 상담" }
 ];
 
+// 격주 추천 TOP 10(2026-12-26)에서 열면 추천 TOP 10을 맨 앞에(배너 그림 자리는 셋)
+const PICK_PERK: Perk = { key: "picks", art: "trophy", label: "추천 TOP 10" };
+
 function perksFor(reason: SellerLoginReason): Perk[] {
   if (reason === "partner") return PARTNER_PERKS;
+  if (reason === "picks") return [PICK_PERK, ...SELLER_PERKS.slice(0, 2)];
   const first = SELLER_PERKS.find((item) => item.key === reason);
   return first ? [first, ...SELLER_PERKS.filter((item) => item !== first)] : SELLER_PERKS;
 }

@@ -1,5 +1,6 @@
 // 관리자 > 공지·팝업 > 추천 상품(2026-12-25 관리자 요청 "오픈채팅 단톡방에 카톡으로 보내는 추천 — 관리자 페이지에서 수정",
-// 같은 날 "격주 단위로 — 2주마다 월요일에 보내기", 2026-12-26 "TOP 10으로 — 카테고리는 똑같이 두 묶음" → 묶음마다 10칸):
+// 같은 날 "격주 단위로 — 2주마다 월요일에 보내기", 2026-12-26 "TOP 10으로 — 카테고리는 똑같이 두 묶음" → 묶음마다 10칸,
+// 같은 날 세 번째 요청 "농·축·수산물 / 가공식품 / 건강식품 세 묶음 · TOP 10은 회원만" → 묶음 셋 · 회원 전용이면 카톡 글 끝 줄·게시 알림):
 // 격주 일정(지금 추천 메뉴 · 다음 보내는 월요일 D-day · 그 회차 만들기) ·
 // 카톡 단톡방에 보내기(자동 추천·회차 기간 · 카톡 글/링크 복사 · 게시 전이면 지금 게시하기 · 예정·기간 끝남 · 빠지는 상품) ·
 // 회차 목록(게시 켜기/끄기 · 지우기 확인 · 카톡 보내기로 다른 회차 · 지난 회차 더 보기) ·
@@ -39,10 +40,13 @@ const NAMES: Record<string, string> = {
   f2: "제주 감귤 10kg",
   f3: "절임배추 20kg",
   f4: "국내산 생굴 1kg",
-  p1: "천마 70ml 30포",
-  p2: "시서스 다이어트 60정",
+  p1: "도라지청 500g",
+  p2: "간장게장 1kg",
   p3: "유기농 들기름 300ml",
-  p4: "명란젓 500g"
+  p4: "명란젓 500g",
+  h1: "6년근 홍삼정 240g",
+  h2: "로디올라 60캡슐",
+  h3: "프로폴리스 30캡슐"
 };
 
 function cand(id: string, group: PickGroupKey, overrides: Partial<PickCandidate> = {}): PickCandidate {
@@ -52,8 +56,8 @@ function cand(id: string, group: PickGroupKey, overrides: Partial<PickCandidate>
     name: NAMES[id] ?? `${id} 상품`,
     optionCount: 1,
     imageUrl: `https://img.example/${id}.jpg`,
-    categoryId: group === "fresh" ? "c-fresh" : "c-processed",
-    categoryName: group === "fresh" ? "🥕 농산" : "💊 국내 건강식품",
+    categoryId: group === "fresh" ? "c-fresh" : group === "health" ? "c-health" : "c-food",
+    categoryName: group === "fresh" ? "🥕 농산" : group === "health" ? "🚚 국내 건강식품" : "🥫 식품",
     group,
     generalPrice: 12500,
     studentPrice: 11000,
@@ -73,9 +77,11 @@ function cand(id: string, group: PickGroupKey, overrides: Partial<PickCandidate>
 
 const FRESH = ["f1", "f2", "f3", "f4"].map((id) => cand(id, "fresh"));
 const PROCESSED = ["p1", "p2", "p3", "p4"].map((id) => cand(id, "processed"));
+// 건강식품: 국내(🚚 국내 건강식품)와 해외(✈️ 해외 건강식품)가 섞임
+const HEALTH = ["h1", "h2", "h3"].map((id) => cand(id, "health", id === "h2" ? { categoryId: "c-health-world", categoryName: "✈️ 해외 건강식품", delivery: "overseas" } : {}));
 
 function brief(id: string, overrides: Partial<PickProductBrief> = {}): PickProductBrief {
-  return briefOf([...FRESH, ...PROCESSED].find((item) => item.productId === id)!, overrides);
+  return briefOf([...FRESH, ...PROCESSED, ...HEALTH].find((item) => item.productId === id)!, overrides);
 }
 
 function briefOf(source: PickCandidate, overrides: Partial<PickProductBrief> = {}): PickProductBrief {
@@ -115,9 +121,9 @@ function issue(id: string, overrides: Partial<PickIssue> = {}): PickIssue {
 function view(overrides: Partial<PickAdminView> = {}): PickAdminView {
   return {
     issues: [],
-    products: Object.fromEntries(["f1", "f2", "f3", "f4", "p1", "p2", "p3", "p4"].map((id) => [id, brief(id)])),
-    candidates: { fresh: FRESH, processed: PROCESSED },
-    auto: { fresh: ["f1", "f2", "f3"], processed: ["p1", "p2", "p3"] },
+    products: Object.fromEntries(["f1", "f2", "f3", "f4", "p1", "p2", "p3", "p4", "h1", "h2", "h3"].map((id) => [id, brief(id)])),
+    candidates: { fresh: FRESH, processed: PROCESSED, health: HEALTH },
+    auto: { fresh: ["f1", "f2", "f3"], processed: ["p1", "p2", "p3"], health: ["h1", "h2"] },
     // 오늘 = 2026-12-25(금) · 월요일 12/21 · 다음 월요일 12/28
     today: "20261225",
     generatedAt: "2026-12-25T00:00:00.000Z",
@@ -301,10 +307,14 @@ describe("추천 상품 — 카톡 단톡방에 보내기", () => {
       "2. 제주 감귤 10kg",
       "3. 절임배추 20kg",
       "",
-      "■ 가공·건강식품 TOP 3",
-      "1. 천마 70ml 30포",
-      "2. 시서스 다이어트 60정",
+      "■ 가공식품 TOP 3",
+      "1. 도라지청 500g",
+      "2. 간장게장 1kg",
       "3. 유기농 들기름 300ml",
+      "",
+      "■ 건강식품 TOP 2",
+      "1. 6년근 홍삼정 240g",
+      "2. 로디올라 60캡슐",
       "",
       "▶ 가격·옵션·배송 확인",
       "https://doogofood.site/pick"
@@ -373,11 +383,33 @@ describe("추천 상품 — 카톡 단톡방에 보내기", () => {
     expect(bubble.split("\n").slice(0, 2)).toEqual(["[두고푸드 PICK] 12.7(월) ~ 12.20(일) 추천 상품", "지난 회차 추천"]);
     expect(bubble).toContain("1. 꿀부사 사과 5kg");
     expect(bubble).not.toContain("국내산 생굴 1kg");
-    expect(bubble).toContain("1. 시서스 다이어트 60정");
+    expect(bubble).toContain("1. 간장게장 1kg");
     expect(bubble.endsWith("https://doogofood.site/pick?set=20261207")).toBe(true);
     expect(within(card).getByRole("note").textContent).toContain("공개 단가표에 없는 상품 1개는 추천 페이지·카톡 글에서 빠져요.");
     expect(within(card).getByRole("note").textContent).toContain("품절·시즌 종료 상품 1개가 있어요.");
     expect(row.className).toContain("is-target");
+  });
+});
+
+describe("추천 상품 — 회원 전용(셀러 회원 › 공개 화면 잠금 '추천 상품')", () => {
+  it("켜져 있으면 카톡 글 끝 줄 '회원 로그인하고 …' · 안내 줄 · 게시 알림도 '회원이 로그인하면' · 꺼져 있으면 예전 그대로", async () => {
+    stubServer(view({ membersOnly: true, issues: [issue("20261228", { published: false })] }));
+    render(<MonthlyPicksAdmin />);
+    const card = await waitLoaded();
+    expect(within(card).getByText("12.28(월) ~ 1.10(일) 회차")).toBeTruthy();
+    const lines = (within(card).getByLabelText("카톡에 붙여 넣을 글").textContent ?? "").split("\n");
+    expect(lines.slice(-2)).toEqual(["▶ 회원 로그인하고 가격·옵션·배송 확인", "https://doogofood.site/pick?set=20261228"]);
+    expect(within(card).getByText(/회원 전용으로 켜져 있어요\. 링크를 연 사람은 로그인·회원가입을 해야 상품이 보이고/)).toBeTruthy();
+
+    fireEvent.click(within(card).getByRole("button", { name: "지금 게시하기" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("12.28(월) ~ 1.10(일) 회차를 게시했어요. 이제 링크로 회원이 로그인하면 볼 수 있어요."));
+    cleanup();
+
+    stubServer(view({ membersOnly: false }));
+    render(<MonthlyPicksAdmin />);
+    const open = await waitLoaded();
+    expect(within(open).getByLabelText("카톡에 붙여 넣을 글").textContent?.split("\n").slice(-2)[0]).toBe("▶ 가격·옵션·배송 확인");
+    expect(within(open).queryByText(/회원 전용으로 켜져 있어요/)).toBeNull();
   });
 });
 
@@ -484,9 +516,14 @@ describe("추천 상품 — 만들기·고치기 창", () => {
     expect(optionText(select, "20261207")).toBe("12.7(월) ~ 12.20(일) · 끝난 기간");
 
     const fresh = groupOf(dialog, "농·축·수산물");
-    const processed = groupOf(dialog, "가공·건강식품");
+    const processed = groupOf(dialog, "가공식품");
+    const health = groupOf(dialog, "건강식품");
     expect(slotNames(fresh)).toEqual(["꿀부사 사과 5kg", "제주 감귤 10kg", "절임배추 20kg"]);
-    expect(slotNames(processed)).toEqual(["천마 70ml 30포", "시서스 다이어트 60정", "유기농 들기름 300ml"]);
+    expect(slotNames(processed)).toEqual(["도라지청 500g", "간장게장 1kg", "유기농 들기름 300ml"]);
+    // 건강식품: 자동 추천 2개(후보 3개) · 국내·해외 건강식품을 함께 고름
+    expect(slotNames(health)).toEqual(["6년근 홍삼정 240g", "로디올라 60캡슐"]);
+    expect(within(health).getByRole("heading", { level: 3 }).textContent).toContain("2/10");
+    expect((within(health).getByRole("button", { name: "프로폴리스 30캡슐 넣기" }) as HTMLButtonElement).disabled).toBe(false);
     expect(within(fresh).getByRole("heading", { level: 3 }).textContent).toContain("3/10");
     expect(within(dialog).getByText(/10가지씩\(TOP 10\) 골라요/)).toBeTruthy();
     // 칸이 남으면(3/10) 빈 칸은 한 줄로 모아 보이고, 후보 넣기·자동 채우기는 열림 · 이미 넣은 상품은 '넣음'
@@ -508,7 +545,7 @@ describe("추천 상품 — 만들기·고치기 창", () => {
     expect(within(processed).getByRole("heading", { level: 3 }).textContent).toContain("2/10");
     expect(within(processed).getByText("빈 칸 8개(3~10위) — 아래 후보나 상품 찾기에서 넣어 주세요")).toBeTruthy();
     fireEvent.click(within(processed).getByRole("button", { name: "명란젓 500g 넣기" }));
-    expect(slotNames(processed)).toEqual(["천마 70ml 30포", "시서스 다이어트 60정", "명란젓 500g"]);
+    expect(slotNames(processed)).toEqual(["도라지청 500g", "간장게장 1kg", "명란젓 500g"]);
 
     fireEvent.change(within(dialog).getByPlaceholderText("지금 가장 잘 나가는 상품만 골랐어요"), { target: { value: "연말연시 추천" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "회차 만들기" }));
@@ -527,7 +564,9 @@ describe("추천 상품 — 만들기·고치기 창", () => {
         { productId: "f2", group: "fresh", note: "" },
         { productId: "p1", group: "processed", note: "" },
         { productId: "p2", group: "processed", note: "" },
-        { productId: "p4", group: "processed", note: "" }
+        { productId: "p4", group: "processed", note: "" },
+        { productId: "h1", group: "health", note: "" },
+        { productId: "h2", group: "health", note: "" }
       ]
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -546,12 +585,14 @@ describe("추천 상품 — 만들기·고치기 창", () => {
       "3. 제주 감귤 10kg"
     ]);
     expect(bubble).toContain("3. 명란젓 500g");
+    expect(bubble).toContain("■ 건강식품 TOP 2\n1. 6년근 홍삼정 240g\n2. 로디올라 60캡슐");
     expect(bubble.endsWith("https://doogofood.site/pick?set=20261228")).toBe(true);
     const row = rowOf("12.28(월) ~ 1.10(일)");
     expect(within(row).getByText("농·축·수산물 3/10")).toBeTruthy();
-    expect(within(row).getByText("가공·건강식품 3/10")).toBeTruthy();
-    // 회차 목록 사진: 묶음마다 4장까지(여기서는 3 + 3장) · 남은 수 없음
-    expect(row.querySelectorAll(".mpa-row-thumbs img")).toHaveLength(6);
+    expect(within(row).getByText("가공식품 3/10")).toBeTruthy();
+    expect(within(row).getByText("건강식품 2/10")).toBeTruthy();
+    // 회차 목록 사진: 묶음마다 4장까지(여기서는 3 + 3 + 2장) · 남은 수 없음
+    expect(row.querySelectorAll(".mpa-row-thumbs img")).toHaveLength(8);
     expect(row.querySelector(".mpa-row-thumbs .is-more")).toBeNull();
     expect(within(row).getByText("예정")).toBeTruthy();
     expect(within(schedule()).getByText("회차 준비 완료 · 12.28(월) ~ 1.10(일) 게시 중")).toBeTruthy();
@@ -566,7 +607,10 @@ describe("추천 상품 — 만들기·고치기 창", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "12.7(월) ~ 12.20(일) 회차 고치기" })).toBeTruthy();
     expect(slotNames(groupOf(dialog, "농·축·수산물"))).toEqual(["꿀부사 사과 5kg", "제주 감귤 10kg"]);
-    expect(slotNames(groupOf(dialog, "가공·건강식품"))).toEqual(["천마 70ml 30포"]);
+    expect(slotNames(groupOf(dialog, "가공식품"))).toEqual(["도라지청 500g"]);
+    // 이 회차에 건강식품은 없음 · 빈 칸 한 줄
+    expect(slotNames(groupOf(dialog, "건강식품"))).toEqual([]);
+    expect(within(groupOf(dialog, "건강식품")).getByText("빈 칸 10개(1~10위) — 아래 후보나 상품 찾기에서 넣어 주세요")).toBeTruthy();
 
     const select = roundSelect(dialog);
     expect(select.value).toBe("20261207");
@@ -672,7 +716,7 @@ describe("추천 상품 — 만들기·고치기 창", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "회차 만들기" }));
     await waitFor(() => expect(api.calls.some((call) => call.method === "POST")).toBe(true));
     const post = api.calls.find((call) => call.method === "POST") as Call;
-    expect((post.body as { items: Array<{ productId: string }> }).items.map((item) => item.productId)).toEqual(["f1", "f2", "s1", "p1", "p2", "p3"]);
+    expect((post.body as { items: Array<{ productId: string }> }).items.map((item) => item.productId)).toEqual(["f1", "f2", "s1", "p1", "p2", "p3", "h1", "h2"]);
   });
 
   it("상품을 모두 빼면 저장하지 않고 안내 · '자동 추천으로 채우기' · 저장하지 않은 내용이 있으면 닫기 전에 물어봄", async () => {
@@ -680,9 +724,11 @@ describe("추천 상품 — 만들기·고치기 창", () => {
     render(<MonthlyPicksAdmin />);
     const dialog = await openNewEditor();
     const fresh = groupOf(dialog, "농·축·수산물");
-    const processed = groupOf(dialog, "가공·건강식품");
+    const processed = groupOf(dialog, "가공식품");
+    const health = groupOf(dialog, "건강식품");
     for (const id of ["f1", "f2", "f3"]) fireEvent.click(within(fresh).getByRole("button", { name: `${NAMES[id]} 빼기` }));
     for (const id of ["p1", "p2", "p3"]) fireEvent.click(within(processed).getByRole("button", { name: `${NAMES[id]} 빼기` }));
+    for (const id of ["h1", "h2"]) fireEvent.click(within(health).getByRole("button", { name: `${NAMES[id]} 빼기` }));
     // 모두 빼도 빈 칸은 한 줄(1~10위)
     expect(fresh.querySelectorAll(".mpa-slot.is-empty")).toHaveLength(1);
     expect(within(fresh).getByText("빈 칸 10개(1~10위) — 아래 후보나 상품 찾기에서 넣어 주세요")).toBeTruthy();
@@ -727,7 +773,7 @@ describe("추천 상품 — 만들기·고치기 창", () => {
 });
 
 describe("추천 상품 — TOP 10(묶음마다 10칸)", () => {
-  // 후보: 농·축·수산물 14개 · 가공·건강식품 12개 · 자동 추천은 묶음마다 점수 순 10개
+  // 후보: 농·축·수산물 14개 · 가공식품 12개 · 건강식품 11개(8~11위는 해외 건강식품) · 자동 추천은 묶음마다 점수 순 10개
   function topTenView(): PickAdminView {
     const fresh = Array.from({ length: 14 }, (_, index) => cand(`tf${index + 1}`, "fresh", {
       name: `농산 추천 ${index + 1}`,
@@ -736,32 +782,47 @@ describe("추천 상품 — TOP 10(묶음마다 10칸)", () => {
       reasons: [{ kind: "two_week_rank", label: `최근 2주 판매 ${index + 1}위` }]
     }));
     const processed = Array.from({ length: 12 }, (_, index) => cand(`tp${index + 1}`, "processed", {
-      name: `건강 추천 ${index + 1}`,
+      name: `가공 추천 ${index + 1}`,
       twoWeekRank: index + 1,
       score: 50 - index,
       reasons: [{ kind: "two_week_rank", label: `최근 2주 판매 ${index + 1}위` }]
     }));
+    const health = Array.from({ length: 11 }, (_, index) => cand(`th${index + 1}`, "health", {
+      name: `건강 추천 ${index + 1}`,
+      twoWeekRank: index + 1,
+      score: 40 - index,
+      reasons: [{ kind: "two_week_rank", label: `최근 2주 판매 ${index + 1}위` }],
+      ...(index >= 7 ? { categoryId: "c-health-world", categoryName: "✈️ 해외 건강식품", delivery: "overseas" as const } : {})
+    }));
     return view({
-      products: Object.fromEntries([...fresh, ...processed].map((item) => [item.productId, briefOf(item)])),
-      candidates: { fresh, processed },
-      auto: { fresh: fresh.slice(0, 10).map((item) => item.productId), processed: processed.slice(0, 10).map((item) => item.productId) }
+      products: Object.fromEntries([...fresh, ...processed, ...health].map((item) => [item.productId, briefOf(item)])),
+      candidates: { fresh, processed, health },
+      auto: {
+        fresh: fresh.slice(0, 10).map((item) => item.productId),
+        processed: processed.slice(0, 10).map((item) => item.productId),
+        health: health.slice(0, 10).map((item) => item.productId)
+      }
     });
   }
   const freshName = (n: number) => `농산 추천 ${n}`;
+  const processedName = (n: number) => `가공 추천 ${n}`;
   const healthName = (n: number) => `건강 추천 ${n}`;
   const candNames = (group: HTMLElement) => Array.from(group.querySelectorAll(".mpa-cands .mpa-cand strong")).map((node) => node.textContent);
   const button = (group: HTMLElement, name: string) => within(group).getByRole("button", { name }) as HTMLButtonElement;
 
-  it("10칸이 다 차면 넣기·자동 채우기 막힘 · 후보 12개씩 더 보기 · 빼면 빈 칸 한 줄 → 다시 넣기 · 자동 채우기는 빈 칸만 · 20개 저장 · 카톡 글 TOP 10 · 목록 사진 4장씩 + 남은 수", async () => {
+  it("10칸이 다 차면 넣기·자동 채우기 막힘 · 후보 12개씩 더 보기 · 빼면 빈 칸 한 줄 → 다시 넣기 · 자동 채우기는 빈 칸만 · 묶음 셋 30개 저장 · 카톡 글 TOP 10 · 목록 사진 4장씩 + 남은 수", async () => {
     stubServer(topTenView());
     render(<MonthlyPicksAdmin />);
     const dialog = await openNewEditor();
     const fresh = groupOf(dialog, "농·축·수산물");
-    const processed = groupOf(dialog, "가공·건강식품");
+    const processed = groupOf(dialog, "가공식품");
+    const health = groupOf(dialog, "건강식품");
 
     // 자동 추천 10개씩으로 채워 열림 · 10/10(다 참 표시) · 빈 칸 줄 없음
     expect(slotNames(fresh)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(freshName));
-    expect(slotNames(processed)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(healthName));
+    expect(slotNames(processed)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(processedName));
+    expect(slotNames(health)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(healthName));
+    expect(button(health, `${healthName(11)} 넣기`).disabled).toBe(true);
     const freshCount = within(fresh).getByRole("heading", { level: 3 }).querySelector("span");
     expect([freshCount?.textContent, freshCount?.className]).toEqual(["10/10", "is-full"]);
     expect(fresh.querySelectorAll(".mpa-slot.is-empty")).toHaveLength(0);
@@ -778,6 +839,7 @@ describe("추천 상품 — TOP 10(묶음마다 10칸)", () => {
     expect(within(fresh).queryByRole("button", { name: /후보 더 보기/ })).toBeNull();
     expect(candNames(processed)).toHaveLength(12);
     expect(within(processed).queryByRole("button", { name: /후보 더 보기/ })).toBeNull();
+    expect(candNames(health)).toHaveLength(11);
 
     // 한 칸 빼면 9/10 · 빈 칸 한 줄(10위) · 넣기 열림 → 11번째를 넣으면 다시 10/10
     fireEvent.click(button(fresh, `${freshName(3)} 빼기`));
@@ -790,38 +852,42 @@ describe("추천 상품 — TOP 10(묶음마다 10칸)", () => {
     expect(fresh.querySelectorAll(".mpa-slot.is-empty")).toHaveLength(0);
     expect(button(fresh, `${freshName(3)} 넣기`).disabled).toBe(true);
 
-    // 가공·건강식품 두 칸 빼면 '빈 칸 2개(9~10위)' → 자동 추천으로 채우기 = 빈 칸만 자동 추천 순서로(맨 뒤에)
-    fireEvent.click(button(processed, `${healthName(1)} 빼기`));
-    fireEvent.click(button(processed, `${healthName(2)} 빼기`));
+    // 가공식품 두 칸 빼면 '빈 칸 2개(9~10위)' → 자동 추천으로 채우기 = 빈 칸만 자동 추천 순서로(맨 뒤에)
+    fireEvent.click(button(processed, `${processedName(1)} 빼기`));
+    fireEvent.click(button(processed, `${processedName(2)} 빼기`));
     expect(within(processed).getByRole("heading", { level: 3 }).textContent).toContain("8/10");
     expect(within(processed).getByText("빈 칸 2개(9~10위) — 아래 후보나 상품 찾기에서 넣어 주세요")).toBeTruthy();
     fireEvent.click(button(processed, "자동 추천으로 채우기"));
-    expect(slotNames(processed)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 1, 2].map(healthName));
+    expect(slotNames(processed)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 1, 2].map(processedName));
     expect(button(processed, "자동 추천으로 채우기").disabled).toBe(true);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "회차 만들기" }));
     await waitFor(() => expect(api.calls.some((call) => call.method === "POST")).toBe(true));
     const post = api.calls.find((call) => call.method === "POST") as Call;
     const items = (post.body as { items: Array<{ productId: string; group: PickGroupKey }> }).items;
-    expect(items).toHaveLength(20);
+    expect(items).toHaveLength(30);
     expect(items.filter((item) => item.group === "fresh").map((item) => item.productId)).toEqual(["tf1", "tf2", "tf4", "tf5", "tf6", "tf7", "tf8", "tf9", "tf10", "tf11"]);
     expect(items.filter((item) => item.group === "processed").map((item) => item.productId)).toEqual(["tp3", "tp4", "tp5", "tp6", "tp7", "tp8", "tp9", "tp10", "tp1", "tp2"]);
+    expect(items.filter((item) => item.group === "health").map((item) => item.productId)).toEqual(["th1", "th2", "th3", "th4", "th5", "th6", "th7", "th8", "th9", "th10"]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     // 카톡 글: 묶음 머리 'TOP 10' · 1~10번
     expect(await within(shareCard()).findByText("12.28(월) ~ 1.10(일) 회차")).toBeTruthy();
     const lines = (within(shareCard()).getByLabelText("카톡에 붙여 넣을 글").textContent ?? "").split("\n");
     const freshAt = lines.indexOf("■ 농·축·수산물 TOP 10");
-    const healthAt = lines.indexOf("■ 가공·건강식품 TOP 10");
-    expect([freshAt > 0, healthAt > freshAt]).toEqual([true, true]);
+    const processedAt = lines.indexOf("■ 가공식품 TOP 10");
+    const healthAt = lines.indexOf("■ 건강식품 TOP 10");
+    expect([freshAt > 0, processedAt > freshAt, healthAt > processedAt]).toEqual([true, true, true]);
     expect(lines.slice(freshAt + 1, freshAt + 11)).toEqual([1, 2, 4, 5, 6, 7, 8, 9, 10, 11].map((n, index) => `${index + 1}. ${freshName(n)}`));
-    expect(lines.slice(healthAt + 1, healthAt + 11)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 1, 2].map((n, index) => `${index + 1}. ${healthName(n)}`));
+    expect(lines.slice(processedAt + 1, processedAt + 11)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 1, 2].map((n, index) => `${index + 1}. ${processedName(n)}`));
+    expect(lines.slice(healthAt + 1, healthAt + 11)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n, index) => `${index + 1}. ${healthName(n)}`));
 
-    // 회차 목록: 10/10 · 사진은 묶음마다 4장(8장) + 남은 수 +12
+    // 회차 목록: 10/10 · 사진은 묶음마다 4장(12장) + 남은 수 +18
     const row = rowOf("12.28(월) ~ 1.10(일)");
     expect(within(row).getByText("농·축·수산물 10/10")).toBeTruthy();
-    expect(within(row).getByText("가공·건강식품 10/10")).toBeTruthy();
-    expect(row.querySelectorAll(".mpa-row-thumbs img")).toHaveLength(8);
-    expect(row.querySelector(".mpa-row-thumbs .is-more")?.textContent).toBe("+12");
+    expect(within(row).getByText("가공식품 10/10")).toBeTruthy();
+    expect(within(row).getByText("건강식품 10/10")).toBeTruthy();
+    expect(row.querySelectorAll(".mpa-row-thumbs img")).toHaveLength(12);
+    expect(row.querySelector(".mpa-row-thumbs .is-more")?.textContent).toBe("+18");
   });
 });

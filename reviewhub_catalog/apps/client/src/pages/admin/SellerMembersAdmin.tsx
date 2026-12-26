@@ -505,9 +505,10 @@ export function SellerMembersAdmin() {
 
   const saveGate = async (patch: Partial<SellerGateSettings>) => {
     if (!view) return;
-    // 가격·백과사전·입점 신청 잠금은 회원 표가 있을 때만 실제로 걸려요(서버 sellerAccess — 046 전 DB면 아무도 가입할 수 없어서) — 표가 없으면 켜 두기만 하고 묻지 않음
+    // 가격·백과사전·추천 상품·입점 신청 잠금은 회원 표가 있을 때만 실제로 걸려요(서버 sellerAccess — 046 전 DB면 아무도 가입할 수 없어서) — 표가 없으면 켜 두기만 하고 묻지 않음
     if (patch.prices && view.ready && !window.confirm("가격을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 공급가·가격변동·엑셀 받기가 '로그인 후'로 바뀌어요.")) return;
     if (patch.encyclopedia && view.ready && !window.confirm("백과사전을 로그인한 셀러에게만 보여 줄까요? 로그인하지 않은 사람에게는 백과사전 대신 '회원만 볼 수 있어요' 안내와 '로그인 / 회원가입' 버튼이 보여요.")) return;
+    if (patch.picks && view.ready && !window.confirm("추천 상품(격주 TOP 10)을 로그인한 회원에게만 보여 줄까요? 로그인하지 않은 사람에게는 상품 대신 '회원만 볼 수 있어요' 안내와 '로그인 / 회원가입' 버튼이 보여요.")) return;
     setGateBusy(true);
     try {
       const data = await readData<{ gate: SellerGateSettings }>(await apiFetch("/seller-auth/admin/settings", {
@@ -521,6 +522,8 @@ export function SellerMembersAdmin() {
         ? (data.gate.prices ? `가격은 로그인한 셀러만 보게 했어요.${waiting}` : "가격을 누구나 볼 수 있게 열었어요.")
         : patch.encyclopedia !== undefined
           ? (data.gate.encyclopedia ? `백과사전은 로그인한 셀러만 보게 했어요.${waiting}` : "백과사전을 누구나 볼 수 있게 열었어요.")
+          : patch.picks !== undefined
+            ? (data.gate.picks ? `추천 상품(격주 TOP 10)은 로그인한 회원만 보게 했어요.${waiting}` : "추천 상품을 누구나 볼 수 있게 열었어요.")
           : patch.partner !== undefined
             ? (data.gate.partner ? `입점 신청은 회원가입 뒤에 하게 했어요.${waiting}` : "입점 신청을 로그인 없이 할 수 있게 열었어요.")
             : (data.gate.keyword ? "이제 로그인한 셀러만 키워드 분석을 써요." : "키워드 분석을 누구나 쓸 수 있게 열었어요(로그인 없이 하루 10개)."));
@@ -610,7 +613,7 @@ export function SellerMembersAdmin() {
           <section className="admin-card smb-gate" aria-labelledby="smb-gate-title">
             <div className="card-heading"><div><h2 id="smb-gate-title"><Lock size={16} aria-hidden="true" /> 공개 화면 잠금</h2><p>관리자·공급사 계정으로 들어온 사람은 늘 그대로 봐요.</p></div></div>
             {!view.ready && (
-              <p className="smb-gate-wait" role="note">셀러 회원 표가 아직 없어 <b>가격·백과사전·입점 신청은 지금 모두에게 열려 있어요.</b> 운영 배포로 표가 생기면 켜 둔 잠금이 바로 걸려요(키워드 분석은 지금도 관리자·공급사 계정만 써요).</p>
+              <p className="smb-gate-wait" role="note">셀러 회원 표가 아직 없어 <b>가격·백과사전·추천 상품·입점 신청은 지금 모두에게 열려 있어요.</b> 운영 배포로 표가 생기면 켜 둔 잠금이 바로 걸려요(키워드 분석은 지금도 관리자·공급사 계정만 써요).</p>
             )}
             <GateSwitch
               checked={view.gate.prices}
@@ -625,6 +628,13 @@ export function SellerMembersAdmin() {
               title="백과사전은 로그인한 셀러만"
               description="농축수산·건강식품 백과사전 전체예요. 켜면 로그인하지 않은 사람에게는 '회원만 볼 수 있어요' 안내와 '로그인 / 회원가입' 버튼이 보여요(검색엔진도 백과사전 글을 볼 수 없어요)."
               onChange={(value) => void saveGate({ encyclopedia: value })}
+            />
+            <GateSwitch
+              checked={view.gate.picks}
+              busy={gateBusy}
+              title="추천 상품(격주 TOP 10)은 로그인한 회원만"
+              description="켜면 로그인하지 않은 사람에게는 추천 상품 대신 '회원만 볼 수 있어요' 안내와 '로그인 / 회원가입' 버튼이 보여요(서버가 상품을 보내지 않아요). 카톡 링크 미리보기는 그대로 보여요."
+              onChange={(value) => void saveGate({ picks: value })}
             />
             <GateSwitch
               checked={view.gate.partner}

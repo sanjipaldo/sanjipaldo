@@ -9,7 +9,7 @@ import type { SellerMeView, SellerStatusView } from "@repo/shared/keyword-analys
 import type { SellerSignupField, SellerSignupInput } from "@repo/shared/seller-account";
 
 // 로그인 창을 연 까닭(창 첫 줄 글·혜택 줄이 바뀜). 2026-12-19 네 번째 요청: 백과사전·입점 신청도 회원만.
-export type SellerLoginReason = "price" | "keyword" | "menu" | "encyclopedia" | "partner";
+export type SellerLoginReason = "price" | "keyword" | "menu" | "encyclopedia" | "partner" | "picks";
 // 로그인 창에서 처음 보여 줄 칸(간편 회원가입 · 로그인 · 2026-12-24 아이디·비밀번호 찾기)
 export type SellerAuthTab = "join" | "login" | "find";
 const SELLER_AUTH_TABS: SellerAuthTab[] = ["join", "login", "find"];

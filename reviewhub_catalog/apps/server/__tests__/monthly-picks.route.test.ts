@@ -4,12 +4,15 @@
 // 옵션 묶음은 카드 하나) · 회차 저장(만들기·고치기·게시·지우기, 관리자만, 월요일만 — 격주 전 회차는 날짜를 그대로 두면 고칠 수 있음) ·
 // 공개 읽기(주소의 회차 → 오늘이 든 게시 회차 → 자동 추천, 게시 전 회차는 관리자 미리보기만, 앞날 회차는 그 월요일부터 메뉴에) ·
 // 가격 잠금 · 공개 단가표 바뀜 표시 안 올림.
+// 2026-12-26 세 번째 요청: 묶음 3개(농·축·수산물 / 가공식품 / 건강식품 — 예전 회차의 '가공·건강식품'은 지금 카테고리로 다시 나눔,
+// 묶음마다 10개까지) · 카드마다 국내 배송 / 해외 배송 · 회원 전용(손님은 401, 상품 없음 — 회원·관리자는 그대로, 잠금은 관리자 > 셀러 회원).
 // 로컬 테스트 DB에서만 돌립니다(운영 DB를 건드리지 않음).
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  PICK_DEFAULT_SUBTITLE,
   PICK_MONDAY_MESSAGE,
   activePickRound,
   isPickMonday,
@@ -19,6 +22,7 @@ import {
   normalizePickIssueInput,
   pickDayText,
   pickDaysBetween,
+  pickDeliveryOf,
   pickGroupOfCategory,
   pickIdAddDays,
   pickIssueIdOf,
@@ -29,9 +33,11 @@ import {
   pickRoundPeriodText,
   pickRoundsOverlap,
   pickShareText,
+  pickSubtitleOf,
   pickWeekdayOf,
   type PickAdminView,
   type PickCandidate,
+  type PickGroupKey,
   type PickIssue,
   type PublicPicksView
 } from "@repo/shared/monthly-picks";
@@ -73,7 +79,20 @@ async function adminToken() {
 }
 
 async function json<T>(res: Response) {
-  return (await res.json()) as { ok: boolean; data: T; error?: { message?: string } };
+  return (await res.json()) as { ok: boolean; data: T; error?: { code?: string; message?: string } };
+}
+
+// 아이디·비밀번호 일반 회원가입 → 셀러 세션 쿠키(doogo_seller)
+async function memberCookie(username = "pickfan01") {
+  const res = await app.request("/api/seller-auth/signup", {
+    method: "POST",
+    headers: { host: "localhost", "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password: "pick2026!!", name: "김추천", email: `${username}@example.com`, phone: "01022223333", age14: true, terms: true, privacy: true, marketing: false })
+  });
+  expect(res.status).toBe(200);
+  const line = res.headers.getSetCookie().find((value) => value.startsWith("doogo_seller="));
+  expect(line).toBeTruthy();
+  return line!.split(";")[0];
 }
 
 const call = (token: string, path: string, method = "GET", body?: unknown) =>
@@ -129,7 +148,8 @@ const addPriceChange = (productId: string, oldPrice: number, newPrice: number, c
 /**
  * 농·축·수산물(판매중): 신고배 최근 2주 8 + 가격 인하 = 11 · 부사 사과 5(최근 7일 3) = 11 · 한우(사진 없음) 10 ·
  * 제주 감귤 묶음 4(최근 7일 1) = 6 · 오징어 2(최근 7일 2) = 6 · 청매실(12월 제철) 1 / 절임배추 품절 · 숨긴 귤 · 지운 수박.
- * 가공·건강식품: 간장게장 4(최근 7일 4) = 12 · 백명란젓 9(최근 7일 1) = 11 · 캐나다 비타민 6 · 홍삼정 1 + 가격 인하 = 4 · 단백질 쉐이크 0 /
+ * 가공식품: 간장게장 4(최근 7일 4) = 12 · 백명란젓 9(최근 7일 1) = 11.
+ * 건강식품: 캐나다 비타민(✈️ 해외 건강식품 — 해외 배송) 6 · 홍삼정 1 + 가격 인하 = 4 · 단백질 쉐이크 0(🚚 국내 건강식품 — 국내 배송) /
  * 미국 직구 오메가3(해외직구 — 추천에서 뺌) 50.
  */
 async function seedCatalog() {
@@ -189,7 +209,7 @@ async function seedCatalog() {
   await addPriceChange("p-apple", 40000, 30000, "2026-10-01T01:00:00.000Z");
 }
 
-const ids = (view: View, group: "fresh" | "processed") => view.sections.find((section) => section.key === group)!.items.map((item) => item.productId);
+const ids = (view: View, group: PickGroupKey) => view.sections.find((section) => section.key === group)!.items.map((item) => item.productId);
 const itemOf = (view: View, productId: string) => view.sections.flatMap((section) => section.items).find((item) => item.productId === productId)!;
 
 async function saveIssue(issue: Partial<PickIssue> & { id: string; items: PickIssue["items"] }) {
@@ -202,8 +222,24 @@ describe("격주 추천 상품 공용 규칙", () => {
     expect(pickGroupOfCategory("🎁 선물세트")).toBe("fresh");
     expect(pickGroupOfCategory("🥩 축산")).toBe("fresh");
     expect(pickGroupOfCategory("🥬 김치류")).toBe("processed");
-    expect(pickGroupOfCategory("✈️ 해외 건강식품")).toBe("processed");
+    expect(pickGroupOfCategory("🥫 식품")).toBe("processed");
+    expect(pickGroupOfCategory("🌍 브랜드별")).toBe("processed");
+    // 건강식품 = 국내·해외 함께(2026-12-26 세 번째 요청)
+    expect(pickGroupOfCategory("✈️ 해외 건강식품")).toBe("health");
+    expect(pickGroupOfCategory("🚚 국내 건강식품")).toBe("health");
+    expect(pickGroupOfCategory("💊 건강식품")).toBe("health");
     expect(pickGroupOfCategory("🛒 해외직구")).toBeNull();
+    // 국내 배송 / 해외 배송: 상품 배송 유형 → 카테고리 배송 유형 → 카테고리 이름('해외')
+    expect(pickDeliveryOf({ productShippingType: "overseas", categoryShippingType: "domestic", categoryName: "🚚 국내 건강식품" })).toBe("overseas");
+    expect(pickDeliveryOf({ productShippingType: "domestic", categoryShippingType: "overseas", categoryName: "✈️ 해외 건강식품" })).toBe("overseas");
+    expect(pickDeliveryOf({ productShippingType: null, categoryShippingType: null, categoryName: "✈️ 해외 건강식품" })).toBe("overseas");
+    expect(pickDeliveryOf({ productShippingType: "domestic", categoryShippingType: "domestic", categoryName: "🚚 국내 건강식품" })).toBe("domestic");
+    expect(pickDeliveryOf({ categoryName: "" })).toBe("domestic");
+    // 소개 글: 비었거나 예전 기본 글(두 묶음)이면 지금 기본 글 · 직접 쓴 글은 그대로
+    expect(PICK_DEFAULT_SUBTITLE).toContain("가공식품 · 건강식품");
+    expect(pickSubtitleOf("")).toBe(PICK_DEFAULT_SUBTITLE);
+    expect(pickSubtitleOf("두고푸드 판매 기록과 지금 공급가로 고른 추천이에요. 농·축·수산물과 가공·건강식품 인기 순위를 확인해 보세요.")).toBe(PICK_DEFAULT_SUBTITLE);
+    expect(pickSubtitleOf("  연말 선물 특집  ")).toBe("연말 선물 특집");
     expect(pickIssueIdOf(new Date("2026-12-24T16:00:00Z"))).toBe("20261225");
     expect(pickPagePath("20261228")).toBe("/pick?set=20261228");
     expect(pickPagePath("2026-13-01")).toBe("/pick");
@@ -225,20 +261,30 @@ describe("격주 추천 상품 공용 규칙", () => {
     expect(normalizePickIssueInput({ items: tenFresh }, "20261220")).toMatchObject({ ok: true, value: { items: expect.arrayContaining([expect.objectContaining({ productId: "f9" })]) } });
     expect((normalizePickIssueInput({ items: tenFresh }, "20261220") as { value: { items: unknown[] } }).value.items).toHaveLength(10);
     expect(normalizePickIssueInput({ items: [...tenFresh, { productId: "f10", group: "fresh" }] })).toEqual({ ok: false, message: "농·축·수산물은 10개까지 고를 수 있어요." });
+    const elevenHealth = Array.from({ length: 11 }, (_, index) => ({ productId: `h${index}`, group: "health" }));
+    expect(normalizePickIssueInput({ items: elevenHealth })).toEqual({ ok: false, message: "건강식품은 10개까지 고를 수 있어요." });
+    expect(normalizePickIssueInput({ items: [...tenFresh, ...elevenHealth.slice(0, 10)] }, "20261220")).toMatchObject({ ok: true });
     expect(normalizePickIssueInput({ items: [{ productId: "a", group: "meat" }] })).toEqual({ ok: false, message: "추천할 상품을 다시 골라 주세요." });
     expect(normalizePickIssueInput({ items: [{ productId: "a", group: "fresh", note: "가".repeat(61) }] })).toEqual({ ok: false, message: "한 줄 메모는 60자까지 쓸 수 있어요." });
 
-    const share = pickShareText({ title: "지금 잘 나가는 상품", period: pickRoundPeriodText("20261228"), url: "https://doogofood.site/pick?set=20261228", names: { fresh: ["신고배 7.5kg", "부사 사과 5kg"], processed: ["간장게장 1kg"] } });
+    const share = pickShareText({ title: "지금 잘 나가는 상품", period: pickRoundPeriodText("20261228"), url: "https://doogofood.site/pick?set=20261228", names: { fresh: ["신고배 7.5kg", "부사 사과 5kg"], processed: ["간장게장 1kg"], health: ["홍삼정 240g"] } });
     expect(share.split("\n")[0]).toBe("[두고푸드 PICK] 12.28(월) ~ 1.10(일) 추천 상품");
-    // 묶음 머리 = 'TOP 고른 수'
+    // 묶음 머리 = 'TOP 고른 수' · 농·축·수산물 → 가공식품 → 건강식품
     expect(share).toContain("■ 농·축·수산물 TOP 2\n1. 신고배 7.5kg");
-    expect(share).toContain("■ 가공·건강식품 TOP 1\n1. 간장게장 1kg");
+    expect(share).toContain("■ 가공식품 TOP 1\n1. 간장게장 1kg");
+    expect(share).toContain("■ 건강식품 TOP 1\n1. 홍삼정 240g");
+    expect(share.indexOf("■ 가공식품")).toBeLessThan(share.indexOf("■ 건강식품"));
+    expect(share).toContain("▶ 가격·옵션·배송 확인");
+    // 회원 전용이면 끝 줄로 가입 안내 · 빠진 묶음(예전 두 묶음 글)도 그대로 만듦
+    const membersShare = pickShareText({ title: "t", period: "p", url: "u", names: { fresh: ["a"], processed: ["b"] }, membersOnly: true });
+    expect(membersShare).toContain("▶ 회원 로그인하고 가격·옵션·배송 확인\nu");
+    expect(membersShare).not.toContain("■ 건강식품");
     expect(share).toContain("1. 신고배 7.5kg");
     expect(share).toContain("2. 부사 사과 5kg");
     expect(share).toContain("1. 간장게장 1kg");
     expect(share.trim().endsWith("https://doogofood.site/pick?set=20261228")).toBe(true);
     // 회차 없이 자동 추천을 보낼 때는 오늘 날짜
-    expect(pickShareText({ title: "t", period: pickDayText("20261225"), url: "u", names: { fresh: ["a"], processed: [] } }).split("\n")[0]).toBe("[두고푸드 PICK] 12.25(금) 추천 상품");
+    expect(pickShareText({ title: "t", period: pickDayText("20261225"), url: "u", names: { fresh: ["a"], processed: [], health: [] } }).split("\n")[0]).toBe("[두고푸드 PICK] 12.25(금) 추천 상품");
   });
 
   it("날짜 계산 · 월요일 · 2주 기간 글자 · 지금 회차(늦게 시작한 것) · 다음 보내는 날 · 새 회차 날짜", () => {
@@ -308,13 +354,18 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     expect(admin).not.toHaveProperty("month");
     // 신고배(11, 최근 2주 8) · 사과(11, 5) · 한우(10) · 감귤 묶음(6, 4) · 오징어(6, 2) · 청매실(1) — 절임배추(품절)·숨긴 귤·지운 수박 없음
     expect(admin.candidates.fresh.map((item) => item.productId)).toEqual(["p-pear", "p-apple", "p-beef", "p-citrus5", "p-squid", "p-plum"]);
-    expect(admin.candidates.processed.map((item) => item.productId)).toEqual(["p-crab", "p-jeot", "p-vita", "p-ginseng", "p-shake"]);
+    expect(admin.candidates.processed.map((item) => item.productId)).toEqual(["p-crab", "p-jeot"]);
+    expect(admin.candidates.health.map((item) => item.productId)).toEqual(["p-vita", "p-ginseng", "p-shake"]);
     // 자동 추천 TOP 10: 사진 있는 5개(농산 4 · 수산 1)로 모자라 사진 없는 한우까지 채우고 점수 순(한우 10점은 3위) ·
-    // 가공은 5개 모두(쉐이크는 0점이라 맨 뒤)
+    // 가공식품 2개 · 건강식품 3개 모두(쉐이크는 0점이라 맨 뒤)
     expect(admin.auto).toEqual({
       fresh: ["p-pear", "p-apple", "p-beef", "p-citrus5", "p-squid", "p-plum"],
-      processed: ["p-crab", "p-jeot", "p-vita", "p-ginseng", "p-shake"]
+      processed: ["p-crab", "p-jeot"],
+      health: ["p-vita", "p-ginseng", "p-shake"]
     });
+    // 국내 배송 / 해외 배송(상품·카테고리 배송 유형)
+    expect(admin.candidates.health.map((item) => [item.productId, item.delivery])).toEqual([["p-vita", "overseas"], ["p-ginseng", "domestic"], ["p-shake", "domestic"]]);
+    expect(admin.candidates.fresh.every((item) => item.delivery === "domestic")).toBe(true);
 
     const citrus = admin.candidates.fresh.find((item) => item.cardKey === "group:g-citrus") as PickCandidate;
     expect(citrus).toMatchObject({
@@ -331,9 +382,9 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     // 오징어는 가격을 올렸고, 사과는 30일 전 인하라 '가격 인하' 없음
     expect(admin.candidates.fresh.find((item) => item.productId === "p-squid")!.previousPrice).toBeNull();
     expect(admin.candidates.fresh.find((item) => item.productId === "p-apple")!.previousPrice).toBeNull();
-    expect(admin.candidates.processed.find((item) => item.productId === "p-ginseng")).toMatchObject({ previousPrice: 50000, twoWeekOrders: 1, score: 4 });
+    expect(admin.candidates.health.find((item) => item.productId === "p-ginseng")).toMatchObject({ previousPrice: 50000, twoWeekOrders: 1, score: 4 });
     // 최근 2주 앞 판매(단백질 쉐이크 12/6)는 세지 않음
-    expect(admin.candidates.processed.find((item) => item.productId === "p-shake")).toMatchObject({ twoWeekOrders: 0, twoWeekRank: null, reasons: [] });
+    expect(admin.candidates.health.find((item) => item.productId === "p-shake")).toMatchObject({ twoWeekOrders: 0, twoWeekRank: null, reasons: [] });
 
     // 상품 찾기: 옵션 이름까지 · 품절도 상태와 함께 · 해외직구는 빼기
     expect((await picks.searchPickCandidates("3kg", NOW)).map((item) => item.cardKey)).toEqual(["group:g-citrus"]);
@@ -369,6 +420,7 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     // f7·f8(4·3점)은 수산 제철(1점)보다 높아도 농산 몫이 차서 빠지고, s2(1점)·s6(0점)은 까닭이 없어 빠지고, 사진 없는 축산(12점)도 빠짐
     expect(admin.auto.fresh).toEqual(["f1", "f2", "f3", "f4", "f5", "f6", "s1", "s3", "s4", "s5"]);
     expect(admin.auto.processed).toEqual([]);
+    expect(admin.auto.health).toEqual([]);
     expect(admin.candidates.fresh.map((item) => item.productId).slice(0, 3)).toEqual(["m1", "f1", "f2"]);
 
     const view = (await picks.getPublicPicks({ now: NOW })) as View;
@@ -382,23 +434,31 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     expect(ids(view, "processed")).toEqual([]);
   });
 
-  it("자동 추천 TOP 10: 다른 카테고리에 까닭 있는 상품이 없으면 몫이 찬 카테고리라도 점수 순으로 채움 — 판매 없는 식품(까닭 없음)보다 국내 건강식품 6~10위", async () => {
+  it("자동 추천 TOP 10: 다른 카테고리에 까닭 있는 상품이 없으면 몫이 찬 카테고리라도 점수 순으로 채움 — 판매 없는 해외 건강식품(까닭 없음)보다 국내 건강식품 6~10위", async () => {
     await addCategory("c-food", "🥫 식품", "domestic", 50);
     await addCategory("c-health", "🚚 국내 건강식품", "domestic", 60);
-    // 국내 건강식품 12개 중 사진 있는 11개(판매 12~2 · 판매 1~11위) + 사진 없는 1개 · 식품 3개(판매 없음 · 까닭 없음)
+    await addCategory("c-ovs", "✈️ 해외 건강식품", "overseas", 70);
+    // 국내 건강식품 12개 중 사진 있는 11개(판매 12~2 · 판매 1~11위) + 사진 없는 1개 · 해외 건강식품 3개(판매 없음 · 까닭 없음) · 식품 1개
     const healthNames = ["홍삼정", "녹용진액", "흑마늘즙", "도라지청", "양배추즙", "석류즙", "배도라지즙", "생강청", "유자청", "마카정", "프로폴리스", "쏘팔메토"];
     for (const [index, name] of healthNames.entries()) {
       await addProduct({ id: `h${index + 1}`, name: `${name} 1박스`, categoryId: "c-health", price: 30000, order: 10 + index, image: index !== 11 });
       await addSales(`h${index + 1}`, 12 - index);
     }
-    for (const [index, name] of ["간장게장", "백명란젓", "어리굴젓"].entries()) {
-      await addProduct({ id: `d${index + 1}`, name: `${name} 1kg`, categoryId: "c-food", price: 20000, order: 40 + index });
+    for (const [index, name] of ["캐나다 오메가3", "독일 유산균", "미국 비타민D"].entries()) {
+      await addProduct({ id: `o${index + 1}`, name: `${name} 1통`, categoryId: "c-ovs", price: 20000, order: 40 + index });
     }
+    await addProduct({ id: "d1", name: "간장게장 1kg", categoryId: "c-food", price: 20000, order: 60 });
+    await addSales("d1", 1);
     const admin = await picks.getPicksAdmin(NOW);
-    // 국내 건강식품은 판매 10위 안 5개(h1~h5)만 먼저 → 식품은 까닭이 없어 그 몫에 들지 않음 → 사진 있는 상품 점수 순(h6~h10)
-    expect(admin.auto.processed).toEqual(["h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9", "h10"]);
+    // 국내 건강식품은 판매 10위 안 5개(h1~h5)만 먼저 → 해외 건강식품은 까닭이 없어 그 몫에 들지 않음 → 사진 있는 상품 점수 순(h6~h10)
+    expect(admin.auto.health).toEqual(["h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9", "h10"]);
+    // 가공식품(식품)은 따로 — 건강식품 몫과 섞이지 않음
+    expect(admin.auto.processed).toEqual(["d1"]);
     const view = (await picks.getPublicPicks({ now: NOW })) as View;
-    expect(view.sections.find((section) => section.key === "processed")!.items.every((item) => item.reasons.length > 0)).toBe(true);
+    const health = view.sections.find((section) => section.key === "health")!;
+    expect(health).toMatchObject({ label: "건강식품" });
+    expect(health.items.every((item) => item.reasons.length > 0 && item.delivery === "domestic")).toBe(true);
+    expect(ids(view, "processed")).toEqual(["d1"]);
   });
 
   it("공개: 회차가 없으면 자동 추천(가격 · 내리기 전 가격 · 쓰는 배송 정책만) · 가격 잠금이면 0", async () => {
@@ -407,13 +467,19 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     expect(view).toMatchObject({ mode: "auto", issue: null, requested: null, fallback: false, issues: [] });
     expect(view).not.toHaveProperty("month");
     expect(ids(view, "fresh")).toEqual(["p-pear", "p-apple", "p-beef", "p-citrus5", "p-squid", "p-plum"]);
-    expect(ids(view, "processed")).toEqual(["p-crab", "p-jeot", "p-vita", "p-ginseng", "p-shake"]);
-    expect(itemOf(view, "p-pear")).toMatchObject({ rank: 1, previousPrice: 35000, status: "on_sale", note: "" });
+    expect(ids(view, "processed")).toEqual(["p-crab", "p-jeot"]);
+    expect(ids(view, "health")).toEqual(["p-vita", "p-ginseng", "p-shake"]);
+    expect(itemOf(view, "p-pear")).toMatchObject({ rank: 1, previousPrice: 35000, status: "on_sale", note: "", delivery: "domestic" });
     expect(itemOf(view, "p-plum")).toMatchObject({ rank: 6 });
-    expect(itemOf(view, "p-shake")).toMatchObject({ rank: 5 });
+    expect(itemOf(view, "p-shake")).toMatchObject({ rank: 3, delivery: "domestic" });
+    // 건강식품 카드마다 국내 배송 / 해외 배송
+    expect(itemOf(view, "p-vita")).toMatchObject({ rank: 1, delivery: "overseas" });
+    expect(itemOf(view, "p-ginseng")).toMatchObject({ rank: 2, delivery: "domestic" });
     expect(itemOf(view, "p-pear").reasons.map((reason) => reason.label)).toEqual(["최근 2주 판매 2위", "가격 인하"]);
     expect(itemOf(view, "p-apple").reasons.map((reason) => reason.label)).toEqual(["최근 2주 판매 3위", "최근 7일 판매 1위"]);
-    expect(view.sections.map((section) => section.label)).toEqual(["농·축·수산물", "가공·건강식품"]);
+    expect(view.sections.map((section) => section.label)).toEqual(["농·축·수산물", "가공식품", "건강식품"]);
+    expect(view.sections.map((section) => section.key)).toEqual(["fresh", "processed", "health"]);
+    expect(view.subtitle).toBe(PICK_DEFAULT_SUBTITLE);
     // 감귤 옵션 묶음 카드는 옵션 상품 둘 다
     expect(view.products.map((product) => product.id).sort()).toEqual([
       "p-apple", "p-beef", "p-citrus3", "p-citrus5", "p-crab", "p-ginseng", "p-jeot", "p-pear", "p-plum", "p-shake", "p-squid", "p-vita"
@@ -426,6 +492,8 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     expect(locked.pricesLocked).toBe(true);
     expect(locked.products.every((product) => product.generalPrice === 0 && product.aPrice === 0 && (product.salePrice ?? null) === null)).toBe(true);
     expect(locked.sections.flatMap((section) => section.items).every((item) => item.previousPrice === null)).toBe(true);
+    // 배송 표시는 가격이 아니라 그대로
+    expect(locked.sections.flatMap((section) => section.items).find((item) => item.productId === "p-vita")!.delivery).toBe("overseas");
     // 원래 응답은 그대로(같은 서버 기억을 고치지 않음)
     expect(view.products.find((product) => product.id === "p-pear")!.generalPrice).toBe(30000);
   });
@@ -457,8 +525,11 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     expect(ids(latest, "fresh")).toEqual(["p-citrus3", "p-beef"]);
     expect(itemOf(latest, "p-citrus3")).toMatchObject({ rank: 1, note: "새콤달콤 제철 감귤" });
     expect(itemOf(latest, "p-beef")).toMatchObject({ rank: 2 });
-    expect(ids(latest, "processed")).toEqual(["p-ginseng", "p-shake"]);
-    expect(itemOf(latest, "p-ginseng")).toMatchObject({ note: "명절 선물로 좋아요", previousPrice: 50000 });
+    // 예전 회차(두 묶음)에 '가공·건강식품'으로 저장한 건강식품은 지금 카테고리로 건강식품 묶음에(순번 다시 1부터)
+    expect(ids(latest, "processed")).toEqual([]);
+    expect(ids(latest, "health")).toEqual(["p-ginseng", "p-shake"]);
+    expect(itemOf(latest, "p-ginseng")).toMatchObject({ rank: 1, note: "명절 선물로 좋아요", previousPrice: 50000, delivery: "domestic" });
+    expect(itemOf(latest, "p-shake")).toMatchObject({ rank: 2 });
     // 옵션 묶음이면 옵션 상품 모두 + 묶음
     expect(latest.products.map((product) => product.id).sort()).toEqual(["p-beef", "p-citrus3", "p-citrus5", "p-ginseng", "p-shake"]);
     expect(latest.groups).toMatchObject([{ id: "g-citrus", productIds: ["p-citrus3", "p-citrus5"] }]);
@@ -526,6 +597,29 @@ describe("자동 추천 · 관리자 후보(서비스, 2026-12-20 기준)", () =
     expect(moved).toMatchObject({ id: "20261214", published: true, publishedAt: "2026-12-16T00:00:00.000Z" });
     expect((await picks.getPicksAdmin(NOW)).issues.map((issue) => issue.id)).toEqual(["20261214"]);
   });
+
+  it("회차 상품은 지금 카테고리 묶음으로 보여 주고 묶음마다 10개까지 — 다른 묶음으로 저장된 상품이 넘치면 뒤에서 뺌", async () => {
+    await addCategory("c-farm", "🥕 농산", "domestic", 10);
+    await addCategory("c-ovs", "✈️ 해외 건강식품", "overseas", 70);
+    const farm = ["사과", "배", "감귤", "한라봉", "고구마", "감자", "양파", "당근", "단호박", "딸기", "참외"];
+    for (const [index, name] of farm.entries()) await addProduct({ id: `f${index + 1}`, name: `${name} 3kg`, categoryId: "c-farm", price: 10000, order: index });
+    await addProduct({ id: "o1", name: "캐나다 오메가3 1통", categoryId: "c-ovs", price: 20000, order: 50 });
+    // 농산 10개는 농·축·수산물, 11번째 농산(f11)과 해외 건강식품(o1)은 예전처럼 가공·건강식품(processed)으로 저장된 회차
+    await saveIssue({
+      id: "20261214",
+      items: [
+        ...farm.slice(0, 10).map((_, index) => ({ productId: `f${index + 1}`, group: "fresh" as const, note: "" })),
+        { productId: "f11", group: "processed", note: "" },
+        { productId: "o1", group: "processed", note: "직구 인기" }
+      ]
+    });
+    const view = (await picks.getPublicPicks({ now: NOW })) as View;
+    expect(view).toMatchObject({ mode: "issue", issue: { id: "20261214" } });
+    expect(ids(view, "fresh")).toEqual(["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10"]);
+    expect(ids(view, "processed")).toEqual([]);
+    expect(ids(view, "health")).toEqual(["o1"]);
+    expect(itemOf(view, "o1")).toMatchObject({ rank: 1, note: "직구 인기", delivery: "overseas" });
+  });
 });
 
 describe("추천 상품 API(관리자 회차 · 공개)", () => {
@@ -546,7 +640,7 @@ describe("추천 상품 API(관리자 회차 · 공개)", () => {
     expect((await json(bad)).error?.message).toBe("추천할 상품을 한 개 이상 골라 주세요.");
     const eleven = await call(token, "/api/catalog/admin/picks", "POST", { items: Array.from({ length: 11 }, (_, index) => ({ productId: `x-${index}`, group: "processed" })) });
     expect(eleven.status).toBe(400);
-    expect((await json(eleven)).error?.message).toBe("가공·건강식품은 10개까지 고를 수 있어요.");
+    expect((await json(eleven)).error?.message).toBe("가공식품은 10개까지 고를 수 있어요.");
     expect((await call(token, "/api/catalog/admin/picks", "POST", "nope")).status).toBe(400);
 
     const created = await call(token, "/api/catalog/admin/picks", "POST", {
@@ -590,6 +684,8 @@ describe("추천 상품 API(관리자 회차 · 공개)", () => {
     // 목록 · 후보 찾기
     const listed = await json<PickAdminView>(await call(token, "/api/catalog/admin/picks"));
     expect(listed.data.issues.map((item) => item.id)).toEqual([monday, "20261102"]);
+    // 회원 잠금을 모두 끈 시험이라 회원 전용 아님
+    expect(listed.data.membersOnly).toBe(false);
     expect(listed.data.candidates.fresh.length).toBeGreaterThan(0);
     const found = await json<{ items: PickCandidate[] }>(await call(token, `/api/catalog/admin/picks/candidates?q=${encodeURIComponent("감귤")}`));
     expect(found.data.items.map((item) => item.cardKey)).toEqual(["group:g-citrus"]);
@@ -602,33 +698,76 @@ describe("추천 상품 API(관리자 회차 · 공개)", () => {
     expect(versionAfter.data.version).toBe(versionBefore.data.version);
   });
 
-  it("공개 /api/catalog/picks: 손님은 가격 잠금(0 · 앞단 재사용 끔) · 잠금을 끄면 가격 · 게시 전 회차 미리보기는 관리자만", async () => {
+  it("공개 /api/catalog/picks: 회원 전용(기본 켬) — 손님은 상품 없이 401 · 회원·관리자는 상품 · 추천 잠금만 끄면 손님도(가격은 잠금대로) · 모두 끄면 가격 · 게시 전 회차 미리보기는 관리자만", async () => {
     await seedCatalog();
     const token = await adminToken();
     // 이번 주 월요일 회차 = 오늘이 든 회차(2주)
     const monday = pickMondayOf(pickIssueIdOf());
-    const createdRes = await call(token, "/api/catalog/admin/picks", "POST", { id: monday, items: [{ productId: "p-pear", group: "fresh" }, { productId: "p-jeot", group: "processed", note: "밥도둑" }] });
+    const createdRes = await call(token, "/api/catalog/admin/picks", "POST", {
+      id: monday,
+      items: [{ productId: "p-pear", group: "fresh" }, { productId: "p-jeot", group: "processed", note: "밥도둑" }, { productId: "p-vita", group: "health" }]
+    });
     expect(createdRes.status).toBe(201);
     const draftId = "20261102";
     await call(token, "/api/catalog/admin/picks", "POST", { id: draftId, published: false, items: [{ productId: "p-squid", group: "fresh" }] });
 
-    // 회원 잠금(기본 켜짐) — 손님은 가격 0
+    // 손님: 401 SELLER_LOGIN_REQUIRED · 상품·회차 내용 없음 · 앞단 재사용 끔
     const guest = await app.fetch(new Request("http://localhost/api/catalog/picks"));
-    expect(guest.status).toBe(200);
+    expect(guest.status).toBe(401);
     expect(guest.headers.get("cache-control")).toBe("private, no-store");
-    const guestView = (await json<View>(guest)).data;
-    expect(guestView).toMatchObject({ mode: "issue", pricesLocked: true, issue: { id: monday } });
-    expect(ids(guestView, "processed")).toEqual(["p-jeot"]);
-    expect(itemOf(guestView, "p-jeot").note).toBe("밥도둑");
-    expect(guestView.products.every((product) => product.generalPrice === 0 && product.aPrice === 0)).toBe(true);
-    // 관리자 계정은 잠금과 상관없이 가격
+    const guestText = await guest.text();
+    const guestBody = JSON.parse(guestText) as { ok: boolean; data?: unknown; error?: { code?: string; message?: string } };
+    expect(guestBody).toMatchObject({ ok: false, error: { code: "SELLER_LOGIN_REQUIRED" } });
+    expect(guestBody.error?.message).toContain("회원");
+    expect(guestBody.data).toBeUndefined();
+    for (const secret of ["p-pear", "p-jeot", "밥도둑", "신고배", monday]) expect(guestText).not.toContain(secret);
+    // 회차를 골라 와도 · 미리보기를 붙여도 손님은 그대로 401
+    expect((await app.fetch(new Request(`http://localhost/api/catalog/picks?set=${monday}`))).status).toBe(401);
+    expect((await app.fetch(new Request(`http://localhost/api/catalog/picks?set=${draftId}&preview=1`))).status).toBe(401);
+
+    // 로그인한 회원: 상품·가격(회원은 가격 잠금도 풀림) · 재사용 끔
+    const cookie = await memberCookie();
+    const member = await app.fetch(new Request("http://localhost/api/catalog/picks", { headers: { cookie } }));
+    expect(member.status).toBe(200);
+    expect(member.headers.get("cache-control")).toBe("private, no-store");
+    const memberView = (await json<View>(member)).data;
+    expect(memberView).toMatchObject({ mode: "issue", issue: { id: monday } });
+    expect(memberView.pricesLocked).toBeUndefined();
+    expect(ids(memberView, "fresh")).toEqual(["p-pear"]);
+    expect(ids(memberView, "processed")).toEqual(["p-jeot"]);
+    expect(ids(memberView, "health")).toEqual(["p-vita"]);
+    expect(itemOf(memberView, "p-jeot").note).toBe("밥도둑");
+    expect(itemOf(memberView, "p-vita").delivery).toBe("overseas");
+    expect(memberView.products.find((product) => product.id === "p-jeot")!.generalPrice).toBe(18000);
+    // 회원의 /me: 추천 상품을 볼 수 있음 · 손님은 못 봄
+    const meOf = async (headers: Record<string, string>) => ((await (await app.request("/api/seller-auth/me", { headers: { host: "localhost", ...headers } })).json()) as { data: { canSeePicks?: boolean; gate: Record<string, boolean> } }).data;
+    expect(await meOf({ cookie })).toMatchObject({ canSeePicks: true, gate: { picks: true } });
+    expect(await meOf({})).toMatchObject({ canSeePicks: false, gate: { picks: true } });
+
+    // 관리자 계정은 잠금과 상관없이 상품·가격
     const adminView = (await json<View>(await call(token, "/api/catalog/picks"))).data;
     expect(adminView.pricesLocked).toBeUndefined();
     expect(adminView.products.find((product) => product.id === "p-pear")!.generalPrice).toBe(30000);
+    // 관리자 화면 응답: 회원 전용 켜짐
+    expect((await json<PickAdminView>(await call(token, "/api/catalog/admin/picks"))).data.membersOnly).toBe(true);
 
-    // 잠금을 끄면 누구나 가격 · 앞단 30초 재사용
+    // 관리자 > 셀러 회원에서 '추천 상품' 잠금만 끄면 손님도 상품 — 가격은 가격 잠금대로 0
+    const gateRes = await call(token, "/api/seller-auth/admin/settings", "PUT", { picks: false });
+    expect(gateRes.status).toBe(200);
+    expect((await json<{ gate: Record<string, boolean> }>(gateRes)).data.gate).toMatchObject({ picks: false, prices: true });
+    const guestLocked = await app.fetch(new Request("http://localhost/api/catalog/picks"));
+    expect(guestLocked.status).toBe(200);
+    expect(guestLocked.headers.get("cache-control")).toBe("private, no-store");
+    const guestView = (await json<View>(guestLocked)).data;
+    expect(guestView).toMatchObject({ mode: "issue", pricesLocked: true, issue: { id: monday } });
+    expect(guestView.products.every((product) => product.generalPrice === 0 && product.aPrice === 0)).toBe(true);
+    expect((await meOf({})).canSeePicks).toBe(true);
+    expect((await json<PickAdminView>(await call(token, "/api/catalog/admin/picks"))).data.membersOnly).toBe(false);
+
+    // 잠금을 모두 끄면 누구나 가격 · 앞단 30초 재사용
     await openSellerGates();
     const open = await app.fetch(new Request("http://localhost/api/catalog/picks"));
+    expect(open.status).toBe(200);
     expect(open.headers.get("cache-control")).toContain("s-maxage=30");
     const openView = (await json<View>(open)).data;
     expect(openView.pricesLocked).toBeUndefined();

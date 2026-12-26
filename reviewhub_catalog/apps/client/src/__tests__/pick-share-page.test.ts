@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { PICK_PATH } from "@repo/shared/monthly-picks";
+import { PICK_GROUP_KEYS, PICK_GROUPS, PICK_PATH } from "@repo/shared/monthly-picks";
 import { PICK_SHARE, pickSharePage } from "../../scripts/pick-share-page.mjs";
 
 const clientRoot = path.resolve(__dirname, "../..");
@@ -61,6 +61,17 @@ describe("격주 추천 상품 카카오톡 미리보기(pick.html)", () => {
     for (const key of ["og:type", "og:site_name", "og:locale", "og:image:type"]) {
       expect(metaContent(page.html, "property", key), key).toBe(metaContent(indexHtml, "property", key));
     }
+  });
+
+  it("설명·그림 설명에 묶음 셋(농·축·수산물 · 가공식품 · 건강식품)이 모두 — 회원 전용은 넣지 않음(관리자가 켜고 끔)", () => {
+    expect(PICK_GROUP_KEYS).toEqual(["fresh", "processed", "health"]);
+    for (const key of PICK_GROUP_KEYS) {
+      expect(PICK_SHARE.description, key).toContain(PICK_GROUPS[key].label);
+      expect(PICK_SHARE.imageAlt, key).toContain(PICK_GROUPS[key].label);
+    }
+    expect(PICK_SHARE.description).not.toContain("가공·건강식품");
+    expect(PICK_SHARE.description).not.toContain("회원");
+    expect(PICK_SHARE.image).toBe("https://doogofood.site/og-pick.jpg?v=4");
   });
 
   it("og:url은 뺀다 — 카톡 미리보기를 누르면 단톡방 링크의 회차(?set=)를 그대로 연다", () => {

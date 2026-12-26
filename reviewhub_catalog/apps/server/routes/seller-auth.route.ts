@@ -19,7 +19,7 @@
 //   POST /logout · POST /withdraw        로그아웃 · 회원 탈퇴
 //   관리자: GET /admin/members?filter&provider(all|kakao|local)&q&page&size · PUT /admin/members/:id {status, memo}
 //          · POST /admin/members/:id/temp-password(비밀번호 초기화 — 임시 비밀번호를 한 번만 보여 주고 회원 이메일로도 보냄, 응답 mail.status, 2026-12-24)
-//          · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword, encyclopedia, partner}
+//          · GET /admin/export(마케팅 동의 회원 엑셀) · PUT /admin/settings {prices, keyword, encyclopedia, partner, picks(2026-12-26 추천 상품 회원 전용)}
 //          · POST /admin/channel-refresh(카카오 회원의 채널 친구 관계를 어드민 키로 다시 확인, 2026-12-20)
 // 관리자 로그인(Better Auth, _core)은 그대로 두고 셀러는 이 경로의 쿠키(doogo_seller, HttpOnly · SameSite=Lax)로만 로그인합니다.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -443,7 +443,8 @@ sellerAuthRouter.get("/me", async (c) => {
     canSeePrices: access.canSeePrices,
     canUseKeyword: access.canUseKeyword,
     canReadEncyclopedia: access.canReadEncyclopedia,
-    canApplyPartner: access.canApplyPartner
+    canApplyPartner: access.canApplyPartner,
+    canSeePicks: access.canSeePicks
   };
   return c.json(apiSuccess(view));
 });
@@ -578,7 +579,13 @@ sellerAuthRouter.get("/admin/export", adminRoute, async (c) => {
   });
 });
 
-const GateSchema = z.object({ prices: z.boolean().optional(), keyword: z.boolean().optional(), encyclopedia: z.boolean().optional(), partner: z.boolean().optional() });
+const GateSchema = z.object({
+  prices: z.boolean().optional(),
+  keyword: z.boolean().optional(),
+  encyclopedia: z.boolean().optional(),
+  partner: z.boolean().optional(),
+  picks: z.boolean().optional()
+});
 
 sellerAuthRouter.get("/admin/settings", adminRoute, async (c) => {
   c.header("Cache-Control", "no-store");

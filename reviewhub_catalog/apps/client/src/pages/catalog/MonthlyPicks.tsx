@@ -2,18 +2,25 @@
 // 팔리는 상품을, 농·축·수산물 3개 + 가공·건강식품 3개로", 같은 날 두 번째 요청 "2주 단위로, 매주 월요일에 보내게", 2026-12-26 "TOP 10으로 —
 // 카테고리는 똑같이 두 묶음" → 묶음마다 TOP 10, 1~3위 번호 강조, 머리 칸 묶음 칩을 누르면 그 묶음으로, 같은 날 두 번째 "10개씩 보여 주고 여기서
 // 슬라이드로 넘길 수 있게 — 1위 2위 3위는 좋아" → 묶음마다 옆으로 넘기는 슬라이드 `PickSlider`(PC 3장 · 태블릿 2장 · 휴대폰 1장 + 다음 카드 살짝,
-// 좌우 화살표 · 손가락으로 밀기 · 아래 점)). 위 메뉴 판매 도구 ▾ 맨 위.
+// 아래 점), 같은 날 세 번째 "손가락으로 밀지 말고 왼쪽·오른쪽 화살표를 눌러 넘기게 · 농·축·수산물 / 가공식품 / 건강식품 세 묶음 · TOP 10은 회원만 ·
+// 건강식품은 국내 배송인지 해외 배송인지 정확하게" → 넘기기는 화살표만(PC·태블릿·휴대폰 모두, 손가락·트랙패드로는 넘어가지 않음) · 묶음 3개 ·
+// 회원이 아니면 서버가 상품을 주지 않고(401 SELLER_LOGIN_REQUIRED) 가입 안내 `PicksLocked` · 카드마다 배송 표시 `DeliveryBadge`(건강식품은 늘,
+// 다른 묶음은 해외 배송일 때만)). 위 메뉴 판매 도구 ▾ 맨 위 · 메인 홈 배너(PublicCatalog.tsx `PickTopBanner`).
 // 자료: 서버 /api/catalog/picks — 관리자가 게시한 회차(?set=YYYYMMDD = 시작 월요일, 관리자 미리보기 ?preview=1) → 없으면 오늘이 든 게시 회차
 // (월요일 ~ 다음 주 일요일) → 그것도 없으면 최근 2주 판매로 자동 추천. 카드 안 옵션 팝업·배송비 안내·가격 잠금은 공개 단가표와 같은 부품
 // (product-cards·catalog-format)을 씁니다.
 // 카카오톡 링크 미리보기(제목·그림)는 빌드 때 만드는 pick.html(vite.config.ts pickSharePage)이 맡습니다.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowUpRight, Ban, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Eye, Flame, History, Layers, Leaf, MessageSquareQuote, RefreshCw, TrendingDown, Trophy, Truck, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, Ban, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Eye, Flame, History, House, Layers, Leaf, MessageSquareQuote, Plane, RefreshCw, ShieldCheck, TrendingDown, Trophy, Truck, type LucideIcon } from "lucide-react";
 import { GENERAL_PRICE_LABEL, STUDENT_PRICE_LABEL, type PublicProductGroup } from "@repo/shared/product-groups";
 import {
+  PICK_DELIVERY_LABELS,
+  PICK_GROUPS,
+  PICK_GROUP_KEYS,
   pickPagePath,
   pickRoundPeriodText,
+  type PickDelivery,
   type PickGroupKey,
   type PickReasonKind,
   type PublicPickItem,
@@ -24,20 +31,24 @@ import { apiFetch } from "@/lib/api";
 import { notePricesLocked, usePricesLocked } from "@/lib/price-lock";
 import { PUBLIC_SHOP_URL } from "@/lib/public-menu";
 import { SUPPLY_STATUS_LABELS } from "@/lib/supply-status";
-import { PriceLockedBlock } from "@/components/seller/SellerAuth";
+import { PriceLockedBlock, SellerJoinActions } from "@/components/seller/SellerAuth";
 import { Public3D, type Public3DName } from "@/components/public-nav/Public3D";
+import { openSellerLogin, useSellerStatus } from "@/lib/seller-session";
 import { PageFrame, ShippingInfoModal } from "./PublicCatalog";
 import { ProductOptionsModal, buildCatalogCards, summarizeOptions, type CatalogCard } from "./product-cards";
 import { ProductThumb, shippingFeeSummary } from "./catalog-format";
 import type { Category, Product, PublicShippingPolicy } from "./types";
+import "./seller-lock.css";
 import "./monthly-picks.css";
 
 type PicksView = PublicPicksView<Product, PublicProductGroup, Category, PublicShippingPolicy>;
-type LoadState = { kind: "loading" } | { kind: "ready"; view: PicksView } | { kind: "error"; message: string };
+// locked: 회원이 아니라 서버가 상품을 주지 않음(가입 안내 화면)
+type LoadState = { kind: "loading" } | { kind: "ready"; view: PicksView } | { kind: "locked" } | { kind: "error"; message: string };
 type ShippingInfo = { product: Product; policy?: PublicShippingPolicy };
 
 const PAGE_TITLE = "격주 추천 상품 · 두고푸드";
-const SECTION_ART: Record<PickGroupKey, Public3DName> = { fresh: "leafy-green", processed: "honey-pot" };
+const SECTION_ART: Record<PickGroupKey, Public3DName> = { fresh: "leafy-green", processed: "honey-pot", health: "pill" };
+const DELIVERY_ICONS: Record<PickDelivery, LucideIcon> = { domestic: House, overseas: Plane };
 const REASON_ICONS: Record<PickReasonKind, LucideIcon> = { two_week_rank: Trophy, week_rank: Flame, price_down: TrendingDown, in_season: Leaf };
 // 1~3위는 번호를 연두로(TOP 10 안에서 눈에 띄게, 2026-12-26)
 const TOP_RANK_HIGHLIGHT = 3;
@@ -69,11 +80,13 @@ export type PickSlideMetrics = { scrollLeft: number; clientWidth: number; scroll
 export type PickSlideState = { overflow: boolean; canPrev: boolean; canNext: boolean; first: number; last: number };
 
 const SLIDE_SLACK = 2;
+/** 화살표로 옮겨 가는 곳을 기억하는 때(ms) — 부드럽게 넘어가는 동안 또 누를 때만 씀 */
+const SLIDE_HEADING_MS = 1500;
 const NO_SLIDE: PickSlideState = { overflow: false, canPrev: false, canNext: false, first: 0, last: 0 };
 
 /**
  * 지금 보이는 카드와 화살표 상태(2026-12-26 슬라이드). 카드 위치(starts)는 슬라이드 칸 안 위치 — 첫 카드 위치가 칸 안쪽 여백이라
- * 보이는 곳 = [넘긴 만큼 + 여백, 넘긴 만큼 + 칸 폭 − 여백]. 다 보이는 카드가 없으면(손가락으로 옮기는 중 등) 왼쪽 끝에 가장 가까운 카드.
+ * 보이는 곳 = [넘긴 만큼 + 여백, 넘긴 만큼 + 칸 폭 − 여백]. 다 보이는 카드가 없으면(옮기는 중 등) 왼쪽 끝에 가장 가까운 카드.
  */
 export function pickSlideState(metrics: PickSlideMetrics): PickSlideState {
   const count = metrics.starts.length;
@@ -184,8 +197,13 @@ export function MonthlyPicksPage() {
       try {
         // 가격 잠금: 관리자·공급사 계정은 로그인 표를, 셀러 회원은 쿠키를 함께 보내 가격을 받습니다(공개 단가표와 같음).
         const response = await apiFetch(`/catalog/picks${search ? `?${search}` : ""}`, { silent: true });
-        const payload = (await response.json().catch(() => null)) as { ok?: boolean; data?: PicksView; error?: { message?: string } } | null;
+        const payload = (await response.json().catch(() => null)) as { ok?: boolean; data?: PicksView; error?: { code?: string; message?: string } } | null;
         if (!active) return;
+        // 회원 전용(2026-12-26): 로그인하지 않았으면 서버가 상품 없이 401 — 가입 안내 화면(로그인하면 화면을 새로 열어 다시 받음)
+        if (response.status === 401 && payload?.error?.code === "SELLER_LOGIN_REQUIRED") {
+          setState({ kind: "locked" });
+          return;
+        }
         if (!response.ok || !payload?.ok || !payload.data) {
           setState({ kind: "error", message: payload?.error?.message || "잠시 뒤 다시 열어 주세요." });
           return;
@@ -203,9 +221,11 @@ export function MonthlyPicksPage() {
 
   return (
     <PageFrame>
-      <main className="content-page pick-page">
+      <main className={`content-page pick-page${state.kind === "locked" ? " enc-lock-page is-picks" : ""}`}>
         {state.kind === "ready" ? (
           <PicksContent view={state.view} />
+        ) : state.kind === "locked" ? (
+          <PicksLocked />
         ) : state.kind === "error" ? (
           <PicksState title="추천 상품을 불러오지 못했어요" text={state.message} art="hourglass" onRetry={() => setAttempt((value) => value + 1)} />
         ) : (
@@ -281,12 +301,13 @@ function PicksContent({ view }: { view: PicksView }) {
 }
 
 function PickHero({ view, sections, stamp }: { view: PicksView; sections: PublicPickSection[]; stamp: string }) {
-  // 회차: 월요일 ~ 다음 주 일요일(2주) · 자동 추천: 최근 2주 판매 순위
+  // 회차: 월요일 ~ 다음 주 일요일(2주) · 자동 추천: 최근 2주 판매 순위 — 기간은 오른쪽(휴대폰은 아래) '추천 기간' 칸에.
+  // 머리 작은 글은 늘 '격주 추천 TOP 10'(2026-12-26 세 번째 요청 "TOP 10만 격주로 우리가 추천해 준다는 형태로").
   const issueId = view.issue?.id ?? null;
   return (
     <section className="pk-hero" aria-labelledby="pk-title">
       <div className="pk-hero-main">
-        <p className="pk-eyebrow"><Trophy size={14} aria-hidden="true" /> 두고푸드 PICK · {issueId ? pickRoundPeriodText(issueId) : "최근 2주 인기"}</p>
+        <p className="pk-eyebrow"><Trophy size={14} aria-hidden="true" /> 두고푸드 PICK · 격주 추천 TOP 10</p>
         <h1 id="pk-title">{view.title}</h1>
         <p className="pk-sub">{view.subtitle}</p>
         {sections.length > 0 && (
@@ -345,13 +366,14 @@ function PickSectionView({ section, cards, categories, policyById, currentMonth,
         <div>
           <h2 id={headingId}>{section.label} <span className="pk-section-count">TOP {section.items.length}</span></h2>
           <p>{section.lead}</p>
+          {section.key === "health" && <DeliveryCounts section={section} cards={cards} />}
         </div>
       </header>
       <PickSlider sectionKey={section.key} label={section.label} count={section.items.length}>
         {section.items.map((item) => {
           const card = cards.get(item.productId);
           return card ? (
-            <PickCard key={item.productId} item={item} card={card} categories={categories} policyById={policyById} currentMonth={currentMonth} onOpen={() => onOpen(item.productId)} onShipping={onShipping} />
+            <PickCard key={item.productId} group={section.key} item={item} card={card} categories={categories} policyById={policyById} currentMonth={currentMonth} onOpen={() => onOpen(item.productId)} onShipping={onShipping} />
           ) : null;
         })}
       </PickSlider>
@@ -359,19 +381,58 @@ function PickSectionView({ section, cards, categories, policyById, currentMonth,
   );
 }
 
+/** 카드 배송(국내/해외) — 서버가 상품·카테고리 배송유형으로 정한 값, 예전 응답이면 상품 배송유형 */
+function deliveryOf(item: PublicPickItem, card: CatalogCard): PickDelivery {
+  return item.delivery ?? (card.options[0]?.shippingType === "overseas" ? "overseas" : "domestic");
+}
+
+/** 배송 표시(2026-12-26 "건강식품은 해외 배송인지 국내 배송인지 정확하게"): 국내 배송 = 초록 집 · 해외 배송 = 파랑 비행기(추천 까닭 칩과 헷갈리지 않게 테두리) */
+function DeliveryBadge({ kind }: { kind: PickDelivery }) {
+  const Icon = DELIVERY_ICONS[kind];
+  return (
+    <span className={`pk-deliv is-${kind}`}>
+      <Icon size={13} strokeWidth={2.4} aria-hidden="true" />
+      {PICK_DELIVERY_LABELS[kind]}
+    </span>
+  );
+}
+
+/** 건강식품 묶음 머리: "국내 배송 6개 · 해외 배송 4개" */
+function DeliveryCounts({ section, cards }: { section: PublicPickSection; cards: Map<string, CatalogCard> }) {
+  const counts: Record<PickDelivery, number> = { domestic: 0, overseas: 0 };
+  for (const item of section.items) {
+    const card = cards.get(item.productId);
+    if (card) counts[deliveryOf(item, card)] += 1;
+  }
+  const kinds = (["domestic", "overseas"] as const).filter((kind) => counts[kind] > 0);
+  if (kinds.length === 0) return null;
+  return (
+    <ul className="pk-deliv-sum" aria-label={`${section.label} 배송 나눠 보기`}>
+      {kinds.map((kind) => (
+        <li key={kind}><DeliveryBadge kind={kind} /> <b>{counts[kind]}개</b></li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * 묶음 슬라이드(2026-12-26 관리자 요청 "10개씩 보여 주고 여기서 슬라이드로 넘길 수 있게"): 카드는 옆으로 한 줄(PC 3장 · 태블릿 2장 · 휴대폰
- * 1장 + 다음 카드 살짝 — 손가락·트랙패드로 밀면 카드 맞춰 멈춤), 좌우 화살표는 보이는 수만큼 넘기고(끝이면 흐리게) 사진 한가운데 높이에,
- * 아래 점은 지금 보이는 순위. 다 들어가면(예전 3개 회차 PC) 화살표·점 없음. 순위 배지(1~3위 연두)는 카드 그대로.
+ * 1장 + 다음 카드 살짝), 좌우 화살표는 보이는 수만큼 넘기고(끝이면 흐리게) 사진 한가운데 높이에, 아래 점은 지금 보이는 순위.
+ * 같은 날 세 번째 요청 "손가락으로 밀어 넘기지 말고 왼쪽·오른쪽 화살표를 눌렀을 때만" → 칸은 overflow-x: hidden(손가락·트랙패드·휠로는
+ * 넘어가지 않음, 위아래 페이지 스크롤은 그대로)이고 화살표만 scrollTo로 옮깁니다(PC·태블릿·휴대폰 모두 화살표 보임). Tab으로 가려진 카드의
+ * 버튼에 가면 브라우저가 그 카드까지 옮겨 주고 점·화살표도 따라 바뀝니다. 다 들어가면(예전 3개 회차 PC) 화살표·점 없음.
  */
 function PickSlider({ sectionKey, label, count, children }: { sectionKey: PickGroupKey; label: string; count: number; children: ReactNode }) {
   const sliderRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const [slide, setSlide] = useState<PickSlideState>(NO_SLIDE);
   const [navTop, setNavTop] = useState(0);
+  // 화면 읽기 안내는 화살표를 누를 때만(처음 열 때·Tab으로 옮겨 갈 때는 조용히) — 누르자마자 다 넘어간 뒤 보일 순위로.
+  // 예전에는 넘기기가 멈추길 0.35초 기다렸는데, 부드럽게 넘어가는 끝부분이 느려 중간 카드("7~8위")를 읽는 일이 있었습니다.
   const [announce, setAnnounce] = useState("");
-  // 화살표를 누른 뒤에만, 넘기기가 멈추면 한 번 알림(처음 열 때·손가락으로 넘기는 중에는 조용히)
-  const announceArmed = useRef(false);
+  // 화살표로 옮겨 가는 곳: 넘어가는 동안 또 누르면 여기서부터 셈(중간 카드 기준이면 같은 칸으로 다시 가거나 덜 넘어감) ·
+  // 다 넘어가 잰 값이 같아지면 비움(어긋나면 SLIDE_HEADING_MS 뒤 무시)
+  const heading = useRef<{ state: PickSlideState; at: number } | null>(null);
   const trackId = `pk-track-${sectionKey}`;
 
   const measure = useCallback(() => {
@@ -386,6 +447,7 @@ function PickSlider({ sectionKey, label, count, children }: { sectionKey: PickGr
       widths: cards.map((card) => card.offsetWidth)
     });
     setSlide((previous) => (sameSlide(previous, next) ? previous : next));
+    if (heading.current && sameSlide(heading.current.state, next)) heading.current = null;
     const media = track.querySelector<HTMLElement>(".pk-card-media");
     const slider = sliderRef.current;
     if (media && slider && media.offsetHeight > 0) {
@@ -420,24 +482,28 @@ function PickSlider({ sectionKey, label, count, children }: { sectionKey: PickGr
     };
   }, [measure, count]);
 
-  useEffect(() => {
-    if (!announceArmed.current || !slide.overflow) return undefined;
-    const timer = window.setTimeout(() => {
-      // 한 번 알리면 끔 — 그 뒤 손가락·트랙패드로 넘길 때는 조용히(다음 화살표에서 다시 켬)
-      announceArmed.current = false;
-      setAnnounce(pickSlideAnnounce(label, slide, count));
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [slide, label, count]);
-
   const go = (direction: 1 | -1) => {
     const track = trackRef.current;
-    if (!track || !(direction > 0 ? slide.canNext : slide.canPrev)) return;
+    if (!track) return;
+    const moving = heading.current && Date.now() - heading.current.at < SLIDE_HEADING_MS ? heading.current.state : null;
+    const from = moving ?? slide;
+    if (!(direction > 0 ? from.canNext : from.canPrev)) return;
     const cards = Array.from(track.children) as HTMLElement[];
-    const target = cards[pickSlideTarget(slide, cards.length, direction)];
+    const target = cards[pickSlideTarget(from, cards.length, direction)];
     if (!target || typeof track.scrollTo !== "function") return;
-    announceArmed.current = true;
-    track.scrollTo({ left: Math.max(0, target.offsetLeft - (cards[0]?.offsetLeft ?? 0)), behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    const starts = cards.map((card) => card.offsetLeft);
+    const left = Math.max(0, target.offsetLeft - (starts[0] ?? 0));
+    // 다 넘어간 뒤 보일 카드 — 마지막 칸은 브라우저가 넘길 수 있는 끝에서 멈추므로 그 자리로 셈(10위로 가면 8~10위)
+    const settled = pickSlideState({
+      scrollLeft: Math.min(left, Math.max(0, track.scrollWidth - track.clientWidth)),
+      clientWidth: track.clientWidth,
+      scrollWidth: track.scrollWidth,
+      starts,
+      widths: cards.map((card) => card.offsetWidth)
+    });
+    heading.current = { state: settled, at: Date.now() };
+    setAnnounce(pickSlideAnnounce(label, settled, count));
+    track.scrollTo({ left, behavior: prefersReducedMotion() ? "auto" : "smooth" });
   };
 
   const style = navTop > 0 ? ({ "--pk-nav-top": `${navTop}px` } as CSSProperties) : undefined;
@@ -467,6 +533,7 @@ function PickSlider({ sectionKey, label, count, children }: { sectionKey: PickGr
 }
 
 type CardProps = {
+  group: PickGroupKey;
   item: PublicPickItem;
   card: CatalogCard;
   categories: Category[];
@@ -476,7 +543,7 @@ type CardProps = {
   onShipping: (info: ShippingInfo) => void;
 };
 
-function PickCard({ item, card, categories, policyById, currentMonth, onOpen, onShipping }: CardProps) {
+function PickCard({ group, item, card, categories, policyById, currentMonth, onOpen, onShipping }: CardProps) {
   const pricesLocked = usePricesLocked();
   const summary = summarizeOptions(card, categories, currentMonth);
   const first = card.options[0];
@@ -492,6 +559,9 @@ function PickCard({ item, card, categories, policyById, currentMonth, onOpen, on
   const previous = !pricesLocked && item.previousPrice && item.previousPrice > general ? item.previousPrice : null;
   const rank = String(item.rank).padStart(2, "0");
   const facts = [categoryName, origins.slice(0, 2).join(" · ")].filter(Boolean).join(" · ");
+  // 배송 표시: 건강식품(국내·해외가 섞임)은 늘, 다른 묶음은 해외 배송일 때만(브랜드별에 든 해외 상품 등)
+  const delivery = deliveryOf(item, card);
+  const showDelivery = group === "health" || delivery === "overseas";
   return (
     <article className={`pk-card is-${status}`}>
       <button type="button" className="pk-card-media" onClick={onOpen} aria-label={`추천 ${item.rank}위 ${card.name} 옵션·배송 확인`}>
@@ -512,7 +582,12 @@ function PickCard({ item, card, categories, policyById, currentMonth, onOpen, on
             })}
           </ul>
         )}
-        {facts && <p className="pk-card-facts">{facts}</p>}
+        {(showDelivery || facts) && (
+          <div className="pk-card-where">
+            {showDelivery && <DeliveryBadge kind={delivery} />}
+            {facts && <p className="pk-card-facts">{facts}</p>}
+          </div>
+        )}
         <h3 className="pk-card-title"><button type="button" onClick={onOpen}>{card.name}</button></h3>
         {multi && <p className="pk-card-options">{pickOptionLine(card.labels)}</p>}
         {item.note && (
@@ -586,9 +661,67 @@ function PickEnd({ view, stamp }: { view: PicksView; stamp: string }) {
       )}
       <p className="pk-disclaimer">
         가격·품절은 {stamp ? `${stamp} ` : ""}기준이에요. 가격은 바뀔 수 있으니 주문 전 두고푸드 도매몰에서 한 번 더 확인해 주세요.
-        판매 순위는 두고푸드 주문 기록(최근 2주 · 최근 7일)으로 같은 묶음(농·축·수산물 / 가공·건강식품) 안에서 셉니다.
+        판매 순위는 두고푸드 주문 기록(최근 2주 · 최근 7일)으로 같은 묶음(농·축·수산물 / 가공식품 / 건강식품) 안에서 셉니다.
       </p>
     </>
+  );
+}
+
+// 회원 전용 안내의 묶음 칸 — 그림은 묶음 머리(SECTION_ART)와 같고, 건강식품은 배송 표시를 알려 줌
+const LOCKED_GROUP_TEXT: Record<PickGroupKey, string> = {
+  fresh: "산지에서 바로 보내는 신선 상품",
+  processed: "꾸준히 다시 찾는 가공식품",
+  health: "국내 배송 · 해외 배송을 카드마다 표시"
+};
+
+/**
+ * 회원 전용 안내(2026-12-26 세 번째 요청 "TOP 10 제품은 진짜 좋은 정보 — 회원 가입한 사람들한테만 보여 주는 형태로, 가입 유도"):
+ * 서버가 상품 없이 401(SELLER_LOGIN_REQUIRED)을 줬을 때 그리는 가입 안내. 상품 이름·가격·사진은 하나도 받지 않습니다.
+ * 모양은 백과사전 잠금 화면과 같은 카드(seller-lock.css `.enc-lock*`) · 로그인·가입을 마치면 afterSellerAuth가 화면을 새로 열어
+ * 추천 상품을 다시 받습니다. 관리자가 '셀러 회원' 화면에서 '추천 상품은 회원만'을 끄면 서버가 상품을 그대로 줘 이 화면은 나오지 않습니다.
+ */
+function PicksLocked() {
+  const { status } = useSellerStatus();
+  const pending = Boolean(status?.member && !status.member.consented);
+  return (
+    <section className="enc-lock pk-lock" aria-labelledby="pk-lock-title">
+      <div className="enc-lock-art" aria-hidden="true">
+        <span className="enc-lock-glow" />
+        {(["leafy-green", "honey-pot", "pill", "red-apple"] as const).map((name, index) => (
+          <Public3D key={name} name={name} size={52} className={`enc-lock-float is-${index + 1}`} low />
+        ))}
+        <Public3D name="trophy" size={108} className="enc-lock-main" />
+        <span className="enc-lock-badge"><Public3D name="locked" size={40} /></span>
+      </div>
+      <span className="enc-lock-eyebrow">두고푸드 PICK · 격주 추천 TOP 10 · 회원 전용</span>
+      <h1 id="pk-lock-title">
+        {pending ? <>가입 마무리만 하면<br />바로 볼 수 있어요</> : <>두고푸드에서 가장 잘 팔리는<br />TOP 10은 회원만 볼 수 있어요</>}
+      </h1>
+      <p className="enc-lock-lead">
+        2주마다 두고푸드 판매 기록과 지금 공급가로 골라 드리는 인기 상품 순위예요. <b>회원가입</b>하면 추천 TOP 10·공급가·키워드 분석까지 모두 열려요.
+      </p>
+      <ul className="enc-lock-features">
+        {PICK_GROUP_KEYS.map((key) => (
+          <li key={key}>
+            <Public3D name={SECTION_ART[key]} size={40} />
+            <span><b>{PICK_GROUPS[key].label} TOP 10</b><small>{LOCKED_GROUP_TEXT[key]}</small></span>
+          </li>
+        ))}
+      </ul>
+      {pending ? (
+        <button type="button" className="enc-lock-button is-pending" onClick={() => openSellerLogin("picks")}>
+          <ShieldCheck size={20} aria-hidden="true" /> <span>가입 마무리하기</span>
+        </button>
+      ) : (
+        <SellerJoinActions reason="picks" ready={status?.signupReady ?? true} className="enc-lock-actions" />
+      )}
+      <p className="enc-lock-note">{pending ? "동의 한 번이면 끝나요." : status?.kakaoReady ? "카카오로 1초 만에 가입하거나 아이디로 가입할 수 있어요." : "아이디·비밀번호 · 성함 · 휴대폰 번호 · 이메일만 받아요."}</p>
+      <nav className="enc-lock-links" aria-label="다른 화면 보기">
+        <Link to="/">상품 단가표</Link>
+        <Link to="/margin">마진계산기</Link>
+        <Link to="/guide">공지사항</Link>
+      </nav>
+    </section>
   );
 }
 

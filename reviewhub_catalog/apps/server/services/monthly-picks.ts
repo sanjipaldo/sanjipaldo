@@ -1,6 +1,7 @@
 // 격주 추천 상품(2026-12-25 관리자 요청 — 오픈채팅 단톡방에 보내는 '두고푸드 PICK' 링크, 같은 날 두 번째 요청으로 2주에 한 번
 // 월요일에 보내는 회차(월요일 ~ 다음 주 일요일), 공용 규칙은 packages/shared/src/monthly-picks.ts). 2026-12-26부터 묶음마다 TOP 10
-// (농·축·수산물 · 가공·건강식품 그대로, PICK_PER_GROUP).
+// (PICK_PER_GROUP). 같은 날 세 번째 요청으로 묶음 3개(농·축·수산물 / 가공식품 / 건강식품) — 예전 회차의 '가공·건강식품' 상품은
+// 지금 카테고리로 다시 나눠 보여 주고(getPublicPicks), 카드마다 국내 배송 / 해외 배송(delivery — 상품·카테고리 배송 유형)을 붙입니다.
 // - 저장: baljuora_sync_store "monthly_picks" = { issues: PickIssue[] } — 새 표·마이그레이션 없이 씁니다(팝업과 같은 방식:
 //   읽은 때(updatedAt)가 그대로일 때만 쓰고, 아니면 다시 읽어 다시 적용).
 // - 상품 정보는 공개 단가표가 만들어 둔 응답(publicCatalogBody, 단가표 버전마다 한 번 만듦)을 그대로 씁니다 — 노출·삭제·가격·
@@ -11,7 +12,6 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSyncStore, categories as categoriesTable, priceHistories, products as productsTable } from "../db/schema";
 import {
-  PICK_DEFAULT_SUBTITLE,
   PICK_DEFAULT_TITLE,
   PICK_GROUPS,
   PICK_GROUP_KEYS,
@@ -21,13 +21,17 @@ import {
   PICK_RECENT_ISSUES,
   PICK_ROUND_DAYS,
   activePickRound,
+  isPickGroupKey,
   isPickIssueId,
   normalizePickIssueInput,
+  pickDeliveryOf,
   pickGroupOfCategory,
   pickIssueIdOf,
   pickReasonLabel,
+  pickSubtitleOf,
   type PickAdminView,
   type PickCandidate,
+  type PickDelivery,
   type PickGroupKey,
   type PickIssue,
   type PickIssueItem,
@@ -152,6 +156,8 @@ type PickCard = {
   categoryId: string;
   categoryName: string;
   pickGroup: PickGroupKey | null;
+  // 국내 배송 / 해외 배송(옵션 하나라도 해외 배송 상품이거나 카테고리가 해외면 해외 배송)
+  delivery: PickDelivery;
   options: CatalogProduct[];
   index: number;
   imageUrl: string | null;
@@ -185,6 +191,7 @@ function studentPrice(product: Pick<CatalogProduct, "aPrice" | "generalPrice">) 
 
 function buildContext(parts: CatalogParts, stats: PickStats, month: number): PickContext {
   const categoryNames = new Map(parts.categories.map((category) => [category.id, category.name]));
+  const categoryShipping = new Map(parts.categories.map((category) => [category.id, category.shippingType]));
   const byId = new Map(parts.products.map((product) => [product.id, product]));
   const groupOf = new Map<string, CatalogGroup>();
   for (const group of parts.groups) {
@@ -231,6 +238,11 @@ function buildContext(parts: CatalogParts, stats: PickStats, month: number): Pic
       categoryId,
       categoryName,
       pickGroup: pickGroupOfCategory(categoryName),
+      delivery: pickDeliveryOf({
+        productShippingType: options.some((option) => option.shippingType === "overseas") ? "overseas" : rep.shippingType,
+        categoryShippingType: categoryShipping.get(categoryId) ?? categoryShipping.get(product.categoryId),
+        categoryName
+      }),
       options,
       index,
       imageUrl: group?.imageUrl || rep.imageUrl || options.find((option) => option.imageUrl)?.imageUrl || null,
@@ -253,7 +265,7 @@ function buildContext(parts: CatalogParts, stats: PickStats, month: number): Pic
     for (const option of options) if (!byProduct.has(option.id)) byProduct.set(option.id, card);
     byProduct.set(product.id, card);
   });
-  // 순위: 같은 묶음(농·축·수산 / 가공·건강) 판매중 카드끼리
+  // 순위: 같은 묶음(농·축·수산물 / 가공식품 / 건강식품) 판매중 카드끼리
   for (const groupKey of PICK_GROUP_KEYS) {
     const pool = cards.filter((card) => card.pickGroup === groupKey && card.onSale.length > 0);
     const byTwoWeeks = pool.filter((card) => card.twoWeekOrders > 0)
@@ -319,6 +331,7 @@ function candidateOf(card: PickCard, month: number): PickCandidate | null {
     categoryId: card.categoryId,
     categoryName: card.categoryName,
     group: card.pickGroup,
+    delivery: card.delivery,
     generalPrice: card.basis.generalPrice,
     studentPrice: studentPrice(card.basis),
     status: card.status,
@@ -352,7 +365,7 @@ function cleanStored(value: unknown): PickIssue | null {
     for (const entry of raw.items) {
       const item = entry as Record<string, unknown> | null;
       if (!item || typeof item.productId !== "string" || !item.productId) continue;
-      if (item.group !== "fresh" && item.group !== "processed") continue;
+      if (!isPickGroupKey(item.group)) continue;
       if (items.some((other) => other.productId === item.productId)) continue;
       items.push({ productId: item.productId, group: item.group, note: typeof item.note === "string" ? item.note : "" });
     }
@@ -360,7 +373,7 @@ function cleanStored(value: unknown): PickIssue | null {
   return {
     id: raw.id,
     title: typeof raw.title === "string" && raw.title ? raw.title : PICK_DEFAULT_TITLE,
-    subtitle: typeof raw.subtitle === "string" && raw.subtitle ? raw.subtitle : PICK_DEFAULT_SUBTITLE,
+    subtitle: pickSubtitleOf(typeof raw.subtitle === "string" ? raw.subtitle : ""),
     items,
     published: raw.published === true,
     createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
@@ -466,7 +479,8 @@ function assemble(context: PickContext, picks: Array<{ card: PickCard; productId
       note: pick.note,
       reasons: reasonsOf(pick.card, context.month),
       previousPrice: pick.card.previousPrice,
-      status: pick.card.status
+      status: pick.card.status,
+      delivery: pick.card.delivery
     }));
     return { key: groupKey, label: PICK_GROUPS[groupKey].label, lead: PICK_GROUPS[groupKey].lead, items };
   });
@@ -510,7 +524,10 @@ export async function getPublicPicks(options: { set?: string | null; preview?: b
     for (const item of issue.items) {
       const card = context.byProduct.get(item.productId);
       if (!card || picks.some((pick) => pick.card === card)) continue;
-      picks.push({ card, productId: item.productId, group: item.group, note: item.note });
+      // 묶음은 지금 카테고리로(2026-12-26 세 번째 — 예전 회차의 '가공·건강식품' 상품이 가공식품 / 건강식품으로 나뉨) · 묶음마다 TOP 10까지
+      const group = card.pickGroup ?? item.group;
+      if (picks.filter((pick) => pick.group === group).length >= PICK_PER_GROUP) continue;
+      picks.push({ card, productId: item.productId, group, note: item.note });
     }
   }
   const mode: "issue" | "auto" = issue && picks.length > 0 ? "issue" : "auto";
@@ -528,7 +545,7 @@ export async function getPublicPicks(options: { set?: string | null; preview?: b
     requested,
     fallback: fallback || (Boolean(issue) && mode === "auto"),
     title: shown?.title || PICK_DEFAULT_TITLE,
-    subtitle: shown?.subtitle || PICK_DEFAULT_SUBTITLE,
+    subtitle: pickSubtitleOf(shown?.subtitle),
     generatedAt: new Date(now).toISOString(),
     sections: parts.sections,
     products: parts.products,
