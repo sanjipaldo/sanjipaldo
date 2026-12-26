@@ -21,7 +21,7 @@ import {
 } from "@/lib/app-install";
 import "./app-install.css";
 
-export const APP_ICON_SRC = "/icon-192.png";
+export const APP_ICON_SRC = "/app-icon-192.png";
 
 export function AppInstallChip({ area }: { area: AppArea }) {
   const state = useAppInstall(area);

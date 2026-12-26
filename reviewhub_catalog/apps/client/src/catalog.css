@@ -506,6 +506,15 @@ a { color: inherit; text-decoration: none; }
 .spinner { width: 27px; height: 27px; border: 3px solid #d9ece4; border-top-color: #159565; border-radius: 50%; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .admin-shell { display: flex; min-height: 100vh; background: #fff; }
+/* 2026-12-26 휴대폰 파이어폭스 관리자 홈 '위·오른쪽 빈칸' — 파이어폭스(안드로이드)는 화면 폭을 넘는 칸이 하나라도 있으면
+   페이지 전체를 줄여 보여 줌(크롬은 그대로 둠). 휴대폰·태블릿(손가락 화면)의 관리자·공급사 센터는 화면 폭 밖으로 나간 부분을
+   잘라 늘 화면 폭에 맞춤(PC는 그대로). clip은 스크롤 칸을 만들지 않아 위 줄(sticky)이 그대로 붙어 있음.
+   body에도 같이 두면 그 값이 화면(viewport)으로 옮겨져(화면에서는 clip이 hidden처럼) 바깥에 붙은 칸이 있어도 옆으로 밀리지 않게 함 —
+   팝업이 열린 동안 body.style.overflow = "hidden"(스크롤 잠금)이 이 규칙보다 앞서므로 잠금은 그대로. */
+@media (max-width: 720px), (pointer: coarse) {
+  .admin-shell { overflow-x: clip; }
+  body:has(.admin-shell) { overflow-x: clip; }
+}
 .admin-sidebar-backdrop { display: none; }
 .admin-sidebar { position: fixed; z-index: 40; inset: 0 auto 0 0; display: flex; flex-direction: column; width: 226px; padding: 20px 12px 16px; color: #3b485c; border-right: 1px solid #e5eaf0; background: #fff; box-shadow: 8px 0 24px rgba(37,56,86,.035); }
 .admin-brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }

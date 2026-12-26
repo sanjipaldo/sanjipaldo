@@ -542,6 +542,6 @@ describe("manifest · 서비스 워커 파일", () => {
     const html = await offline.text();
     expect(html).toContain("인터넷 연결을 확인해 주세요");
     expect(html).toContain('src="data:image/webp;base64,');
-    expect(html).not.toContain("/icon-192.png");
+    expect(html).not.toMatch(/\/(app-)?icon-[0-9]+\.png/);
   });
 });

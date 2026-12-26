@@ -146,6 +146,17 @@ describe("휴대폰 아래 탭(2026-12-01)", () => {
     expect(css).not.toContain(".admin-shell .admin-sidebar-backdrop { display: none !important; }");
   });
 
+  it("휴대폰·태블릿 관리자·공급사 센터는 화면 폭보다 넓어지지 않음(2026-12-26 파이어폭스 '위·오른쪽 빈칸' — 넘친 칸이 있으면 페이지를 줄여 보여 줌)", () => {
+    const css = readFileSync(path.resolve(__dirname, "../catalog.css"), "utf8");
+    const block = css.match(/@media \(max-width: 720px\), \(pointer: coarse\) \{\n([\s\S]*?)\n\}/)?.[1] ?? "";
+    expect(block).toContain(".admin-shell { overflow-x: clip; }");
+    expect(block).toContain("body:has(.admin-shell) { overflow-x: clip; }");
+    // hidden은 스크롤 칸을 만들어 위 줄(sticky)이 따라 올라감 — clip만
+    expect(block).not.toMatch(/overflow(-x)?:\s*hidden/);
+    // PC(마우스 화면)에는 걸지 않음 — 미디어 쿼리 밖에는 같은 규칙이 없음
+    expect(css.replace(block, "")).not.toContain("overflow-x: clip");
+  });
+
   it("확인할 것 숫자(공급사 변경 요청 등)는 '메뉴'에 빨간 숫자, 100 이상은 99+", () => {
     renderAt("/admin/home", 4);
     const menu = screen.getByRole("button", { name: "전체 메뉴 · 확인할 것 4건" });

@@ -12,14 +12,14 @@
   "theme_color": "#159565",
   "categories": ["business", "food", "productivity"],
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
-    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/app-icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/app-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "운영 홈", "url": "/admin/home", "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
-    { "name": "공급사 정산", "url": "/admin/settlements", "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
-    { "name": "판매 현황", "url": "/admin/sales", "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+    { "name": "운영 홈", "url": "/admin/home", "icons": [{ "src": "/app-icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "공급사 정산", "url": "/admin/settlements", "icons": [{ "src": "/app-icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "판매 현황", "url": "/admin/sales", "icons": [{ "src": "/app-icon-192.png", "sizes": "192x192", "type": "image/png" }] }
   ]
 }
