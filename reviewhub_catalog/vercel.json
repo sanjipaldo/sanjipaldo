@@ -14,6 +14,14 @@
       "destination": "/pick.html"
     },
     {
+      "source": "/sold-out",
+      "destination": "/sold-out.html"
+    },
+    {
+      "source": "/notices",
+      "destination": "/notices.html"
+    },
+    {
       "source": "/((?!api/|assets/).*)",
       "destination": "/index.html"
     }

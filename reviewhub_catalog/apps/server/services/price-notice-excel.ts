@@ -54,6 +54,14 @@ export function noticeRowsForDay(data: Pick<NoticeData, "histories" | "products"
   return rows.sort((first, second) => DIRECTION_ORDER.indexOf(first.direction) - DIRECTION_ORDER.indexOf(second.direction) || first.name.localeCompare(second.name, "ko"));
 }
 
+// 그날 품절된 상품 이름(옵션은 "상품명 · 옵션명") — 같은 상품·옵션은 한 번만, 가나다순. 엑셀 품절 칸과 품절·가격 카톡 안내(services/kakao-notices.ts)가 함께 씁니다.
+export function noticeSoldOutNamesForDay(soldOut: NoticeData["soldOut"], day: string): string[] {
+  return Array.from(new Map(soldOut
+    .filter((issue) => historyDayKey(issue.createdAt) === day)
+    .map((issue) => [`${issue.productId}|${issue.optionId ?? ""}`, issue.optionName ? `${issue.productName} · ${issue.optionName}` : issue.productName])).values())
+    .sort((first, second) => first.localeCompare(second, "ko"));
+}
+
 export async function buildPriceChangeNoticeWorkbook(dayKeys: string[]) {
   const data = await getPublicPriceChangeNoticeData(dayKeys);
   const workbook = new ExcelJS.Workbook();
@@ -101,10 +109,7 @@ export async function buildPriceChangeNoticeWorkbook(dayKeys: string[]) {
     });
 
     const rows = noticeRowsForDay(data, day);
-    const soldOut = Array.from(new Map(data.soldOut
-      .filter((issue) => historyDayKey(issue.createdAt) === day)
-      .map((issue) => [`${issue.productId}|${issue.optionId ?? ""}`, issue.optionName ? `${issue.productName} · ${issue.optionName}` : issue.productName])).values())
-      .sort((first, second) => first.localeCompare(second, "ko"));
+    const soldOut = noticeSoldOutNamesForDay(data.soldOut, day);
     if (rows.length === 0 && soldOut.length === 0) {
       const empty = sheet.addRow(["이 날짜에는 가격변동·품절 상품이 없습니다."]);
       sheet.mergeCells(empty.number, 1, empty.number, COLUMN_COUNT);

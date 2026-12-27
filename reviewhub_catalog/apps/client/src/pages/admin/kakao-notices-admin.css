@@ -1,0 +1,41 @@
+/* 품절·가격 카톡(2026-12-27): 관리자 공지·팝업 > '품절·가격 카톡'(KakaoNoticesAdmin.tsx).
+   카톡 글 카드(글·링크·버튼·단톡방 미리보기)는 추천 상품과 같은 .mpa-share-*(monthly-picks-admin.css)를 쓰고,
+   여기에는 날짜 고르기 · 보내는 순서 · 카드 번호 · 인상/인하 칩만 둡니다(색은 공개 가격변동 화면의 인상 빨강·인하 파랑). */
+
+/* 보낼 날짜: PC 4칸 · 휴대폰 2칸 */
+.kna-day-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.sa-page .kna-day { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; margin: 0; padding: 12px 14px; border: 1px solid var(--w-line, #d8dcd4); border-radius: 16px; color: var(--w-ink, #0e0f0c); background: var(--w-canvas, #fff); font: inherit; text-align: left; cursor: pointer; }
+.sa-page .kna-day:hover { border-color: var(--w-positive-deep, #054d28); }
+.sa-page .kna-day:focus-visible { outline: 2px solid var(--w-positive-deep, #054d28); outline-offset: 2px; }
+.kna-day > strong { font-size: 16px; font-weight: 900; line-height: 1.25; letter-spacing: -.02em; }
+.kna-day > span:not(.kna-day-counts) { color: var(--w-body, #454745); font-size: 13px; font-weight: 700; line-height: 1.35; }
+.sa-page .kna-day.is-active { border-color: var(--w-positive-deep, #054d28); background: var(--w-primary-pale, #e2f6d5); box-shadow: inset 0 0 0 1px var(--w-positive-deep, #054d28); }
+.kna-day-counts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.kna-day-counts em { display: inline-flex; align-items: center; min-height: 20px; padding: 0 7px; border-radius: 999px; color: var(--w-mute, #6b6d69); background: var(--w-soft-2, #f1f3ee); font-size: 11.5px; font-style: normal; font-weight: 800; white-space: nowrap; }
+.kna-day-counts em.has-value { color: var(--w-ink, #0e0f0c); }
+.kna-day.is-active .kna-day-counts em { background: var(--w-canvas, #fff); }
+
+/* 보내는 순서(① 품절 → ② 가격 변동) · 카드 제목 번호 */
+.kna-steps { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 14px 0 0; padding: 0; list-style: none; }
+.kna-steps li { display: inline-flex; align-items: center; gap: 8px; color: var(--w-body, #454745); font-size: 13.5px; font-weight: 700; line-height: 1.45; }
+.kna-steps b, .kna-step-no { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 999px; color: #fff; background: var(--w-positive-deep, #054d28); font-size: 12px; font-weight: 900; line-height: 1; }
+.kna-card h2 { display: flex; align-items: center; gap: 8px; }
+
+/* 가격 변동 칩: 인상 빨강 · 인하 파랑(공개 가격변동 화면과 같은 색) */
+.spa-chip.kna-chip-up { color: #c92f46; background: #ffe8ec; }
+.spa-chip.kna-chip-down { color: #0e61df; background: #e8f1ff; }
+
+@media (max-width: 720px) {
+  .kna-day-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .sa-page .kna-day { padding: 10px 12px; border-radius: 14px; }
+  .kna-day > strong { font-size: 15px; }
+  .kna-steps { flex-direction: column; gap: 8px; }
+  .kna-steps li { align-items: flex-start; font-size: 13px; }
+}
+
+/* 작은 휴대폰(360px 등): 날짜 칸의 '품절 N · 가격 변동 N'이 칸마다 한 줄로 */
+@media (max-width: 420px) {
+  .sa-page .kna-day { padding: 10px; }
+  .kna-day-counts { gap: 3px; }
+  .kna-day-counts em { padding: 0 5px; font-size: 11px; }
+}

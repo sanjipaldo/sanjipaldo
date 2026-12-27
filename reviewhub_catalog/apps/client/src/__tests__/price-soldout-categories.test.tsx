@@ -384,3 +384,54 @@ describe("품절이슈(/sold-out) 월별 제철상품 칸", () => {
     expect(listedNames()).toEqual(["사과 5kg"]);
   });
 });
+
+// 카톡 품절·가격 변동 안내 링크(2026-12-27 관리자 요청 — 관리자 > 공지·팝업 > 품절·가격 카톡): https://doogofood.site/sold-out?day=YYYY-MM-DD ·
+// /notices?day=YYYY-MM-DD로 열면 그 날짜 탭부터. 날짜가 틀리거나 탭 범위(가격변동 최근 4일 · 품절이슈 최근 7일) 밖이면 예전처럼 오늘 탭.
+const selectedTabLabel = () => clean(screen.getAllByRole("tab").find((tab) => tab.getAttribute("aria-selected") === "true")?.querySelector("span")?.textContent);
+
+describe("카톡 안내 링크(?day=)로 열면 그 날짜 탭부터", () => {
+  it("가격변동: ?day=어제 → 어제 탭 · 어제 가격변동 목록", async () => {
+    stubApi();
+    render(
+      <MemoryRouter initialEntries={[`/notices?day=${yesterdayKey}`]}>
+        <Routes><Route path="/notices" element={<NoticesPage />} /></Routes>
+      </MemoryRouter>
+    );
+    await screen.findByRole("group", { name: "가격변동 카테고리" });
+    await waitFor(() => expect(listedNames()).toEqual(["숨긴 상품", "사과 5kg", "당근 3kg"]));
+    expect(selectedTabLabel()).toBe("어제");
+    expect(summaryText()).toMatch(new RegExp(`^${yesterdayLabel.replace(/[()]/g, "\\$&")} 가격변동 3건`));
+    // 다른 탭은 그대로 눌러 볼 수 있음
+    fireEvent.click(dayTab("오늘"));
+    expect(listedNames()).toEqual(["비타민C 1000", "라면 20봉", "사과 5kg"]);
+  });
+
+  it("품절이슈: ?day=어제 → 어제 탭 · 어제 품절 목록", async () => {
+    stubApi();
+    render(
+      <MemoryRouter initialEntries={[`/sold-out?day=${yesterdayKey}`]}>
+        <Routes><Route path="/sold-out" element={<SoldOutIssuesPage />} /></Routes>
+      </MemoryRouter>
+    );
+    await screen.findByRole("group", { name: "품절이슈 카테고리" });
+    await waitFor(() => expect(listedNames()).toEqual(["숨긴 배추 10kg", "비타민C 1000"]));
+    expect(selectedTabLabel()).toBe("어제");
+    expect(summaryText()).toBe(`${yesterdayLabel} 품절 2건 · 국내배송 1건 · 해외배송 1건`);
+  });
+
+  it("틀린 날짜·범위 밖 날짜면 오늘 탭", async () => {
+    for (const day of ["2020-01-01", "2026-02-30", "bad"]) {
+      stubApi();
+      const view = render(
+        <MemoryRouter initialEntries={[`/notices?day=${day}`]}>
+          <Routes><Route path="/notices" element={<NoticesPage />} /></Routes>
+        </MemoryRouter>
+      );
+      await screen.findByRole("group", { name: "가격변동 카테고리" });
+      await waitFor(() => expect(listedNames()).toEqual(["비타민C 1000", "라면 20봉", "사과 5kg"]));
+      expect(selectedTabLabel(), day).toBe("오늘");
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+});

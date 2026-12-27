@@ -56,6 +56,7 @@ import {
   updateSourcingStatus
 } from "../services/catalog";
 import { buildPriceChangeNoticeWorkbook } from "../services/price-notice-excel";
+import { getKakaoNoticesView } from "../services/kakao-notices";
 import { productExtrasProblems } from "@repo/shared/product-extras";
 import { EXTRAS_NOT_READY_MESSAGE, getProductExtras, isMissingExtrasTable, saveEditableProductExtras } from "../services/product-extras";
 import { CATEGORY_TREE_NOT_READY_MESSAGE, categoryTreeReady, loadCategoryLinks, replaceCategoryLinks } from "../services/category-links";
@@ -1380,6 +1381,16 @@ catalogRouter.get("/admin/picks", adminRoute, async (c) => {
     // membersOnly: 공개 /pick 회원 전용 잠금이 걸려 있는지(카톡 글 끝 줄·안내, 2026-12-26)
     const access = await sellerAccess(c);
     return c.json(apiSuccess({ ...(await getPicksAdmin()), membersOnly: access.picksGated }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+// 품절·가격 변동 카톡 안내(2026-12-27, 관리자 > 공지·팝업 > 품절·가격 카톡): 날짜마다 품절 상품 이름 · 가격이 바뀐 상품 수(읽기만).
+// membersOnly: 가격 회원 잠금이 걸려 있는지(가격 변동 카톡 글 끝 줄). GET만이라 공개 단가표 바뀜 표시와 상관없습니다.
+catalogRouter.get("/admin/kakao-notices", adminRoute, async (c) => {
+  try {
+    const access = await sellerAccess(c);
+    return c.json(apiSuccess({ ...(await getKakaoNoticesView()), membersOnly: access.pricesGated }));
   } catch (error) {
     return errorResponse(c, error);
   }

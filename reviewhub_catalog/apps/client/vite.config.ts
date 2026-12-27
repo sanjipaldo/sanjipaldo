@@ -6,7 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import fs from 'node:fs/promises';
 import nodePath from 'node:path';
 import { componentTagger } from 'lovable-tagger';
-import { PICK_SHARE, pickSharePage } from './scripts/pick-share-page.mjs';
+import { SHARE_PAGES, pickSharePage } from './scripts/pick-share-page.mjs';
 import path from "path";
 
 import { parse } from '@babel/parser';
@@ -210,6 +210,7 @@ function cdnPrefixImages(): Plugin {
 
 // 격주 추천 상품(/pick) 카카오톡 링크 미리보기(2026-12-25): 빌드가 끝나면 index.html을 복사해 머리글(제목·설명·og 그림)만
 // 바꾼 pick.html을 만듭니다(scripts/pick-share-page.mjs). vercel.json rewrites가 /pick → /pick.html로 보내고, 화면은 index.html과 같습니다.
+// 2026-12-27부터 품절 안내(/sold-out → sold-out.html)·가격 변동 안내(/notices → notices.html)도 같은 방법(SHARE_PAGES).
 function pickSharePagePlugin(): Plugin {
   let outDir = '';
   return {
@@ -223,12 +224,14 @@ function pickSharePagePlugin(): Plugin {
       try {
         html = await fs.readFile(nodePath.join(outDir, 'index.html'), 'utf8');
       } catch {
-        console.warn('[pick-share] index.html이 없어 pick.html을 만들지 않았어요.');
+        console.warn('[pick-share] index.html이 없어 카톡 링크 미리보기 페이지를 만들지 않았어요.');
         return;
       }
-      const page = pickSharePage(html);
-      if (page.missing.length > 0) console.warn(`[pick-share] 찾지 못한 머리글: ${page.missing.join(', ')}`);
-      await fs.writeFile(nodePath.join(outDir, PICK_SHARE.file), page.html, 'utf8');
+      for (const share of SHARE_PAGES) {
+        const page = pickSharePage(html, share);
+        if (page.missing.length > 0) console.warn(`[pick-share] ${share.file} 찾지 못한 머리글: ${page.missing.join(', ')}`);
+        await fs.writeFile(nodePath.join(outDir, share.file), page.html, 'utf8');
+      }
     },
   };
 }

@@ -45,6 +45,8 @@ export const ADMIN_SECTION_ICONS = {
   popups: { name: "mobile-phone", tone: "teal" },
   // 추천 상품(2026-12-25): 이번 달 잘 나가는 상품을 골라 보내는 화면이라 트로피 그림
   picks: { name: "trophy", tone: "teal" },
+  // 품절·가격 카톡(2026-12-27): 그날 품절 안내·가격 변동 안내 카톡 글을 쓰는 화면이라 메모 그림
+  kakaoNotices: { name: "memo", tone: "teal" },
   usageGuide: { name: "open-book", tone: "teal" },
   encyclopedia: { name: "magnifying-glass", tone: "teal" },
   backup: { name: "floppy-disk", tone: "teal" },

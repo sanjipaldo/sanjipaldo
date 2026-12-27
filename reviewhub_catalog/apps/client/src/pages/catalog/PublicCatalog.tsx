@@ -43,6 +43,7 @@ import { startVisibleInterval } from "@/lib/visible-interval";
 import { useCatalogVersionRef, watchCatalogVersion } from "./catalog-updates";
 import type { CatalogData, GuideContent, Notice, OperationsOverview, PriceHistory, Product, PublicShippingPolicy, ShippingType, SoldOutIssue } from "./types";
 import { PageSizeInput, readStoredPageSize } from "@/components/PageSizeInput";
+import { noticeDayParam } from "@repo/shared/kakao-notices";
 import { isMonthInSeason, seasonApplies } from "@repo/shared/supply-status";
 import { ProductThumb, formatPrice, salePriceLabel, seasonLabel, shippingFeeSummary, shippingInfoRows } from "./catalog-format";
 import { CatalogProductGrid, buildCatalogCards, catalogOptionCount } from "./product-cards";
@@ -2172,7 +2173,9 @@ export function NoticesPage() {
   const todayKey = today ? seoulDateKey(today) : undefined;
   const dayKeys = useMemo(() => (todayKey ? recentDayKeys(todayKey) : []), [todayKey]);
   // 처음에는 "오늘" 탭을 보여 줍니다. 고른 날짜가 범위를 벗어나면(자정 지남) 다시 오늘로 맞춥니다.
-  const [pickedDay, setPickedDay] = useState("");
+  // 카톡 가격 변동 안내 링크(?day=YYYY-MM-DD, 2026-12-27)로 열면 그 날짜 탭부터 — 최근 4일 밖이면 오늘.
+  const location = useLocation();
+  const [pickedDay, setPickedDay] = useState(() => noticeDayParam(location.search));
   const selectedDay = pickedDay === "all" || dayKeys.includes(pickedDay) ? pickedDay : todayKey ?? "all";
   const [downloading, setDownloading] = useState(false);
   const pricesLocked = usePricesLocked();
@@ -2291,7 +2294,9 @@ export function SoldOutIssuesPage() {
   const todayKey = today ? seoulDateKey(today) : undefined;
   const dayKeys = useMemo(() => (todayKey ? recentDayKeys(todayKey, SOLD_OUT_PAST_DAYS) : []), [todayKey]);
   // 처음에는 "오늘" 탭을 보여 줍니다. 고른 날짜가 범위를 벗어나면(자정 지남) 다시 오늘로 맞춥니다.
-  const [pickedDay, setPickedDay] = useState("");
+  // 카톡 품절 안내 링크(?day=YYYY-MM-DD, 2026-12-27)로 열면 그 날짜 탭부터 — 최근 7일 밖이면 오늘.
+  const location = useLocation();
+  const [pickedDay, setPickedDay] = useState(() => noticeDayParam(location.search));
   const selectedDay = pickedDay === "all" || dayKeys.includes(pickedDay) ? pickedDay : todayKey ?? "all";
   return (
     <PageFrame>

@@ -1,10 +1,20 @@
 // 격주 추천 상품(/pick) 카카오톡 링크 미리보기 페이지(2026-12-25).
 // 빌드 때 index.html → pick.html(머리글만 바꿈, scripts/pick-share-page.mjs) · vercel.json /pick → /pick.html · og 그림 1200×630.
+// 2026-12-27 품절 안내(/sold-out → sold-out.html) · 가격 변동 안내(/notices → notices.html)도 같은 방법(맨 아래 묶음).
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+  KAKAO_NOTICE_SITE,
+  PRICE_CHANGE_OG_IMAGE,
+  PRICE_CHANGE_SHARE_PATH,
+  SOLD_OUT_OG_IMAGE,
+  SOLD_OUT_SHARE_PATH,
+  priceChangeShareUrl,
+  soldOutShareUrl
+} from "@repo/shared/kakao-notices";
 import { PICK_GROUP_KEYS, PICK_GROUPS, PICK_PATH } from "@repo/shared/monthly-picks";
-import { PICK_SHARE, pickSharePage } from "../../scripts/pick-share-page.mjs";
+import { PICK_SHARE, PRICE_CHANGE_SHARE, SHARE_PAGES, SOLD_OUT_SHARE, pickSharePage } from "../../scripts/pick-share-page.mjs";
 
 const clientRoot = path.resolve(__dirname, "../..");
 const indexHtml = readFileSync(path.join(clientRoot, "index.html"), "utf8");
@@ -135,4 +145,103 @@ describe("격주 추천 상품 카카오톡 미리보기(pick.html)", () => {
     const viteConfig = readFileSync(path.join(clientRoot, "vite.config.ts"), "utf8");
     expect(viteConfig).toContain("pickSharePagePlugin(),");
   });
+});
+
+describe("품절·가격 변동 카톡 안내 미리보기(sold-out.html · notices.html, 2026-12-27)", () => {
+  const vercel = JSON.parse(readFileSync(path.resolve(clientRoot, "../../vercel.json"), "utf8")) as {
+    rewrites: Array<{ source: string; destination: string }>;
+  };
+  const appRoutes = readFileSync(path.join(clientRoot, "src/App.tsx"), "utf8");
+  const cases = [
+    {
+      name: "품절 안내",
+      share: SOLD_OUT_SHARE,
+      route: SOLD_OUT_SHARE_PATH,
+      file: "sold-out.html",
+      image: SOLD_OUT_OG_IMAGE,
+      jpg: "public/og-soldout.jpg",
+      shareUrl: soldOutShareUrl("2026-12-27")
+    },
+    {
+      name: "가격 변동 안내",
+      share: PRICE_CHANGE_SHARE,
+      route: PRICE_CHANGE_SHARE_PATH,
+      file: "notices.html",
+      image: PRICE_CHANGE_OG_IMAGE,
+      jpg: "public/og-price.jpg",
+      shareUrl: priceChangeShareUrl("2026-12-27")
+    }
+  ];
+
+  it("빌드가 만드는 페이지는 pick · sold-out · notices 셋(주소·파일 겹치지 않음)", () => {
+    expect(SHARE_PAGES.map((share) => share.file)).toEqual(["pick.html", "sold-out.html", "notices.html"]);
+    expect(new Set(SHARE_PAGES.map((share) => share.path)).size).toBe(SHARE_PAGES.length);
+    const viteConfig = readFileSync(path.join(clientRoot, "vite.config.ts"), "utf8");
+    expect(viteConfig).toContain("for (const share of SHARE_PAGES)");
+  });
+
+  for (const item of cases) {
+    describe(item.name, () => {
+      const page = pickSharePage(indexHtml, item.share);
+
+      it("주소·파일·그림 주소가 공용 규칙(카톡 글의 링크·관리자 미리보기 그림)과 같다", () => {
+        expect(item.share.path).toBe(item.route);
+        expect(item.share.file).toBe(item.file);
+        expect(item.share.url).toBe(`${KAKAO_NOTICE_SITE}${item.route}`);
+        // 그림을 바꿔 ?v=를 올리면 두 곳을 함께 올려야 합니다(카톡 미리보기 그림 = 관리자 화면 미리보기 그림)
+        expect(item.share.image).toBe(`${KAKAO_NOTICE_SITE}${item.image}`);
+        expect(item.share.image).toMatch(/^https:\/\/doogofood\.site\/og-[a-z]+\.jpg\?v=\d+$/);
+        expect(item.shareUrl).toBe(`${item.share.url}?day=2026-12-27`);
+        expect(appRoutes).toContain(`<Route path="${item.route}"`);
+      });
+
+      it("머리글을 모두 바꾼다 — 제목·설명·주소·og·트위터(그림 1200×630), 나머지 og 칸은 그대로", () => {
+        expect(page.missing).toEqual([]);
+        expect(page.html).toContain(`<title>${item.share.title}</title>`);
+        expect(metaContent(page.html, "name", "description")).toBe(item.share.description);
+        expect(page.html).toContain(`<link rel="canonical" href="${item.share.url}"`);
+        expect(metaContent(page.html, "property", "og:title")).toBe(item.share.title);
+        expect(metaContent(page.html, "property", "og:description")).toBe(item.share.description);
+        expect(metaContent(page.html, "property", "og:image")).toBe(item.share.image);
+        expect(metaContent(page.html, "property", "og:image:secure_url")).toBe(item.share.image);
+        expect(metaContent(page.html, "property", "og:image:width")).toBe("1200");
+        expect(metaContent(page.html, "property", "og:image:height")).toBe("630");
+        expect(metaContent(page.html, "property", "og:image:alt")).toBe(item.share.imageAlt);
+        expect(metaContent(page.html, "name", "twitter:title")).toBe(item.share.title);
+        expect(metaContent(page.html, "name", "twitter:description")).toBe(item.share.description);
+        expect(metaContent(page.html, "name", "twitter:image")).toBe(item.share.image);
+        for (const key of ["og:type", "og:site_name", "og:locale", "og:image:type"]) {
+          expect(metaContent(page.html, "property", key), key).toBe(metaContent(indexHtml, "property", key));
+        }
+      });
+
+      it("og:url은 뺀다(날짜 ?day=를 그대로 열게) · 본문·스크립트는 index.html과 같다", () => {
+        expect(page.html).not.toContain('property="og:url"');
+        const body = (html: string) => html.slice(html.indexOf("<body"));
+        expect(body(page.html)).toBe(body(indexHtml));
+        const scripts = (html: string) => html.match(/<script\b/g)?.length ?? 0;
+        expect(scripts(page.html)).toBe(scripts(indexHtml));
+        expect(page.html.split("\n").length).toBe(indexHtml.split("\n").length - 1);
+      });
+
+      it("설명·그림 설명에는 가격·날짜·회원 잠금을 넣지 않는다(빌드 때 고정 — 날짜는 링크 ?day=, 잠금은 관리자가 켜고 끔)", () => {
+        for (const text of [item.share.title, item.share.description, item.share.imageAlt]) {
+          expect(text).not.toMatch(/\d+원|\d{4}-\d{2}-\d{2}|회원|로그인/);
+        }
+      });
+
+      it("og 그림은 1200×630 JPEG · 300KB 아래", () => {
+        const bytes = readFileSync(path.join(clientRoot, item.jpg));
+        expect(jpegSize(bytes)).toEqual({ width: item.share.imageWidth, height: item.share.imageHeight });
+        expect(bytes.length).toBeLessThan(300 * 1024);
+      });
+
+      it("vercel.json이 주소를 그 파일로 보낸다(전체 화면 규칙보다 먼저)", () => {
+        const rule = vercel.rewrites.findIndex((entry) => entry.source === item.route && entry.destination === `/${item.file}`);
+        const catchAll = vercel.rewrites.findIndex((entry) => entry.destination === "/index.html");
+        expect(rule).toBeGreaterThanOrEqual(0);
+        expect(catchAll).toBeGreaterThan(rule);
+      });
+    });
+  }
 });
