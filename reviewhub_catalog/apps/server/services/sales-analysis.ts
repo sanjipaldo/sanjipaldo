@@ -15,12 +15,20 @@ import {
   clampAnalysisRange,
   isAnalysisUnit,
   listBuckets,
+  monthlySalesThrough,
+  monthlySalesTotalSpans,
+  monthlySalesYears,
+  pickMonthlySalesYear,
+  planMonthlySales,
   rangeCompareSpans,
   sumDaily,
   type AnalysisBucket,
   type AnalysisMetrics,
   type AnalysisSnapshot,
-  type AnalysisUnit
+  type AnalysisUnit,
+  type MonthlySalesCoverage,
+  type MonthlySalesRow,
+  type MonthlySalesView
 } from "@repo/shared/sales-analysis";
 import { isDateKey, seoulDateKey } from "@repo/shared/supplier-portal";
 import { getDb } from "../_core/db";
@@ -304,6 +312,69 @@ export async function getSalesAnalysis(input: { unit?: string | null; from?: str
       },
       snapshots: { current, previous },
       catalog: { visible: num(visibleRows[0]?.count), soldVisible: num(soldRows[0]?.count) }
+    };
+  });
+}
+
+// 판매 현황 '월별 매출'(2026-12-28 관리자 요청 "여기에 월별로 매출표가 나왔으면 좋겠어. 월별로 증가 추이를 보기 위함이니까, 년도 / 월별로 그래프(바) 형태로"):
+// 고른 해 1월~12월 순매출(판매 현황 판매 금액과 같은 실매출 — basisSql + 취소·반품 규칙 고칠 값)과 전월·작년 같은 달.
+// 지금 달은 지금까지 날짜만큼끼리(12월 1~28일 ↔ 11월 1~28일 · 작년 12월 1~28일), 마지막 주문 동기화 뒤 날짜는 0원이 아니라 '아직 안 불러옴'.
+// 날짜별 금액은 작년 1월 1일 ~ 센 마지막 날을 한 번만 읽습니다(매출 분석 전체 계산보다 가벼움). 읽기만 합니다.
+export async function getSalesMonthly(input: { year?: string | null }): Promise<MonthlySalesView> {
+  return guarded(async () => {
+    const db = getDb();
+    const today = seoulDateKey();
+    const [{ basis, stored }, withCs, sync, coverageRows] = await Promise.all([
+      getSalesBasis(),
+      salesCsColumnsReady(),
+      getSalesSyncState(),
+      db.select({ first: sql<string | null>`min(${L.saleDate})`, last: sql<string | null>`max(${L.saleDate})` }).from(L)
+    ]);
+    const first = coverageRows[0]?.first ?? null;
+    const last = coverageRows[0]?.last ?? null;
+    const syncedThrough = sync?.end && isDateKey(sync.end) ? sync.end : last;
+    const through = monthlySalesThrough(today, syncedThrough);
+    const years = monthlySalesYears(first, today);
+    const year = pickMonthlySalesYear(input.year ?? null, years);
+    const plan = planMonthlySales({ year, today, through, first });
+    const totalSpans = monthlySalesTotalSpans(year, through, first);
+
+    const from = `${year - 1}-01-01`;
+    const yearEnd = `${year}-12-31`;
+    const to = through < yearEnd ? through : yearEnd;
+    let daily = new Map<string, AnalysisMetrics>();
+    if (first !== null && from <= to) {
+      const deltas = await salesCsDeltas(basis, csRuleOf(stored), withCs, from, to);
+      daily = await dailyMetrics(basisSql(basis, withCs), deltas, from, to);
+    }
+    const sumOf = (span: Span | null, coverage: MonthlySalesCoverage) => (span && coverage !== "none" ? sumDaily(daily, span.start, span.end) : null);
+
+    const rows: MonthlySalesRow[] = plan.map((row) => {
+      const counted = row.state === "done" || row.state === "partial";
+      return {
+        ...row,
+        metrics: counted ? sumOf({ start: row.start, end: row.end }, row.coverage) : null,
+        previous: counted ? sumOf(row.previousSpan, row.previousCoverage) : null,
+        lastYear: counted ? sumOf(row.lastYearSpan, row.lastYearCoverage) : null
+      };
+    });
+    return {
+      year,
+      years,
+      today,
+      through,
+      hasData: first !== null,
+      coverage: { first, last, syncedThrough },
+      basisText: describeSalesBasis(basis),
+      rows,
+      total: {
+        current: sumOf(totalSpans.currentSpan, totalSpans.currentCoverage),
+        currentSpan: totalSpans.currentSpan,
+        currentCoverage: totalSpans.currentCoverage,
+        lastYear: sumOf(totalSpans.lastYearSpan, totalSpans.lastYearCoverage),
+        lastYearSpan: totalSpans.lastYearSpan,
+        lastYearCoverage: totalSpans.lastYearCoverage
+      }
     };
   });
 }

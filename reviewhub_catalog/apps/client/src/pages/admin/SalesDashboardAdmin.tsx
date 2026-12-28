@@ -9,6 +9,7 @@ import { apiFetch } from "@/lib/api";
 import { SalesSyncCard, readData, won } from "./sales-admin-shared";
 import { BuyerRankList, CategoryRankList, DailySalesChart, ProfitBreakdownCards, SalesKpiCards, SupplierRankList, TodayTopCard, TopProductsTable, salesRangeFor, type SalesPreset, type SalesSummary } from "./sales-widgets";
 import { BaljuoraOfficialPanel } from "./BaljuoraOfficialPanel";
+import { SalesMonthlyCard } from "./sales-monthly";
 import "./sales-admin.css";
 import { Icon3D } from "@/components/icon3d/Icon3D";
 
@@ -73,6 +74,8 @@ export function SalesDashboardAdmin() {
           {summary.basisText && <p className="sa-basis-note">판매 금액·주문 계산 기준: {summary.basisText} (발주오라 대시보드와 같은 기준)</p>}
           <ProfitBreakdownCards summary={summary} />
           {summary.pending.count > 0 && <p className="sa-notice"><Info size={15} aria-hidden="true" /><span>주문대기(입금 전) {summary.pending.count.toLocaleString("ko-KR")}줄 · {won(summary.pending.amount)}은 매출에서 뺐어요. 입금되면 다음 불러오기 때 들어옵니다.</span></p>}
+          {/* 월별 매출 막대(2026-12-28): 위 기간 버튼과 따로 — 연도를 골라 1월~12월 */}
+          <SalesMonthlyCard stamp={officialStamp} />
 
           <div className="sa-grid-2">
             <TodayTopCard summary={summary} />

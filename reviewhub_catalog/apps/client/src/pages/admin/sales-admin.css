@@ -17,6 +17,13 @@
 .sa-foot { margin: 12px 2px 0; color: var(--w-mute, #868685); font-size: 12px; line-height: 1.6; }
 .sa-dim { opacity: .55; transition: opacity .15s; }
 .sa-stack { display: grid; gap: 16px; min-width: 0; }
+/* 칸(그리드 항목)이 표 폭(상품 TOP 10 표 880px)만큼 넓어지지 않게 — 태블릿(721~963px)·작은 노트북(1051~1219px)에서 오른쪽이 잘리던 것.
+   표는 카드 안에서 가로로 밀어 봐요(공급사 정산 .ssa-page와 같은 규칙, 2026-12-28 월별 매출 칸을 넣으며) */
+.sa-stack > * { min-width: 0; }
+/* 그래서 칸이 화면 폭에 맞춰지면 판매 현황 숫자 카드 4칸에는 큰 금액(28px)이 다 들어가지 않아요 — 1199px 이하는 2칸씩(휴대폰과 같음, 수익 카드는 1050px 아래 2칸) */
+@media (max-width: 1199px) {
+  .sa-stack > .sales-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* 판매·매출처 불러오기 카드 */
 .sa-sync-card { display: grid; gap: 14px; border-color: #cfe9d9; background: linear-gradient(135deg, #f6fcf8, #fff 62%); }

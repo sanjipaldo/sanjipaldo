@@ -59,7 +59,7 @@ import {
   updateSettlementLedgerMode
 } from "../services/baljuora-sales";
 import { BUYER_OVERRIDE_FIELDS } from "@repo/shared/baljuora-sales";
-import { getSalesAnalysis } from "../services/sales-analysis";
+import { getSalesAnalysis, getSalesMonthly } from "../services/sales-analysis";
 import { SUPPLIER_SETTLEMENT_STATUSES } from "@repo/shared/supplier-portal";
 import { BANK_ACCOUNT_LIMITS, invoiceFileName } from "@repo/shared/supplier-invoice";
 import { getSupplierInvoice, saveSupplierBankAccount } from "../services/supplier-invoice";
@@ -577,6 +577,16 @@ baljuoraRouter.get("/admin/sales/analysis", adminRoute, async (c) => {
   try {
     c.header("Cache-Control", "no-store");
     return c.json(apiSuccess(await getSalesAnalysis({ unit: c.req.query("unit") ?? null, from: c.req.query("from") ?? null, to: c.req.query("to") ?? null, lite: c.req.query("lite") === "1" })));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 판매 현황 '월별 매출'(2026-12-28): 고른 해 1~12월 순매출 · 전월 · 작년 같은 달(지금 달은 같은 날짜만큼). 관리자만 · 읽기만 합니다.
+baljuoraRouter.get("/admin/sales/monthly", adminRoute, async (c) => {
+  try {
+    c.header("Cache-Control", "no-store");
+    return c.json(apiSuccess(await getSalesMonthly({ year: c.req.query("year") ?? null })));
   } catch (error) {
     return errorResponse(c, error);
   }

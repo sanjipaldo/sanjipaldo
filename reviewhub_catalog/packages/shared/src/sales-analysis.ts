@@ -367,3 +367,137 @@ export function analysisHints(input: {
   }
   return hints;
 }
+
+// ── 판매 현황 '월별 매출'(2026-12-28) ─────────────────────────────
+// 관리자 요청 "여기에 월별로 매출표가 나왔으면 좋겠어. 월별로 증가 추이를 보기 위함이니까, 년도 / 월별로 그래프(바) 형태로":
+// 고른 해의 1월~12월 칸마다 순매출(판매 현황 판매 금액과 같은 실매출)과 전월·작년 같은 달. 지금 달은 지금까지 날짜만큼끼리 견줍니다.
+
+/** 한 해에 고를 수 있는 연도 수(올해부터 거꾸로) */
+export const MONTHLY_SALES_MAX_YEARS = 10;
+/**
+ * 달 칸 상태: done = 다 지난 달 · partial = 지금 달(또는 마지막 주문 동기화가 달 중간까지) ·
+ * pending = 마지막 주문 동기화 뒤라 아직 안 불러온 달(0원이 아님) · future = 아직 안 온 달
+ */
+export type MonthlySalesState = "done" | "partial" | "pending" | "future";
+/** 견줄 기간의 자료: full = 다 있음 · partial = 첫 판매 줄이 그 기간 중간 · none = 자료 전(모름) */
+export type MonthlySalesCoverage = "full" | "partial" | "none";
+
+export type MonthlySalesRow = {
+  /** "YYYY-MM" */
+  key: string;
+  /** 1~12 */
+  month: number;
+  /** 그 달 1일 */
+  start: string;
+  /** 센 마지막 날(다 지난 달 = 말일 · 지금 달 = 마지막으로 불러온 날) */
+  end: string;
+  state: MonthlySalesState;
+  coverage: MonthlySalesCoverage;
+  /** 센 달만(자료 전·아직 안 불러옴·안 온 달은 null) */
+  metrics: AnalysisMetrics | null;
+  /** 전월(지금 달은 전월 같은 날짜만큼) */
+  previous: AnalysisMetrics | null;
+  previousSpan: Span;
+  previousCoverage: MonthlySalesCoverage;
+  /** 작년 같은 달(지금 달은 작년 같은 날짜만큼) */
+  lastYear: AnalysisMetrics | null;
+  lastYearSpan: Span;
+  lastYearCoverage: MonthlySalesCoverage;
+};
+
+export type MonthlySalesView = {
+  year: number;
+  /** 고를 수 있는 연도(올해부터 거꾸로, 첫 판매 줄이 있는 해까지) */
+  years: number[];
+  today: string;
+  /** 센 마지막 날(오늘·마지막 주문 동기화 날 중 이른 날) */
+  through: string;
+  hasData: boolean;
+  coverage: { first: string | null; last: string | null; syncedThrough: string | null };
+  basisText: string;
+  rows: MonthlySalesRow[];
+  /** 고른 해 1월 1일 ~ 센 마지막 날 합계 · 작년 같은 기간 */
+  total: {
+    current: AnalysisMetrics | null;
+    currentSpan: Span | null;
+    currentCoverage: MonthlySalesCoverage;
+    lastYear: AnalysisMetrics | null;
+    lastYearSpan: Span | null;
+    lastYearCoverage: MonthlySalesCoverage;
+  };
+};
+
+export type MonthlySalesPlanRow = Omit<MonthlySalesRow, "metrics" | "previous" | "lastYear">;
+
+function monthlyCoverageOf(span: Span, first: string | null): MonthlySalesCoverage {
+  if (first === null || span.end < first) return "none";
+  return span.start < first ? "partial" : "full";
+}
+
+/** 고를 수 있는 연도: 올해부터 첫 판매 줄이 있는 해까지(최대 10개) — 자료가 없으면 올해만 */
+export function monthlySalesYears(first: string | null, today: string): number[] {
+  const thisYear = Number(today.slice(0, 4));
+  const firstYear = first ? Number(first.slice(0, 4)) : thisYear;
+  const oldest = Math.max(Math.min(firstYear, thisYear), thisYear - (MONTHLY_SALES_MAX_YEARS - 1));
+  const years: number[] = [];
+  for (let year = thisYear; year >= oldest; year -= 1) years.push(year);
+  return years;
+}
+
+/** 주소의 year: 숫자 4자리이고 고를 수 있는 해일 때만, 아니면 올해(맨 앞) */
+export function pickMonthlySalesYear(value: unknown, years: number[]): number {
+  const year = typeof value === "number" ? value : typeof value === "string" && /^\d{4}$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+  return years.includes(year) ? year : years[0];
+}
+
+/** 센 마지막 날: 오늘과 마지막 주문 동기화가 읽은 날(없으면 마지막 판매 줄 날) 중 이른 날 */
+export function monthlySalesThrough(today: string, syncedThrough: string | null) {
+  return syncedThrough && syncedThrough < today ? syncedThrough : today;
+}
+
+/** 고른 해 12달 칸의 날짜·상태·견줄 기간(금액은 서버가 날짜별 금액으로 채움) */
+export function planMonthlySales(input: { year: number; today: string; through: string; first: string | null }): MonthlySalesPlanRow[] {
+  const rows: MonthlySalesPlanRow[] = [];
+  for (let month = 1; month <= 12; month += 1) {
+    const key = `${input.year}-${String(month).padStart(2, "0")}`;
+    const bounds = monthRange(key);
+    let state: MonthlySalesState;
+    let end = bounds.end;
+    if (bounds.start > input.today) state = "future";
+    else if (bounds.start > input.through) state = "pending";
+    else {
+      end = bounds.end > input.through ? input.through : bounds.end;
+      state = end < bounds.end ? "partial" : "done";
+    }
+    const spans = bucketCompareSpans({ key, start: bounds.start, end, partial: state === "partial" }, "month");
+    const counted = state === "done" || state === "partial";
+    rows.push({
+      key,
+      month,
+      start: bounds.start,
+      end,
+      state,
+      coverage: counted ? monthlyCoverageOf({ start: bounds.start, end }, input.first) : "none",
+      previousSpan: spans.previous,
+      previousCoverage: counted ? monthlyCoverageOf(spans.previous, input.first) : "none",
+      lastYearSpan: spans.lastYear,
+      lastYearCoverage: counted ? monthlyCoverageOf(spans.lastYear, input.first) : "none"
+    });
+  }
+  return rows;
+}
+
+/** 고른 해 합계 기간(1월 1일 ~ 센 마지막 날)과 작년 같은 기간 — 고른 해가 센 마지막 날보다 뒤면 null */
+export function monthlySalesTotalSpans(year: number, through: string, first: string | null) {
+  const start = `${year}-01-01`;
+  const yearEnd = `${year}-12-31`;
+  if (through < start) return { currentSpan: null, currentCoverage: "none" as MonthlySalesCoverage, lastYearSpan: null, lastYearCoverage: "none" as MonthlySalesCoverage };
+  const end = through < yearEnd ? through : yearEnd;
+  const lastYearSpan = { start: shiftMonths(start, -12), end: shiftMonths(end, -12) };
+  return {
+    currentSpan: { start, end },
+    currentCoverage: monthlyCoverageOf({ start, end }, first),
+    lastYearSpan,
+    lastYearCoverage: monthlyCoverageOf(lastYearSpan, first)
+  };
+}
