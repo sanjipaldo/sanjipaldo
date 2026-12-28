@@ -1,0 +1,119 @@
+/* 카톡 상품 안내 이미지(2026-12-28): 관리자 공지·팝업 > '품절·가격 카톡'의 ③ 칸(KakaoCardnews.tsx).
+   카드 틀·칩·스위치·입력 칸은 같은 화면이 이미 쓰는 .spa-*(site-popups-admin.css) · .mpa-share-*(monthly-picks-admin.css) ·
+   .kna-*(kakao-notices-admin.css)를 그대로 쓰고, 여기에는 이 칸만의 자리(미리보기 격자 · 진행 막대 · 이미지 설정 · 크게 보기)만 둡니다.
+   컨테이너 쿼리·그라데이션·흐림 효과 없이 화면 폭(@media)으로만 바꿉니다. 다크 모드는 PostCSS 플러그인이 만듭니다. */
+
+.kcn-card { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.kcn-card > .card-heading { margin-bottom: 4px; }
+
+/* 맨 위: 이미지 장수·칩 · 제목 | 격주 인기 TOP 10 넣기 */
+.kcn-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); align-items: start; gap: 14px 20px; }
+.kcn-counts { gap: 6px; }
+.spa-chip.kcn-chip-picks { color: #8a5a00; background: #fff1cc; }
+.kcn-picks { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; min-width: 0; padding: 12px; border: 1px solid var(--w-line, #d8dcd4); border-radius: 14px; background: var(--w-soft-2, #f7f8f5); }
+.kcn-picks .spa-switch { max-width: 100%; }
+.kcn-picks small { color: var(--w-mute, #6b6d69); font-size: 12.5px; font-weight: 600; line-height: 1.5; }
+.kcn-picks .spa-switch:has(input:disabled) { opacity: .55; cursor: default; }
+.kcn-picks .spa-switch input:disabled { cursor: default; }
+
+/* 안내 줄 · 버튼 줄 · 보내는 방법 */
+.kcn-note { line-height: 1.55; }
+.kcn-actions .primary-action:disabled, .kcn-actions .outline-button:disabled { opacity: .5; cursor: default; }
+.kcn-howto { margin: -6px 0 0; color: var(--w-mute, #6b6d69); font-size: 13px; font-weight: 600; line-height: 1.55; }
+
+/* 이미지 만드는 중 */
+.kcn-progress { display: flex; flex-direction: column; gap: 7px; color: var(--w-body, #454745); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kcn-progress-bar { overflow: hidden; height: 6px; border-radius: 999px; background: var(--w-soft-2, #eceee9); }
+.kcn-progress-bar > i { display: block; height: 100%; border-radius: inherit; background: #4b9a2f; transition: width .2s ease; }
+
+/* 미리보기 격자: PC 4칸(아주 넓으면 5칸) · 태블릿 3칸 · 휴대폰 2칸 — 이미지는 1080×1440(3:4) */
+.kcn-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 12px; margin: 0; padding: 0; list-style: none; transition: opacity .15s ease; }
+.kcn-grid.is-stale { opacity: .55; }
+.kcn-tile { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.kcn-thumb { display: block; width: 100%; aspect-ratio: 3 / 4; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--w-line, #d8dcd4); border-radius: 12px; background: var(--w-soft-2, #f1f3ee); cursor: zoom-in; }
+.kcn-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+button.kcn-thumb:hover { border-color: var(--w-positive-deep, #054d28); }
+button.kcn-thumb:focus-visible { outline: 3px solid rgba(159, 232, 112, .75); outline-offset: 2px; }
+.kcn-tile.is-waiting .kcn-thumb { display: grid; place-items: center; border-style: dashed; color: var(--w-mute, #6b6d69); font-size: 12.5px; font-weight: 700; cursor: default; animation: kcn-wait 1.4s ease-in-out infinite; }
+@keyframes kcn-wait { 50% { opacity: .55; } }
+.kcn-tile-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; min-height: 34px; }
+.kcn-tile-label { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.kcn-tile-label b { color: var(--w-ink, #0e0f0c); font-size: 12.5px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.3; }
+.kcn-tile-label span { overflow: hidden; color: var(--w-mute, #6b6d69); font-size: 12px; font-weight: 700; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
+.kcn-save { flex: 0 0 auto; }
+
+/* 이미지 설정(접었다 펴기) — 모든 관리자가 같이 쓰는 설정 */
+.kcn-settings { border: 1px solid var(--w-line, #d8dcd4); border-radius: 14px; background: var(--w-canvas, #fff); }
+.kcn-settings-toggle { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; margin: 0; padding: 12px 14px; border: 0; border-radius: 14px; color: var(--w-ink, #0e0f0c); background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.kcn-settings-toggle:focus-visible { outline: 3px solid rgba(159, 232, 112, .75); outline-offset: 2px; }
+.kcn-settings.is-open .kcn-settings-toggle { border-bottom: 1px solid var(--w-line, #d8dcd4); border-radius: 14px 14px 0 0; }
+.kcn-settings-title { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
+.kcn-settings-title strong { font-size: 15px; font-weight: 850; line-height: 1.35; }
+.kcn-settings-title small { color: var(--w-mute, #6b6d69); font-size: 12.5px; font-weight: 600; line-height: 1.45; }
+.kcn-settings-toggle .spa-status { flex: 0 0 auto; }
+.kcn-settings-chevron { flex: 0 0 auto; color: var(--w-mute, #6b6d69); transition: transform .15s ease; }
+.kcn-settings.is-open .kcn-settings-chevron { transform: rotate(180deg); }
+.kcn-settings-panel { display: flex; flex-direction: column; gap: 16px; padding: 14px; }
+.kcn-settings-lead { margin: 0; color: var(--w-body, #454745); font-size: 13px; font-weight: 600; line-height: 1.55; }
+.kcn-field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 34px 10px 12px;
+  border: 1px solid var(--w-line, #e5e7e1);
+  border-radius: 12px;
+  color: var(--w-ink, #0e0f0c);
+  background: var(--w-canvas, #fff);
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+}
+.kcn-field select:focus { border-color: var(--w-ink, #0e0f0c); outline: none; box-shadow: 0 0 0 3px rgba(159, 232, 112, .45); }
+.kcn-field-count { margin-left: 6px; color: var(--w-mute, #6b6d69); font-size: 12px; font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kcn-field .kcn-switch { align-self: flex-start; max-width: 100%; }
+.kcn-options { max-height: 280px; overflow: auto; padding: 3px; }
+.kcn-excluded { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.kcn-excluded li { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 32px; padding: 3px 4px 3px 11px; border: 1px solid var(--w-line, #d8dcd4); border-radius: 999px; color: var(--w-ink, #0e0f0c); background: var(--w-soft-2, #f1f3ee); font-size: 13px; font-weight: 700; }
+.kcn-excluded li > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.kcn-excluded li > button { display: inline-grid; flex: 0 0 auto; place-items: center; width: 26px; height: 26px; margin: 0; padding: 0; border: 0; border-radius: 999px; color: var(--w-body, #454745); background: transparent; cursor: pointer; }
+.kcn-excluded li > button:hover { background: var(--w-line, #d8dcd4); }
+.kcn-excluded li > button:focus-visible { outline: 2px solid var(--w-positive-deep, #054d28); outline-offset: 1px; }
+.kcn-settings-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding-top: 14px; border-top: 1px dashed var(--w-line, #d8dcd4); }
+.kcn-saved-at { color: var(--w-mute, #6b6d69); font-size: 12.5px; font-weight: 600; line-height: 1.5; }
+.kcn-settings-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.kcn-settings-buttons .primary-action, .kcn-settings-buttons .outline-button { min-height: 42px; padding: 0 16px; font-size: 13.5px; }
+.kcn-settings-buttons .primary-action:disabled, .kcn-settings-buttons .outline-button:disabled { opacity: .45; cursor: default; }
+
+/* 크게 보기(관리자 팝업 틀 — 화면 맨 위에 따로 그려져 .sa-page 버튼 모양이 닿지 않아 여기서 정함) */
+.asm-dialog.kcn-viewer .asm-body { display: flex; justify-content: center; }
+.kcn-viewer-image { display: block; width: auto; max-width: 100%; height: auto; max-height: calc(100vh - 230px); max-height: calc(100dvh - 230px); margin: 0 auto; border: 1px solid var(--w-line, #d8dcd4); border-radius: 12px; background: #fff; }
+.asm-dialog.kcn-viewer .outline-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 16px; border: 1px solid var(--w-ink, #0e0f0c); border-radius: 999px; color: var(--w-ink, #0e0f0c); background: #fff; font-size: 13.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.asm-dialog.kcn-viewer .primary-action { min-height: 42px; padding: 0 16px; font-size: 13.5px; }
+.asm-dialog.kcn-viewer .outline-button:disabled, .asm-dialog.kcn-viewer .primary-action:disabled { opacity: .4; cursor: default; }
+
+@media (min-width: 1600px) {
+  .kcn-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+@media (max-width: 1060px) {
+  .kcn-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 720px) {
+  .kcn-card { gap: 12px; }
+  .kcn-top { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .kcn-howto { margin-top: -4px; font-size: 12.5px; }
+  .kcn-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }
+  .kcn-settings-toggle { padding: 12px; }
+  .kcn-settings-panel { padding: 12px; }
+  .kcn-options { max-height: 240px; }
+  .kcn-excluded li > button { width: 30px; height: 30px; }
+  .kcn-settings-foot { flex-direction: column; align-items: stretch; }
+  .kcn-settings-buttons > * { flex: 1 1 0; justify-content: center; }
+  .kcn-viewer-image { width: 100%; max-height: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kcn-tile.is-waiting .kcn-thumb { animation: none; }
+  .kcn-grid, .kcn-progress-bar > i, .kcn-settings-chevron { transition: none; }
+}

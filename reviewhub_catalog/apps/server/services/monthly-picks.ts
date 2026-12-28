@@ -24,10 +24,12 @@ import {
   isPickGroupKey,
   isPickIssueId,
   normalizePickIssueInput,
+  pickDayText,
   pickDeliveryOf,
   pickGroupOfCategory,
   pickIssueIdOf,
   pickReasonLabel,
+  pickRoundPeriodText,
   pickSubtitleOf,
   type PickAdminView,
   type PickCandidate,
@@ -42,6 +44,7 @@ import {
   type PublicPicksView
 } from "@repo/shared/monthly-picks";
 import { isMonthInSeason, seasonApplies, supplyStatus, type SupplyStatus } from "@repo/shared/supply-status";
+import { cardnewsPicksAnchor, type CardnewsPicks } from "@repo/shared/kakao-cardnews";
 import { seoulDateKey } from "@repo/shared/supplier-portal";
 import type { AutoOrderStat } from "@repo/shared/auto-display-order";
 import { autoOrderPeriod, loadProductSalesStats } from "./auto-display-order";
@@ -501,6 +504,29 @@ function assemble(context: PickContext, picks: Array<{ card: PickCard; productId
   };
 }
 
+type ChosenPick = { card: PickCard; productId: string; group: PickGroupKey; note: string };
+
+/** 회차 상품(공개 단가표에 없는 상품 뺌 · 지금 카테고리 묶음 · 묶음마다 TOP 10) → 보여 줄 상품이 없으면 최근 2주 판매로 고른 자동 추천 */
+function picksOf(issue: PickIssue | null, context: PickContext): { mode: "issue" | "auto"; picks: ChosenPick[] } {
+  const picks: ChosenPick[] = [];
+  if (issue) {
+    for (const item of issue.items) {
+      const card = context.byProduct.get(item.productId);
+      if (!card || picks.some((pick) => pick.card === card)) continue;
+      // 묶음은 지금 카테고리로(2026-12-26 세 번째 — 예전 회차의 '가공·건강식품' 상품이 가공식품 / 건강식품으로 나뉨) · 묶음마다 TOP 10까지
+      const group = card.pickGroup ?? item.group;
+      if (picks.filter((pick) => pick.group === group).length >= PICK_PER_GROUP) continue;
+      picks.push({ card, productId: item.productId, group, note: item.note });
+    }
+  }
+  if (issue && picks.length > 0) return { mode: "issue", picks };
+  const auto: ChosenPick[] = [];
+  for (const groupKey of PICK_GROUP_KEYS) {
+    for (const card of autoPicks(context, groupKey)) auto.push({ card, productId: card.rep.id, group: groupKey, note: "" });
+  }
+  return { mode: "auto", picks: auto };
+}
+
 /**
  * 공개 화면 응답. set이 있으면 그 회차(게시한 것만, preview면 게시 전도 — 카톡으로 보낸 주소는 기간이 지나도 늘 그 회차) → 없으면
  * 오늘이 든 게시 회차(시작 월요일 ~ 다음 주 일요일, 앞날 회차는 그 월요일부터) → 그것도 없으면 최근 2주 판매로 고른 자동 추천.
@@ -519,24 +545,7 @@ export async function getPublicPicks(options: { set?: string | null; preview?: b
     else fallback = true;
   }
   if (!issue) issue = activePickRound(issues, today);
-  const picks: Array<{ card: PickCard; productId: string; group: PickGroupKey; note: string }> = [];
-  if (issue) {
-    for (const item of issue.items) {
-      const card = context.byProduct.get(item.productId);
-      if (!card || picks.some((pick) => pick.card === card)) continue;
-      // 묶음은 지금 카테고리로(2026-12-26 세 번째 — 예전 회차의 '가공·건강식품' 상품이 가공식품 / 건강식품으로 나뉨) · 묶음마다 TOP 10까지
-      const group = card.pickGroup ?? item.group;
-      if (picks.filter((pick) => pick.group === group).length >= PICK_PER_GROUP) continue;
-      picks.push({ card, productId: item.productId, group, note: item.note });
-    }
-  }
-  const mode: "issue" | "auto" = issue && picks.length > 0 ? "issue" : "auto";
-  if (mode === "auto") {
-    picks.length = 0;
-    for (const groupKey of PICK_GROUP_KEYS) {
-      for (const card of autoPicks(context, groupKey)) picks.push({ card, productId: card.rep.id, group: groupKey, note: "" });
-    }
-  }
+  const { mode, picks } = picksOf(issue, context);
   const parts = assemble(context, picks);
   const shown = mode === "issue" ? issue : null;
   return {
@@ -554,6 +563,43 @@ export async function getPublicPicks(options: { set?: string | null; preview?: b
     shippingPolicies: parts.shippingPolicies,
     // '지난 추천'은 시작한 게시 회차만(앞날 회차는 그 월요일부터)
     issues: issues.filter((item) => item.published && item.id <= today).slice(0, PICK_RECENT_ISSUES).map(summaryOf)
+  };
+}
+
+/**
+ * 카톡 상품 안내 이미지(2026-12-28, 관리자 공지·팝업 > '품절·가격 카톡')의 격주 TOP 10 — 공개 /pick 메뉴와 같은 상품(오늘이 든 게시 회차 →
+ * 없으면 자동 추천). 가격은 공개 단가표의 수강생 단가(없으면 일반공급가 · 옵션이 여럿이면 판매중 옵션 중 가장 낮은 값부터), 원가는 넣지 않습니다.
+ * anchor = TOP 10을 넣는 격주 월요일의 기준(cardnewsPicksAnchor).
+ */
+export async function getPickBriefs(now = Date.now()): Promise<CardnewsPicks> {
+  const today = pickIssueIdOf(new Date(now));
+  const [issues, context] = await Promise.all([cachedIssues(now), loadContext(now)]);
+  const issue = activePickRound(issues, today);
+  const { mode, picks } = picksOf(issue, context);
+  const groups = PICK_GROUP_KEYS.map((key) => ({
+    key,
+    label: PICK_GROUPS[key].label,
+    items: picks.filter((pick) => pick.group === key).map((pick, at) => ({
+      rank: at + 1,
+      productId: pick.productId,
+      categoryId: pick.card.categoryId || null,
+      name: pick.card.name,
+      imageUrl: pick.card.imageUrl,
+      price: studentPrice(pick.card.basis),
+      optionCount: pick.card.options.length,
+      delivery: pick.card.delivery,
+      status: pick.card.status,
+      reasons: reasonsOf(pick.card, context.month).map((reason) => reason.label)
+    }))
+  }));
+  const shown = mode === "issue" ? issue : null;
+  const idOf = (day: string) => day.replace(/-/g, "");
+  return {
+    mode,
+    roundId: shown?.id ?? null,
+    period: shown ? pickRoundPeriodText(shown.id) : `${pickDayText(idOf(context.stats.twoWeekFrom))} ~ ${pickDayText(idOf(context.stats.today))}`,
+    anchor: cardnewsPicksAnchor(issues, today),
+    groups
   };
 }
 

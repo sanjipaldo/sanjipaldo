@@ -371,10 +371,21 @@ export type PickAdminView = {
   membersOnly?: boolean;
 };
 
+/** 카톡 글에 묶음마다 보여 줄 상품 수(2026-12-28 관리자 요청 "카톡에는 3개씩만, 그 밑은 점점으로 링크 더보기로 유도") */
+export const PICK_SHARE_SHOW = 3;
+
+/** 카톡 글에서 묶음 3위 밑 줄 — "… 4~10위는 아래 링크에서 더보기"(넷째만 남으면 "… 4위는 …") */
+export function pickShareMoreLine(total: number, shown = PICK_SHARE_SHOW) {
+  if (total <= shown) return null;
+  const from = shown + 1;
+  return `… ${from === total ? `${from}위` : `${from}~${total}위`}는 아래 링크에서 더보기`;
+}
+
 /**
  * 카톡 단톡방에 붙여 넣을 글(상품 이름 + 링크). period = 회차 기간("12.28(월) ~ 1.10(일)") 또는 오늘("12.25(금)"), names는 묶음 순서대로.
- * 묶음 머리는 "■ 농·축·수산물 TOP 10"(고른 수 그대로 — 예전 3개 회차는 TOP 3). 회원 전용(membersOnly)이면 끝 줄이
- * "▶ 회원 로그인하고 가격·옵션·배송 확인"(2026-12-26 세 번째 요청 — 가입 유도).
+ * 묶음 머리는 "■ 농·축·수산물 TOP 10"(고른 수 그대로 — 예전 3개 회차는 TOP 3). 상품 이름은 묶음마다 3개까지(PICK_SHARE_SHOW)만 넣고
+ * 그 밑 줄 "… 4~10위는 아래 링크에서 더보기"로 링크를 누르게 함(2026-12-28 관리자 요청 — 글이 너무 길지 않게, 전체 TOP 10은 /pick에서).
+ * 회원 전용(membersOnly)이면 끝 줄이 "▶ 회원 로그인하고 가격·옵션·배송 확인"(2026-12-26 세 번째 요청 — 가입 유도).
  */
 export function pickShareText(input: { title: string; period: string; url: string; names: Partial<Record<PickGroupKey, string[]>>; membersOnly?: boolean }) {
   const lines = [`[두고푸드 PICK] ${input.period} 추천 상품`, input.title];
@@ -382,7 +393,9 @@ export function pickShareText(input: { title: string; period: string; url: strin
     const names = (input.names[key] ?? []).filter(Boolean);
     if (names.length === 0) continue;
     lines.push("", `■ ${PICK_GROUPS[key].label} TOP ${names.length}`);
-    names.forEach((name, index) => lines.push(`${index + 1}. ${name}`));
+    names.slice(0, PICK_SHARE_SHOW).forEach((name, index) => lines.push(`${index + 1}. ${name}`));
+    const more = pickShareMoreLine(names.length);
+    if (more) lines.push(more);
   }
   lines.push("", input.membersOnly ? "▶ 회원 로그인하고 가격·옵션·배송 확인" : "▶ 가격·옵션·배송 확인", input.url);
   return lines.join("\n");

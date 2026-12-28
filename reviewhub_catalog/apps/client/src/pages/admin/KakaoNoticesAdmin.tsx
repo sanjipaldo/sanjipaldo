@@ -11,6 +11,9 @@
 //   날짜 고르기·보내는 순서만 kakao-notices-admin.css(.kna-*).
 // - 숫자는 서버(services/kakao-notices.ts, API GET /api/catalog/admin/kakao-notices)가 공개 품절이슈 화면 · 가격변동 공지 엑셀과
 //   같은 규칙으로 셉니다. 카톡 글 글자는 공용 규칙(packages/shared/src/kakao-notices.ts)이 만듭니다.
+// - ③ 상품 안내 이미지(2026-12-28 관리자 요청 — 다른 회사처럼 그날 품절·재입고·신규·가격 인상·인하를 이미지 여러 장으로, 격주 월요일에는
+//   인기 TOP 10도): 같은 날짜로 두고푸드 이미지를 만들어 ZIP으로 받고 압축을 풀어 단톡방에 사진으로 보냅니다(KakaoCardnews.tsx).
+//   '새로 고침'을 누르면 이 칸도 다시 불러옵니다(reloadKey).
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ExternalLink, Link2, MessageCircle, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -31,6 +34,7 @@ import {
 import { apiFetch } from "@/lib/api";
 import { Icon3D } from "@/components/icon3d/Icon3D";
 import { readData } from "./sales-admin-shared";
+import { KakaoCardnews } from "./KakaoCardnews";
 import "./sales-admin.css";
 import "./site-popups-admin.css";
 import "./monthly-picks-admin.css";
@@ -92,7 +96,7 @@ function PageHeading({ onRefresh, busy, disabled = false }: { onRefresh: () => v
       <div>
         <span>KAKAO</span>
         <h1>품절·가격 카톡</h1>
-        <p>그날 품절 처리한 상품과 가격 변동을 오픈채팅 단톡방에 알리는 카톡 글 두 개예요. ① 품절 안내를 먼저 보내고 ② 가격 변동 안내를 이어서 보내 주세요. 링크마다 카톡 미리보기 그림이 따로 떠요.</p>
+        <p>그날 품절 처리한 상품과 가격 변동을 오픈채팅 단톡방에 알려요. ① 품절 안내 → ② 가격 변동 안내 카톡 글을 차례로 보내고, ③ 상품 안내 이미지는 ZIP으로 받아 사진으로 올려 주세요. 링크마다 카톡 미리보기 그림이 따로 떠요.</p>
       </div>
       <button type="button" className="outline-button spa-new" onClick={onRefresh} disabled={disabled || busy}>
         <RefreshCw size={15} aria-hidden="true" /> {busy ? "불러오는 중…" : "새로 고침"}
@@ -108,7 +112,7 @@ function DayPicker({ view, selected, onPick }: { view: KakaoNoticesAdminView; se
         <Icon3D name="calendar" tone="page" size="sm" className="card-heading-3d" />
         <div>
           <h2>보낼 날짜</h2>
-          <p>최근 4일 중에서 골라요. 카톡 링크를 누르면 그 날짜의 품절·가격 변동이 바로 보여요.</p>
+          <p>최근 4일 중에서 골라요. 카톡 링크를 누르면 그 날짜의 품절·가격 변동이 바로 보이고, 상품 안내 이미지도 이 날짜로 만들어요.</p>
         </div>
       </div>
       <div className="kna-day-chips" role="group" aria-label="날짜 고르기">
@@ -129,6 +133,7 @@ function DayPicker({ view, selected, onPick }: { view: KakaoNoticesAdminView; se
       <ol className="kna-steps" aria-label="보내는 순서">
         <li><b>1</b><span>품절 안내 카톡 글 복사 → 단톡방에 붙여 넣기</span></li>
         <li><b>2</b><span>가격 변동 안내 카톡 글 복사 → 이어서 붙여 넣기</span></li>
+        <li><b>3</b><span>상품 안내 이미지 ZIP 받기 → 압축 풀어 사진으로 올리기</span></li>
       </ol>
     </section>
   );
@@ -255,6 +260,8 @@ export function KakaoNoticesAdmin() {
   const [busy, setBusy] = useState(false);
   // 고른 날짜(""이면 오늘) — 새로 불러온 뒤 그 날짜가 4일 밖이면 오늘
   const [pickedDay, setPickedDay] = useState("");
+  // '새로 고침'을 누를 때마다 하나씩 올려 ③ 상품 안내 이미지 칸도 다시 불러오게 함
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -277,6 +284,7 @@ export function KakaoNoticesAdmin() {
   }, [load]);
 
   const refresh = useCallback(async () => {
+    setRefreshTick((value) => value + 1);
     const problem = await load();
     if (problem) toast.error(problem);
     else toast.success("품절·가격 변동을 새로 불러왔어요.");
@@ -309,6 +317,7 @@ export function KakaoNoticesAdmin() {
           <DayPicker view={view} selected={selected.day} onPick={setPickedDay} />
           <SoldOutCard day={selected} />
           <PriceCard day={selected} membersOnly={view.membersOnly} />
+          <KakaoCardnews day={selected.day} today={view.today} reloadKey={refreshTick} />
         </>
       ) : (
         <div className="spa-empty">

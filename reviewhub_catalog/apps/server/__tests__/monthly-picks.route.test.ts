@@ -33,6 +33,8 @@ import {
   pickRoundPeriodText,
   pickRoundsOverlap,
   pickShareText,
+  pickShareMoreLine,
+  PICK_SHARE_SHOW,
   pickSubtitleOf,
   pickWeekdayOf,
   type PickAdminView,
@@ -285,6 +287,16 @@ describe("격주 추천 상품 공용 규칙", () => {
     expect(share.trim().endsWith("https://doogofood.site/pick?set=20261228")).toBe(true);
     // 회차 없이 자동 추천을 보낼 때는 오늘 날짜
     expect(pickShareText({ title: "t", period: pickDayText("20261225"), url: "u", names: { fresh: ["a"], processed: [], health: [] } }).split("\n")[0]).toBe("[두고푸드 PICK] 12.25(금) 추천 상품");
+    // 카톡 글에는 묶음마다 3개까지 · 그 밑 줄 '… 4~10위는 아래 링크에서 더보기'(2026-12-28 관리자 요청) — 머리는 고른 수 그대로
+    expect(PICK_SHARE_SHOW).toBe(3);
+    const ten = Array.from({ length: 10 }, (_, index) => `상품 ${index + 1}`);
+    const long = pickShareText({ title: "t", period: "p", url: "https://doogofood.site/pick", names: { fresh: ten, processed: ten.slice(0, 4), health: ten.slice(0, 3) } });
+    expect(long).toContain("■ 농·축·수산물 TOP 10\n1. 상품 1\n2. 상품 2\n3. 상품 3\n… 4~10위는 아래 링크에서 더보기\n\n■ 가공식품");
+    expect(long).toContain("■ 가공식품 TOP 4\n1. 상품 1\n2. 상품 2\n3. 상품 3\n… 4위는 아래 링크에서 더보기\n\n■ 건강식품");
+    expect(long).toContain("■ 건강식품 TOP 3\n1. 상품 1\n2. 상품 2\n3. 상품 3\n\n▶ 가격·옵션·배송 확인\nhttps://doogofood.site/pick");
+    expect(long).not.toContain("4. 상품 4");
+    expect(long.split("\n").filter((line) => line.startsWith("… "))).toHaveLength(2);
+    expect([pickShareMoreLine(0), pickShareMoreLine(3), pickShareMoreLine(4), pickShareMoreLine(10)]).toEqual([null, null, "… 4위는 아래 링크에서 더보기", "… 4~10위는 아래 링크에서 더보기"]);
   });
 
   it("날짜 계산 · 월요일 · 2주 기간 글자 · 지금 회차(늦게 시작한 것) · 다음 보내는 날 · 새 회차 날짜", () => {

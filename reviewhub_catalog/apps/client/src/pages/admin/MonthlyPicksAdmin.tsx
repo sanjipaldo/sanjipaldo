@@ -4,7 +4,8 @@
 // - 회차 = 월요일부터 다음 주 일요일까지 2주(번호 = 시작 월요일 YYYYMMDD, 링크 /pick?set=YYYYMMDD)
 // - 격주 일정: 지금 추천 메뉴(오늘이 든 게시 회차, 없으면 자동 추천) · 다음 보내는 월요일(D-day · 그 회차가 있는지)
 // - 카톡 단톡방에 보내기: 고른 회차(처음에는 오늘 시작한 회차 → 다음 보내는 회차 → 지금 회차 → 가장 최근 회차, 없으면 자동 추천)의
-//   카톡 글·링크 복사 · 페이지 열기 · 게시 전이면 게시하기
+//   카톡 글·링크 복사 · 페이지 열기 · 게시 전이면 게시하기. 카톡 글에는 묶음마다 3개만 넣고 그 밑 줄 '… 4~10위는 아래 링크에서
+//   더보기'(2026-12-28 관리자 요청 — 공용 규칙 pickShareText · PICK_SHARE_SHOW), 넘치는 묶음이 있으면 칩으로 알림.
 // - 회차 목록: 기간 · 제목 · 묶음마다 고른 수 · 사진 · 예정·기간 끝남 · 품절·숨김 경고 · 카톡 보내기 · 고치기 · 게시 켜기/끄기 · 지우기
 // - 만들기·고치기 창: 회차(월요일 고르기) · 제목 · 소개 글 · 묶음마다 10칸(순서 ▲▼ · 빼기 · 한 줄 메모 · 빈 칸은 한 줄로 모음) ·
 //   자동 후보(판매 순위·가격 인하·제철) · 상품 찾기 · 자동 추천으로 채우기 · 게시하기. 새 회차는 다음 보내는 월요일 + 자동 추천
@@ -23,6 +24,7 @@ import {
   PICK_GROUP_KEYS,
   PICK_NOTE_MAX,
   PICK_PER_GROUP,
+  PICK_SHARE_SHOW,
   PICK_SUBTITLE_MAX,
   PICK_TITLE_MAX,
   activePickRound,
@@ -504,13 +506,16 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
   onPublish: (issue: PickIssue) => void;
 }) {
   const url = pickShareUrl(target?.id ?? null);
+  const names = shareNamesOf(target, view, known);
   const text = pickShareText({
     title: target?.title || PICK_DEFAULT_TITLE,
     period: target ? pickRoundPeriodText(target.id) : pickDayText(view.today),
     url,
-    names: shareNamesOf(target, view, known),
+    names,
     membersOnly: view.membersOnly
   });
+  // 카톡 글에 다 넣지 못하는 묶음이 있는지(묶음마다 3개까지 · 나머지는 링크에서)
+  const clipped = PICK_GROUP_KEYS.some((key) => names[key].length > PICK_SHARE_SHOW);
   const problems = target ? issueProblems(target, view.products) : { soldOut: 0, hidden: 0 };
   const upcoming = Boolean(target && target.id > view.today);
   const ended = Boolean(target && pickRoundEnd(target.id) < view.today);
@@ -533,6 +538,7 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
               {target && target.id === liveId && <span className="spa-chip mpa-chip-live">지금 추천 메뉴</span>}
               {upcoming && <span className="spa-chip mpa-chip-soon">예정</span>}
               {ended && <span className="spa-chip">기간 끝남</span>}
+              {clipped && <span className="spa-chip">카톡 글에는 묶음마다 {PICK_SHARE_SHOW}개까지 · 나머지는 링크에서</span>}
             </div>
             <strong>{target ? `${pickRoundPeriodText(target.id)} 회차` : "자동 추천 · 최근 2주 판매 순위"}</strong>
             <span>{target ? target.title : `회차를 만들지 않아도 최근 2주 판매 순위로 고른 묶음마다 TOP ${PICK_PER_GROUP}을 보여 줘요.`}</span>

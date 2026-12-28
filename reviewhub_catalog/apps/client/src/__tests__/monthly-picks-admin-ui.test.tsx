@@ -6,7 +6,8 @@
 // 회차 목록(게시 켜기/끄기 · 지우기 확인 · 카톡 보내기로 다른 회차 · 지난 회차 더 보기) ·
 // 만들기·고치기 창(다음 보내는 월요일 + 자동 추천(묶음마다 TOP 10)으로 채움 · 월요일만 고르기 · 메모·순서·빼기·후보 넣기 · 상품 찾기 ·
 // 자동 추천으로 채우기 · 빈 칸 한 줄 · 후보 12개씩 더 보기 · 검사 · 같은 월요일 막음 · 기간 겹침 안내 · 월요일 시작 전 회차는 날짜 그대로 저장 ·
-// 닫기 확인) · TOP 10(10칸이 다 차면 넣기·자동 채우기 막힘 · 카톡 글 묶음 머리 'TOP 10' · 회차 목록 사진 묶음마다 4장 + 남은 수).
+// 닫기 확인) · TOP 10(10칸이 다 차면 넣기·자동 채우기 막힘 · 카톡 글 묶음 머리 'TOP 10' · 회차 목록 사진 묶음마다 4장 + 남은 수) ·
+// 2026-12-28 "카톡에는 3개씩만, 그 밑은 점점으로 링크 더보기" → 카톡 글은 묶음마다 3개 + '… 4~10위는 아래 링크에서 더보기' · 안내 칩.
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -320,6 +321,9 @@ describe("추천 상품 — 카톡 단톡방에 보내기", () => {
       "https://doogofood.site/pick"
     ].join("\n");
     expect(within(card).getByLabelText("카톡에 붙여 넣을 글").textContent).toBe(message);
+    // 묶음마다 3개 이하라 다 들어감 → '… 더보기' 줄·안내 칩 없음
+    expect(message).not.toContain("더보기");
+    expect(within(card).queryByText(/카톡 글에는 묶음마다/)).toBeNull();
     expect(within(card).getByRole("link", { name: "페이지 열기" }).getAttribute("href")).toBe("/pick");
 
     fireEvent.click(within(card).getByRole("button", { name: "카톡 글 복사" }));
@@ -871,16 +875,19 @@ describe("추천 상품 — TOP 10(묶음마다 10칸)", () => {
     expect(items.filter((item) => item.group === "health").map((item) => item.productId)).toEqual(["th1", "th2", "th3", "th4", "th5", "th6", "th7", "th8", "th9", "th10"]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // 카톡 글: 묶음 머리 'TOP 10' · 1~10번
+    // 카톡 글: 묶음 머리 'TOP 10' · 1~3번만 + 그 밑 줄 '… 4~10위는 아래 링크에서 더보기'(2026-12-28) · 안내 칩
     expect(await within(shareCard()).findByText("12.28(월) ~ 1.10(일) 회차")).toBeTruthy();
     const lines = (within(shareCard()).getByLabelText("카톡에 붙여 넣을 글").textContent ?? "").split("\n");
     const freshAt = lines.indexOf("■ 농·축·수산물 TOP 10");
     const processedAt = lines.indexOf("■ 가공식품 TOP 10");
     const healthAt = lines.indexOf("■ 건강식품 TOP 10");
     expect([freshAt > 0, processedAt > freshAt, healthAt > processedAt]).toEqual([true, true, true]);
-    expect(lines.slice(freshAt + 1, freshAt + 11)).toEqual([1, 2, 4, 5, 6, 7, 8, 9, 10, 11].map((n, index) => `${index + 1}. ${freshName(n)}`));
-    expect(lines.slice(processedAt + 1, processedAt + 11)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 1, 2].map((n, index) => `${index + 1}. ${processedName(n)}`));
-    expect(lines.slice(healthAt + 1, healthAt + 11)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n, index) => `${index + 1}. ${healthName(n)}`));
+    const more = "… 4~10위는 아래 링크에서 더보기";
+    expect(lines.slice(freshAt + 1, freshAt + 5)).toEqual([...[1, 2, 4].map((n, index) => `${index + 1}. ${freshName(n)}`), more]);
+    expect(lines.slice(processedAt + 1, processedAt + 5)).toEqual([...[3, 4, 5].map((n, index) => `${index + 1}. ${processedName(n)}`), more]);
+    expect(lines.slice(healthAt + 1, healthAt + 5)).toEqual([...[1, 2, 3].map((n, index) => `${index + 1}. ${healthName(n)}`), more]);
+    expect(lines.some((line) => line.startsWith("4. "))).toBe(false);
+    expect(within(shareCard()).getByText("카톡 글에는 묶음마다 3개까지 · 나머지는 링크에서")).toBeTruthy();
 
     // 회차 목록: 10/10 · 사진은 묶음마다 4장(12장) + 남은 수 +18
     const row = rowOf("12.28(월) ~ 1.10(일)");

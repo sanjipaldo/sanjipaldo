@@ -3,6 +3,8 @@
 // 날짜 고르기(오늘 · 어제 · N일 전 + 그날 품절·가격 변동 수) · ① 품절 안내 카톡 글(공용 규칙 그대로 · 품절 링크 · 품절 그림) ·
 // ② 가격 변동 안내 카톡 글(수만 · 가격 변동 링크 · 가격 변동 그림 · 회원 전용이면 끝 줄) · 카톡 글/링크 복사 · 페이지 열기 ·
 // 보낼 글이 없으면 카톡 글 복사 막기 · 불러오기 실패 → 다시 불러오기 · 새로 고침.
+// ③ 상품 안내 이미지 칸(KakaoCardnews.tsx, 2026-12-28)은 따로 시험하고(kakao-cardnews-ui.test.tsx), 여기서는 가짜 칸으로
+// 고른 날짜·오늘·'새로 고침' 신호(reloadKey)를 제대로 넘기는지만 봅니다.
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +29,17 @@ vi.mock("@/lib/api", () => ({
     return api.handler?.(path, method) ?? json({ message: "없는 주소" }, 404);
   })
 }));
+
+const cardnews = vi.hoisted(() => ({ props: [] as Array<{ day: string; today: string; reloadKey: number }> }));
+vi.mock("@/pages/admin/KakaoCardnews", async () => {
+  const { createElement } = await import("react");
+  return {
+    KakaoCardnews: (props: { day: string; today: string; reloadKey: number }) => {
+      cardnews.props.push(props);
+      return createElement("section", { "aria-label": "③ 상품 안내 이미지", "data-day": props.day, "data-today": props.today, "data-reload": String(props.reloadKey) });
+    }
+  };
+});
 
 import { KakaoNoticesAdmin } from "@/pages/admin/KakaoNoticesAdmin";
 
@@ -55,12 +68,14 @@ function stubClipboard(writeText: (text: string) => Promise<void>) {
 }
 
 const soldOutCard = () => screen.getByRole("region", { name: "① 품절 안내 카톡" });
+const imageCard = () => screen.getByRole("region", { name: "③ 상품 안내 이미지" });
 const priceCard = () => screen.getByRole("region", { name: "② 가격 변동 안내 카톡" });
 const dayButton = (label: string) => within(screen.getByRole("group", { name: "날짜 고르기" })).getByRole("button", { name: new RegExp(`^${label}`) });
 
 beforeEach(() => {
   api.calls = [];
   api.handler = null;
+  cardnews.props = [];
   toastMock.mockClear();
   toastMock.success.mockClear();
   toastMock.error.mockClear();
@@ -119,9 +134,14 @@ describe("품절·가격 카톡 — 카톡 글 두 개", () => {
     // 회원 전용이 아니면 안내 줄 없음
     expect(within(price).queryByText(/회원 전용 가격이 켜져 있어요/)).toBeNull();
 
-    // 순서: 날짜 → ① 품절 → ② 가격 변동
+    // 순서: 날짜 → ① 품절 → ② 가격 변동 → ③ 상품 안내 이미지(같은 날짜 · 오늘)
     const regions = screen.getAllByRole("region").map((node) => node.getAttribute("aria-label"));
-    expect(regions).toEqual(["보낼 날짜", "① 품절 안내 카톡", "② 가격 변동 안내 카톡"]);
+    expect(regions).toEqual(["보낼 날짜", "① 품절 안내 카톡", "② 가격 변동 안내 카톡", "③ 상품 안내 이미지"]);
+    expect(imageCard().getAttribute("data-day")).toBe("2026-12-27");
+    expect(imageCard().getAttribute("data-today")).toBe("2026-12-27");
+    expect(imageCard().getAttribute("data-reload")).toBe("0");
+    // 보내는 순서 안내에 ③ 이미지
+    expect(within(screen.getByRole("list", { name: "보내는 순서" })).getByText("상품 안내 이미지 ZIP 받기 → 압축 풀어 사진으로 올리기")).toBeTruthy();
   });
 
   it("카톡 글 복사 · 링크만 복사(카드마다 그 글·링크)", async () => {
@@ -253,10 +273,15 @@ describe("품절·가격 카톡 — 불러오기", () => {
     await screen.findByRole("region", { name: "① 품절 안내 카톡" });
 
     fireEvent.click(dayButton("어제"));
+    // ③ 이미지 칸도 고른 날짜로
+    expect(imageCard().getAttribute("data-day")).toBe("2026-12-26");
+    expect(imageCard().getAttribute("data-reload")).toBe("0");
     data = view({ days: view().days.map((day) => (day.day === "2026-12-26" ? { ...day, soldOut: ["제주 한라봉 3kg", "꿀고구마 5kg"] } : day)) });
     fireEvent.click(screen.getByRole("button", { name: "새로 고침" }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("품절·가격 변동을 새로 불러왔어요."));
     expect(api.calls).toHaveLength(2);
+    // '새로 고침'을 누르면 ③ 이미지 칸도 다시 불러오라는 신호가 하나 올라감
+    expect(imageCard().getAttribute("data-reload")).toBe("1");
     expect(dayButton("어제").getAttribute("aria-pressed")).toBe("true");
     expect(within(soldOutCard()).getByLabelText("카톡에 붙여 넣을 글").textContent).toBe(soldOutShareText({ day: "2026-12-26", names: ["제주 한라봉 3kg", "꿀고구마 5kg"] }));
 
@@ -287,6 +312,9 @@ describe("품절·가격 카톡 — 불러오기", () => {
     await waitFor(() => expect(api.calls).toHaveLength(4));
     await waitFor(() => expect(dayButton("오늘").getAttribute("aria-pressed")).toBe("true"));
     expect(within(soldOutCard()).getByText("https://doogofood.site/sold-out?day=2026-12-30")).toBeTruthy();
+    expect(imageCard().getAttribute("data-day")).toBe("2026-12-30");
+    expect(imageCard().getAttribute("data-today")).toBe("2026-12-30");
+    expect(imageCard().getAttribute("data-reload")).toBe("3");
   });
 
   it("새로 고침이 실패하면 알림만 · 보던 카톡 글은 그대로", async () => {

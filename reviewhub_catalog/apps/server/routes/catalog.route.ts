@@ -57,6 +57,7 @@ import {
 } from "../services/catalog";
 import { buildPriceChangeNoticeWorkbook } from "../services/price-notice-excel";
 import { getKakaoNoticesView } from "../services/kakao-notices";
+import { fetchCardnewsImage, getKakaoCardnewsView, saveCardnewsSettings } from "../services/kakao-cardnews";
 import { productExtrasProblems } from "@repo/shared/product-extras";
 import { EXTRAS_NOT_READY_MESSAGE, getProductExtras, isMissingExtrasTable, saveEditableProductExtras } from "../services/product-extras";
 import { CATEGORY_TREE_NOT_READY_MESSAGE, categoryTreeReady, loadCategoryLinks, replaceCategoryLinks } from "../services/category-links";
@@ -1391,6 +1392,40 @@ catalogRouter.get("/admin/kakao-notices", adminRoute, async (c) => {
   try {
     const access = await sellerAccess(c);
     return c.json(apiSuccess({ ...(await getKakaoNoticesView()), membersOnly: access.pricesGated }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+// 카톡 상품 안내 이미지(2026-12-28): 그날 품절·재입고·신규·가격 인상·인하 + 격주 TOP 10 자료 · 설정 저장 · TOP 10 사진 받기(관리자만).
+catalogRouter.get("/admin/kakao-cardnews", adminRoute, async (c) => {
+  try {
+    const access = await sellerAccess(c);
+    return c.json(apiSuccess({ ...(await getKakaoCardnewsView(c.req.query("day") ?? null)), membersOnly: access.pricesGated }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+const CardnewsSettingsBody = z.object({ settings: z.record(z.string(), z.unknown()), baseUpdatedAt: z.string().max(40).nullable().optional() });
+catalogRouter.put("/admin/kakao-cardnews/settings", adminRoute, async (c) => {
+  const parsed = CardnewsSettingsBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "설정 값이 올바르지 않아요."), 400);
+  try {
+    return c.json(apiSuccess({ settings: await saveCardnewsSettings(parsed.data.settings, parsed.data.baseUpdatedAt ?? null, popupEditor(c)) }));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+catalogRouter.get("/admin/kakao-cardnews/image", adminRoute, async (c) => {
+  try {
+    const image = await fetchCardnewsImage(c.req.query("u") ?? "");
+    return new Response(image.bytes, {
+      headers: {
+        "Content-Type": image.contentType,
+        "Cache-Control": "private, max-age=600",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox"
+      }
+    });
   } catch (error) {
     return errorResponse(c, error);
   }
