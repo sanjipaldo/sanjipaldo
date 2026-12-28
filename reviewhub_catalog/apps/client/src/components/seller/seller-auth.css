@@ -296,8 +296,9 @@ html[data-theme="dark"] .price-locked-button { color: #163300; background: #9fe8
   .public-header .seller-chip.is-login { justify-content: center; width: 34px; padding: 0; }
   .public-header .seller-chip.is-login > span { display: none; }
 }
-/* 상태를 받기 전 빈칸(같은 크기 — 위 줄이 흔들리지 않게) */
-.seller-chip.is-placeholder { visibility: hidden; pointer-events: none; }
+/* 이 기기에서 지난번 회원이었으면(index.html 첫 스크립트가 <html class="seller-hint">) 미리 그린 홈 화면의 '로그인'을 회원 상태를 받을 때까지
+   숨깁니다 — 회원에게 '로그인'이 깜빡이지 않게(2026-12-28). 자리는 그대로라 위 줄이 흔들리지 않고, 화면은 그때 이름 칩을 먼저 그립니다. */
+html.seller-hint .seller-chip.is-login { visibility: hidden; }
 
 /* 휴대폰 더보기 칸 맨 위 회원 칸(SellerMenuCard) */
 .seller-menu-card { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 16px; color: #0e0f0c; background: #f2f4f1; }

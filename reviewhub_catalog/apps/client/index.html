@@ -23,6 +23,20 @@
         } catch (error) {}
       })();
     </script>
+    <script>
+      // 위탁셀러 로그인 칩(2026-12-28): 이 기기에서 지난번 셀러 회원이었으면 미리 그린 홈 화면의 '로그인'을 회원 상태를 받을 때까지 숨깁니다
+      // (회원에게 '로그인'이 깜빡이지 않게 — 화면은 그때 이름 칩을 먼저 그림). 같은 규칙: src/lib/seller-session.ts parseSellerHint.
+      (function () {
+        try {
+          var hint = JSON.parse(localStorage.getItem("doogo:seller-hint") || "null");
+          if (!hint || typeof hint.at !== "number") return;
+          var age = Date.now() - hint.at;
+          if (age < -86400000 || age > 60 * 86400000) return;
+          var member = hint.kind === "member" && typeof hint.name === "string" && hint.name.trim() !== "";
+          if (hint.kind === "pending" || member) document.documentElement.classList.add("seller-hint");
+        } catch (error) {}
+      })();
+    </script>
     <link rel="canonical" href="https://doogofood.site/" />
     <!-- 검색엔진 소유 확인(네이버 서치어드바이저·구글 서치 콘솔): 확인 후에도 지우지 않습니다. -->
     <meta name="naver-site-verification" content="08f58592224e327a336b8c851e1fcacd48a4b65a" />

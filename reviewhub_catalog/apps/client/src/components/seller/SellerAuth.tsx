@@ -50,6 +50,7 @@ import {
   openSellerAccount,
   openSellerLogin,
   partnerReturnPath,
+  readSellerHint,
   reloadForSellerChange,
   rememberSellerId,
   rememberedSellerId,
@@ -60,6 +61,7 @@ import {
   sellerMustChangePassword,
   sellerSignup,
   sellerStatusNow,
+  sellerStatusUnknown,
   sellerWithdraw,
   startKakaoLogin,
   submitSellerConsent,
@@ -67,9 +69,12 @@ import {
   takeSellerNote,
   takeSellerOpenRequest,
   updateSellerMarketing,
+  useSellerChip,
   useSellerStatus,
+  waitForSellerStatus,
   type SellerAuthTab,
-  type SellerLoginReason
+  type SellerLoginReason,
+  type SellerLoginRequest
 } from "@/lib/seller-session";
 import { PUBLIC_TALK_URL } from "@/lib/public-menu";
 import { useBrandLogoSrc } from "@/lib/brand-logo";
@@ -264,24 +269,47 @@ function KakaoSoonDialog({ canJoin, onJoin, onClose }: { canJoin: boolean; onJoi
 // 이미 가입했으면 바로 로그인. 서버에 카카오 키가 없으면(kakaoReady false) 카카오로 보내지 않고 '준비 중' 팝업(KakaoSoonDialog)을 띄웁니다.
 function KakaoQuickButton({ reason, ready, label, compact = false, canJoin, onJoin }: { reason: SellerLoginReason; ready: boolean; label: string; compact?: boolean; canJoin: boolean; onJoin: () => void }) {
   const [going, setGoing] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [soon, setSoon] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const go = () => {
+    setGoing(true);
+    // 입점 신청에서 열었으면 돌아왔을 때 신청서가 바로 열리게(?open=partner)
+    startKakaoLogin(reason === "partner" ? partnerReturnPath() : undefined);
+  };
   return (
     <div className="seller-kakao-block">
       <button
         ref={buttonRef}
         type="button"
         className={`kakao-login-button seller-kakao-quick${compact ? " is-compact" : ""}`}
-        disabled={going}
+        disabled={going || checking}
+        aria-busy={checking || undefined}
         aria-haspopup={ready ? undefined : "dialog"}
         onClick={() => {
-          if (!ready) {
-            setSoon(true);
+          if (ready) {
+            go();
             return;
           }
-          setGoing(true);
-          // 입점 신청에서 열었으면 돌아왔을 때 신청서가 바로 열리게(?open=partner)
-          startKakaoLogin(reason === "partner" ? partnerReturnPath() : undefined);
+          // 상태를 받기 전에 연 로그인 창(2026-12-28)이면 카카오가 준비됐는지 받은 뒤에 정합니다 — 준비됐는데 '준비 중'이 뜨지 않게.
+          if (sellerStatusUnknown()) {
+            setChecking(true);
+            void waitForSellerStatus().then(() => {
+              if (!mounted.current) return;
+              setChecking(false);
+              if (sellerStatusNow()?.kakaoReady) go();
+              else setSoon(true);
+            });
+            return;
+          }
+          setSoon(true);
         }}
       >
         <KakaoSymbol size={20} />
@@ -964,7 +992,7 @@ function SellerAccountSheet({ status, onClose }: { status: SellerStatusView; onC
   return (
     <SellerSheet titleId={titleId} onClose={onClose} className="seller-account-sheet">
       <div className="seller-account-head">
-        <SellerAvatar status={status} size={52} />
+        <SellerAvatar name={sellerDisplayName(member)} image={member.profileImage} size={52} />
         <div>
           <h2 id={titleId}>{sellerDisplayName(member)}</h2>
           <p>{local && member.username ? `아이디 ${member.username}` : "카카오로 가입"}{joined && <small> · {joined} 가입</small>}</p>
@@ -1018,30 +1046,29 @@ function SellerAccountSheet({ status, onClose }: { status: SellerStatusView; onC
   );
 }
 
-function SellerAvatar({ status, size = 28 }: { status: SellerStatusView; size?: number }) {
-  const [broken, setBroken] = useState(false);
-  const image = status.member?.profileImage;
-  const initial = sellerDisplayName(status.member).slice(0, 1);
-  return image && !broken
-    ? <img className="seller-avatar" src={image} alt="" width={size} height={size} referrerPolicy="no-referrer" onError={() => setBroken(true)} />
-    : <span className="seller-avatar is-initial" style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }} aria-hidden="true">{initial}</span>;
+// 프로필 사진(없거나 못 받으면 이름 첫 글자). 사진 주소가 바뀌면(기억 → 서버 값) 다시 받아 봅니다.
+function SellerAvatar({ name, image, size = 28 }: { name: string; image: string | null | undefined; size?: number }) {
+  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+  return image && brokenSrc !== image
+    ? <img className="seller-avatar" src={image} alt="" width={size} height={size} referrerPolicy="no-referrer" onError={() => setBrokenSrc(image)} />
+    : <span className="seller-avatar is-initial" style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }} aria-hidden="true">{name.slice(0, 1)}</span>;
 }
 
 // 위 줄 칩: 로그인 전이면 늘 '로그인'(누르면 로그인·간편 회원가입 창) · (카카오) 가입 마무리 · 내 정보.
 // 관리자·공급사 계정으로 볼 때도 손님과 똑같이 보입니다(2026-12-20 관리자 요청 "관리자·공급사도 메인 홈페이지는 다 보이게" — 예전에는 숨겼음).
-// 상태를 받기 전에는 같은 크기의 빈칸(위 줄이 흔들리지 않게), 받지 못했으면 로그인 칩.
+// 2026-12-28 관리자 요청 "로그인 버튼이 조금 늦게 떠서, 딱 들어가면 로그인 버튼 바로 뜰 수 있게": 예전에는 상태(/api/seller-auth/me)를 받을 때까지
+// 같은 크기의 빈칸이었는데, 이제 상태를 받기 전에도 '로그인'을 바로 그립니다(미리 그린 홈 HTML에도 들어가 첫 화면부터 보임). 이 기기에서
+// 지난번 회원이었으면 그때 이름·사진으로 회원 칩을 먼저 그리고, 상태를 받으면 서버 값으로 맞춥니다(lib/seller-session.ts useSellerChip).
 export function SellerHeaderChip() {
-  const { status, failed } = useSellerStatus();
-  if (!status && !failed) return <span className="seller-chip is-login is-placeholder" aria-hidden="true"><UserRound size={16} /> <span>로그인</span></span>;
-  if (status?.member && !status.member.consented) {
+  const { view } = useSellerChip();
+  if (view.kind === "pending") {
     return <button type="button" className="seller-chip is-pending" onClick={() => openSellerLogin("menu")} aria-label="가입 마무리" title="회원가입 마무리"><ShieldCheck size={15} aria-hidden="true" /> <span className="seller-chip-text">가입 마무리</span></button>;
   }
-  if (status?.member) {
-    const name = sellerDisplayName(status.member);
+  if (view.kind === "member") {
     return (
-      <button type="button" className="seller-chip is-member" onClick={openSellerAccount} aria-label={`${name} 내 정보`} title={`${name} 내 정보`}>
-        <SellerAvatar status={status} size={24} />
-        <span className="seller-chip-name">{name}</span>
+      <button type="button" className="seller-chip is-member" onClick={openSellerAccount} aria-label={`${view.name} 내 정보`} title={`${view.name} 내 정보`}>
+        <SellerAvatar name={view.name} image={view.image} size={24} />
+        <span className="seller-chip-name">{view.name}</span>
         <span className="seller-chip-short" aria-hidden="true">내 정보</span>
       </button>
     );
@@ -1050,27 +1077,26 @@ export function SellerHeaderChip() {
 }
 
 // 휴대폰 더보기 칸 맨 위 회원 칸: 로그인 전 = 로그인 · 회원가입 · (카카오) 가입 마무리 전 = 가입 마무리 · 회원 = 성함·내 정보
-// (관리자·공급사 계정으로 볼 때도 손님과 똑같이 — 2026-12-20)
+// (관리자·공급사 계정으로 볼 때도 손님과 똑같이 — 2026-12-20). 상태를 받기 전에도 위 줄 칩과 같은 모습(2026-12-28 — 예전에는 빈칸).
 export function SellerMenuCard({ onPick }: { onPick: () => void }) {
-  const { status, failed } = useSellerStatus();
-  if (!status && !failed) return null;
+  const { view } = useSellerChip();
   const pick = (open: () => void) => () => {
     onPick();
     open();
   };
-  if (status?.member?.consented) {
+  if (view.kind === "member") {
     return (
       <div className="seller-menu-card is-member">
-        <SellerAvatar status={status} size={40} />
+        <SellerAvatar name={view.name} image={view.image} size={40} />
         <span className="seller-menu-text">
-          <b>{sellerDisplayName(status.member)}님</b>
+          <b>{view.name}님</b>
           <small>두고푸드 셀러 회원 · 공급가·키워드 분석·백과사전을 모두 볼 수 있어요</small>
         </span>
         <button type="button" className="seller-menu-button is-outline" onClick={pick(openSellerAccount)}>내 정보</button>
       </div>
     );
   }
-  if (status?.member) {
+  if (view.kind === "pending") {
     return (
       <div className="seller-menu-card is-pending">
         <span className="seller-menu-icon" aria-hidden="true"><ShieldCheck size={20} /></span>
@@ -1135,19 +1161,41 @@ export function SellerAuthHost() {
   }, [tempUsername]);
   // 다른 화면(비밀번호 재설정 페이지의 '비밀번호 찾기 다시 하기')에서 주소 #seller-open=find 로 왔으면 상태를 받은 뒤 그 칸으로 엶
   const openRequest = useRef<SellerAuthTab | null>(null);
+  // 상태를 받기 전에 '로그인'을 눌러 연 로그인 창(2026-12-28 — 칩을 상태보다 먼저 그림). 받은 상태가 회원이면 맞는 창으로 바꿉니다.
+  const loginBeforeStatus = useRef(false);
 
   useEffect(() => {
-    const onLogin = (event: Event) => {
-      if (gateOpen.current) return;
-      const request = sellerLoginRequestOf((event as CustomEvent<unknown>).detail);
-      // 화면을 다시 그리기 전에도 맞게(입점 신청이 상태를 새로 받은 바로 뒤에 부를 때) 가게의 지금 값을 읽습니다.
-      const current = sellerStatusNow();
+    // 누른 사람에게 맞는 창: 가입 마무리 전 → 가입 마무리 · 회원 → 내 정보 · 손님 → 로그인
+    const openFor = (current: SellerStatusView | null, request: SellerLoginRequest) => {
       if (current?.member && !current.member.consented) setConsentOpen(true);
       else if (current?.member) setAccountOpen(true);
       else setLogin(request);
     };
+    // 상태를 받기 전에 누른 칩: 이 기기 기억으로 그린 회원 칩이면 상태를 받을 때까지 기다렸다가 맞는 창을 엽니다(받지 못하면 로그인 창).
+    const afterStatus = (request: SellerLoginRequest) => {
+      void waitForSellerStatus().then(() => {
+        if (!gateOpen.current) openFor(sellerStatusNow(), request);
+      });
+    };
+    const onLogin = (event: Event) => {
+      if (gateOpen.current) return;
+      const request = sellerLoginRequestOf((event as CustomEvent<unknown>).detail);
+      if (sellerStatusUnknown()) {
+        if (readSellerHint()) afterStatus(request);
+        else {
+          // 기억이 없으면 손님일 때가 많아 로그인 창을 바로 엽니다(아래 효과가 회원이면 바꿈).
+          loginBeforeStatus.current = true;
+          setLogin(request);
+        }
+        return;
+      }
+      // 화면을 다시 그리기 전에도 맞게(입점 신청이 상태를 새로 받은 바로 뒤에 부를 때) 가게의 지금 값을 읽습니다.
+      openFor(sellerStatusNow(), request);
+    };
     const onAccount = () => {
-      if (!gateOpen.current) setAccountOpen(true);
+      if (gateOpen.current) return;
+      if (sellerStatusUnknown()) afterStatus({ reason: "menu" });
+      else setAccountOpen(true);
     };
     window.addEventListener(SELLER_LOGIN_EVENT, onLogin);
     window.addEventListener(SELLER_ACCOUNT_EVENT, onAccount);
@@ -1181,6 +1229,22 @@ export function SellerAuthHost() {
     if (!status?.member) setLogin({ reason: "menu", tab });
   }, [status, failed]);
 
+  // 상태를 받기 전에 연 로그인 창인데 이미 로그인한 기기였으면 로그인 창을 닫고 내 정보(가입 마무리 전이면 가입 마무리)를 엽니다.
+  useEffect(() => {
+    if (!loginBeforeStatus.current || (!status && !failed)) return;
+    loginBeforeStatus.current = false;
+    if (!status?.member) return;
+    setLogin(null);
+    if (gateOpen.current) return;
+    if (status.member.consented) setAccountOpen(true);
+    else setConsentOpen(true);
+  }, [status, failed]);
+
+  const closeLogin = () => {
+    loginBeforeStatus.current = false;
+    setLogin(null);
+  };
+
   if (tempUsername) {
     return (
       <SellerTempPasswordGate
@@ -1196,7 +1260,7 @@ export function SellerAuthHost() {
   }
   return (
     <>
-      {login && <SellerLoginSheet reason={login.reason} initialTab={login.tab} status={status} onClose={() => setLogin(null)} />}
+      {login && <SellerLoginSheet reason={login.reason} initialTab={login.tab} status={status} onClose={closeLogin} />}
       {consentOpen && status?.member && <SellerConsentSheet status={status} onClose={() => setConsentOpen(false)} />}
       {accountOpen && status?.member?.consented && <SellerAccountSheet status={status} onClose={() => setAccountOpen(false)} />}
     </>

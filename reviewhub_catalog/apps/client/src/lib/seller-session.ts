@@ -6,7 +6,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { apiFetch } from "@/lib/api";
 import { apiUrl } from "@/lib/api-base";
 import type { SellerMeView, SellerStatusView } from "@repo/shared/keyword-analysis";
-import type { SellerSignupField, SellerSignupInput } from "@repo/shared/seller-account";
+import { sellerDisplayName, type SellerSignupField, type SellerSignupInput } from "@repo/shared/seller-account";
 
 // 로그인 창을 연 까닭(창 첫 줄 글·혜택 줄이 바뀜). 2026-12-19 네 번째 요청: 백과사전·입점 신청도 회원만.
 export type SellerLoginReason = "price" | "keyword" | "menu" | "encyclopedia" | "partner" | "picks";
@@ -24,7 +24,97 @@ let inflight: Promise<SellerStatusView | null> | null = null;
 
 function emit(next: Store) {
   store = next;
+  // 상태를 받았거나 못 받았으면 index.html 첫 스크립트가 붙인 '로그인 잠깐 숨김' 표시를 뗍니다(아래 SELLER_HINT_CLASS).
+  if (next.status || next.failed) clearSellerHintMark();
   for (const listener of listeners) listener();
+}
+
+// 위 줄 로그인 칩을 화면과 함께 바로(2026-12-28 관리자 요청 "로그인 버튼이 조금 늦게 떠서, 딱 들어가면 로그인 버튼 바로 뜰 수 있게"):
+// 예전에는 상태(/api/seller-auth/me)를 받을 때까지 칩 자리를 비워 둬서(앱 파일 받기 → 화면 → 상태 요청 → 답) 휴대폰에서 늦게 떴습니다.
+// 이제 상태를 받기 전에는 손님처럼 '로그인'을 바로 그리고(미리 그린 홈 HTML에도 들어가 첫 화면부터 보임), 이 기기에서 지난번에
+// 회원이었으면 그때 이름·프로필 사진으로 회원 칩을 먼저 그립니다(상태를 받으면 서버 값으로 바로 맞추고 이 기억도 고침).
+// 기억에는 보이는 이름·사진 주소·적은 때만 넣고 아이디·연락처·비밀번호는 넣지 않습니다. 로그아웃·탈퇴하면 지웁니다.
+// 같은 규칙: index.html 첫 스크립트 — 기억이 있으면 <html class="seller-hint">로 미리 그린 '로그인'을 상태를 받을 때까지 숨김
+// (회원에게 '로그인'이 깜빡이지 않게, CSS components/seller/seller-auth.css).
+export const SELLER_HINT_KEY = "doogo:seller-hint";
+export const SELLER_HINT_CLASS = "seller-hint";
+/** 로그인 쿠키(doogo_seller)와 같은 60일 — 더 오래된 기억은 쓰지 않습니다. */
+export const SELLER_HINT_MAX_DAYS = 60;
+const DAY_MS = 86_400_000;
+
+export type SellerHint = { kind: "member"; name: string; image: string | null } | { kind: "pending" };
+type StoredSellerHint = { kind?: unknown; name?: unknown; image?: unknown; at?: unknown };
+
+/** 이 기기에 적어 둔 지난번 회원 모습 — 없거나 60일이 지났거나 모양이 틀리면 null(index.html 첫 스크립트와 같은 규칙) */
+export function parseSellerHint(raw: string | null, now = Date.now()): SellerHint | null {
+  if (!raw) return null;
+  let value: StoredSellerHint | null = null;
+  try {
+    value = JSON.parse(raw) as StoredSellerHint | null;
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== "object" || typeof value.at !== "number") return null;
+  const age = now - value.at;
+  if (age < -DAY_MS || age > SELLER_HINT_MAX_DAYS * DAY_MS) return null;
+  if (value.kind === "pending") return { kind: "pending" };
+  if (value.kind !== "member" || typeof value.name !== "string" || !value.name.trim()) return null;
+  const image = typeof value.image === "string" && /^https?:\/\//i.test(value.image) ? value.image : null;
+  return { kind: "member", name: value.name.trim().slice(0, 40), image };
+}
+
+function storedSellerHint(): string | null {
+  try {
+    return window.localStorage.getItem(SELLER_HINT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+// useSyncExternalStore가 같은 값이면 같은 객체를 받게(저장된 글자가 바뀔 때만 다시 읽음)
+let hintRaw: string | null | undefined;
+let hintValue: SellerHint | null = null;
+function hintSnapshot(): SellerHint | null {
+  const raw = storedSellerHint();
+  if (raw !== hintRaw) {
+    hintRaw = raw;
+    hintValue = parseSellerHint(raw);
+  }
+  return hintValue;
+}
+
+/** 지금 이 기기에 적어 둔 지난번 회원 모습(상태를 받기 전에 누른 칩을 어떻게 열지 정할 때 — SellerAuthHost) */
+export function readSellerHint(): SellerHint | null {
+  return hintSnapshot();
+}
+
+function rememberSellerHint(status: SellerStatusView) {
+  const member = status.member;
+  try {
+    if (member?.consented) {
+      window.localStorage.setItem(SELLER_HINT_KEY, JSON.stringify({ kind: "member", name: sellerDisplayName(member), image: member.profileImage ?? null, at: Date.now() }));
+    } else if (member) {
+      window.localStorage.setItem(SELLER_HINT_KEY, JSON.stringify({ kind: "pending", at: Date.now() }));
+    } else {
+      window.localStorage.removeItem(SELLER_HINT_KEY);
+    }
+  } catch {
+    // 저장이 막혀도 칩은 받은 상태대로 그립니다.
+  }
+}
+
+/** 로그아웃·탈퇴: 다음에 열 때 회원 칩을 먼저 그리지 않게 기억을 지웁니다. */
+export function forgetSellerHint() {
+  try {
+    window.localStorage.removeItem(SELLER_HINT_KEY);
+  } catch {
+    // 저장이 막혔으면 지울 것도 없습니다.
+  }
+}
+
+function clearSellerHintMark() {
+  if (typeof document === "undefined") return;
+  document.documentElement.classList.remove(SELLER_HINT_CLASS);
 }
 
 export async function refreshSellerStatus(): Promise<SellerStatusView | null> {
@@ -35,6 +125,7 @@ export async function refreshSellerStatus(): Promise<SellerStatusView | null> {
       const response = await apiFetch("/seller-auth/me", { silent: true, cache: "no-store" });
       const payload = (await response.json().catch(() => null)) as { ok?: boolean; data?: SellerStatusView } | null;
       const status = response.ok && payload?.ok && payload.data ? payload.data : null;
+      if (status) rememberSellerHint(status);
       emit({ status, loading: false, failed: !status });
       return status;
     } catch {
@@ -90,6 +181,36 @@ export function useSellerStatus() {
     if (!store.status && !store.loading && !store.failed) void refreshSellerStatus();
   }, []);
   return snapshot;
+}
+
+/** 상태를 아직 받지 못했고(받는 중이거나 시작 전) 실패하지도 않았는지 */
+export function sellerStatusUnknown(): boolean {
+  return !store.status && !store.failed;
+}
+
+/** 위 줄 칩·더보기 회원 칸이 그릴 모습 */
+export type SellerChipView = { kind: "member"; name: string; image: string | null } | { kind: "pending" } | { kind: "guest" };
+
+/**
+ * 받은 상태가 있으면 그대로(회원 · 가입 마무리 전 · 손님), 받지 못했으면 손님('로그인'),
+ * 받기 전이면 이 기기 기억(지난번 회원 모습) — 기억도 없으면 손님('로그인'을 바로 — 2026-12-28).
+ */
+export function sellerChipViewOf(status: SellerStatusView | null, failed: boolean, hint: SellerHint | null): SellerChipView {
+  const member = status?.member;
+  if (member?.consented) return { kind: "member", name: sellerDisplayName(member), image: member.profileImage ?? null };
+  if (member) return { kind: "pending" };
+  if (status || failed || !hint) return { kind: "guest" };
+  return hint.kind === "member" ? { kind: "member", name: hint.name, image: hint.image } : { kind: "pending" };
+}
+
+/**
+ * 위 줄 칩·더보기 회원 칸이 쓰는 모습(2026-12-28). 서버에서 미리 그린 홈 HTML과 그 HTML을 이어받는 첫 그림(hydrate)은
+ * 기억을 읽지 않은 손님 모습이라 서로 같고, 이어받은 바로 뒤 기억이 있으면 회원 칩으로 다시 그립니다.
+ */
+export function useSellerChip(): { status: SellerStatusView | null; view: SellerChipView } {
+  const { status, failed } = useSellerStatus();
+  const hint = useSyncExternalStore(subscribe, hintSnapshot, () => null);
+  return { status, view: sellerChipViewOf(status, failed, hint) };
 }
 
 /** 테스트용 */
@@ -302,10 +423,12 @@ export async function updateSellerMarketing(agreed: boolean) {
 
 export async function sellerLogout() {
   await postJson("/seller-auth/logout", "POST");
+  forgetSellerHint();
 }
 
 export async function sellerWithdraw() {
   await postJson("/seller-auth/withdraw", "POST");
+  forgetSellerHint();
 }
 
 // 가격이 든 화면 자료를 다시 받게 새로 엽니다(로그인 상태가 바뀐 뒤). 새로 연 뒤 보여 줄 알림은 이 탭에만 잠깐 적어 둡니다.
