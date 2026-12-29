@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SUPPLY_CONTRACT_AGREE_PHRASE,
+  SUPPLY_CONTRACT_COMPANY,
   SUPPLY_CONTRACT_STATUS_LABELS,
   SUPPLY_CONTRACT_TITLE,
   SUPPLY_CONTRACT_VERSION,
@@ -35,7 +36,7 @@ vi.mock("@/lib/auth", () => ({
   }
 }));
 
-import { SupplyContractGate } from "@/pages/supplier/supplier-contract-sign";
+import { SupplyContractGate, nameWithAnd } from "@/pages/supplier/supplier-contract-sign";
 import { SupplierOnboardingGate } from "@/pages/supplier/supplier-onboarding";
 import { SupplierCenterRoute } from "@/pages/supplier/SupplierCenter";
 import { CONTRACT_CARD_STATUS_LABELS, SupplierContractCard, contractCardDateText } from "@/pages/supplier/supplier-contract-card";
@@ -164,6 +165,9 @@ describe("공급 계약서 서명 창(입점 마무리)", () => {
     expect(await within(dialog).findByRole("region", { name: "계약서 전문" })).toBeTruthy();
     expect(within(dialog).getByRole("article", { name: SUPPLY_CONTRACT_TITLE })).toBeTruthy();
     expect(within(dialog).getByText("[별표] 거래 조건표")).toBeTruthy();
+    // 안내 글은 업체 이름 받침에 맞춰 '과'(예전 "봄날농원와(과)")
+    expect(dialog.querySelector(".sob-head p")?.textContent).toContain(`봄날농원과 ${SUPPLY_CONTRACT_COMPANY}가 맺는 공급 계약서예요.`);
+    expect(dialog.textContent).not.toContain("와(과)");
     // 대표자 이름이 서명하는 분 이름에 미리 들어감
     expect((within(dialog).getByLabelText("서명하는 분 이름") as HTMLInputElement).value).toBe("김봄");
     expect(within(dialog).queryByRole("button", { name: /닫기/ })).toBeNull();
@@ -567,5 +571,19 @@ describe("내 정보 '공급 계약서' 칸(서명한 계약서 보기·인쇄)"
     expect(within(card).getByText("서명 완료")).toBeTruthy();
     expect(within(card).getByText("2026년 12월 29일")).toBeTruthy();
     expect(within(card).queryByRole("button", { name: /서명하기/ })).toBeNull();
+  });
+});
+
+describe("업체 이름 뒤 '와/과'", () => {
+  it("끝 글자 받침에 맞춰 붙이고, 끝 괄호는 건너뛰고, 모르는 글자로 끝나면 '와(과)'예요", () => {
+    expect(nameWithAnd("봄날농원")).toBe("봄날농원과");
+    expect(nameWithAnd("하나로")).toBe("하나로와");
+    expect(nameWithAnd(" 봄날(주) ")).toBe("봄날(주)와");
+    expect(nameWithAnd("봄날농원(본점)")).toBe("봄날농원(본점)과");
+    expect(nameWithAnd("봄날㈜")).toBe("봄날㈜와");
+    expect(nameWithAnd("GS25")).toBe("GS25와");
+    expect(nameWithAnd("푸드1")).toBe("푸드1과");
+    expect(nameWithAnd("두고F&B")).toBe("두고F&B와(과)");
+    expect(nameWithAnd("")).toBe("공급사와");
   });
 });

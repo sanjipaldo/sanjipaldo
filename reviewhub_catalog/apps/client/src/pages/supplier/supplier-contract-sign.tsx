@@ -592,6 +592,21 @@ function gateKicker(status: SupplyContractStatus, requested: boolean) {
 }
 
 /** 입점 정보 다음: 닫을 수 없는 공급 계약서 서명 창(로그아웃만) */
+/**
+ * 업체 이름 + '와/과': 끝 글자에 받침이 있으면 '과'("봄날농원과"), 없으면 '와'("하나로와").
+ * 끝 괄호·따옴표는 건너뛰고("봄날(주)와"), 숫자는 읽는 소리로("GS25와"), 한글·숫자로 끝나지 않으면 "와(과)".
+ */
+export function nameWithAnd(name: string) {
+  const text = name.trim() || "공급사";
+  const last = text.replace(/[\s)\]}）」』"'”’]+$/u, "").slice(-1);
+  const code = last.charCodeAt(0) - 0xac00;
+  let particle = "와(과)";
+  if (code >= 0 && code < 11172) particle = code % 28 ? "과" : "와";
+  else if (last === "㈜") particle = "와";
+  else if (/^[0-9]$/.test(last)) particle = "2459".includes(last) ? "와" : "과";
+  return `${text}${particle}`;
+}
+
 export function SupplyContractGate({ supplierName, initialStatus, onDone, onSignOut }: {
   supplierName: string;
   /** 공급사 센터가 이미 아는 서명 상태(/me) — 불러오는 동안 단계 표시를 정함 */
@@ -638,7 +653,7 @@ export function SupplyContractGate({ supplierName, initialStatus, onDone, onSign
             <span className="sob-kicker">{gateKicker(status, Boolean(view?.requestedAt))}</span>
             <h2 id={titleId}>두고푸드 물품 공급 계약서</h2>
             <p>
-              {supplierName}와(과) {SUPPLY_CONTRACT_COMPANY}가 맺는 공급 계약서예요.{" "}
+              {nameWithAnd(supplierName)} {SUPPLY_CONTRACT_COMPANY}가 맺는 공급 계약서예요.{" "}
               {resign
                 ? <>바뀐 계약서를 확인하고 <b>다시 서명</b>해 주시면 공급사 센터를 계속 쓸 수 있어요.</>
                 : <>계약서를 읽고 <b>서명 + 동의 문구 입력</b>을 마치면 입점이 마무리돼요.</>}
@@ -765,8 +780,8 @@ export function SupplyContractDialog({ supplierName, startSign = false, onSigned
             <h2 id={titleId}>두고푸드 물품 공급 계약서</h2>
             <p>
               {status === "signed"
-                ? <>{supplierName}와(과) {SUPPLY_CONTRACT_COMPANY}가 맺은 공급 계약서예요. 서명한 그대로 언제든 다시 보고, 인쇄하거나 PDF로 저장할 수 있어요.</>
-                : <>{supplierName}와(과) {SUPPLY_CONTRACT_COMPANY}가 맺는 공급 계약서예요. 계약서를 읽고 <b>서명 + 동의 문구 입력</b>을 마치면 서명이 끝나요.</>}
+                ? <>{nameWithAnd(supplierName)} {SUPPLY_CONTRACT_COMPANY}가 맺은 공급 계약서예요. 서명한 그대로 언제든 다시 보고, 인쇄하거나 PDF로 저장할 수 있어요.</>
+                : <>{nameWithAnd(supplierName)} {SUPPLY_CONTRACT_COMPANY}가 맺는 공급 계약서예요. 계약서를 읽고 <b>서명 + 동의 문구 입력</b>을 마치면 서명이 끝나요.</>}
             </p>
           </div>
         </header>
