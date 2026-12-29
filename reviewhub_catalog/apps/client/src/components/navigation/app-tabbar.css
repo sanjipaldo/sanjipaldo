@@ -181,7 +181,8 @@
   /* 상품 리스트 선택 바는 탭 위를 덮는 시트(선택을 끝내면 탭이 다시 보임) — 바 아래 빈칸은 .bulk-selection-spacer(wise-theme.css) */
   .admin-shell .display-order-page .editor-footer,
   .admin-shell .usage-admin-savebar { bottom: var(--app-tabbar-space); }
-  .admin-shell .spc-alert { bottom: calc(var(--app-tabbar-space) + 10px); }
+  /* 오른쪽 아래 알림 창 모음(공급사 품절 요청 · 공급사 정보 변경 — supplier-soldout-alert.css, 2026-12-29부터 창마다가 아니라 모음째) */
+  .admin-shell .admin-float-alerts { bottom: calc(var(--app-tabbar-space) + 10px); }
   /* 2026-12-06: 예전 body:has(.admin-shell .app-tabbar) 대신 아래 탭이 화면에 있는 동안 AppTabBar가 <html>에 붙이는 has-app-tabbar(스타일 계산이 가벼움) */
   html.has-app-tabbar [data-sonner-toaster][data-y-position="bottom"] {
     --offset-bottom: calc(60px + env(safe-area-inset-bottom, 0px) + 12px) !important;

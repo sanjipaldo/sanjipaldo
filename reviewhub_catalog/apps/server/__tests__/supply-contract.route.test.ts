@@ -71,7 +71,7 @@ async function signIn(username: string) {
   return session!;
 }
 
-/** 관리자가 공급사 계정을 만들고 그 아이디로 로그인(축하 메일로 만든 계정이 아니라 required 없음) */
+/** 관리자가 공급사 계정을 만들고 그 아이디로 로그인(가입 링크로 만든 계정이 아니라 required 없음) */
 async function supplierLogin(admin: string, supplierId: string, username: string) {
   const res = await fetchWithAuth(app, admin, `/api/catalog/admin/suppliers/${supplierId}/account`, {
     method: "POST",
@@ -403,7 +403,7 @@ describe("공급 계약서(2026-12-29) — 공급사 화면", () => {
 });
 
 describe("공급 계약서(2026-12-29) — 서명해야 하는 공급사(mustSign)", () => {
-  it("축하 메일로 만든 새 공급사: 입점 정보를 아직 안 냈거나 2026-12-29 이후 처음 냈으면 서명할 때까지 · 그 전에 낸 공급사는 아님", async () => {
+  it("가입 링크(공급사 계약서 전달 메일)로 만든 새 공급사: 입점 정보를 아직 안 냈거나 2026-12-29 이후 처음 냈으면 서명할 때까지 · 그 전에 낸 공급사는 아님", async () => {
     const admin = await adminLogin();
     const session = await supplierLogin(admin, "sup-a", "contracta");
 

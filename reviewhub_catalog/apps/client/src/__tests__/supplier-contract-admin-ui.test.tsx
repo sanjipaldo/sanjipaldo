@@ -313,7 +313,9 @@ describe("관리자 입점 정보 창 '공급 계약서' 칸", () => {
       required: true,
       submittedAt: "2026-12-29T01:00:00.000Z",
       updatedAt: "2026-12-29T01:00:00.000Z",
-      tourDoneAt: null
+      tourDoneAt: null,
+      prefilledAt: null,
+      confirmedAt: null
     };
     const calls = stubApi((url) => {
       if (url.endsWith("/api/catalog/admin/suppliers/sup-1/onboarding")) {

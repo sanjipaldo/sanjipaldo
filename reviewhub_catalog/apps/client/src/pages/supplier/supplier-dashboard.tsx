@@ -287,7 +287,7 @@ export function SupplierHome({ profile, reloadKey, onCreate, notice }: { profile
         <div><span>SUPPLIER DASHBOARD</span><h1>대시보드</h1><p>{dayLabel(data.today)} 기준 · 이번 달 판매와 정산 금액을 자동으로 계산해 보여 드려요.</p></div>
         <button className="primary-action" type="button" onClick={onCreate}><PackagePlus size={16} /> 상품 등록 요청</button>
       </div>
-      {/* 꼭 알아 두세요(2026-12-17): 카카오톡 단톡방 · 품절 요청 · 정산 계좌 · 즐겨찾기 · 사용법 다시 보기 */}
+      {/* 꼭 알아 두세요(2026-12-17): 카카오톡 단톡방 · 품절 요청 · 정산 계좌 · 즐겨찾기 · 튜토리얼 다시 보기(2026-12-29 전 이름 '사용법 다시 보기') */}
       {notice}
       {/* 맨 위: 최근 7일간 주문 현황(2026-12-08 관리자 요청 "그들의 주문건이 들어오면 상단에 보여지게") — 칸을 누르면 아래로 내 상품 주문 목록 */}
       <SupplierRecentOrders showMore />

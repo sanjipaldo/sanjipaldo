@@ -17,7 +17,7 @@ import {
   type SupplyContractSummary,
   type SupplyContractView
 } from "@repo/shared/supply-contract";
-import type { SupplierOnboardingView } from "@repo/shared/supplier-onboarding";
+import type { SupplierDocView, SupplierOnboardingView } from "@repo/shared/supplier-onboarding";
 import type { SupplierProfile } from "@/pages/supplier/supplier-api";
 
 const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
@@ -102,6 +102,23 @@ function signedView(): SupplyContractView {
     }
   };
 }
+
+/** 가입 링크(/supplier/join)에서 정보·서류를 모두 낸 공급사 — 첫 로그인에 '입점 정보 확인'(2026-12-29) */
+const JOIN_DOCS: Partial<Record<"businessLicense" | "bankbook", SupplierDocView>> = {
+  businessLicense: { kind: "businessLicense", name: "license.jpg", type: "image/jpeg", size: 320_000, uploadedAt: "2026-12-29T01:00:00.000Z" },
+  bankbook: { kind: "bankbook", name: "bankbook.jpg", type: "image/jpeg", size: 210_000, uploadedAt: "2026-12-29T01:00:00.000Z" }
+};
+const PREFILLED: Partial<SupplierOnboardingView> = {
+  info: { representative: "김봄", bizType: "도소매", bizItem: "농산물", address: "경기도 시험시 시험로 1", csPhone: "1588-0000", mobile: "010-1234-5678", taxEmail: "tax@example.com", homepage: "" },
+  businessNumber: "123-45-67891",
+  bank: { bankName: "농협은행", accountNumber: "301-0000-0000-01", accountHolder: "봄날농원" },
+  docs: JOIN_DOCS,
+  missing: [],
+  submittedAt: "2026-12-29T01:00:00.000Z",
+  updatedAt: "2026-12-29T01:00:00.000Z",
+  prefilledAt: "2026-12-29T01:00:00.000Z",
+  confirmedAt: null
+};
 
 function renderGate(props: { onDone?: (view: SupplyContractView) => void; onSignOut?: () => void; initialStatus?: SupplyContractStatus } = {}) {
   const onDone = props.onDone ?? vi.fn();
@@ -336,6 +353,8 @@ describe("입점 정보 창 → 계약서 서명 단계", () => {
       submittedAt: null,
       updatedAt: null,
       tourDoneAt: null,
+      prefilledAt: null,
+      confirmedAt: null,
       ...partial
     };
   }
@@ -353,6 +372,42 @@ describe("입점 정보 창 → 계약서 서명 단계", () => {
     render(<SupplierOnboardingGate supplierId="s1" view={onboarding()} blocking onSaved={() => undefined} onLater={() => undefined} onSignOut={() => undefined} />);
     expect(screen.queryByRole("list", { name: "입점 마무리 단계" })).toBeNull();
     expect(screen.getByRole("button", { name: /저장하고 시작하기/ })).toBeTruthy();
+  });
+
+  it("가입 링크로 정보를 낸 공급사는 '입점 정보 확인' — 칸이 채워져 있고 닫을 수 없으며, '정보가 맞아요'를 누르면 저장(확인)돼요", async () => {
+    const view = onboarding(PREFILLED);
+    const confirmed: SupplierOnboardingView = { ...view, confirmedAt: "2026-12-29T02:00:00.000Z" };
+    const calls = stubApi((path, method) => (path === "/supplier/onboarding" && method === "PUT" ? json({ onboarding: confirmed, changed: [] }) : undefined));
+    const onSaved = vi.fn();
+    const onSignOut = vi.fn();
+    render(<SupplierOnboardingGate supplierId="s1" view={view} blocking={false} contractNext confirm onSaved={onSaved} onLater={() => undefined} onSignOut={onSignOut} />);
+    const dialog = screen.getByRole("dialog", { name: "입점 정보 확인" });
+    expect(within(dialog).getByText("가입을 마쳤어요 · 마지막 확인")).toBeTruthy();
+    // 칸이 모두 차 있어 첫 칸 대신 제목에 포커스(휴대폰 자판이 바로 올라오지 않게)
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "입점 정보 확인" }));
+    const steps = within(dialog).getByRole("list", { name: "입점 마무리 단계" });
+    expect(within(steps).getByText("입점 정보 확인").closest("li")?.getAttribute("aria-current")).toBe("step");
+    const value = (name: string) => (dialog.querySelector(`input[name="${name}"]`) as HTMLInputElement).value;
+    expect(value("businessNumber")).toBe("123-45-67891");
+    expect(value("taxEmail")).toBe("tax@example.com");
+    expect(value("bankName")).toBe("농협은행");
+    expect(value("accountNumber")).toBe("301-0000-0000-01");
+    // 닫을 수 없음 — '나중에 하기' 없이 로그아웃만
+    expect(within(dialog).queryByRole("button", { name: /나중에 할게요/ })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: /지금은 로그아웃/ }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: /정보가 맞아요 · 계약서 서명하기/ }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(confirmed));
+    const put = calls.find((call) => call.path === "/supplier/onboarding" && call.method === "PUT");
+    expect(put?.body).toMatchObject({ businessNumber: "123-45-67891", representative: "김봄", taxEmail: "tax@example.com", bankName: "농협은행", accountNumber: "301-0000-0000-01", accountHolder: "봄날농원" });
+    expect(toastMock.success).toHaveBeenCalledWith("정보를 확인했어요. 이제 공급 계약서에 서명해 주세요.");
+  });
+
+  it("확인 창인데 계약서 서명이 없으면 단계 없이 '정보가 맞아요 · 시작하기'예요", () => {
+    stubApi(() => undefined);
+    render(<SupplierOnboardingGate supplierId="s1" view={onboarding(PREFILLED)} blocking confirm onSaved={() => undefined} onLater={() => undefined} onSignOut={() => undefined} />);
+    expect(screen.queryByRole("list", { name: "입점 마무리 단계" })).toBeNull();
+    expect(screen.getByRole("button", { name: /정보가 맞아요 · 시작하기/ })).toBeTruthy();
   });
 });
 
@@ -387,7 +442,7 @@ describe("공급사 센터에서", () => {
     );
   }
 
-  it("입점 정보를 마쳤고 계약서 서명이 남았으면 계약서 창이 뜨고, 서명한 뒤에야 사용법 둘러보기가 시작돼요", async () => {
+  it("입점 정보를 마쳤고 계약서 서명이 남았으면 계약서 창이 뜨고, 서명한 뒤에야 튜토리얼이 시작돼요", async () => {
     const calls = stubApi((path, method) => {
       if (path === "/supplier/me") return json({ ...profileBase, contract: mustSignSummary });
       if (path === "/supplier/requests") return json({ requests: [] });
@@ -409,6 +464,94 @@ describe("공급사 센터에서", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "두고푸드 물품 공급 계약서" })).toBeNull());
     expect(calls.filter((call) => call.path === "/supplier/contract/sign")).toHaveLength(1);
     expect(await screen.findByText("두고푸드 공급사 센터에 오신 걸 환영해요", undefined, { timeout: 3000 })).toBeTruthy();
+  });
+
+  it("가입 링크로 정보를 낸 공급사의 첫 로그인: ① 입점 정보 확인 → ② 계약서 서명 → 튜토리얼이 꼭 열려요", async () => {
+    const prefilled = { ...profileBase.onboarding, ...PREFILLED, tourDoneAt: null };
+    const confirmed = { ...prefilled, confirmedAt: "2026-12-29T02:00:00.000Z" };
+    const calls = stubApi((path, method) => {
+      if (path === "/supplier/me") return json({ ...profileBase, onboarding: prefilled, contract: mustSignSummary });
+      if (path === "/supplier/requests") return json({ requests: [] });
+      if (path === "/supplier/onboarding" && method === "PUT") return json({ onboarding: confirmed, changed: [] });
+      if (path === "/supplier/contract") return json(contractView());
+      if (path === "/supplier/contract/sign" && method === "POST") return json({ contract: signedView() });
+      return undefined;
+    });
+    renderCenter();
+    const confirmDialog = await screen.findByRole("dialog", { name: "입점 정보 확인" }, { timeout: 3000 });
+    // 확인 전에는 계약서 창도 튜토리얼도 없음 · 오른쪽 아래 '튜토리얼 다시 보기'도 숨김
+    expect(screen.queryByRole("dialog", { name: "두고푸드 물품 공급 계약서" })).toBeNull();
+    expect(document.querySelector(".stour-fab")).toBeNull();
+    expect(calls.some((call) => call.path === "/supplier/contract")).toBe(false);
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: /정보가 맞아요 · 계약서 서명하기/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "입점 정보 확인" })).toBeNull());
+    expect(await screen.findByRole("region", { name: "계약서 전문" }, { timeout: 3000 })).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "두고푸드 물품 공급 계약서" });
+    const steps = within(dialog).getByRole("list", { name: "입점 마무리 단계" });
+    expect(within(steps).getByText("입점 정보 확인")).toBeTruthy();
+    expect(within(steps).getByText("공급 계약서 서명").closest("li")?.getAttribute("aria-current")).toBe("step");
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(screen.queryByText("두고푸드 공급사 센터에 오신 걸 환영해요")).toBeNull();
+    expect(document.querySelector(".stour-fab")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("radio", { name: /이름 입력/ }));
+    typePhrase(SUPPLY_CONTRACT_AGREE_PHRASE);
+    fireEvent.click(within(dialog).getByRole("button", { name: /계약서에 서명하고 입점 마치기/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "두고푸드 물품 공급 계약서" })).toBeNull());
+    expect(await screen.findByText("두고푸드 공급사 센터에 오신 걸 환영해요", undefined, { timeout: 3000 })).toBeTruthy();
+    // 튜토리얼이 떠 있는 동안도 숨김
+    expect(document.querySelector(".stour-fab")).toBeNull();
+  });
+
+  it("예전에 둘러본 공급사도 계약서에 처음 서명하면(최종 입점) 튜토리얼이 꼭 열려요", async () => {
+    stubApi((path, method) => {
+      if (path === "/supplier/me") return json({ ...profileBase, onboarding: { ...profileBase.onboarding, tourDoneAt: "2026-12-20T02:00:00.000Z" }, contract: mustSignSummary });
+      if (path === "/supplier/requests") return json({ requests: [] });
+      if (path === "/supplier/contract") return json(contractView());
+      if (path === "/supplier/contract/sign" && method === "POST") return json({ contract: signedView() });
+      return undefined;
+    });
+    renderCenter();
+    expect(await screen.findByRole("region", { name: "계약서 전문" }, { timeout: 3000 })).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "두고푸드 물품 공급 계약서" });
+    fireEvent.click(within(dialog).getByRole("radio", { name: /이름 입력/ }));
+    typePhrase(SUPPLY_CONTRACT_AGREE_PHRASE);
+    fireEvent.click(within(dialog).getByRole("button", { name: /계약서에 서명하고 입점 마치기/ }));
+    expect(await screen.findByText("두고푸드 공급사 센터에 오신 걸 환영해요", undefined, { timeout: 3000 })).toBeTruthy();
+  });
+
+  it("이미 서명했고 예전에 둘러봤으면 튜토리얼은 저절로 열리지 않아요", async () => {
+    stubApi((path) => {
+      if (path === "/supplier/me") return json({ ...profileBase, onboarding: { ...profileBase.onboarding, tourDoneAt: "2026-12-20T02:00:00.000Z" }, contract: { ...mustSignSummary, status: "signed", mustSign: false, signedAt: "2026-12-29T03:00:00.000Z" } });
+      if (path === "/supplier/requests") return json({ requests: [] });
+      return undefined;
+    });
+    renderCenter();
+    expect(await screen.findByText("DOOGO FOOD 공급사 센터")).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(screen.queryByText("두고푸드 공급사 센터에 오신 걸 환영해요")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "두고푸드 물품 공급 계약서" })).toBeNull();
+  });
+
+  it("어느 메뉴에서든 오른쪽 아래 '튜토리얼 다시 보기'로 다시 열고, 정산 글은 이 공급사의 정산 방식대로예요", async () => {
+    stubApi((path) => {
+      if (path === "/supplier/me") return json({ ...profileBase, settlement: { type: "wholesale", commissionRate: 0, cycle: "monthly" }, onboarding: { ...profileBase.onboarding, tourDoneAt: "2026-12-20T02:00:00.000Z" }, contract: { ...mustSignSummary, status: "signed", mustSign: false, signedAt: "2026-12-29T03:00:00.000Z" } });
+      if (path === "/supplier/requests") return json({ requests: [] });
+      return undefined;
+    });
+    renderCenter();
+    const fab = await screen.findByRole("button", { name: "튜토리얼 다시 보기" }, { timeout: 3000 });
+    expect(document.documentElement.classList.contains("has-tour-fab")).toBe(true);
+    fireEvent.click(fab);
+    const tour = await screen.findByRole("dialog", { name: "두고푸드 공급사 센터에 오신 걸 환영해요" });
+    expect(document.querySelector(".stour-fab")).toBeNull();
+    expect(document.documentElement.classList.contains("has-tour-fab")).toBe(false);
+    for (let i = 0; i < 7; i += 1) fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(within(tour).getByRole("heading").textContent).toBe("정산은 이렇게 받아요");
+    expect(tour.textContent).toContain("매달 1~3일, 지난달 발주분의 물품 대금(공급가 × 판매 수량) + 배송비");
+    expect(tour.textContent).toContain("판매 수수료는 없어요");
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /두고푸드 공급사 센터에 오신 걸 환영해요|정산은 이렇게 받아요/ })).toBeNull());
+    expect(screen.getByRole("button", { name: "튜토리얼 다시 보기" })).toBeTruthy();
   });
 
   it("서버가 계약서 상태를 주지 않으면(예전 공급사·운영 배포 전) 계약서 창이 뜨지 않아요", async () => {

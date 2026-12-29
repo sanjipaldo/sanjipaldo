@@ -189,6 +189,42 @@ describe("공급사 상품과 변경 요청", () => {
     expect((await postJson(token, "/api/supplier/requests", { kind: "update", productId: "p-a2", changes: { salePriceMode: "fixed" } })).status).toBe(400);
   });
 
+  it("품절 요청은 관리자 요약에 따로 세고(재입고·깨진 요청은 빼고) 최근 요청을 보여 주며, 승인하면 바로 품절이 되고 숫자가 줄어요(2026-12-29)", async () => {
+    const admin = await adminToken();
+    const token = await supplierToken(admin);
+    type Summary = { pending: number; soldOut: number; soldOutLatest: Array<{ id: string; supplierName: string; productName: string; requestedAt: string; withOtherChanges: boolean }> };
+    const summary = async () => (await json<Summary>(await fetchWithAuth(app, admin, "/api/catalog/admin/supplier-requests/summary"))).data;
+    expect(await summary()).toMatchObject({ pending: 0, soldOut: 0, soldOutLatest: [] });
+
+    // 내 상품 '품절 요청' 버튼과 같은 요청
+    expect((await postJson(token, "/api/supplier/requests", { kind: "update", productId: "p-a1", changes: { isSoldOut: true }, note: "품절 요청(내 상품 버튼)" })).status).toBe(201);
+    // 이미 품절인 상품의 재입고 요청은 세지 않음
+    await executeSql("UPDATE products SET isSoldOut = 1 WHERE id = 'p-a2'");
+    expect((await postJson(token, "/api/supplier/requests", { kind: "update", productId: "p-a2", changes: { isSoldOut: false } })).status).toBe(201);
+    // 저장된 내용이 깨진 요청이 있어도 요약은 그대로
+    await executeSql("INSERT INTO supplier_requests (id, supplierId, supplierName, productId, productName, kind, status, changes) VALUES ('req-broken', 'sup-a', '봄날농원(테스트)', 'p-a1', '깨진 요청', 'update', 'pending', '{not json')");
+    const first = await summary();
+    expect(first.pending).toBe(3);
+    expect(first.soldOut).toBe(1);
+    expect(first.soldOutLatest).toEqual([expect.objectContaining({ supplierName: "봄날농원(테스트)", productName: "봄날 사과 5kg", withOtherChanges: false })]);
+    expect(Number.isNaN(Date.parse(first.soldOutLatest[0].requestedAt))).toBe(false);
+
+    // 같은 상품에 다른 변경을 함께 보내면 한 요청으로 바뀌고 '다른 변경도 함께'
+    expect((await postJson(token, "/api/supplier/requests", { kind: "update", productId: "p-a1", changes: { isSoldOut: true, costPrice: 21000 } })).status).toBe(200);
+    const second = await summary();
+    expect(second.soldOut).toBe(1);
+    expect(second.soldOutLatest[0]).toMatchObject({ id: first.soldOutLatest[0].id, withOtherChanges: true });
+
+    // 승인하면 상품이 품절로 바뀌고 품절 요청 숫자가 0
+    expect((await postJson(admin, `/api/catalog/admin/supplier-requests/${first.soldOutLatest[0].id}/approve`, {})).status).toBe(200);
+    expect((await executeSql("SELECT isSoldOut FROM products WHERE id = 'p-a1'")).rows[0]).toMatchObject({ isSoldOut: 1 });
+    expect(await summary()).toMatchObject({ pending: 2, soldOut: 0, soldOutLatest: [] });
+
+    // 관리자 로그인 없이는 못 봄 · 공급사 계정도 못 봄
+    expect((await app.fetch(new Request("http://localhost/api/catalog/admin/supplier-requests/summary"))).status).toBe(401);
+    expect((await fetchWithAuth(app, token, "/api/catalog/admin/supplier-requests/summary")).status).toBe(403);
+  });
+
   it("신규 등록 요청은 상품코드·카테고리를 넣고 승인하면 상품이 생기고, 반려하면 사유가 공급사에게 보입니다", async () => {
     const admin = await adminToken();
     const token = await supplierToken(admin);

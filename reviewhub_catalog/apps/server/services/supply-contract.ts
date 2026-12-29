@@ -28,12 +28,14 @@ import {
   normalizeAgreePhrase,
   sameSupplyContractTerms,
   supplyContractCanonicalText,
+  supplyContractDoc,
   supplyContractSignProblem,
   supplyContractTermRows,
   supplyContractTermsOf,
   type ContractTermRow,
   type SupplyContractAdminView,
   type SupplyContractParties,
+  type SupplyContractPreviewView,
   type SupplyContractSignInput,
   type SupplyContractSignatureType,
   type SupplyContractSignatureView,
@@ -460,6 +462,16 @@ export async function signSupplierContract(context: SupplierContext, input: Part
 // ── 관리자 ─────────────────────────────────────────────────────────────────
 
 /** GET /api/catalog/admin/suppliers/:id/contract — 관리자 입점 정보 창 '공급 계약서' */
+/**
+ * 가입 화면 계약서 미리 보기(2026-12-29 '공급사 계약서 전달' — 가입하기 전에 계약서 전체를 읽어 볼 수 있게).
+ * 서명·서명 기록은 주지 않습니다. 공급사 칸은 지금 아는 정보(입점 신청·공급사 관리)로 채우고, 가입하면 적은 정보로 바뀝니다.
+ */
+export async function supplierContractPreview(supplierId: string): Promise<SupplyContractPreviewView> {
+  const current = await currentContract(supplierId);
+  const doc = supplyContractDoc(current.version);
+  return { version: current.version, title: doc?.title ?? SUPPLY_CONTRACT_TITLE, terms: current.terms, rows: current.rows, parties: current.parties };
+}
+
 export async function getSupplierContractAdmin(supplierId: string): Promise<SupplyContractAdminView> {
   const ready = await supplierContractsReady();
   const [current, rows, request] = await Promise.all([

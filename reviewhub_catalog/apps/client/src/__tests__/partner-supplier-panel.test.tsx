@@ -2,6 +2,7 @@
 // 입점 신청 상세에서 공급사로 등록(같은 이름이면 연결)하고, 정산 방식을 계약대로 맞춘 뒤, 공급사 관리의 계정 만들기 창으로 이어집니다.
 // 2026-12-17: '입점 승인 · 축하 메일 보내기'가 등록 + 정산 방식 + 입점 축하 메일(아이디·비밀번호 만들기 링크)을 한 번에 합니다.
 // 메일 없이 등록만 하는 버튼과 관리자가 계정을 직접 만드는 링크도 남아 있습니다.
+// 2026-12-29: 버튼 이름이 '공급사 계약서 전달'(메일 = 공급 계약서 핵심 조건 + 가입 링크) · 다시 보낼 때 '계약서 다시 전달(새 링크)'.
 import React from "react";
 import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -86,7 +87,7 @@ describe("입점 성공 → 공급사 등록 칸", () => {
     expect(screen.getByText(/이름이 같은 공급사 '봄빛농장'가 이미 있어요/)).toBeTruthy();
     expect(screen.getByText(/사용 중지 상태 → 사용 중으로 바꿈/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "연결만 하기(메일 없이)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /입점 승인 · 축하 메일 보내기/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "공급사 계약서 전달" })).toBeTruthy();
   });
 
   it("등록한 뒤에는 계정 만들기로 이어지고, 정산 방식이 계약과 다르거나 세금계산서 정보가 없으면 알려 줍니다", () => {
@@ -95,9 +96,9 @@ describe("입점 성공 → 공급사 등록 칸", () => {
     expect(screen.getByText(/세금계산서 정보 부족: 대표자 성명 없음/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "정산 방식 계약대로 맞추기" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /계정 직접 만들기/ }).getAttribute("href")).toBe("/admin/suppliers?account=sup-1");
-    // 계정이 없으면 입점 축하 메일 칸(보내기 전)
+    // 계정이 없으면 공급사 계약서 전달 칸(전달 전)
     expect(screen.getByText("보내지 않음")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /입점 축하 메일 보내기/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "공급사 계약서 전달" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "공급사 관리에서 보기" }).getAttribute("href")).toBe("/admin/suppliers?supplier=sup-1");
   });
 
@@ -109,7 +110,7 @@ describe("입점 성공 → 공급사 등록 칸", () => {
   });
 });
 
-describe("입점 승인 → 입점 축하 메일(아이디·비밀번호 만들기 링크)", () => {
+describe("공급사 계약서 전달 → 메일(공급 계약서 + 가입 링크)", () => {
   function stubFetch(data: (url: string) => unknown) {
     const calls: Array<{ url: string; method: string; body: unknown }> = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -121,21 +122,21 @@ describe("입점 승인 → 입점 축하 메일(아이디·비밀번호 만들�
   }
   const SENT: SupplierInviteView = { status: "sent", email: "boss@example.com", sentAt: "2026-12-17T01:00:00Z", sentBy: "관리자", expiresAt: "2026-12-31T01:00:00Z", usedAt: null, username: null, sendCount: 1 };
 
-  it("'입점 승인'은 등록·정산 방식과 함께 신청서 이메일(고칠 수 있음)로 축하 메일을 보내요", async () => {
+  it("'공급사 계약서 전달'은 등록·정산 방식과 함께 신청서 이메일(고칠 수 있음)로 계약서 메일을 보내요", async () => {
     const calls = stubFetch(() => ({
       created: true, reactivated: false, filled: [], settlementApplied: true, supplierId: "sup-1", supplierName: "봄빛농장",
       request: request({ supplierLink: link({ invite: SENT }) }),
       invite: SENT, link: "https://doogofood.site/supplier/join#t=test-token", mail: "sent"
     }));
     const onSaved = show(request());
-    expect(screen.getByText(/공급사가 메일의 버튼으로/)).toBeTruthy();
-    const emailInput = screen.getByLabelText("입점 축하 메일 받을 이메일") as HTMLInputElement;
+    expect(screen.getByText(/공급사가 링크에서/)).toBeTruthy();
+    const emailInput = screen.getByLabelText("계약서 받을 이메일") as HTMLInputElement;
     expect(emailInput.value).toBe("farm@example.com");
     fireEvent.change(emailInput, { target: { value: "boss@example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: /입점 승인 · 축하 메일 보내기/ }));
+    fireEvent.click(screen.getByRole("button", { name: "공급사 계약서 전달" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(calls).toEqual([{ url: expect.stringContaining("/api/catalog/admin/partner/req-1/approve"), method: "POST", body: { name: "봄빛농장", cycle: "weekly", email: "boss@example.com" } }]);
-    expect(toastMock.success.mock.calls[0][0]).toContain("'봄빛농장' 공급사를 등록했어요 · 입점 축하 메일을 보냈어요(boss@example.com)");
+    expect(toastMock.success.mock.calls[0][0]).toContain("'봄빛농장' 공급사를 등록했어요 · 공급사 계약서를 메일로 전달했어요(boss@example.com)");
   });
 
   it("메일을 못 보내면 노란 알림으로 '링크 복사'를 안내하고, 이미 계정이 있으면 메일 없이 등록만 알려요", async () => {
@@ -145,7 +146,7 @@ describe("입점 승인 → 입점 축하 메일(아이디·비밀번호 만들�
       invite: { ...SENT, status: "failed" }, link: "https://doogofood.site/supplier/join#t=x", mail: "failed"
     }));
     show(request());
-    fireEvent.click(screen.getByRole("button", { name: /입점 승인 · 축하 메일 보내기/ }));
+    fireEvent.click(screen.getByRole("button", { name: "공급사 계약서 전달" }));
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
     expect(toastMock.warning.mock.calls[0][0]).toContain("'링크 복사'로 카카오톡에 보내 주세요");
     cleanupBody();
@@ -154,22 +155,22 @@ describe("입점 승인 → 입점 축하 메일(아이디·비밀번호 만들�
       request: request({ supplierLink: link({ hasAccount: true, username: "bomfarm" }) }), invite: null, link: null, mail: null
     }));
     show(request());
-    fireEvent.click(screen.getByRole("button", { name: /입점 승인 · 축하 메일 보내기/ }));
+    fireEvent.click(screen.getByRole("button", { name: "공급사 계약서 전달" }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledTimes(1));
     expect(toastMock.success.mock.calls[0][0]).toContain("이미 공급사 센터 계정이 있어 메일은 보내지 않았어요");
   });
 
-  it("등록한 뒤 계정이 없으면 축하 메일 칸에서 보내기·다시 보내기(새 링크)·링크 복사", async () => {
+  it("등록한 뒤 계정이 없으면 계약서 전달 칸에서 전달·다시 전달(새 링크)·링크 복사", async () => {
     const calls = stubFetch(() => ({ invite: { ...SENT, sendCount: 2 }, link: "https://doogofood.site/supplier/join#t=new-token", mail: "sent" }));
     const onSaved = show(request({ supplierLink: link({ invite: SENT }) }));
     // 3단계(공급사 센터 계정)와 메일 칸에 같은 상태
-    expect(screen.getAllByText("보냄 · 아이디 만들기 기다리는 중")).toHaveLength(2);
+    expect(screen.getAllByText("계약서 전달함 · 가입 기다리는 중")).toHaveLength(2);
     expect(screen.getByText(/boss@example\.com/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /링크 복사/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /다시 보내기\(새 링크\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: /계약서 다시 전달\(새 링크\)/ }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(calls).toEqual([{ url: expect.stringContaining("/api/catalog/admin/suppliers/sup-1/invite"), method: "POST", body: { email: "boss@example.com" } }]);
-    expect(toastMock.success.mock.calls[0][0]).toBe("입점 축하 메일을 보냈어요(boss@example.com).");
+    expect(toastMock.success.mock.calls[0][0]).toBe("공급사 계약서를 메일로 전달했어요(boss@example.com).");
     // 보낸 링크는 화면에만 있고(서버는 다시 주지 않음) 카카오톡으로 보낼 수 있게 복사
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -180,7 +181,7 @@ describe("입점 승인 → 입점 축하 메일(아이디·비밀번호 만들�
   it("공급사가 아이디를 만들었으면 메일 칸 없이 '공급사가 직접 만듦'", () => {
     show(request({ supplierLink: link({ hasAccount: true, username: "bomfarm", invite: { ...SENT, status: "used", usedAt: "2026-12-18T00:00:00Z" } }) }));
     expect(screen.getByText(/계정 있음 · bomfarm · 공급사가 직접 만듦/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /입점 축하 메일/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /공급사 계약서 전달|계약서 다시 전달/ })).toBeNull();
   });
 });
 

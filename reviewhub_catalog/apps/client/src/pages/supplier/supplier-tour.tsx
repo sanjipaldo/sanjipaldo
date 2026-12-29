@@ -1,95 +1,146 @@
 // 공급사 센터 첫 사용 안내(2026-12-17 관리자 요청 "처음 로그인하면 메뉴마다 튜토리얼 · 언제든 북마크하라고 강력하게 · 대시보드에
 // 북마크 빠르게 하는 버튼 · 상품은 두고푸드가 올리고 품절은 공급사가 표시 → 두고푸드가 품절 처리 · 소통은 카카오톡 단톡방"):
-// - SupplierTour: 메뉴마다 한 장씩(왼쪽 메뉴 · 휴대폰 아래 탭을 밝게 비춤). 끝내거나 건너뛰면 서버에 기록(다른 기기에서도 다시 안 뜸),
-//   대시보드 '사용법 다시 보기'로 언제든 다시.
+// - SupplierTour(튜토리얼): 메뉴마다 한 장씩(왼쪽 메뉴 · 휴대폰 아래 탭을 밝게 비춤). 끝내거나 건너뛰면 서버에 기록(다른 기기에서도 다시 안 뜸),
+//   대시보드 '튜토리얼 다시 보기' · 화면 오른쪽 아래 '튜토리얼 다시 보기'(TutorialReplayButton)로 언제든 다시.
+// - 2026-12-29 관리자 요청 "각 메뉴를 설명하는 튜토리얼 · 상품은 두고푸드 팀이 등록하고, 공급사가 새 상품을 요청하면 MD팀이 문제없으면 바로 승인해
+//   두고푸드 도매몰에 올림 · 얼마 팔렸는지·잘 팔리는 상품·월 매출·정산일·이번 달 판매 · 품절 요청 → 두고푸드에 알림 → 바로 품절 처리 ·
+//   계약 조건(물품 대금 + 배송비 100%는 매주 월요일, 판매 수수료 10%(배송비 제외)는 다음 달 1~3일)도 튜토리얼로 · 오른쪽 아래 '튜토리얼 다시 보기'":
+//   단계 글은 supplierTourSteps(정산 방식)가 공급사마다 계약 조건(지급일·발주 기간·수수료율 — 계약서와 같은 공용 규칙 supply-contract.ts)으로 만듦.
+//   공급사에게 보이는 글이라 주문 프로그램 이름(도매몰 시스템)은 쓰지 않고 '두고푸드 도매몰'이라고 씀.
 // - BookmarkButton: 브라우저는 웹 화면이 즐겨찾기를 직접 넣는 것을 막아 두어서(보안), PC는 Ctrl+D(맥 ⌘+D) 안내 + 주소 복사,
 //   휴대폰은 '홈 화면에 추가'(앱 설치 창이 되면 바로) 안내를 띄웁니다.
 // - SupplierStartCard: 대시보드 맨 위 '꼭 알아 두세요'(카카오톡 단톡방 · 품절 요청 · 정산 계좌 · 세금계산서 이메일 · 즐겨찾기)
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { BellRing, Boxes, ClipboardList, Copy, LayoutDashboard, LineChart, MessagesSquare, PackagePlus, Sparkles, Star, UserRound, Wallet, X } from "lucide-react";
+import {
+  BellRing,
+  Boxes,
+  CircleQuestionMark,
+  ClipboardList,
+  Copy,
+  HandCoins,
+  LayoutDashboard,
+  LineChart,
+  MessagesSquare,
+  PackagePlus,
+  Sparkles,
+  Star,
+  UserRound,
+  Wallet,
+  X
+} from "lucide-react";
 import { toast } from "sonner";
+import {
+  supplyContractPayDayText,
+  supplyContractPayoutSpanText,
+  supplyContractRateText,
+  supplyContractTermsOf
+} from "@repo/shared/supply-contract";
 import { promptAppInstall, useAppInstall } from "@/lib/app-install";
 import { supplierPost } from "./supplier-api";
 import "./supplier-tour.css";
 
 type TourStep = { key: string; targets: string[]; title: string; body: ReactNode; icon: ReactNode; mobileHint?: string };
+/** 공급사 정산 방식(서버 /me의 settlement) — 없으면 기본(판매수수료 10% · 매주 월요일) */
+export type SupplierTourSettlement = { type?: unknown; commissionRate?: unknown; cycle?: unknown; weekStart?: unknown } | null | undefined;
 
-export const SUPPLIER_TOUR_STEPS: TourStep[] = [
-  {
-    key: "welcome",
-    targets: [],
-    icon: <Sparkles size={22} />,
-    title: "두고푸드 공급사 센터에 오신 걸 환영해요",
-    body: <>메뉴마다 무엇을 하는지 1분이면 둘러볼 수 있어요. 처음 한 번만 봐 주세요.</>
-  },
-  {
-    key: "home",
-    targets: ["home"],
-    icon: <LayoutDashboard size={22} />,
-    title: "대시보드",
-    body: <>최근 7일 주문 현황, 이번 정산 금액과 지급일, 잘 팔린 상품을 한눈에 봐요. 로그인하면 늘 여기서 시작해요.</>
-  },
-  {
-    key: "products",
-    targets: ["products"],
-    icon: <Boxes size={22} />,
-    title: "내 상품",
-    body: <>상품은 <b>두고푸드가 먼저 올려요.</b> 품절이 나면 여기서 <b>‘품절 요청’</b>을 눌러 주세요. 두고푸드가 확인하고 <b>바로 품절 처리</b>해요. 가격·정보를 바꿀 때는 ‘변경 요청’을 눌러요.</>
-  },
-  {
-    key: "requests",
-    targets: ["requests"],
-    icon: <ClipboardList size={22} />,
-    title: "변경 요청 내역",
-    body: <>보낸 품절·가격·정보 변경 요청이 승인됐는지 확인해요. 승인 대기 중인 요청은 고치거나 취소할 수 있어요.</>
-  },
-  {
-    key: "salesStatus",
-    targets: ["salesStatus"],
-    icon: <LineChart size={22} />,
-    title: "판매 현황",
-    body: <>내 상품 주문이 지금 어디까지 갔는지(주문접수·배송중·배송완료)와 판매 흐름을 봐요.</>,
-    mobileHint: "휴대폰에서는 왼쪽 아래 ‘메뉴’ 안에 있어요."
-  },
-  {
-    key: "sales",
-    targets: ["sales"],
-    icon: <Wallet size={22} />,
-    title: "판매·정산",
-    body: <>날짜별 판매·반품과 정산 금액·지급일을 확인해요. 정산 대금은 <b>등록하신 통장으로</b> 보내 드려요.</>
-  },
-  {
-    key: "account",
-    targets: ["account"],
-    icon: <UserRound size={22} />,
-    title: "내 정보",
-    body: <>사업자 정보·정산 계좌·서류·비밀번호를 바꿔요. 세금계산서는 <b>적어 주신 이메일로</b> 홈택스에서 받아요.</>,
-    mobileHint: "휴대폰에서는 왼쪽 아래 ‘메뉴’ 안에 있어요."
-  },
-  {
-    key: "create",
-    targets: ["create"],
-    icon: <PackagePlus size={22} />,
-    title: "상품 등록 요청",
-    body: <>새 상품을 올리고 싶으면 여기서 요청해 주세요. 두고푸드가 확인하고 등록해요.</>,
-    mobileHint: "휴대폰에서는 왼쪽 아래 ‘메뉴’ 안에 있어요."
-  },
-  {
-    key: "kakao",
-    targets: [],
-    icon: <MessagesSquare size={22} />,
-    title: "소통은 카카오톡 단톡방에서",
-    body: <><b>정산 · CS · 세금계산서 · 신규 상품</b> 등은 모두 <b>카카오톡 단톡방</b>에서 이야기해요. 단톡방 초대는 두고푸드 담당자가 보내 드려요.</>
-  },
-  {
-    key: "bookmark",
-    targets: ["bookmark"],
-    icon: <Star size={22} />,
-    title: "꼭 즐겨찾기 해 두세요!",
-    body: <>공급사 센터를 <b>즐겨찾기</b>에 넣어 두면 언제든 바로 들어올 수 있어요. 대시보드의 <b>‘즐겨찾기 추가’</b> 버튼을 눌러 주세요.</>
-  }
-];
+const MOBILE_MENU_HINT = "휴대폰에서는 왼쪽 아래 ‘메뉴’ 안에 있어요.";
+
+/** 튜토리얼 단계(2026-12-29 다시 씀) — 정산·수수료 글은 이 공급사의 계약 조건으로 */
+export function supplierTourSteps(settlement?: SupplierTourSettlement): TourStep[] {
+  const terms = supplyContractTermsOf(settlement ?? null);
+  const commission = terms.type === "commission";
+  const payDay = supplyContractPayDayText(terms.cycle, terms.weekStart);
+  const span = supplyContractPayoutSpanText(terms.cycle, terms.weekStart);
+  const rate = supplyContractRateText(terms.commissionRate);
+  return [
+    {
+      key: "welcome",
+      targets: [],
+      icon: <Sparkles size={22} />,
+      title: "두고푸드 공급사 센터에 오신 걸 환영해요",
+      body: <>상품 등록 요청 · 품절 요청 · 판매 · 정산까지, 메뉴마다 무엇을 하는지 1분이면 둘러볼 수 있어요. 다시 보고 싶으면 언제든 화면 <b>오른쪽 아래 ‘튜토리얼 다시 보기’</b>를 눌러 주세요.</>
+    },
+    {
+      key: "home",
+      targets: ["home"],
+      icon: <LayoutDashboard size={22} />,
+      title: "대시보드",
+      body: <>내 상품이 <b>얼마나 팔렸는지</b> 한눈에 봐요. 최근 7일 주문, <b>이번 달 판매 금액(월 매출)</b>, 날짜별 그래프·판매 달력, <b>잘 팔린 상품 TOP 5</b>, <b>다음 정산일과 금액</b>이 모두 여기 있어요. 로그인하면 늘 여기서 시작해요.</>
+    },
+    {
+      key: "products",
+      targets: ["products"],
+      icon: <Boxes size={22} />,
+      title: "내 상품",
+      body: <>상품은 <b>두고푸드 MD팀이 등록</b>해요. 품절이 나면 여기서 <b>‘품절 요청’</b>을 눌러 주세요. 두고푸드에 바로 알림이 가고, 두고푸드 팀이 <b>바로 품절 처리</b>해요. 가격·정보를 바꿀 때는 ‘변경 요청’을 눌러요.</>
+    },
+    {
+      key: "create",
+      targets: ["create"],
+      icon: <PackagePlus size={22} />,
+      title: "신규 상품 등록 요청",
+      body: <>새 상품을 팔고 싶으면 <b>‘상품 등록 요청’</b>으로 상품 정보·가격·사진을 보내 주세요. 두고푸드 MD팀이 확인하고 <b>문제가 없으면 바로 승인</b>해 <b>두고푸드 도매몰에 상품을 올려</b> 드려요.</>,
+      mobileHint: MOBILE_MENU_HINT
+    },
+    {
+      key: "requests",
+      targets: ["requests"],
+      icon: <ClipboardList size={22} />,
+      title: "변경 요청 내역",
+      body: <>보낸 품절·가격·정보 변경 요청과 신규 상품 등록 요청이 승인됐는지 확인해요. 승인 대기 중인 요청은 고치거나 취소할 수 있어요.</>
+    },
+    {
+      key: "salesStatus",
+      targets: ["salesStatus"],
+      icon: <LineChart size={22} />,
+      title: "판매 현황",
+      body: <>내 상품 주문이 지금 어디까지 갔는지(주문접수·배송중·배송완료)와 날짜별 판매, <b>어떤 상품이 잘 팔리는지</b>(상품별 판매 순위)를 봐요.</>,
+      mobileHint: MOBILE_MENU_HINT
+    },
+    {
+      key: "sales",
+      targets: ["sales"],
+      icon: <Wallet size={22} />,
+      title: "판매·정산",
+      body: <>달마다 <b>얼마 팔았는지</b>, 날짜별 판매·반품, 상품 판매 순위와 <b>정산 금액·입금일</b>을 확인해요. 정산 대금은 <b>등록하신 통장으로</b> 보내 드려요.</>
+    },
+    {
+      key: "money",
+      targets: [],
+      icon: <HandCoins size={22} />,
+      title: "정산은 이렇게 받아요",
+      body: commission
+        ? <><b>{payDay}</b>, {span}의 <b>물품 대금 100% + 배송비 100%</b>를 보내 드려요. 대신 한 달 <b>총 매출액(배송비 제외)의 {rate}%</b>는 판매·마케팅 대행 수수료로 <b>다음 달 1~3일(매월 3일까지)</b> 두고푸드로 보내 주세요. 금액과 날짜는 대시보드 <b>‘두고푸드 계약 조건’</b>과 판매 수수료 칸에서 늘 볼 수 있어요.</>
+        : <><b>{payDay}</b>, {span}의 <b>물품 대금(공급가 × 판매 수량) + 배송비</b>를 보내 드려요. 매입형(도매)이라 <b>판매 수수료는 없어요</b>. 금액과 날짜는 대시보드 <b>‘두고푸드 계약 조건’</b>에서 늘 볼 수 있어요.</>
+    },
+    {
+      key: "account",
+      targets: ["account"],
+      icon: <UserRound size={22} />,
+      title: "내 정보",
+      body: <>사업자 정보·정산 계좌·서류·비밀번호를 바꾸고, <b>서명한 공급 계약서</b>를 다시 볼 수 있어요. 세금계산서는 <b>적어 주신 이메일로</b> 홈택스에서 받아요.</>,
+      mobileHint: MOBILE_MENU_HINT
+    },
+    {
+      key: "kakao",
+      targets: [],
+      icon: <MessagesSquare size={22} />,
+      title: "소통은 카카오톡 단톡방에서",
+      body: <><b>정산 · CS · 세금계산서 · 신규 상품</b> 등은 모두 <b>카카오톡 단톡방</b>에서 이야기해요. 단톡방 초대는 두고푸드 담당자가 보내 드려요.</>
+    },
+    {
+      key: "bookmark",
+      targets: ["bookmark"],
+      icon: <Star size={22} />,
+      title: "꼭 즐겨찾기 해 두세요!",
+      body: <>공급사 센터를 <b>즐겨찾기</b>에 넣어 두면 언제든 바로 들어올 수 있어요. 대시보드의 <b>‘즐겨찾기 추가’</b> 버튼을 눌러 주세요. 이 안내는 화면 <b>오른쪽 아래 ‘튜토리얼 다시 보기’</b>로 언제든 다시 볼 수 있어요.</>
+    }
+  ];
+}
+
+/** 기본 계약 조건(판매수수료 10% · 매주 월요일)의 단계 — 테스트·미리 보기용 */
+export const SUPPLIER_TOUR_STEPS: TourStep[] = supplierTourSteps();
 
 const DONE_KEY = "doogo:supplier-tour-done";
 
@@ -134,12 +185,18 @@ function findTarget(targets: string[]) {
 
 type Box = { top: number; left: number; width: number; height: number };
 
-export function SupplierTour({ supplierId, onClose }: { supplierId: string; onClose: (completed: boolean) => void }) {
+export function SupplierTour({ supplierId, settlement, onClose }: { supplierId: string; settlement?: SupplierTourSettlement; onClose: (completed: boolean) => void }) {
+  // 정산 방식 칸 값으로만 다시 만듦(부모가 그릴 때마다 새 객체를 줘도 단계가 바뀌지 않게)
+  const type = settlement?.type;
+  const commissionRate = settlement?.commissionRate;
+  const cycle = settlement?.cycle;
+  const weekStart = settlement?.weekStart;
+  const steps = useMemo(() => supplierTourSteps({ type, commissionRate, cycle, weekStart }), [type, commissionRate, cycle, weekStart]);
   const [index, setIndex] = useState(0);
   const [box, setBox] = useState<Box | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  const step = SUPPLIER_TOUR_STEPS[index];
-  const last = index === SUPPLIER_TOUR_STEPS.length - 1;
+  const step = steps[Math.min(index, steps.length - 1)];
+  const last = index >= steps.length - 1;
 
   const measure = useCallback(() => {
     const rect = findTarget(step.targets);
@@ -162,16 +219,17 @@ export function SupplierTour({ supplierId, onClose }: { supplierId: string; onCl
     onClose(completed);
   }, [onClose, supplierId]);
 
+  const stepCount = steps.length;
   useEffect(() => { cardRef.current?.querySelector<HTMLButtonElement>(".stour-next")?.focus({ preventScroll: true }); }, [index]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") finish(false);
-      else if (event.key === "ArrowRight") setIndex((value) => Math.min(SUPPLIER_TOUR_STEPS.length - 1, value + 1));
+      else if (event.key === "ArrowRight") setIndex((value) => Math.min(stepCount - 1, value + 1));
       else if (event.key === "ArrowLeft") setIndex((value) => Math.max(0, value - 1));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [finish]);
+  }, [finish, stepCount]);
 
   // 카드 자리: 대상이 왼쪽 메뉴면 그 오른쪽, 아래 탭이면 그 위, 대상이 없으면 가운데
   const placement = useMemo(() => {
@@ -198,19 +256,35 @@ export function SupplierTour({ supplierId, onClose }: { supplierId: string; onCl
       <div ref={cardRef} className="stour-card" style={placement.style}>
         <div className="stour-head">
           <span className="stour-icon" aria-hidden="true">{step.icon}</span>
-          <span className="stour-count">{index + 1} / {SUPPLIER_TOUR_STEPS.length}</span>
-          <button type="button" className="stour-close" onClick={() => finish(false)} aria-label="사용법 둘러보기 닫기"><X size={18} /></button>
+          <span className="stour-count">{index + 1} / {steps.length}</span>
+          <button type="button" className="stour-close" onClick={() => finish(false)} aria-label="튜토리얼 닫기"><X size={18} /></button>
         </div>
         <h2 id="stour-title">{step.title}</h2>
         <p id="stour-body">{step.body}</p>
         {!box && step.mobileHint && <p className="stour-hint">{step.mobileHint}</p>}
-        <div className="stour-dots" aria-hidden="true">{SUPPLIER_TOUR_STEPS.map((item, dot) => <i key={item.key} className={dot === index ? "is-on" : dot < index ? "is-done" : ""} />)}</div>
+        <div className="stour-dots" aria-hidden="true">{steps.map((item, dot) => <i key={item.key} className={dot === index ? "is-on" : dot < index ? "is-done" : ""} />)}</div>
         <div className="stour-actions">
           {index === 0 ? <button type="button" className="stour-skip" onClick={() => finish(false)}>건너뛰기</button> : <button type="button" className="stour-prev" onClick={() => setIndex((value) => value - 1)}>이전</button>}
           <button type="button" className="stour-next" onClick={() => (last ? finish(true) : setIndex((value) => value + 1))}>{last ? "시작하기" : index === 0 ? "둘러보기" : "다음"}</button>
         </div>
       </div>
     </div>
+  );
+}
+
+/** 화면 오른쪽 아래 '튜토리얼 다시 보기'(2026-12-29) — 공급사 센터 모든 메뉴, 다른 창이 떠 있지 않을 때만(SupplierCenter가 정함) */
+export function TutorialReplayButton({ onClick }: { onClick: () => void }) {
+  // 떠 있는 동안 오른쪽 아래 알림(sonner)이 이 버튼 위로 올라가게 <html>에 표시(supplier-tour.css)
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("has-tour-fab");
+    return () => root.classList.remove("has-tour-fab");
+  }, []);
+  return (
+    <button type="button" className="stour-fab" onClick={onClick}>
+      <CircleQuestionMark size={18} aria-hidden="true" />
+      <span>튜토리얼 다시 보기</span>
+    </button>
   );
 }
 
@@ -316,7 +390,7 @@ export function SupplierStartCard({ onReplayTour }: { onReplayTour: () => void }
         </div>
         <div className="stour-start-actions">
           {!marked ? <BookmarkButton onDone={() => setMarked(true)} /> : <span className="stour-marked"><Star size={14} aria-hidden="true" /> 즐겨찾기 했어요</span>}
-          <button type="button" className="stour-replay" onClick={onReplayTour}><Sparkles size={15} aria-hidden="true" /> 사용법 다시 보기</button>
+          <button type="button" className="stour-replay" onClick={onReplayTour}><Sparkles size={15} aria-hidden="true" /> 튜토리얼 다시 보기</button>
         </div>
       </div>
       <ul className="stour-start-list">

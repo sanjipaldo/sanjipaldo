@@ -107,6 +107,7 @@ import {
   deleteSupplierAccount,
   getSupplierAdminExtras,
   listAdminSupplierRequests,
+  pendingSoldOutRequests,
   pendingSupplierRequestCount,
   rejectSupplierRequest,
   renameSupplierLinks,
@@ -1002,8 +1003,9 @@ catalogRouter.delete("/admin/suppliers/:id/account", adminRoute, async (c) => {
 catalogRouter.get("/admin/supplier-requests/summary", adminRoute, async (c) => {
   c.header("Cache-Control", "no-store");
   // profileChanges = 공급사가 사업자등록번호·정산 계좌를 등록·변경했는데 관리자가 아직 확인하지 않은 알림 수(2026-11-27)
-  const [pending, profileChanges] = await Promise.all([pendingSupplierRequestCount(), countUncheckedProfileChanges()]);
-  return c.json(apiSuccess({ ...pending, profileChanges }));
+  // soldOut·soldOutLatest = 승인 대기 중인 공급사 품절 요청 수 · 최근 3건(2026-12-29, 관리자 화면 오른쪽 아래 알림 창)
+  const [pending, profileChanges, soldOut] = await Promise.all([pendingSupplierRequestCount(), countUncheckedProfileChanges(), pendingSoldOutRequests()]);
+  return c.json(apiSuccess({ ...pending, profileChanges, ...soldOut }));
 });
 
 // 공급사 정보 변경 알림(2026-11-27 관리자 요청 "공급사가 사업자등록번호·정산 계좌를 바꾸면 관리자에게 '공급사가 변경했다' 알림 로그"):

@@ -601,6 +601,38 @@ export async function pendingSupplierRequestCount() {
   }
 }
 
+// 공급사 품절 요청 알림(2026-12-29 관리자 요청 "공급사가 상품 품절을 올리면 마스터 쪽에 알림이 울리고 두고푸드 팀이 바로 품절 처리"):
+// 승인 대기 중인 수정 요청 가운데 판매 상태를 '품절'로 바꾸려는 것만 셉니다(재입고 요청·신규 등록은 빼고, 같은 요청에 다른 칸 변경이 함께 있어도 셈).
+// 관리자 화면 오른쪽 아래 알림 창(supplier-soldout-alert.tsx)이 최근 3건을 보여 줍니다 — 언제 = 품절을 요청한 때(같은 상품의 대기 요청을 고쳐 보내면 그때).
+// 메뉴 숫자를 그리는 요약 API에 붙으므로 어떤 오류에도 0으로 돌아가 다른 숫자를 막지 않습니다.
+export type SupplierSoldOutBrief = { id: string; supplierName: string; productName: string; requestedAt: string; withOtherChanges: boolean };
+export async function pendingSoldOutRequests(limit = 3): Promise<{ soldOut: number; soldOutLatest: SupplierSoldOutBrief[] }> {
+  try {
+    const db = getDb();
+    const where = and(
+      eq(supplierRequests.kind, "update"),
+      eq(supplierRequests.status, "pending"),
+      sql`(CASE WHEN json_valid(${supplierRequests.changes}) THEN json_extract(${supplierRequests.changes}, '$.isSoldOut') END) = 1`
+    );
+    const [countRows, rows] = await Promise.all([
+      db.select({ count: sql<number>`count(*)` }).from(supplierRequests).where(where),
+      db.select({ id: supplierRequests.id, supplierName: supplierRequests.supplierName, productName: supplierRequests.productName, changes: supplierRequests.changes, updatedAt: supplierRequests.updatedAt })
+        .from(supplierRequests).where(where).orderBy(desc(supplierRequests.updatedAt)).limit(limit)
+    ]);
+    return {
+      soldOut: Number(countRows[0]?.count ?? 0),
+      soldOutLatest: rows.map((row) => {
+        const changes = parseJson<unknown>(row.changes, {});
+        const fields = changes && typeof changes === "object" ? Object.keys(changes) : [];
+        return { id: row.id, supplierName: row.supplierName, productName: row.productName, requestedAt: row.updatedAt, withOtherChanges: fields.some((field) => field !== "isSoldOut") };
+      })
+    };
+  } catch (error) {
+    if (!isMissingSupplierTable(error)) console.warn(`[supplier] sold-out summary failed ${error instanceof Error ? error.name : "unknown"}`);
+    return { soldOut: 0, soldOutLatest: [] };
+  }
+}
+
 export async function listAdminSupplierRequests(status: SupplierRequestStatus | "all") {
   return guarded(async () => {
     const db = getDb();

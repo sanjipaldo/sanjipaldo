@@ -1,10 +1,11 @@
-// 공급사 입점 시스템(2026-12-17 관리자 요청): 입점 축하 메일 링크로 아이디·비밀번호 직접 만들기(/supplier/join#t=…) ·
-// 처음 로그인하면 입점 정보(사업자등록증·통장 사본 JPG·PNG 5MB 미만, PDF 안 됨) · 메뉴마다 사용법 둘러보기 · 즐겨찾기 추가 버튼.
+// 공급사 입점 시스템(2026-12-17 관리자 요청 · 2026-12-29 가입 링크에서 입점 정보·서류까지): 공급사 계약서 전달 메일 링크로 가입(/supplier/join#t=… 다섯 단계) ·
+// 처음 로그인하면 입점 정보(사업자등록증·통장 사본 JPG·PNG 5MB 미만, PDF 안 됨) · 메뉴마다 튜토리얼(2026-12-29 다시 씀 · 오른쪽 아래 '튜토리얼 다시 보기') · 즐겨찾기 추가 버튼.
 import React from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupplierDocView, SupplierOnboardingView } from "@repo/shared/supplier-onboarding";
+import { SUPPLY_CONTRACT_TITLE, SUPPLY_CONTRACT_VERSION, supplyContractTermRows } from "@repo/shared/supply-contract";
 
 const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
@@ -27,7 +28,7 @@ vi.mock("@/lib/auth", () => ({
 
 import { SupplierJoinPage, takeJoinToken } from "@/pages/supplier/SupplierJoinPage";
 import { OnboardingForm, SupplierOnboardingCard, SupplierOnboardingGate, onboardingSnoozed } from "@/pages/supplier/supplier-onboarding";
-import { BookmarkButton, SUPPLIER_TOUR_STEPS, SupplierStartCard, SupplierTour, tourDoneHere } from "@/pages/supplier/supplier-tour";
+import { BookmarkButton, SUPPLIER_TOUR_STEPS, SupplierStartCard, SupplierTour, TutorialReplayButton, supplierTourSteps, tourDoneHere } from "@/pages/supplier/supplier-tour";
 import { SupplierOnboardingAdminModal } from "@/pages/admin/supplier-onboarding-admin";
 
 type Call = { url: string; method: string; body: unknown };
@@ -86,84 +87,273 @@ describe("아이디·비밀번호 만들기(/supplier/join)", () => {
     expect(takeJoinToken()).toBe("abc.def");
   });
 
-  it("링크를 확인하면 업체명·추천 아이디를 보여 주고, 규칙에 맞게 만들면 바로 로그인해 공급사 센터로", async () => {
+  /** 가입 링크 정보(봄빛농장 · 입점 신청 때 적은 사업자등록번호·대표자는 미리 채움 · 판매수수료형 주 정산) */
+  function joinOk(partial: Record<string, unknown> = {}) {
+    return {
+      status: "ok",
+      supplierName: "봄빛농장",
+      expiresAt: "2026-12-31T00:00:00.000Z",
+      emailHint: "bo••••@example.com",
+      suggestion: "bomfarm",
+      docs: {},
+      prefill: { info: { representative: "김대표", bizType: "", bizItem: "", address: "", csPhone: "", mobile: "", taxEmail: "", homepage: "" }, businessNumber: "1234567891" },
+      terms: { type: "commission", commissionRate: 10, cycle: "weekly", weekStart: "mon", commissionVatIncluded: true },
+      ...partial
+    };
+  }
+  const BANKBOOK = (): SupplierDocView => ({ ...DOC, kind: "bankbook", name: "bankbook.jpg" });
+  const field = (name: string) => document.querySelector(`input[name="${name}"]`) as HTMLInputElement;
+  const setField = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
+  const next = () => fireEvent.click(screen.getByRole("button", { name: "다음" }));
+  const stepTitle = (name: string) => screen.findByRole("heading", { level: 2, name });
+  const photo = (name: string) => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], name, { type: "image/jpeg" });
+
+  /** 서류를 이미 올린 링크로 확인 단계까지(아이디 → 사업자 → 연락처 → 정산 계좌 → 확인) */
+  async function walkToReview() {
+    await stepTitle("아이디·비밀번호 만들기");
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "spring2026" } });
+    fireEvent.change(screen.getByLabelText("비밀번호 확인"), { target: { value: "spring2026" } });
+    next();
+    await stepTitle("사업자 정보");
+    setField("bizType", "도소매");
+    setField("bizItem", "농산물");
+    setField("address", "경기도 시험시 시험로 1");
+    next();
+    await stepTitle("연락처 · 세금계산서");
+    setField("csPhone", "1588-0000");
+    setField("mobile", "010-1234-5678");
+    setField("taxEmail", "tax@example.com");
+    next();
+    await stepTitle("정산 받을 계좌");
+    setField("bankName", "농협은행");
+    setField("accountHolder", "봄빛농장");
+    setField("accountNumber", "301-0000-0000-01");
+    next();
+    await stepTitle("확인하고 가입하기");
+  }
+
+  it("아이디 → 사업자 정보·사업자등록증 → 연락처·세금계산서 이메일 → 정산 계좌·통장 사본 → 확인까지 다 써야 가입되고, 바로 로그인하지 않고 로그인 화면으로", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:preview"), revokeObjectURL: vi.fn() }));
     window.history.replaceState(null, "", "/supplier/join#t=join-token");
     const calls = stubApi((url, method, body) => {
-      if (url.endsWith("/api/supplier-join/info")) return json({ join: { status: "ok", supplierName: "봄빛농장", expiresAt: "2026-12-31T00:00:00.000Z", emailHint: "bo••••@example.com", suggestion: "bomfarm" } });
-      if (url.endsWith("/api/supplier-join") && method === "POST") return json({ username: (body as { username: string }).username, supplierName: "봄빛농장" }, 201);
+      if (url.endsWith("/api/supplier-join/info")) return json({ join: joinOk() });
+      if (url.endsWith("/api/supplier-join/username")) return json({ check: { username: (body as { username: string }).username, available: true, message: null } });
+      if (url.endsWith("/api/supplier-join/documents/businessLicense") && method === "POST") return json({ document: DOC }, 201);
+      if (url.endsWith("/api/supplier-join/documents/bankbook") && method === "POST") return json({ document: BANKBOOK() }, 201);
+      if (url.endsWith("/api/supplier-join") && method === "POST") return json({ username: "bomfarm2", supplierName: "봄빛농장" }, 201);
       return undefined;
     });
     showJoin();
-    expect(await screen.findByRole("heading", { name: "봄빛농장" })).toBeTruthy();
-    expect(screen.getByText("두고푸드 입점을 축하드려요")).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "봄빛농장" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "아이디·비밀번호 만들기" })).toBeTruthy();
     expect(calls[0]).toEqual({ url: expect.stringContaining("/api/supplier-join/info"), method: "POST", body: { token: "join-token" } });
+    expect(within(screen.getByRole("list", { name: "가입 단계" })).getAllByRole("listitem")).toHaveLength(5);
     const username = screen.getByLabelText("아이디") as HTMLInputElement;
     expect(username.value).toBe("bomfarm");
-    expect(screen.getByText(/12월 31일까지 쓸 수 있어요 · bo••••@example\.com로 보낸 링크예요/)).toBeTruthy();
+    expect(screen.getByText(/12월 31일까지 쓸 수 있어요 · bo••••@example\.com 주소로 보낸 링크예요/)).toBeTruthy();
 
-    // 비밀번호 규칙: 8자 · 영문+숫자 · 확인이 같아야
+    // ① 아이디·비밀번호 — 비밀번호 규칙(8자 · 영문+숫자 · 확인이 같아야)은 서버에 묻기 전에 알려 줌
     fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "abcdefgh" } });
     fireEvent.change(screen.getByLabelText("비밀번호 확인"), { target: { value: "abcdefgh" } });
-    fireEvent.click(screen.getByRole("button", { name: "아이디 만들고 시작하기" }));
+    next();
     expect((await screen.findByRole("alert")).textContent).toMatch(/영문과 숫자/);
-    expect(calls.filter((call) => call.method === "POST" && call.url.endsWith("/api/supplier-join"))).toHaveLength(0);
-
     fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "spring2026" } });
     fireEvent.change(screen.getByLabelText("비밀번호 확인"), { target: { value: "spring2027" } });
-    fireEvent.click(screen.getByRole("button", { name: "아이디 만들고 시작하기" }));
+    next();
     expect((await screen.findByRole("alert")).textContent).toContain("비밀번호와 확인 칸이 서로 달라요");
-
+    expect(calls.some((call) => call.url.includes("/api/supplier-join/username"))).toBe(false);
     fireEvent.change(username, { target: { value: "BomFarm2" } });
     expect(username.value).toBe("bomfarm2");
     fireEvent.change(screen.getByLabelText("비밀번호 확인"), { target: { value: "spring2026" } });
-    fireEvent.click(screen.getByRole("button", { name: "아이디 만들고 시작하기" }));
-    expect(await screen.findByText("아이디를 만들었어요")).toBeTruthy();
-    expect(calls.at(-1)).toEqual({ url: expect.stringContaining("/api/supplier-join"), method: "POST", body: { token: "join-token", username: "bomfarm2", password: "spring2026" } });
+    next();
+
+    // ② 사업자 정보 — 입점 신청 때 적은 사업자등록번호·대표자는 채워 두고, 빈 칸·사업자등록증이 없으면 넘어가지 않음
+    expect(await stepTitle("사업자 정보")).toBeTruthy();
+    expect(calls.find((call) => call.url.endsWith("/api/supplier-join/username"))?.body).toEqual({ token: "join-token", username: "bomfarm2" });
+    expect(field("businessNumber").value).toBe("123-45-67891");
+    expect(field("representative").value).toBe("김대표");
+    expect(screen.getByText("봄빛농장", { selector: "b" })).toBeTruthy();
+    next();
+    await waitFor(() => expect(field("bizType").getAttribute("aria-invalid")).toBe("true"));
+    expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toContain("사업자등록증 사진을 올려 주세요.");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("사업자 정보");
+    setField("bizType", "도소매");
+    setField("bizItem", "농산물");
+    setField("address", "경기도 시험시 시험로 1");
+    fireEvent.change(screen.getByLabelText(/^사업자등록증/), { target: { files: [photo("license.jpg")] } });
+    expect(await screen.findByText(/license\.jpg · /)).toBeTruthy();
+    const license = calls.find((call) => call.url.endsWith("/api/supplier-join/documents/businessLicense"));
+    expect(license?.body).toBeInstanceOf(FormData);
+    expect((license?.body as FormData).get("token")).toBe("join-token");
+    expect(((license?.body as FormData).get("file") as File).name).toBe("license.jpg");
+    next();
+
+    // ③ 연락처 · 세금계산서 이메일
+    expect(await stepTitle("연락처 · 세금계산서")).toBeTruthy();
+    next();
+    await waitFor(() => expect(field("taxEmail").getAttribute("aria-invalid")).toBe("true"));
+    setField("csPhone", "1588-0000");
+    setField("mobile", "010-1234-5678");
+    setField("taxEmail", "tax@example.com");
+    next();
+
+    // ④ 정산 계좌 + 통장 사본(지난 단계는 위 단계 표시를 눌러 돌아갈 수 있음)
+    expect(await stepTitle("정산 받을 계좌")).toBeTruthy();
+    expect(field("bankName").value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "3단계 연락처(으)로 돌아가기" }));
+    expect(await stepTitle("연락처 · 세금계산서")).toBeTruthy();
+    expect(field("taxEmail").value).toBe("tax@example.com");
+    next();
+    await stepTitle("정산 받을 계좌");
+    setField("bankName", "농협은행");
+    setField("accountHolder", "봄빛농장");
+    setField("accountNumber", "301-0000-0000-01");
+    next();
+    expect(await screen.findByText("통장 사본 사진을 올려 주세요.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^통장 사본/), { target: { files: [photo("bankbook.jpg")] } });
+    expect(await screen.findByText(/bankbook\.jpg · /)).toBeTruthy();
+    next();
+
+    // ⑤ 확인 — 적은 내용 · 공급 계약 주요 조건(매주 월요일 100% · 수수료 10% 다음 달 1~3일)
+    expect(await stepTitle("확인하고 가입하기")).toBeTruthy();
+    expect(screen.getByText("bomfarm2")).toBeTruthy();
+    for (const text of ["123-45-67891", "김대표", "도소매 · 농산물", "tax@example.com", "농협은행", "301-0000-0000-01"]) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getAllByText(/license\.jpg|bankbook\.jpg/)).toHaveLength(2);
+    expect(screen.getByText("판매수수료형")).toBeTruthy();
+    expect(screen.getByText(/매주 월요일, 지난주\(월요일~일요일\) 발주분의 물품 대금 100% \+ 배송비 100%를 보내 드려요/)).toBeTruthy();
+    expect(screen.getByText(/총 매출액\(물품 대금, 배송비 제외\)의 10%\(부가세 포함\) · 한 달 치를 모아 다음 달 1~3일에 보내 주세요/)).toBeTruthy();
+    expect(screen.getByText(/공급 계약서에 서명/, { selector: ".sjn-next-note b" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "가입하기" }));
+
+    expect(await screen.findByRole("heading", { name: "가입이 끝났어요" })).toBeTruthy();
+    const join = calls.find((call) => call.method === "POST" && call.url.endsWith("/api/supplier-join"));
+    expect(join?.body).toEqual({
+      token: "join-token",
+      username: "bomfarm2",
+      password: "spring2026",
+      businessNumber: "123-45-67891",
+      representative: "김대표",
+      bizType: "도소매",
+      bizItem: "농산물",
+      address: "경기도 시험시 시험로 1",
+      csPhone: "1588-0000",
+      mobile: "010-1234-5678",
+      taxEmail: "tax@example.com",
+      homepage: "",
+      bankName: "농협은행",
+      accountNumber: "301-0000-0000-01",
+      accountHolder: "봄빛농장"
+    });
+    const done = screen.getByRole("status");
+    expect(done.textContent).toContain("봄빛농장 공급사 센터 아이디는 bomfarm2예요");
+    expect(within(done).getByRole("list", { name: "앞으로 할 일" }).textContent).toMatch(/가입.*로그인.*계약서 서명.*튜토리얼/);
+    expect(auth.signIn).not.toHaveBeenCalled();
     expect(auth.signOut).toHaveBeenCalled();
-    expect(auth.signIn).toHaveBeenCalledWith({ username: "bomfarm2", password: "spring2026" });
-    expect(toastMock.success.mock.calls[0][0]).toContain("봄빛농장 공급사 센터 아이디를 만들었어요");
     expect(sessionStorage.getItem("doogo:supplier-join-token")).toBeNull();
     expect(localStorage.getItem("doogo:login-tab")).toBe("supplier");
-    expect(await screen.findByText("공급사 센터 홈", {}, { timeout: 3000 })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "로그인하기" }));
+    expect(await screen.findByText("로그인 화면")).toBeTruthy();
   });
 
-  it("만들었는데 로그인이 안 되면 '로그인하러 가기'", async () => {
+  it("이미 쓰는 아이디면 '다음'에서 서버가 알려 주고 첫 단계에 그대로 있어요", async () => {
     window.history.replaceState(null, "", "/supplier/join#t=join-token");
-    auth.signIn.mockResolvedValueOnce({ data: { token: "" }, error: { status: 401 } });
-    stubApi((url, method) => {
-      if (url.endsWith("/api/supplier-join/info")) return json({ join: { status: "ok", supplierName: "봄빛농장", expiresAt: "2026-12-31T00:00:00.000Z", emailHint: null, suggestion: "bomfarm" } });
-      if (url.endsWith("/api/supplier-join") && method === "POST") return json({ username: "bomfarm", supplierName: "봄빛농장" }, 201);
+    stubApi((url) => {
+      if (url.endsWith("/api/supplier-join/info")) return json({ join: joinOk() });
+      if (url.endsWith("/api/supplier-join/username")) return json({ check: { username: "bomfarm", available: false, message: "'bomfarm'는 이미 쓰고 있는 아이디예요. 다른 아이디를 정해 주세요." } });
       return undefined;
     });
     showJoin();
-    await screen.findByRole("heading", { name: "봄빛농장" });
+    await stepTitle("아이디·비밀번호 만들기");
     fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "spring2026" } });
     fireEvent.change(screen.getByLabelText("비밀번호 확인"), { target: { value: "spring2026" } });
-    fireEvent.click(screen.getByRole("button", { name: "아이디 만들고 시작하기" }));
-    expect((await screen.findByRole("link", { name: "로그인하러 가기" })).getAttribute("href")).toBe("/supplier");
-    expect(toastMock.success).not.toHaveBeenCalled();
+    next();
+    expect((await screen.findByRole("alert")).textContent).toBe("'bomfarm'는 이미 쓰고 있는 아이디예요. 다른 아이디를 정해 주세요.");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("아이디·비밀번호 만들기");
+    expect(screen.queryByRole("heading", { level: 2, name: "사업자 정보" })).toBeNull();
   });
 
-  it("서버가 거절하면(이미 쓰는 아이디) 그 글을 보여 줘요", async () => {
+  it("가입하기를 서버가 거절하면 그 글을 보여 주고, 서류가 없다고 하면 그 서류 단계로 돌아가요(이미 올린 서류는 다시 안 올림)", async () => {
     window.history.replaceState(null, "", "/supplier/join#t=join-token");
-    stubApi((url, method) => {
-      if (url.endsWith("/api/supplier-join/info")) return json({ join: { status: "ok", supplierName: "봄빛농장", expiresAt: "2026-12-31T00:00:00.000Z", emailHint: null, suggestion: "bomfarm" } });
-      if (url.endsWith("/api/supplier-join") && method === "POST") return json("이미 쓰는 아이디예요. 다른 아이디를 정해 주세요.", 409);
+    let answer: [string, number] = ["가입을 처리하지 못했어요. 잠시 뒤에 다시 해 주세요.", 503];
+    const calls = stubApi((url, method) => {
+      if (url.endsWith("/api/supplier-join/info")) return json({ join: joinOk({ docs: { businessLicense: DOC, bankbook: BANKBOOK() } }) });
+      if (url.endsWith("/api/supplier-join/username")) return json({ check: { username: "bomfarm", available: true, message: null } });
+      if (url.endsWith("/api/supplier-join") && method === "POST") return json(answer[0], answer[1]);
       return undefined;
     });
     showJoin();
-    await screen.findByRole("heading", { name: "봄빛농장" });
-    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "spring2026" } });
-    fireEvent.change(screen.getByLabelText("비밀번호 확인"), { target: { value: "spring2026" } });
-    fireEvent.click(screen.getByRole("button", { name: "아이디 만들고 시작하기" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("이미 쓰는 아이디예요. 다른 아이디를 정해 주세요.");
-    expect(auth.signIn).not.toHaveBeenCalled();
+    await walkToReview();
+    expect(calls.some((call) => call.url.includes("/documents/"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "가입하기" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("가입을 처리하지 못했어요. 잠시 뒤에 다시 해 주세요.");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("확인하고 가입하기");
+    expect(auth.signOut).not.toHaveBeenCalled();
+
+    answer = ["통장 사본 사진을 올려 주세요.", 400];
+    fireEvent.click(screen.getByRole("button", { name: "가입하기" }));
+    expect(await stepTitle("정산 받을 계좌")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("통장 사본 사진을 올려 주세요.");
+    expect(screen.getByText("아직 올리지 않았어요")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "가입이 끝났어요" })).toBeNull();
+  });
+
+  it("확인 단계 '공급 계약서 미리 보기': 지금 거래 조건으로 채운 계약서(서명은 로그인한 뒤) · Esc·확인했어요로 닫기", async () => {
+    window.history.replaceState(null, "", "/supplier/join#t=join-token");
+    const terms = { type: "commission" as const, commissionRate: 10, cycle: "weekly" as const, weekStart: "mon" as const, commissionVatIncluded: true };
+    let failOnce = true;
+    const calls = stubApi((url, method) => {
+      if (url.endsWith("/api/supplier-join/info")) return json({ join: joinOk({ docs: { businessLicense: DOC, bankbook: BANKBOOK() } }) });
+      if (url.endsWith("/api/supplier-join/username")) return json({ check: { username: "bomfarm", available: true, message: null } });
+      if (url.endsWith("/api/supplier-join/contract") && method === "POST") {
+        if (failOnce) {
+          failOnce = false;
+          return json("계약서를 잠시 불러오지 못했어요.", 503);
+        }
+        return json({
+          contract: {
+            version: SUPPLY_CONTRACT_VERSION,
+            title: SUPPLY_CONTRACT_TITLE,
+            terms,
+            rows: supplyContractTermRows(terms),
+            parties: {
+              company: { name: "(주) 두고홀딩스 (두고푸드)", representative: "", businessNumber: "", address: "" },
+              supplier: { name: "봄빛농장", representative: "김대표", businessNumber: "123-45-67891", address: "경기도 시험시 시험로 1" }
+            }
+          }
+        });
+      }
+      return undefined;
+    });
+    showJoin();
+    await walkToReview();
+    const opener = screen.getByRole("button", { name: "공급 계약서 미리 보기" });
+    // 누른 버튼에 포커스(크롬처럼) — 창을 닫으면 그 버튼으로 돌아와야 함
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog");
+    expect(document.body.style.overflow).toBe("hidden");
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("계약서를 잠시 불러오지 못했어요.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "다시 불러오기" }));
+    expect(await screen.findByRole("dialog", { name: SUPPLY_CONTRACT_TITLE })).toBeTruthy();
+    expect(await within(dialog).findByLabelText("계약서 전문")).toBeTruthy();
+    expect(within(dialog).getByText("지금 거래 조건으로 채운 계약서예요. 서명은 가입하고 로그인한 뒤에 해요.")).toBeTruthy();
+    expect(calls.filter((call) => call.url.endsWith("/api/supplier-join/contract")).map((call) => call.body)).toEqual([{ token: "join-token" }, { token: "join-token" }]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.style.overflow).toBe("");
+    expect(document.activeElement).toBe(opener);
+
+    fireEvent.click(opener);
+    const again = await screen.findByRole("dialog");
+    fireEvent.click(within(again).getByRole("button", { name: "확인했어요" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("확인하고 가입하기");
   });
 
   it.each([
     [{ status: "expired" }, "링크 기간이 지났어요"],
     [{ status: "replaced" }, "새 링크를 보내 드렸어요"],
-    [{ status: "disabled" }, "지금은 아이디를 만들 수 없어요"],
+    [{ status: "disabled" }, "지금은 가입할 수 없어요"],
     [{ status: "stopped" }, "거래가 멈춘 공급사예요"]
   ])("멈춘 링크 %o → '%s'", async (join, title) => {
     window.history.replaceState(null, "", "/supplier/join#t=old");
@@ -171,14 +361,16 @@ describe("아이디·비밀번호 만들기(/supplier/join)", () => {
     showJoin();
     expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
     expect(screen.queryByLabelText("비밀번호")).toBeNull();
+    expect(screen.getByRole("link", { name: /cs\.doogo@gmail\.com/ }).getAttribute("href")).toBe("mailto:cs.doogo@gmail.com");
   });
 
-  it("이미 만들었으면 아이디와 '로그인하러 가기', 토큰이 없으면 서버에 묻지 않고 '링크를 확인할 수 없어요'", async () => {
+  it("이미 가입했으면 아이디와 '로그인하러 가기', 토큰이 없으면 서버에 묻지 않고 '링크를 확인할 수 없어요'", async () => {
     window.history.replaceState(null, "", "/supplier/join#t=used");
     stubApi((url) => (url.endsWith("/api/supplier-join/info") ? json({ join: { status: "used", supplierName: "봄빛농장", username: "bomfarm" } }) : undefined));
     showJoin();
-    expect(await screen.findByRole("heading", { name: "이미 아이디를 만들었어요" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "이미 가입했어요" })).toBeTruthy();
     expect(screen.getByText("bomfarm")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "로그인하러 가기" }).getAttribute("href")).toBe("/supplier");
     cleanup();
     sessionStorage.clear();
     window.history.replaceState(null, "", "/supplier/join");
@@ -202,6 +394,8 @@ function view(partial: Partial<SupplierOnboardingView> = {}): SupplierOnboarding
     submittedAt: null,
     updatedAt: null,
     tourDoneAt: null,
+    prefilledAt: null,
+    confirmedAt: null,
     ...partial
   };
 }
@@ -252,7 +446,7 @@ describe("입점 정보(처음 로그인)", () => {
     expect(upload?.url).toContain("/api/supplier/onboarding/documents/businessLicense");
     expect(upload?.body).toBeInstanceOf(FormData);
     expect(((upload?.body as FormData).get("file") as File).name).toBe("license.jpg");
-    expect(toastMock.success.mock.calls.at(-1)?.[0]).toBe("사업자등록증을(를) 올렸어요.");
+    expect(toastMock.success.mock.calls.at(-1)?.[0]).toBe("사업자등록증을 올렸어요.");
   });
 
   it("빈 칸·틀린 칸은 저장하지 않고 칸 아래에 알려 주고, 서류 두 장이 없으면 서류 안내", async () => {
@@ -337,7 +531,70 @@ describe("입점 정보(처음 로그인)", () => {
   });
 });
 
-describe("사용법 둘러보기 · 즐겨찾기", () => {
+/** 튜토리얼 단계 글(제목 + 본문)을 그려 글자로 */
+function stepTexts(steps: ReturnType<typeof supplierTourSteps>) {
+  const { container, unmount } = render(<div>{steps.map((step) => <section key={step.key} data-key={step.key}><h3>{step.title}</h3><div>{step.body}</div></section>)}</div>);
+  const texts = Object.fromEntries([...container.querySelectorAll("section")].map((section) => [section.getAttribute("data-key") ?? "", section.textContent ?? ""]));
+  unmount();
+  return texts;
+}
+
+describe("튜토리얼 · 즐겨찾기", () => {
+  it("메뉴마다 한 장 + 정산 받는 방법(기본 계약 조건: 매주 월요일 100% · 판매 수수료 10% 다음 달 1~3일)", () => {
+    const steps = supplierTourSteps();
+    expect(steps.map((step) => step.key)).toEqual(["welcome", "home", "products", "create", "requests", "salesStatus", "sales", "money", "account", "kakao", "bookmark"]);
+    expect(SUPPLIER_TOUR_STEPS.map((step) => step.key)).toEqual(steps.map((step) => step.key));
+    const texts = stepTexts(steps);
+    expect(texts.welcome).toContain("두고푸드 공급사 센터에 오신 걸 환영해요");
+    expect(texts.welcome).toContain("오른쪽 아래 ‘튜토리얼 다시 보기’");
+    expect(texts.home).toMatch(/이번 달 판매 금액\(월 매출\).*잘 팔린 상품 TOP 5.*다음 정산일과 금액/);
+    expect(texts.products).toMatch(/두고푸드 MD팀이 등록.*‘품절 요청’.*두고푸드에 바로 알림.*바로 품절 처리/);
+    expect(texts.create).toMatch(/두고푸드 MD팀이 확인.*문제가 없으면 바로 승인.*두고푸드 도매몰에 상품을 올려/);
+    expect(texts.salesStatus).toContain("어떤 상품이 잘 팔리는지");
+    expect(texts.money).toContain("정산은 이렇게 받아요");
+    expect(texts.money).toContain("매주 월요일, 지난주(월요일~일요일) 발주분의 물품 대금 100% + 배송비 100%를 보내 드려요");
+    expect(texts.money).toContain("총 매출액(배송비 제외)의 10%");
+    expect(texts.money).toContain("다음 달 1~3일(매월 3일까지)");
+    expect(texts.money).toContain("두고푸드 계약 조건");
+    expect(texts.account).toContain("서명한 공급 계약서");
+    expect(texts.bookmark).toContain("오른쪽 아래 ‘튜토리얼 다시 보기’");
+    // 공급사에게 보이는 글이라 주문 프로그램 이름은 쓰지 않음
+    const hidden = String.fromCharCode(0xbc1c, 0xc8fc, 0xc624, 0xb77c);
+    expect(Object.values(texts).some((text) => text.includes(hidden))).toBe(false);
+  });
+
+  it("공급사마다 계약 조건대로: 수수료율·정산 시작 요일이 다르면 그 값, 매입형(도매)은 판매 수수료 없음", () => {
+    const custom = stepTexts(supplierTourSteps({ type: "commission", commissionRate: 9.5, cycle: "weekly", weekStart: "tue" }));
+    expect(custom.money).toContain("매주 화요일, 지난주(화요일~월요일) 발주분의");
+    expect(custom.money).toContain("총 매출액(배송비 제외)의 9.5%");
+    const wholesale = stepTexts(supplierTourSteps({ type: "wholesale", cycle: "monthly" }));
+    expect(wholesale.money).toContain("매달 1~3일, 지난달 발주분의 물품 대금(공급가 × 판매 수량) + 배송비를 보내 드려요");
+    expect(wholesale.money).toContain("판매 수수료는 없어요");
+    expect(wholesale.money).not.toContain("%");
+    // 이상한 값이면 기본 조건(판매수수료 10% · 매주 월요일)
+    expect(stepTexts(supplierTourSteps({ type: "?", commissionRate: "x", cycle: "yearly" })).money).toContain("매주 월요일, 지난주(월요일~일요일) 발주분의");
+  });
+
+  it("SupplierTour는 받은 정산 방식으로 '정산은 이렇게 받아요'를 보여 줘요", () => {
+    stubApi(() => json({}));
+    render(<SupplierTour supplierId="sup-2" settlement={{ type: "wholesale", cycle: "daily" }} onClose={() => undefined} />);
+    const dialog = screen.getByRole("dialog");
+    for (let i = 0; i < 7; i += 1) fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(within(dialog).getByRole("heading").textContent).toBe("정산은 이렇게 받아요");
+    expect(dialog.textContent).toContain("매일, 그날 발주분의 물품 대금");
+    expect(within(dialog).getByRole("button", { name: "튜토리얼 닫기" })).toBeTruthy();
+  });
+
+  it("화면 오른쪽 아래 '튜토리얼 다시 보기': 누르면 다시 열고, 떠 있는 동안만 알림을 버튼 위로 올리는 표시", () => {
+    const onClick = vi.fn();
+    const { unmount } = render(<TutorialReplayButton onClick={onClick} />);
+    fireEvent.click(screen.getByRole("button", { name: "튜토리얼 다시 보기" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(document.documentElement.classList.contains("has-tour-fab")).toBe(true);
+    unmount();
+    expect(document.documentElement.classList.contains("has-tour-fab")).toBe(false);
+  });
+
   it("메뉴마다 한 장씩: 다음·이전·화살표 키, 끝내면 서버에 기록하고 이 기기에도 기억", async () => {
     const calls = stubApi((url, method) => (url.endsWith("/api/supplier/onboarding/tour") && method === "POST" ? json({ tourDoneAt: "2026-12-17T03:00:00.000Z" }) : undefined));
     const onClose = vi.fn();
@@ -379,7 +636,7 @@ describe("사용법 둘러보기 · 즐겨찾기", () => {
     expect(screen.getByText("소통은 카카오톡 단톡방에서")).toBeTruthy();
     expect(screen.getByText(/정산 · CS · 세금계산서 · 신규 상품/)).toBeTruthy();
     expect(screen.getByText("상품은 두고푸드가 올려요")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /사용법 다시 보기/ }));
+    fireEvent.click(screen.getByRole("button", { name: /튜토리얼 다시 보기/ }));
     expect(onReplay).toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: /즐겨찾기 추가/ }));
@@ -442,7 +699,7 @@ describe("관리자 공급사 관리 → '입점 정보' 창", () => {
     expect(screen.getByText("123-45-67891")).toBeTruthy();
     expect(screen.getByText("tax@example.com")).toBeTruthy();
     expect(screen.getByText("농협은행 301-0000-0000-01 · 예금주 봄빛농장")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /입점 축하 메일/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /공급사 계약서 전달|계약서 다시 전달/ })).toBeNull();
     await waitFor(() => expect((screen.getByAltText("사업자등록증") as HTMLImageElement).getAttribute("src")).toMatch(/^blob:doc-\d-image\/jpeg$/));
     await waitFor(() => expect((screen.getByAltText("통장 사본") as HTMLImageElement).getAttribute("src")).toMatch(/^blob:doc-\d-image\/png$/));
     expect(calls.filter((call) => call.url.includes("/documents/"))).toHaveLength(2);
@@ -452,7 +709,7 @@ describe("관리자 공급사 관리 → '입점 정보' 창", () => {
     expect(revoke.mock.calls.map(([url]) => url).sort()).toEqual([...made].sort());
   });
 
-  it("아직 아이디가 없으면 축하 메일 보내기 → 링크 복사, 비어 있는 칸은 '빠진 칸'", async () => {
+  it("아직 아이디가 없으면 '공급사 계약서 전달' → 링크 복사, 비어 있는 칸은 '빠진 칸'", async () => {
     let invite = { status: "none", email: null as string | null, sentAt: null as string | null, sentBy: null, expiresAt: null as string | null, usedAt: null, username: null, sendCount: 0 };
     const calls = stubApi((url, method) => {
       if (url.endsWith("/api/catalog/admin/suppliers/sup-2/onboarding")) return json({ supplierId: "sup-2", onboarding: view({ required: false }), invite, username: null, joinEnabled: true });
@@ -468,11 +725,12 @@ describe("관리자 공급사 관리 → '입점 정보' 창", () => {
     expect(screen.getByText(/빠진 칸: 사업자등록번호/)).toBeTruthy();
     expect(screen.getAllByText("미등록").length).toBeGreaterThan(5);
     expect(screen.getAllByText(/아직 안 올림/)).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: /입점 축하 메일 보내기/ }));
+    expect(screen.getByText(/공급사 계약서 전달 · 보내지 않음/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "공급사 계약서 전달" }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     expect(calls.find((call) => call.method === "POST")?.body).toEqual({ email: "new@example.com" });
-    expect(toastMock.success).toHaveBeenCalledWith("입점 축하 메일을 보냈어요(new@example.com).");
-    expect(await screen.findByRole("button", { name: /다시 보내기\(새 링크\)/ })).toBeTruthy();
+    expect(toastMock.success).toHaveBeenCalledWith("공급사 계약서를 메일로 전달했어요(new@example.com).");
+    expect(await screen.findByRole("button", { name: /계약서 다시 전달\(새 링크\)/ })).toBeTruthy();
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     fireEvent.click(screen.getByRole("button", { name: /링크 복사/ }));
@@ -482,7 +740,7 @@ describe("관리자 공급사 관리 → '입점 정보' 창", () => {
   it("서버가 링크를 만들 수 없으면 버튼을 막고 직접 계정을 만들라고 안내", async () => {
     stubApi((url) => (url.endsWith("/onboarding") ? json({ supplierId: "sup-3", onboarding: view(), invite: { status: "none", email: null, sentAt: null, sentBy: null, expiresAt: null, usedAt: null, username: null, sendCount: 0 }, username: null, joinEnabled: false }) : undefined));
     render(<SupplierOnboardingAdminModal supplier={{ id: "sup-3", name: "다른농장" }} onClose={vi.fn()} />);
-    const button = await screen.findByRole("button", { name: /입점 축하 메일 보내기/ });
+    const button = await screen.findByRole("button", { name: "공급사 계약서 전달" });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/직접 만들어 주세요/)).toBeTruthy();
   });

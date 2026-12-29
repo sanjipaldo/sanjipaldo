@@ -6,9 +6,13 @@
 // - 사업자등록번호 · 정산 계좌가 없으면 들어오자마자 닫을 수 없는 입력 팝업(supplier-payout.tsx, 2026-11-27), 내 정보에서 수정.
 // - 2026-12-17 입점 정보(supplier-onboarding.tsx): 사업자등록증·통장 사본 사진 + 대표자·업태·종목·주소·고객센터·휴대폰·세금계산서 이메일·홈페이지까지
 //   한 창에서. 입점 축하 메일로 아이디를 만든 공급사는 다 낼 때까지 닫을 수 없고, 예전부터 쓰던 공급사는 '나중에 할게요'(하루 뒤 다시).
-//   다 내면(또는 이미 다 있으면) 사용법 둘러보기(supplier-tour.tsx)가 한 번 뜨고, 대시보드 '꼭 알아 두세요'에서 즐겨찾기·다시 보기.
+//   다 내면(또는 이미 다 있으면) 튜토리얼(supplier-tour.tsx)이 한 번 뜨고, 대시보드 '꼭 알아 두세요'에서 즐겨찾기·다시 보기.
 // - 2026-12-29 공급 계약서(supplier-contract-sign.tsx): 서버 /me의 contract.mustSign이면 입점 정보 다음에 닫을 수 없는 계약서 서명 창
-//   (마우스·손가락 서명 또는 이름 입력 + 동의 문구 직접 입력). 서명해야 둘러보기·팝업이 이어짐. 계약서 글이 무거워 창을 열 때만 불러옴.
+//   (마우스·손가락 서명 또는 이름 입력 + 동의 문구 직접 입력). 서명해야 튜토리얼·팝업이 이어짐. 계약서 글이 무거워 창을 열 때만 불러옴.
+// - 2026-12-29 가입 링크(/supplier/join)로 정보·서류를 이미 낸 공급사의 첫 로그인: ① 입점 정보 확인(칸이 채워진 창 · 닫을 수 없음)
+//   → ② 계약서 서명(= 최종 입점) → 튜토리얼이 꼭 열림(처음 서명한 바로 그때는 예전에 둘러봤어도 다시).
+// - 2026-12-29 튜토리얼 다시 쓰기: 메뉴마다 설명 + 정산 받는 방법(이 공급사의 계약 조건) · 모든 메뉴 화면 오른쪽 아래 '튜토리얼 다시 보기'
+//   (TutorialReplayButton — 입점 정보·계약서·튜토리얼·상품 등록 요청 창이 떠 있는 동안은 숨김).
 // - 왼쪽 아래 "공급사 사용방법"·"공개 단가표 보기"로 공개 화면에 가면 그 화면 맨 위에 "공급사 화면으로 돌아가기"가 생깁니다(supplier-return.tsx).
 // 공급사에게 보이는 화면이라 주문 프로그램 이름(도매몰 시스템)은 쓰지 않습니다.
 import { type FormEvent, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -58,10 +62,10 @@ import { SupplierSales } from "./SupplierSales";
 import { SupplierSalesStatus } from "./SupplierSalesStatus";
 import { SupplierHome, settlementOf } from "./supplier-dashboard";
 import { SupplierPayoutCard, SupplierPayoutGate } from "./supplier-payout";
-import { SupplierOnboardingCard, SupplierOnboardingGate, onboardingSnoozed } from "./supplier-onboarding";
+import { ONBOARDING_CONFIRM_STEP, SupplierOnboardingCard, SupplierOnboardingGate, onboardingSnoozed } from "./supplier-onboarding";
 import { ContractLoadingDialog, SupplierContractCard } from "./supplier-contract-card";
-import { SupplierStartCard, SupplierTour, tourDoneHere } from "./supplier-tour";
-import type { SupplierOnboardingView } from "@repo/shared/supplier-onboarding";
+import { SupplierStartCard, SupplierTour, TutorialReplayButton, tourDoneHere } from "./supplier-tour";
+import { onboardingNeedsConfirm, type SupplierOnboardingView } from "@repo/shared/supplier-onboarding";
 import type { SupplyContractView } from "@repo/shared/supply-contract";
 import "./supplier-center.css";
 
@@ -196,24 +200,35 @@ function SupplierShell({ section, profile, onPayoutSaved, onOnboardingSaved, onC
   const onboarding = profile.onboarding ?? null;
   const payoutMissing = (profile.payout?.missing.length ?? 0) > 0;
   const onboardingMissing = (onboarding?.missing.length ?? 0) > 0;
-  const onboardingBlocking = Boolean(onboarding && onboardingMissing && (onboarding.required || payoutMissing));
+  // 가입 링크에서 정보를 이미 낸 공급사(2026-12-29): 첫 로그인에 '입점 정보 확인' — 빠진 칸이 없어도 닫을 수 없음
+  const needsConfirm = onboardingNeedsConfirm(onboarding);
+  const onboardingBlocking = Boolean(onboarding && ((onboardingMissing && (onboarding.required || payoutMissing)) || needsConfirm));
   const [later, setLater] = useState(() => onboardingSnoozed(supplierId));
-  const showOnboarding = Boolean(onboarding && onboardingMissing && (onboardingBlocking || !later));
+  const showOnboarding = Boolean(onboarding && ((onboardingMissing && (onboardingBlocking || !later)) || needsConfirm));
   const showLegacyPayout = !onboarding && payoutMissing;
   // 공급 계약서(2026-12-29): 서명해야 하면 입점 정보(·예전 필수 정보) 창 다음에 닫을 수 없는 서명 창
   const contract = profile.contract ?? null;
   const mustSign = Boolean(contract?.ready && contract.mustSign);
   const showContract = mustSign && !showOnboarding && !showLegacyPayout;
-  // 사용법 둘러보기: 창이 없고 아직 안 봤으면 한 번 저절로(대시보드에서 다시 보기)
+  // 이번에 처음 서명하는 창이 열렸는지 — 서명을 마치면(최종 입점) 튜토리얼을 꼭 띄움
+  const firstSignShown = useRef(false);
+  useEffect(() => {
+    if (showContract && contract?.status === "unsigned") firstSignShown.current = true;
+  }, [showContract, contract?.status]);
+  // 튜토리얼: 창이 없고 아직 안 봤으면 한 번 저절로 · 처음 서명한 바로 그때는 꼭(대시보드 '꼭 알아 두세요'·화면 오른쪽 아래에서 다시 보기)
   const [tourOpen, setTourOpen] = useState(false);
   const tourStarted = useRef(false);
   useEffect(() => {
     if (tourStarted.current || !onboarding || showOnboarding || showLegacyPayout || showContract) return;
-    if (onboarding.tourDoneAt || tourDoneHere(supplierId)) return;
-    tourStarted.current = true;
-    const timer = window.setTimeout(() => setTourOpen(true), 500);
+    const justSigned = firstSignShown.current && contract?.status === "signed";
+    if (!justSigned && (onboarding.tourDoneAt || tourDoneHere(supplierId))) return;
+    // 0.5초 안에 화면 정보가 또 바뀌면 다시 셈(열기로 정한 것은 실제로 열 때 적음)
+    const timer = window.setTimeout(() => {
+      tourStarted.current = true;
+      setTourOpen(true);
+    }, 500);
     return () => window.clearTimeout(timer);
-  }, [onboarding, showOnboarding, showLegacyPayout, showContract, supplierId]);
+  }, [onboarding, showOnboarding, showLegacyPayout, showContract, supplierId, contract?.status]);
   const [createOpen, setCreateOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
@@ -316,35 +331,39 @@ function SupplierShell({ section, profile, onPayoutSaved, onOnboardingSaved, onC
       />
       {/* 사업자등록번호 · 정산 계좌가 없으면(또는 사업자등록번호가 틀리면) 저장할 때까지 닫을 수 없는 팝업 */}
       {showLegacyPayout && <SupplierPayoutGate profile={profile} onSaved={onPayoutSaved} onSignOut={() => void signOut()} />}
-      {/* 입점 정보 창(2026-12-17) — 저장하면 사용법 둘러보기로 이어짐 */}
+      {/* 입점 정보 창(2026-12-17) — 저장하면 튜토리얼로 이어짐 · 가입 링크로 정보를 낸 공급사는 '입점 정보 확인'(2026-12-29) */}
       {showOnboarding && onboarding && (
         <SupplierOnboardingGate
           supplierId={supplierId}
           view={onboarding}
           blocking={onboardingBlocking}
           contractNext={mustSign}
+          confirm={needsConfirm}
           onSaved={onOnboardingSaved}
           onLater={() => setLater(true)}
           onSignOut={() => void signOut()}
         />
       )}
-      {/* 공급 계약서 서명 창(2026-12-29) — 입점 정보 다음 단계, 서명하면 닫히고 둘러보기로 이어짐 */}
+      {/* 공급 계약서 서명 창(2026-12-29) — 입점 정보 다음 단계, 서명하면 닫히고 튜토리얼로 이어짐 */}
       {showContract && (
         <Suspense fallback={<ContractLoadingDialog />}>
-          <SupplyContractGate supplierName={profile.supplier.name} initialStatus={contract?.status} onDone={onContractSaved} onSignOut={() => void signOut()} />
+          <SupplyContractGate supplierName={profile.supplier.name} initialStatus={contract?.status} infoLabel={onboarding?.prefilledAt ? ONBOARDING_CONFIRM_STEP : undefined} onDone={onContractSaved} onSignOut={() => void signOut()} />
         </Suspense>
       )}
       {tourOpen && !showOnboarding && !showContract && (
         <SupplierTour
           supplierId={supplierId}
+          settlement={settlementOf(profile)}
           onClose={(completed) => {
             setTourOpen(false);
             if (onboarding && !onboarding.tourDoneAt) onOnboardingSaved({ ...onboarding, tourDoneAt: new Date().toISOString() });
-            if (completed) toast.success("둘러보기를 마쳤어요. 대시보드의 '즐겨찾기 추가'로 공급사 센터를 즐겨찾기에 넣어 주세요!");
+            if (completed) toast.success("튜토리얼을 마쳤어요.", { description: "오른쪽 아래 '튜토리얼 다시 보기'로 언제든 다시 볼 수 있어요. 대시보드의 '즐겨찾기 추가'도 꼭 눌러 주세요!" });
           }}
         />
       )}
-      {/* 팝업(2026-12-14): 관리자 > 팝업 관리에서 '공급사 센터'를 고른 게시 중인 팝업 — 위 입력 팝업·사용법 둘러보기·상품 등록 요청 창이 열려 있는 동안은 기다림 */}
+      {/* 화면 오른쪽 아래 '튜토리얼 다시 보기'(2026-12-29) — 입력·서명·튜토리얼·상품 등록 요청 창이 떠 있는 동안은 숨김 */}
+      {!(showLegacyPayout || showOnboarding || showContract || tourOpen || createOpen) && <TutorialReplayButton onClick={() => setTourOpen(true)} />}
+      {/* 팝업(2026-12-14): 관리자 > 팝업 관리에서 '공급사 센터'를 고른 게시 중인 팝업 — 위 입력 팝업·튜토리얼·상품 등록 요청 창이 열려 있는 동안은 기다림 */}
       <SitePopupHost audience="supplier" paused={showLegacyPayout || showOnboarding || showContract || tourOpen || createOpen} />
       {createOpen && (
         <CreateRequestModal

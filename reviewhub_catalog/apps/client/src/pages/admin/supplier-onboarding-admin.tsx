@@ -1,8 +1,9 @@
 // 관리자 공급사 관리 → '입점 정보'(2026-12-17 관리자 요청 "공급사가 다 쓰면 그 데이터도 마스터 관리자 페이지에 들어오게"):
 // 공급사가 첫 로그인 때 낸 사업자 정보·연락처·세금계산서 이메일·정산 계좌와 사업자등록증·통장 사본 사진(공개 주소 없이 서버가 관리자에게만 사진 내용을 보냄)을 보고,
 // 아직 아이디가 없으면 입점 축하 메일(아이디·비밀번호 만들기 링크)을 보내거나 다시 보냅니다.
+// 2026-12-29부터 버튼 이름은 '공급사 계약서 전달'(메일 = 공급 계약서 핵심 조건 + 가입 링크, 같은 서버 API).
 import { useCallback, useEffect, useState } from "react";
-import { Copy, ExternalLink, FileImage, Mail, PartyPopper, ShieldCheck } from "lucide-react";
+import { Copy, ExternalLink, FileImage, Mail, Send, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import {
   SUPPLIER_DOC_KINDS,
@@ -94,12 +95,12 @@ export function SupplierOnboardingAdminModal({ supplier, onClose, onChanged }: {
         body: JSON.stringify({ email: email.trim() || null })
       }));
       setLink(result.link);
-      if (result.mail === "sent") toast.success(`입점 축하 메일을 보냈어요(${result.invite.email}).`);
+      if (result.mail === "sent") toast.success(`공급사 계약서를 메일로 전달했어요(${result.invite.email}).`);
       else toast.warning("메일을 보내지 못했어요. '링크 복사'로 카카오톡에 보내 주세요.");
       await load();
       onChanged?.();
     } catch (failure) {
-      toast.error(failure instanceof Error ? failure.message : "입점 축하 메일을 보내지 못했습니다.");
+      toast.error(failure instanceof Error ? failure.message : "공급사 계약서를 전달하지 못했습니다.");
     } finally {
       setBusy(false);
     }
@@ -149,13 +150,13 @@ export function SupplierOnboardingAdminModal({ supplier, onClose, onChanged }: {
               {data.username ? <ShieldCheck size={18} aria-hidden="true" /> : <Mail size={18} aria-hidden="true" />}
               <div>
                 <b>{data.username ? `공급사 센터 아이디 ${data.username}` : "아직 공급사 센터 아이디가 없어요"}</b>
-                <small>입점 축하 메일 · {SUPPLIER_INVITE_STATUS_LABELS[invite.status]}{invite.sentAt ? ` · ${timeText(invite.sentAt)} · ${invite.email}` : ""}{invite.expiresAt && invite.status === "sent" ? ` · ${timeText(invite.expiresAt).slice(0, 10)}까지` : ""}</small>
+                <small>공급사 계약서 전달 · {SUPPLIER_INVITE_STATUS_LABELS[invite.status]}{invite.sentAt ? ` · ${timeText(invite.sentAt)} · ${invite.email}` : ""}{invite.expiresAt && invite.status === "sent" ? ` · ${timeText(invite.expiresAt).slice(0, 10)}까지` : ""}</small>
               </div>
             </div>
             {!data.username && (
               <div className="soa-invite-form">
                 <label>받을 이메일<input type="email" value={email} maxLength={160} onChange={(event) => setEmail(event.target.value)} placeholder="supplier@company.co.kr" /></label>
-                <button type="button" className="primary-action" onClick={() => void send()} disabled={busy || !data.joinEnabled}><PartyPopper size={15} aria-hidden="true" /> {busy ? "보내는 중…" : invite.status === "none" ? "입점 축하 메일 보내기" : "다시 보내기(새 링크)"}</button>
+                <button type="button" className="primary-action" onClick={() => void send()} disabled={busy || !data.joinEnabled}><Send size={15} aria-hidden="true" /> {busy ? "전달하는 중…" : invite.status === "none" ? "공급사 계약서 전달" : "계약서 다시 전달(새 링크)"}</button>
                 {link && <button type="button" className="secondary-action" onClick={() => void copy()}><Copy size={14} aria-hidden="true" /> 링크 복사</button>}
                 {!data.joinEnabled && <small className="soa-invite-off">지금은 아이디 만들기 링크를 만들 수 없어요(서버 설정 확인이 필요해요). 공급사 관리의 '계정'으로 직접 만들어 주세요.</small>}
               </div>

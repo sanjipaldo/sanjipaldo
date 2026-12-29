@@ -51,7 +51,12 @@ export function CenterLoginPage({ entry }: { entry: CenterLoginEntry }) {
   const supplierReturn = from?.pathname && /^\/supplier\/[a-z]/.test(from.pathname) ? `${from.pathname}${from.search ?? ""}` : "/supplier/home";
   const { data: session, isPending, refetch: refetchSession } = authClient.useSession();
   const [tab, setTab] = useState<CenterLoginTab>(() => initialLoginTab(entry));
-  const [username, setUsername] = useState("");
+  // 공급사 가입 화면(SupplierJoinPage)의 '로그인하기'는 만든 아이디를 넘겨 줍니다 — 아이디를 채우고 비밀번호 칸에서 시작
+  const [joinedUsername] = useState(() => {
+    const value = (location.state as { username?: unknown } | null)?.username;
+    return typeof value === "string" ? value.trim().slice(0, 60) : "";
+  });
+  const [username, setUsername] = useState(joinedUsername);
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [redirecting, setRedirecting] = useState<Redirecting>(null);
@@ -225,7 +230,7 @@ export function CenterLoginPage({ entry }: { entry: CenterLoginEntry }) {
               </div>
             )}
             <label htmlFor="center-username">아이디<input id="center-username" name="username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required /></label>
-            <label htmlFor="center-password">비밀번호<input id="center-password" name="password" value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" required /></label>
+            <label htmlFor="center-password">비밀번호<input id="center-password" name="password" value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" required autoFocus={Boolean(joinedUsername)} /></label>
             <button type="submit" className="cl-submit" disabled={submitting}>{submitting ? "확인 중…" : "로그인"}</button>
             <p className="cl-help">{current.help}</p>
           </div>

@@ -19,6 +19,7 @@ import { AdminSettingsPage } from "./AdminSettingsPage";
 import { CenterLoginPage } from "../login/CenterLoginPage";
 import { rememberLoginTab } from "@/lib/center-login";
 import { SupplierProfileAlert, SupplierProfileChangeLog } from "./supplier-profile-alerts";
+import { AdminFloatAlerts, SupplierSoldOutAlert, readSoldOutLatest, type SupplierSoldOutBrief } from "./supplier-soldout-alert";
 import { RATE_TYPE_LABELS, RATE_TYPE_OPTIONS, SHIPPING_UNIT_LABELS, effectiveRate, rangeUnit, rateTierLines } from "@/lib/shipping-rates";
 import { authClient, clearAuthToken } from "@/lib/auth";
 import { takeAdminLoginNotice } from "@/lib/admin-login-handoff";
@@ -633,6 +634,9 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
   const [supplierPending, setSupplierPending] = useState(0);
   // 공급사가 사업자등록번호·정산 계좌를 등록·변경했는데 아직 확인하지 않은 알림 수(2026-11-27)
   const [profileChanges, setProfileChanges] = useState(0);
+  // 공급사 품절 요청(승인 대기 중 '품절로 바꿔 주세요') 수 · 최근 3건 — 오른쪽 아래 빨간 알림 창(2026-12-29)
+  const [soldOut, setSoldOut] = useState(0);
+  const [soldOutLatest, setSoldOutLatest] = useState<SupplierSoldOutBrief[]>([]);
   // 메뉴 목록은 왼쪽 칸 안에서 따로 스크롤됩니다. 위·아래에 메뉴가 더 있으면 그쪽을 흐리게 보여 줍니다.
   const navRef = useRef<HTMLElement>(null);
   const [navScroll, setNavScroll] = useState({ up: false, down: false });
@@ -757,10 +761,12 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
       // 관리자 화면을 열 때 index.html 첫 스크립트가 미리 보낸 응답이 있으면 처음 한 번은 그것을(2026-12-06 속도 개선)
       const response = await apiFetchPrefetched("/catalog/admin/supplier-requests/summary", { silent: true });
       if (!response.ok) return;
-      const payload = (await response.json()) as { ok?: boolean; data?: { pending?: number; profileChanges?: number } };
+      const payload = (await response.json()) as { ok?: boolean; data?: { pending?: number; profileChanges?: number; soldOut?: number; soldOutLatest?: unknown } };
       if (payload.ok) {
         setSupplierPending(Number(payload.data?.pending ?? 0));
         setProfileChanges(Number(payload.data?.profileChanges ?? 0));
+        setSoldOut(Number(payload.data?.soldOut ?? 0));
+        setSoldOutLatest(readSoldOutLatest(payload.data?.soldOutLatest));
       }
     } catch {
       // 메뉴 숫자만 못 그릴 뿐 화면은 그대로 씁니다.
@@ -819,7 +825,7 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
           <ThemeToggle look="chip" />
         </div></header>
         <div className="admin-content">
-          <AdminMenuTabs section={section} badges={{ suppliers: { count: profileChanges, label: `공급사 정보 변경 알림 ${profileChanges}건` }, supplierRequests: { count: supplierPending, label: `승인 대기 ${supplierPending}건` } }} />
+          <AdminMenuTabs section={section} badges={{ suppliers: { count: profileChanges, label: `공급사 정보 변경 알림 ${profileChanges}건` }, supplierRequests: { count: supplierPending, label: `승인 대기 ${supplierPending}건${soldOut > 0 ? ` · 품절 요청 ${soldOut}건` : ""}` } }} />
           {loading ? <div className="admin-loading inline"><div className="spinner" /><span>데이터 불러오는 중…</span></div> : (
             <>
               {section === "home" && <Suspense fallback={<div className="admin-loading inline"><div className="spinner" /><span>운영 홈을 불러오는 중…</span></div>}><AdminHomeBoard /></Suspense>}
@@ -877,8 +883,13 @@ export function CatalogAdmin({ section }: { section: AdminSection }) {
           controls: "admin-menu-sheet"
         }}
       />
-      {/* 공급사가 사업자등록번호·정산 계좌를 바꾸면 오른쪽 아래 알림 창(2026-11-27) — 공급사 관리 화면에서는 아래 기록 칸이 대신 */}
-      {section !== "suppliers" && <SupplierProfileAlert count={profileChanges} onChecked={() => void refreshSupplierPending()} />}
+      {/* 오른쪽 아래 알림 창 모음(supplier-soldout-alert.tsx — 둘이 함께 뜨면 위아래로 쌓임):
+          공급사 품절 요청(2026-12-29, 빨강 — 변경 요청 화면에서는 그 목록이 대신) ·
+          공급사가 사업자등록번호·정산 계좌를 바꾸면(2026-11-27 — 공급사 관리 화면에서는 아래 기록 칸이 대신) */}
+      <AdminFloatAlerts>
+        {section !== "supplierRequests" && <SupplierSoldOutAlert count={soldOut} latest={soldOutLatest} />}
+        {section !== "suppliers" && <SupplierProfileAlert count={profileChanges} onChecked={() => void refreshSupplierPending()} />}
+      </AdminFloatAlerts>
     </div>
   );
 }
@@ -2254,7 +2265,7 @@ function SuppliersAdmin({ onProfileChecked }: { onProfileChecked?: () => void })
   const [accountTarget, setAccountTarget] = useState<Supplier | null>(null);
   // 영구 삭제(2026-12-08): 창을 열 공급사 — 영구 삭제한 공급사는 2026-12-25부터 '삭제된 공급사' 탭(DeletedSuppliersAdmin)에서 봄
   const [purgeTarget, setPurgeTarget] = useState<Supplier | null>(null);
-  // 입점 정보(2026-12-17): 공급사 id → 낸 때·서류 수 / 입점 축하 메일 상태(보냄·기간 지남 등, 아이디를 만들면 빠짐)
+  // 입점 정보(2026-12-17): 공급사 id → 낸 때·서류 수 / 공급사 계약서 전달 메일(2026-12-29 전 이름 '입점 축하 메일') 상태(보냄·기간 지남 등, 아이디를 만들면 빠짐)
   const [onboardingMap, setOnboardingMap] = useState<Record<string, { submittedAt: string | null; docs: number; required: boolean }>>({});
   // 공급 계약서(2026-12-29): 서명한 적이 있는 공급사만 — 지금 조건이면 '계약서 서명', 계약서·조건이 바뀌었으면 '다시 서명 필요'
   const [contractMap, setContractMap] = useState<Record<string, { status: string; signedAt: string }>>({});
@@ -2385,7 +2396,7 @@ function SuppliersAdmin({ onProfileChecked }: { onProfileChecked?: () => void })
       <div className="supplier-admin-toolbar"><div><strong>공급사 리스트</strong><span>상품 편집기에서 선택할 수 있는 활성 공급사 {suppliers.filter((supplier) => supplier.isActive).length}개 · 공급사 센터 계정 {Object.keys(accounts).length}개</span></div><span className="supplier-admin-note">공급사 센터 로그인 주소: {window.location.origin}/supplier</span></div>
       {loading ? <div className="admin-loading inline"><div className="spinner" /><span>공급처를 불러오는 중…</span></div> : suppliers.length === 0 ? <div className="empty-state"><Store size={28} /><strong>등록된 공급처가 없습니다.</strong><span>신규 등록 버튼으로 첫 매입처를 추가해 주세요.</span></div> : <div className="admin-table-wrap supplier-table-wrap"><table className="admin-table supplier-table stackable-table"><thead><tr><th>번호</th><th>매입처명</th><th>사업자등록번호</th><th>대표자</th><th>담당자 연락처</th><th>주소</th><th>상품 수</th><th>정산 방식</th><th>공급사 센터 계정</th><th>상태</th><th>관리</th></tr></thead><tbody>{suppliers.map((supplier, index) => {
         const account = accounts[supplier.id];
-        return <tr key={supplier.id}><td data-label="번호">{suppliers.length - index}</td><td data-label="매입처명" className="stack-wide"><strong>{supplier.name}</strong>{supplier.memo && <small>{supplier.memo}</small>}</td><td data-label="사업자등록번호">{supplier.businessNumber || "-"}</td><td data-label="대표자">{supplier.representative || "-"}</td><td data-label="담당자 연락처">{supplier.phone || "-"}</td><td data-label="주소" className="stack-wide">{supplier.address || "-"}</td><td data-label="상품 수"><strong>{(productCounts[supplier.name] ?? 0).toLocaleString("ko-KR")}개</strong></td><td data-label="정산 방식"><SettlementBadge value={settlements[supplier.id]} /></td><td data-label="공급사 센터 계정">{account ? <span className="supplier-account-cell"><strong>{account.username}</strong><span className={`status-pill ${account.isActive ? "active" : "danger"}`}>{account.isActive ? "로그인 가능" : "멈춤"}</span></span> : <span className="supplier-account-none">{portalReady ? "계정 없음" : "운영 배포 후"}</span>}{onboardingMap[supplier.id]?.submittedAt ? <span className="supplier-onboarding-badge is-done">입점 정보 냄</span> : account && onboardingMap[supplier.id]?.required ? <span className="supplier-onboarding-badge is-warn">입점 정보 기다림</span> : !account && invites[supplier.id] ? <span className={`supplier-onboarding-badge ${invites[supplier.id].status === "sent" ? "is-wait" : "is-warn"}`} title={invites[supplier.id].email ? `입점 축하 메일 · ${invites[supplier.id].email}` : "입점 축하 메일"}>{invites[supplier.id].status === "sent" ? "축하 메일 보냄" : invites[supplier.id].status === "expired" ? "링크 기간 지남" : "메일 못 보냄"}</span> : null}{contractMap[supplier.id] ? <span className={`supplier-onboarding-badge ${contractMap[supplier.id].status === "signed" ? "is-done" : "is-warn"}`} title="공급 계약서">{contractMap[supplier.id].status === "signed" ? "계약서 서명" : "다시 서명 필요"}</span> : null}<button type="button" className="supplier-onboarding-button" onClick={() => setOnboardingTarget(supplier)}><ShieldCheck size={13} /> 입점 정보</button></td><td data-label="상태"><span className={`status-pill ${supplier.isActive ? "active" : "danger"}`}>{supplier.isActive ? "사용" : "중지"}</span></td><td data-label="관리"><div className="row-actions"><button type="button" onClick={() => open(supplier)}><Pencil size={14} /> 수정</button><button type="button" className="supplier-account-button" onClick={() => setAccountTarget(supplier)}><KeyRound size={14} /> {account ? "계정" : "계정 만들기"}</button>{supplier.isActive && <button type="button" className="danger" onClick={() => void remove(supplier)}><Trash2 size={14} /> 중지</button>}{!supplier.isActive && <button type="button" className="danger supplier-purge-button" onClick={() => setPurgeTarget(supplier)}><Trash2 size={14} /> 영구 삭제</button>}</div></td></tr>;
+        return <tr key={supplier.id}><td data-label="번호">{suppliers.length - index}</td><td data-label="매입처명" className="stack-wide"><strong>{supplier.name}</strong>{supplier.memo && <small>{supplier.memo}</small>}</td><td data-label="사업자등록번호">{supplier.businessNumber || "-"}</td><td data-label="대표자">{supplier.representative || "-"}</td><td data-label="담당자 연락처">{supplier.phone || "-"}</td><td data-label="주소" className="stack-wide">{supplier.address || "-"}</td><td data-label="상품 수"><strong>{(productCounts[supplier.name] ?? 0).toLocaleString("ko-KR")}개</strong></td><td data-label="정산 방식"><SettlementBadge value={settlements[supplier.id]} /></td><td data-label="공급사 센터 계정">{account ? <span className="supplier-account-cell"><strong>{account.username}</strong><span className={`status-pill ${account.isActive ? "active" : "danger"}`}>{account.isActive ? "로그인 가능" : "멈춤"}</span></span> : <span className="supplier-account-none">{portalReady ? "계정 없음" : "운영 배포 후"}</span>}{onboardingMap[supplier.id]?.submittedAt ? <span className="supplier-onboarding-badge is-done">입점 정보 냄</span> : account && onboardingMap[supplier.id]?.required ? <span className="supplier-onboarding-badge is-warn">입점 정보 기다림</span> : !account && invites[supplier.id] ? <span className={`supplier-onboarding-badge ${invites[supplier.id].status === "sent" ? "is-wait" : "is-warn"}`} title={invites[supplier.id].email ? `공급사 계약서 전달 · ${invites[supplier.id].email}` : "공급사 계약서 전달"}>{invites[supplier.id].status === "sent" ? "계약서 전달함" : invites[supplier.id].status === "expired" ? "링크 기간 지남" : "메일 못 보냄"}</span> : null}{contractMap[supplier.id] ? <span className={`supplier-onboarding-badge ${contractMap[supplier.id].status === "signed" ? "is-done" : "is-warn"}`} title="공급 계약서">{contractMap[supplier.id].status === "signed" ? "계약서 서명" : "다시 서명 필요"}</span> : null}<button type="button" className="supplier-onboarding-button" onClick={() => setOnboardingTarget(supplier)}><ShieldCheck size={13} /> 입점 정보</button></td><td data-label="상태"><span className={`status-pill ${supplier.isActive ? "active" : "danger"}`}>{supplier.isActive ? "사용" : "중지"}</span></td><td data-label="관리"><div className="row-actions"><button type="button" onClick={() => open(supplier)}><Pencil size={14} /> 수정</button><button type="button" className="supplier-account-button" onClick={() => setAccountTarget(supplier)}><KeyRound size={14} /> {account ? "계정" : "계정 만들기"}</button>{supplier.isActive && <button type="button" className="danger" onClick={() => void remove(supplier)}><Trash2 size={14} /> 중지</button>}{!supplier.isActive && <button type="button" className="danger supplier-purge-button" onClick={() => setPurgeTarget(supplier)}><Trash2 size={14} /> 영구 삭제</button>}</div></td></tr>;
       })}</tbody></table></div>}
     </section>
     {/* 공급사가 공급사 센터에서 사업자등록번호·정산 계좌를 등록·변경한 기록(2026-11-27) */}

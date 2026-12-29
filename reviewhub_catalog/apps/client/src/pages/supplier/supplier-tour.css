@@ -1,4 +1,4 @@
-/* 공급사 센터 사용법 둘러보기 · 즐겨찾기 · 꼭 알아 두세요(2026-12-17) */
+/* 공급사 센터 튜토리얼(2026-12-29 전 이름 '사용법 둘러보기') · 즐겨찾기 · 꼭 알아 두세요(2026-12-17) · 오른쪽 아래 '튜토리얼 다시 보기'(2026-12-29) */
 .stour { position: fixed; inset: 0; z-index: 120; }
 .stour-dim { position: absolute; inset: 0; background: rgba(10, 20, 14, .6); }
 .stour-spot { position: fixed; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(10, 20, 14, .6), 0 0 0 3px #7ee2a0; transition: top .2s ease, left .2s ease, width .2s ease, height .2s ease; pointer-events: none; }
@@ -63,11 +63,32 @@
 .stour-start-list li.is-kakao svg { color: #3d2f00; }
 .stour-start-list a { color: #0f8f4e; font-weight: 800; }
 
+/* 화면 오른쪽 아래 '튜토리얼 다시 보기'(2026-12-29) — 다른 창이 떠 있지 않을 때만(SupplierCenter). 창 뒤 배경·휴대폰 메뉴 서랍(39)보다 아래 */
+.stour-fab { position: fixed; z-index: 38; right: max(20px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); display: inline-flex; align-items: center; gap: 7px; height: 44px; padding: 0 17px 0 14px; border: 0; border-radius: 999px; background: #0f8f4e; color: #fff; font-size: 14px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap; cursor: pointer; box-shadow: 0 12px 26px -12px rgba(9, 70, 38, .7), 0 2px 6px rgba(9, 50, 28, .18); transition: background-color .15s ease, transform .15s ease; }
+.stour-fab:hover { background: #0b7a41; transform: translateY(-1px); }
+.stour-fab:active { transform: translateY(0); }
+.stour-fab:focus-visible { outline: 3px solid #9fe3bd; outline-offset: 2px; }
+.stour-fab svg { flex: none; }
+/* 버튼이 마지막 줄을 가리지 않게 본문 아래 여백 · 알림(sonner)은 버튼 위로 */
+html.has-tour-fab .supplier-shell .admin-content { padding-bottom: 96px; }
+html.has-tour-fab [data-sonner-toaster][data-y-position="bottom"] { --offset-bottom: 84px !important; }
+
 @media (max-width: 960px) {
   .stour-start-list { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
   .stour-card { padding: 16px 14px 14px; }
+  /* 아래 앱 탭 위에 작게 */
+  .stour-fab { right: max(12px, env(safe-area-inset-right)); bottom: calc(var(--app-tabbar-space, 60px) + 12px); gap: 6px; height: 40px; padding: 0 14px 0 12px; font-size: 13px; }
+  html.has-tour-fab .supplier-shell .admin-content { padding-bottom: calc(var(--app-tabbar-space, 60px) + 72px); }
+  html.has-tour-fab [data-sonner-toaster][data-y-position="bottom"] {
+    --offset-bottom: 72px !important;
+    --mobile-offset-bottom: 72px !important;
+  }
+  html.has-app-tabbar.has-tour-fab [data-sonner-toaster][data-y-position="bottom"] {
+    --offset-bottom: calc(60px + env(safe-area-inset-bottom, 0px) + 64px) !important;
+    --mobile-offset-bottom: calc(60px + env(safe-area-inset-bottom, 0px) + 64px) !important;
+  }
   .stour-start-actions { width: 100%; }
   .stour-start-actions > * { flex: 1 1 140px; justify-content: center; }
   .stour-bm-overlay { place-items: end center; padding: 0; }
@@ -82,3 +103,5 @@ html[data-theme="dark"] .stour-keys kbd { background: #0f1512; border-color: #33
 html[data-theme="dark"] .stour-start { background: linear-gradient(180deg, #2a2510, #151c18 70%); border-color: #5a4a12; }
 html[data-theme="dark"] .stour-start-list li b, html[data-theme="dark"] .stour-start-head h2 { color: #eef4ef; }
 html[data-theme="dark"] .stour-start-list li.is-kakao { background: #3a3210; }
+html[data-theme="dark"] .stour-fab { background: #1f9d5c; color: #fff; box-shadow: 0 12px 26px -12px rgba(0, 0, 0, .8), 0 2px 6px rgba(0, 0, 0, .4); }
+html[data-theme="dark"] .stour-fab:hover { background: #25b06a; }

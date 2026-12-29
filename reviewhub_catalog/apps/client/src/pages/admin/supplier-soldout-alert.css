@@ -1,0 +1,36 @@
+/* 공급사 품절 요청 알림(2026-12-29): 관리자 화면 오른쪽 아래 알림 창 + 알림 창 모음(공급사 정보 변경 창과 위아래로 쌓기) */
+
+/* 알림 창 모음: 오른쪽 아래 한 자리에 위아래로(품절 요청 창이 위, 공급사 정보 변경 창이 아래 — 예전 자리 그대로) */
+.admin-float-alerts { position: fixed; z-index: 70; right: 24px; bottom: 24px; display: flex; flex-direction: column; align-items: stretch; gap: 12px; width: min(380px, calc(100vw - 32px)); pointer-events: none; }
+.admin-float-alerts:empty { display: none; }
+.admin-float-alerts > * { pointer-events: auto; }
+.admin-float-alerts > .spc-alert { position: static; width: auto; }
+
+.sso-alert { animation: sso-alert-in .24s ease-out both; padding: 16px; border: 1px solid #f3c7c3; border-radius: 20px; background: #fff; box-shadow: 0 18px 50px rgba(14, 26, 10, .22); }
+.sso-alert header { display: grid; grid-template-columns: 36px minmax(0, 1fr) 32px; gap: 10px; align-items: center; }
+.sso-alert-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; color: #b42318; background: #fde8e6; }
+.sso-alert header strong { display: block; color: var(--w-ink, #0e0f0c); font-size: 15px; line-height: 1.3; }
+.sso-alert header small { display: block; margin-top: 2px; color: #b42318; font-size: 12px; font-weight: 700; }
+.sso-alert-close { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 999px; color: var(--w-mute, #6a6c6a); background: transparent; cursor: pointer; }
+.sso-alert-close:hover { background: #fbefee; }
+.sso-alert-list { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+.sso-alert-list > li { display: grid; gap: 2px; padding: 9px 12px; border-radius: 12px; background: #fdf4f3; }
+.sso-alert-row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; color: var(--w-ink, #0e0f0c); font-size: 13.5px; }
+.sso-alert-row b { min-width: 0; overflow-wrap: anywhere; }
+.sso-alert-row time { flex: 0 0 auto; color: var(--w-mute, #6a6c6a); font-size: 12px; white-space: nowrap; }
+.sso-alert-who { color: #9f1f17; font-size: 12.5px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.sso-alert-more { margin: 8px 2px 0; color: var(--w-mute, #6a6c6a); font-size: 12px; }
+.sso-alert-hint { margin: 10px 2px 0; color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.5; }
+.sso-alert-hint b { color: var(--w-ink, #0e0f0c); }
+.sso-alert-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+.sso-alert-actions .sso-alert-go { display: inline-flex; align-items: center; gap: 6px; height: auto; min-height: 40px; padding: 0 16px; font-size: 13px; text-decoration: none; }
+
+@media (max-width: 720px) {
+  /* 휴대폰: 양옆 12px · 화면 아래(관리자 아래 탭이 있으면 그 위 — app-tabbar.css) */
+  .admin-float-alerts { right: 12px; left: 12px; width: auto; bottom: max(12px, env(safe-area-inset-bottom)); gap: 10px; }
+  .sso-alert { padding: 14px; }
+  .sso-alert-actions > * { flex: 1; justify-content: center; }
+}
+
+@keyframes sso-alert-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .sso-alert { animation: none; } }

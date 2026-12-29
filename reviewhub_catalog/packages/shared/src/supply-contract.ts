@@ -118,6 +118,15 @@ export type SupplyContractSummary = {
   requestedAt: string | null;
 };
 
+/** POST /api/supplier-join/contract — 가입 화면 계약서 미리 보기(2026-12-29, 서명 없음 · 가입 링크 토큰으로만) */
+export type SupplyContractPreviewView = {
+  version: string;
+  title: string;
+  terms: SupplyContractTerms;
+  rows: ContractTermRow[];
+  parties: SupplyContractParties;
+};
+
 /** GET /api/catalog/admin/suppliers/:id/contract */
 export type SupplyContractAdminView = {
   supplierId: string;
@@ -493,6 +502,11 @@ function rateText(rate: number) {
   return Number.isInteger(rate) ? String(rate) : rate.toFixed(1);
 }
 
+/** 수수료율 글자(10 → "10", 9.5 → "9.5") — 공급사 센터 튜토리얼(2026-12-29) */
+export function supplyContractRateText(rate: number) {
+  return rateText(rate);
+}
+
 const RETURNS_TEXT = "공급사 사유(하자·오배송·파손·변질 등)는 공급사가 비용 부담 · 그 밖의 사유는 공급사 부담 없음(제9조)";
 const ACCOUNT_TEXT = "공급사 센터 '내 정보'에 등록한 공급사 명의 계좌";
 const PERIOD_TEXT = "서명한 날부터 1년 · 끝나기 30일 전까지 알림이 없으면 1년씩 자동 연장";
@@ -539,6 +553,39 @@ export function supplyContractTermRows(terms: SupplyContractTerms | null): Contr
     { key: "account", label: "정산 계좌", lines: [[ACCOUNT_TEXT]] },
     { key: "period", label: "계약 기간", lines: [[PERIOD_TEXT]] },
     { key: "special", label: "특약 사항", lines: [["없음"]] }
+  ];
+}
+
+/** 지급하는 날 짧은 글: "매주 월요일" · "매달 1~3일" · "매일" */
+export function supplyContractPayDayText(cycle: SupplierSettlementCycle, weekStart: SupplierWeekStart = "mon") {
+  if (cycle === "monthly") return "매달 1~3일";
+  if (cycle === "daily") return "매일";
+  return `매주 ${DAY_NAMES[isWeekStart(weekStart) ? weekStart : "mon"]}`;
+}
+
+/** 정산 대금이 덮는 발주 기간(예: "지난주(월요일~일요일) 발주분") — 계약 조건 한눈에 · 공급사 센터 튜토리얼 */
+export function supplyContractPayoutSpanText(cycle: SupplierSettlementCycle, weekStart: SupplierWeekStart = "mon") {
+  const start = isWeekStart(weekStart) ? weekStart : "mon";
+  return cycle === "monthly" ? "지난달 발주분" : cycle === "daily" ? "그날 발주분" : `지난주(${DAY_NAMES[start]}~${END_DAY_NAMES[start]}) 발주분`;
+}
+
+/** 계약 조건 한눈에(2026-12-29 '공급사 계약서 전달' 메일 · 가입 화면 · 공급사 센터 튜토리얼) — 글은 거래 조건표와 같은 뜻 */
+export type SupplyContractKeyLine = { key: "type" | "payout" | "fee"; label: string; text: string };
+export function supplyContractKeyLines(terms: SupplyContractTerms): SupplyContractKeyLine[] {
+  const commission = terms.type === "commission";
+  const start = isWeekStart(terms.weekStart) ? terms.weekStart : "mon";
+  const span = supplyContractPayoutSpanText(terms.cycle, start);
+  const goods = commission ? "물품 대금 100% + 배송비 100%" : "물품 대금(공급가 기준) + 배송비";
+  return [
+    { key: "type", label: "거래 형태", text: commission ? "판매수수료형" : "매입형(도매)" },
+    { key: "payout", label: "정산 대금(두고푸드 → 공급사)", text: `${supplyContractPayDayText(terms.cycle, start)}, ${span}의 ${goods}를 보내 드려요` },
+    {
+      key: "fee",
+      label: "판매 수수료(공급사 → 두고푸드)",
+      text: commission
+        ? `총 매출액(물품 대금, 배송비 제외)의 ${rateText(terms.commissionRate)}%(${terms.commissionVatIncluded ? "부가세 포함" : "부가세 별도"}) · 한 달 치를 모아 다음 달 1~3일에 보내 주세요(판매·마케팅 대행 수수료)`
+        : "없어요(매입형)"
+    }
   ];
 }
 

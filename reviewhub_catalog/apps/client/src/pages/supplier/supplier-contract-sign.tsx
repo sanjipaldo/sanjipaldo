@@ -5,6 +5,7 @@
 // - SupplyContractSignForm: 서명 방법(직접 그리기 · 이름 입력) + 서명하는 분 + 동의 문구(붙여넣기 안 됨) → POST /api/supplier/contract/sign
 // - SupplyContractGate: 입점 정보 다음 단계 창. 닫을 수 없고 '지금은 로그아웃'만 — 서명해야 공급사 센터를 씀(서버 /me의 contract.mustSign)
 // - SupplyContractDialog: 내 정보 '공급 계약서' 칸(supplier-contract-card.tsx)에서 여는 닫을 수 있는 창 — 서명한 계약서 보기·인쇄, 서명 전·다시 서명할 때는 서명까지
+// - SupplyContractPreviewPaper: 공급사 가입 화면(SupplierJoinPage.tsx)의 '공급 계약서 미리 보기' 창 안 — 로그인 전, 서명 없이 읽기·크게 보기·인쇄만
 // - 단계 표시(① 입점 정보 등록 → ② 공급 계약서 서명)는 가벼운 supplier-contract-steps.tsx — 이 파일은 공급사 센터가 서명 창·계약서 창을 열 때만 불러옴
 // - 계약서 크게 보기·인쇄(새 창, 브라우저 인쇄로 PDF 저장)는 `@/lib/supply-contract-print`(관리자 입점 정보 창도 같이 씀)
 import { type FormEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useId, useRef, useState } from "react";
@@ -582,6 +583,19 @@ function printDraft(view: SupplyContractView) {
   openSupplyContractPrint({ version: view.version, rows: view.rows, parties: view.parties });
 }
 
+/**
+ * 공급사 가입 화면의 '공급 계약서 미리 보기'(2026-12-29 — 로그인 전 · 서명 없이 읽기만).
+ * 가입 화면이 이 파일을 창을 열 때만 불러옵니다. 크게 보기·인쇄는 자료가 화면에 있으니 누른 자리에서 바로 새 창.
+ */
+export function SupplyContractPreviewPaper({ version, rows, parties, note }: {
+  version: string;
+  rows: ContractTermRow[];
+  parties: SupplyContractParties | null;
+  note: string;
+}) {
+  return <ContractPaper note={note} version={version} rows={rows} parties={parties} onPrint={() => openSupplyContractPrint({ version, rows, parties })} />;
+}
+
 type GateState = { status: "loading" } | { status: "error"; message: string } | { status: "ok"; view: SupplyContractView };
 
 function gateKicker(status: SupplyContractStatus, requested: boolean) {
@@ -607,10 +621,12 @@ export function nameWithAnd(name: string) {
   return `${text}${particle}`;
 }
 
-export function SupplyContractGate({ supplierName, initialStatus, onDone, onSignOut }: {
+export function SupplyContractGate({ supplierName, initialStatus, infoLabel, onDone, onSignOut }: {
   supplierName: string;
   /** 공급사 센터가 이미 아는 서명 상태(/me) — 불러오는 동안 단계 표시를 정함 */
   initialStatus?: SupplyContractStatus;
+  /** 단계 표시 첫 칸 이름 — 가입 링크에서 정보를 적은 공급사는 '입점 정보 확인'(2026-12-29) */
+  infoLabel?: string;
   /** 서명했거나 서명할 필요가 없을 때(서버가 mustSign=false) — 공급사 센터의 계약서 상태를 바꿈 */
   onDone: (view: SupplyContractView) => void;
   onSignOut: () => void;
@@ -660,7 +676,7 @@ export function SupplyContractGate({ supplierName, initialStatus, onDone, onSign
             </p>
           </div>
         </header>
-        {!resign && <ContractSteps current="contract" />}
+        {!resign && <ContractSteps current="contract" infoLabel={infoLabel} />}
         {state.status === "loading" && <p className="scs-loading" role="status">계약서를 불러오는 중…</p>}
         {state.status === "error" && (
           <div className="scs-load-error" role="alert">

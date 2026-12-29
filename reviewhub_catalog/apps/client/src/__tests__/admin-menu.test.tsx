@@ -17,7 +17,7 @@ const root = path.resolve(__dirname, "..");
 const read = (file: string) => readFileSync(path.resolve(root, file), "utf8");
 const allSections = (read("lib/admin-menu.ts").match(/type AdminSection = ([^;]+);/)?.[1].match(/"([a-zA-Z]+)"/g) ?? []).map((value) => value.replace(/"/g, "")) as AdminSection[];
 
-const api = vi.hoisted(() => ({ pending: 0, profileChanges: 0, calls: [] as string[] }));
+const api = vi.hoisted(() => ({ pending: 0, profileChanges: 0, soldOut: 0, soldOutLatest: [] as unknown[], calls: [] as string[] }));
 
 vi.mock("@/lib/auth", () => ({
   authClient: {
@@ -33,7 +33,7 @@ vi.mock("@/lib/api", () => ({
   apiFetch: vi.fn(async (pathName: string) => {
     api.calls.push(pathName);
     if (pathName.startsWith("/catalog/admin/supplier-requests/summary")) {
-      return new Response(JSON.stringify({ ok: true, data: { pending: api.pending, profileChanges: api.profileChanges } }), { status: 200 });
+      return new Response(JSON.stringify({ ok: true, data: { pending: api.pending, profileChanges: api.profileChanges, soldOut: api.soldOut, soldOutLatest: api.soldOutLatest } }), { status: 200 });
     }
     return new Response(JSON.stringify({ ok: false, error: { message: "시험에서는 빈 응답" } }), { status: 404 });
   })
@@ -42,6 +42,8 @@ vi.mock("@/lib/api", () => ({
 beforeEach(() => {
   api.pending = 0;
   api.profileChanges = 0;
+  api.soldOut = 0;
+  api.soldOutLatest = [];
   api.calls = [];
   window.localStorage.clear();
 });
@@ -242,6 +244,25 @@ describe("관리자 틀(CatalogAdmin)의 왼쪽 메뉴·휴대폰 아래 탭·�
     expect(within(tabs).getByRole("link", { name: "삭제된 공급사" }).querySelector(".amt-badge")).toBeNull();
     const bottom = screen.getByRole("navigation", { name: "관리자 아래 메뉴" });
     expect(within(bottom).getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page").map((link) => link.textContent)).toEqual(["정산"]);
+  });
+
+  it("공급사 품절 요청(2026-12-29): 오른쪽 아래 빨간 알림 창 · 변경 요청 탭 숫자 글에 품절 요청 수 · 변경 요청 화면에서는 숨김", async () => {
+    api.pending = 2;
+    api.soldOut = 1;
+    api.soldOutLatest = [{ id: "req-1", supplierName: "봄날농원", productName: "봄날 사과 5kg", requestedAt: "2026-12-29T05:02:00.000Z", withOtherChanges: false }];
+    await renderAdmin("sourcing");
+    const alert = await screen.findByRole("status", { name: "공급사 품절 요청 알림" });
+    expect(alert.parentElement?.className).toBe("admin-float-alerts");
+    expect(alert.textContent).toContain("봄날 사과 5kg");
+    expect(within(alert).getByRole("link", { name: "품절 처리하러 가기" }).getAttribute("href")).toBe("/admin/supplierRequests");
+    const tabs = screen.getByRole("navigation", { name: "공급사 관리 화면" });
+    expect(within(tabs).getByRole("link", { name: "변경 요청 승인 대기 2건 · 품절 요청 1건" })).toBeTruthy();
+    cleanup();
+    // 변경 요청 화면에서는 그 목록이 대신(알림 창 없음)
+    await renderAdmin("supplierRequests");
+    const requestTabs = screen.getByRole("navigation", { name: "공급사 관리 화면" });
+    await waitFor(() => expect(within(requestTabs).getByRole("link", { name: "변경 요청 승인 대기 2건 · 품절 요청 1건" })).toBeTruthy());
+    expect(screen.queryByRole("status", { name: "공급사 품절 요청 알림" })).toBeNull();
   });
 
   it("예전 메뉴 묶음 접기 기억(doogo:admin:nav-groups)은 더 쓰지 않아요", async () => {

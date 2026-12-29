@@ -5,162 +5,35 @@
 //   사업자등록번호·정산 계좌가 없는 공급사는 닫을 수 없고(로그아웃만), 예전부터 쓰던 공급사는 '나중에 할게요'(하루 뒤 다시)
 // - SupplierOnboardingCard: 내 정보의 '입점 정보' 칸(보기 → 수정)
 // - 2026-12-29 공급 계약서: 서명이 남은 공급사는 창 위에 ① 입점 정보 등록 → ② 공급 계약서 서명 단계가 보이고, 저장하면 계약서 서명 창으로(SupplierCenter.tsx)
+// - 2026-12-29 가입 링크에서 정보·서류를 이미 낸 공급사(prefilledAt, 아직 confirmedAt 없음)는 같은 창이 '입점 정보 확인'(`confirm`):
+//   칸이 모두 채워진 채로 열리고 '정보가 맞아요 · 계약서 서명하기'를 누르면 확인이 끝나 계약서 서명 창으로(닫을 수 없음, 로그아웃만)
 // 저장하면 정산 대금은 이 통장으로, 세금계산서는 이 이메일로 — 두고푸드 관리자 화면에 '공급사가 변경' 알림이 남습니다.
-import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { BadgeCheck, Building2, Camera, FileImage, Landmark, LogOut, Pencil, Phone, ShieldCheck, Upload } from "lucide-react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { BadgeCheck, Building2, Camera, FileImage, Landmark, LogOut, Pencil, Phone, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { COMMON_BANKS } from "@repo/shared/supplier-invoice";
-import { parseBusinessNumber, parseRequiredBankAccount } from "@repo/shared/supplier-profile";
 import {
-  SUPPLIER_DOC_ACCEPT,
   SUPPLIER_DOC_LABELS,
   SUPPLIER_DOC_RULE_TEXT,
-  SUPPLIER_INFO_LABELS,
   SUPPLIER_ONBOARDING_MISSING_LABELS,
-  checkOnboardingField,
-  fileSizeText,
-  supplierDocProblem,
   type SupplierDocKind,
   type SupplierDocView,
-  type SupplierInfoField,
   type SupplierOnboardingView
 } from "@repo/shared/supplier-onboarding";
 import { supplierDocumentImage, supplierPut, uploadSupplierDocument } from "./supplier-api";
 import { ContractSteps } from "./supplier-contract-steps";
+import {
+  DocField,
+  ONBOARDING_ORDER,
+  OnboardingTextField,
+  checkOnboardingDraft,
+  formatBusinessInput,
+  onboardingDraftOf,
+  type OnboardingDraft,
+  type OnboardingErrors,
+  type OnboardingTextKey
+} from "./supplier-onboarding-fields";
 import "./supplier-onboarding.css";
-
-type TextKey = SupplierInfoField | "businessNumber" | "bankName" | "accountNumber" | "accountHolder";
-type Draft = Record<TextKey, string>;
-
-function draftOf(view: SupplierOnboardingView): Draft {
-  return {
-    ...view.info,
-    businessNumber: view.businessNumber ?? "",
-    bankName: view.bank?.bankName ?? "",
-    accountNumber: view.bank?.accountNumber ?? "",
-    accountHolder: view.bank?.accountHolder ?? ""
-  };
-}
-
-function formatBusinessInput(value: string) {
-  const digits = value.replace(/\D/g, "").slice(0, 10);
-  if (digits.length <= 3) return digits;
-  if (digits.length <= 5) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
-  return `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`;
-}
-
-const LABELS: Record<TextKey, string> = { ...SUPPLIER_INFO_LABELS, businessNumber: "사업자등록번호", bankName: "은행", accountNumber: "계좌번호", accountHolder: "예금주" };
-const PLACEHOLDERS: Record<TextKey, string> = {
-  businessNumber: "123-45-67890",
-  representative: "사업자등록증의 대표자 이름",
-  bizType: "예: 도소매, 제조",
-  bizItem: "예: 농산물, 건강기능식품",
-  address: "사업자등록증의 사업장 주소",
-  csPhone: "예: 1588-1234 또는 031-123-4567",
-  mobile: "010-1234-5678",
-  taxEmail: "tax@company.co.kr",
-  homepage: "www.company.co.kr (없으면 비워 두세요)",
-  bankName: "예: 농협은행",
-  accountNumber: "숫자와 - 만",
-  accountHolder: "통장 이름"
-};
-const HINTS: Partial<Record<TextKey, string>> = {
-  businessNumber: "사업자등록증에 있는 숫자 10자리",
-  taxEmail: "이 이메일로 홈택스 세금계산서를 받아요",
-  accountNumber: "한 번 더 확인해 주세요. 정산 대금이 이 계좌로 들어가요.",
-  homepage: "선택 · 스마트스토어 주소도 괜찮아요"
-};
-const INPUT_MODE: Partial<Record<TextKey, "numeric" | "tel" | "email" | "url">> = { businessNumber: "numeric", csPhone: "tel", mobile: "tel", taxEmail: "email", homepage: "url", accountNumber: "numeric" };
-
-/** 칸마다 무엇이 틀렸는지(저장 전에 화면에서 먼저) */
-function checkDraft(draft: Draft): Partial<Record<TextKey, string>> {
-  const errors: Partial<Record<TextKey, string>> = {};
-  const number = parseBusinessNumber(draft.businessNumber);
-  if (number.error) errors.businessNumber = number.error;
-  for (const field of Object.keys(SUPPLIER_INFO_LABELS) as SupplierInfoField[]) {
-    const checked = checkOnboardingField(field, draft[field]);
-    if (checked.error) errors[field] = checked.error;
-  }
-  if (!draft.bankName.trim()) errors.bankName = "은행 이름을 써 주세요.";
-  if (!draft.accountNumber.trim()) errors.accountNumber = "계좌번호를 써 주세요.";
-  if (!draft.accountHolder.trim()) errors.accountHolder = "예금주를 써 주세요.";
-  const bank = parseRequiredBankAccount(draft);
-  if (bank.error && !errors.bankName && !errors.accountNumber && !errors.accountHolder) {
-    if (/예금주/.test(bank.error)) errors.accountHolder = bank.error;
-    else if (/은행/.test(bank.error)) errors.bankName = bank.error;
-    else errors.accountNumber = bank.error;
-  }
-  return errors;
-}
-
-const ORDER: TextKey[] = ["businessNumber", "representative", "bizType", "bizItem", "address", "csPhone", "mobile", "taxEmail", "homepage", "bankName", "accountNumber", "accountHolder"];
-
-/** 서류 사진 한 장: 지금 올린 것(이름·크기) · 보기 · 바꾸기. 고르면 바로 올라감 */
-function DocField({ kind, doc, onUploaded, error }: { kind: SupplierDocKind; doc: SupplierDocView | undefined; onUploaded: (doc: SupplierDocView) => void; error?: string }) {
-  const id = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
-  const label = SUPPLIER_DOC_LABELS[kind];
-
-  // 이미 올린 사진은 서버에서 내용을 받아 작은 그림으로(올린 직후에는 고른 파일 그대로) — 공개 주소 없음
-  useEffect(() => {
-    if (!doc || preview) return;
-    let active = true;
-    void supplierDocumentImage(kind).then((image) => { if (active) setPreview(URL.createObjectURL(image)); }).catch(() => undefined);
-    return () => { active = false; };
-  }, [doc, kind, preview]);
-  // 바꾸거나 화면을 닫으면 예전 그림 주소(blob:)를 풀어 줌
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
-
-  const pick = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    const found = supplierDocProblem({ name: file.name, type: file.type, size: file.size });
-    if (found) {
-      setProblem(found);
-      toast.error(found);
-      return;
-    }
-    setProblem(null);
-    setBusy(true);
-    try {
-      const saved = await uploadSupplierDocument(kind, file);
-      setPreview(URL.createObjectURL(file));
-      onUploaded(saved);
-      toast.success(`${label}을(를) 올렸어요.`);
-    } catch (failure) {
-      const message = failure instanceof Error ? failure.message : `${label}을(를) 올리지 못했어요.`;
-      setProblem(message);
-      toast.error(message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const shown = problem ?? error ?? null;
-  return (
-    <div className={`sob-doc${doc ? " has-file" : ""}${shown ? " has-error" : ""}`}>
-      <div className="sob-doc-thumb" aria-hidden="true">
-        {preview ? <img src={preview} alt="" /> : kind === "bankbook" ? <Landmark size={22} /> : <FileImage size={22} />}
-      </div>
-      <div className="sob-doc-body">
-        <label htmlFor={id}>{label} <em>필수</em></label>
-        {doc ? <small className="sob-doc-meta">{doc.name} · {fileSizeText(doc.size)}</small> : <small className="sob-doc-meta">아직 올리지 않았어요</small>}
-        {shown && <small className="sob-doc-error" role="alert">{shown}</small>}
-      </div>
-      <div className="sob-doc-actions">
-        {preview && <a className="sob-doc-view" href={preview} target="_blank" rel="noreferrer">보기</a>}
-        <button type="button" className={doc ? "sob-doc-change" : "sob-doc-upload"} onClick={() => inputRef.current?.click()} disabled={busy}>
-          {busy ? "올리는 중…" : doc ? <><Camera size={14} aria-hidden="true" /> 바꾸기</> : <><Upload size={14} aria-hidden="true" /> 사진 올리기</>}
-        </button>
-        <input ref={inputRef} id={id} type="file" accept={SUPPLIER_DOC_ACCEPT} className="sob-doc-input" onChange={(event) => void pick(event)} />
-      </div>
-    </div>
-  );
-}
 
 export function OnboardingForm({ view, submitLabel, onSaved, onCancel, autoFocus = false }: {
   view: SupplierOnboardingView;
@@ -170,9 +43,9 @@ export function OnboardingForm({ view, submitLabel, onSaved, onCancel, autoFocus
   autoFocus?: boolean;
 }) {
   const id = useId();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(view));
+  const [draft, setDraft] = useState<OnboardingDraft>(() => onboardingDraftOf(view));
   const [docs, setDocs] = useState(view.docs);
-  const [errors, setErrors] = useState<Partial<Record<TextKey, string>>>({});
+  const [errors, setErrors] = useState<OnboardingErrors>({});
   const [docErrors, setDocErrors] = useState<Partial<Record<SupplierDocKind, string>>>({});
   const [saving, setSaving] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
@@ -180,24 +53,24 @@ export function OnboardingForm({ view, submitLabel, onSaved, onCancel, autoFocus
 
   useEffect(() => {
     if (!autoFocus) return;
-    const first = ORDER.find((key) => key !== "homepage" && !initialRef.current[key].trim()) ?? "businessNumber";
+    const first = ONBOARDING_ORDER.find((key) => key !== "homepage" && !initialRef.current[key].trim()) ?? "businessNumber";
     formRef.current?.querySelector<HTMLInputElement>(`[name="${first}"]`)?.focus({ preventScroll: true });
   }, [autoFocus]);
 
-  const change = (key: TextKey, value: string) => {
+  const change = (key: OnboardingTextKey, value: string) => {
     setDraft((current) => ({ ...current, [key]: key === "businessNumber" ? formatBusinessInput(value) : value }));
     if (errors[key]) setErrors((current) => ({ ...current, [key]: undefined }));
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const found = checkDraft(draft);
+    const found = checkOnboardingDraft(draft);
     const missingDocs: Partial<Record<SupplierDocKind, string>> = {};
     if (!docs.businessLicense) missingDocs.businessLicense = "사업자등록증 사진을 올려 주세요.";
     if (!docs.bankbook) missingDocs.bankbook = "통장 사본 사진을 올려 주세요.";
     setErrors(found);
     setDocErrors(missingDocs);
-    const firstError = ORDER.find((key) => found[key]);
+    const firstError = ONBOARDING_ORDER.find((key) => found[key]);
     if (firstError) {
       formRef.current?.querySelector<HTMLInputElement>(`[name="${firstError}"]`)?.focus();
       return;
@@ -218,29 +91,9 @@ export function OnboardingForm({ view, submitLabel, onSaved, onCancel, autoFocus
     }
   };
 
-  const field = (key: TextKey, options: { wide?: boolean; list?: string } = {}) => {
-    const describedBy = errors[key] ? `${id}-${key}-error` : HINTS[key] ? `${id}-${key}-hint` : undefined;
-    return (
-      <div className={`sob-field${options.wide ? " is-wide" : ""}${errors[key] ? " has-error" : ""}`} key={key}>
-        <label htmlFor={`${id}-${key}`}>{LABELS[key]}{key === "homepage" ? <span className="sob-optional">선택</span> : null}</label>
-        <input
-          id={`${id}-${key}`}
-          name={key}
-          value={draft[key]}
-          onChange={(event) => change(key, event.target.value)}
-          placeholder={PLACEHOLDERS[key]}
-          inputMode={INPUT_MODE[key]}
-          type={key === "taxEmail" ? "email" : "text"}
-          autoComplete="off"
-          list={options.list}
-          maxLength={key === "address" ? 200 : key === "homepage" ? 300 : 120}
-          aria-invalid={Boolean(errors[key])}
-          aria-describedby={describedBy}
-        />
-        {errors[key] ? <small className="sob-error" id={`${id}-${key}-error`} role="alert">{errors[key]}</small> : HINTS[key] ? <small id={`${id}-${key}-hint`}>{HINTS[key]}</small> : null}
-      </div>
-    );
-  };
+  const field = (key: OnboardingTextKey, options: { wide?: boolean; list?: string } = {}) => (
+    <OnboardingTextField key={key} idBase={id} name={key} value={draft[key]} error={errors[key]} onChange={change} wide={options.wide} list={options.list} />
+  );
 
   const onDoc = (doc: SupplierDocView) => {
     setDocs((current) => ({ ...current, [doc.kind]: doc }));
@@ -260,7 +113,7 @@ export function OnboardingForm({ view, submitLabel, onSaved, onCancel, autoFocus
           {field("bizItem")}
           {field("address", { wide: true })}
         </div>
-        <DocField kind="businessLicense" doc={docs.businessLicense} onUploaded={onDoc} error={docErrors.businessLicense} />
+        <DocField kind="businessLicense" doc={docs.businessLicense} onUploaded={onDoc} error={docErrors.businessLicense} upload={uploadSupplierDocument} loadImage={supplierDocumentImage} />
       </fieldset>
       <fieldset className="sob-group">
         <legend><Phone size={16} aria-hidden="true" /> 연락처 · 세금계산서</legend>
@@ -279,7 +132,7 @@ export function OnboardingForm({ view, submitLabel, onSaved, onCancel, autoFocus
           {field("accountNumber", { wide: true })}
         </div>
         <datalist id={`${id}-banks`}>{COMMON_BANKS.map((name) => <option key={name} value={name} />)}</datalist>
-        <DocField kind="bankbook" doc={docs.bankbook} onUploaded={onDoc} error={docErrors.bankbook} />
+        <DocField kind="bankbook" doc={docs.bankbook} onUploaded={onDoc} error={docErrors.bankbook} upload={uploadSupplierDocument} loadImage={supplierDocumentImage} />
       </fieldset>
       <p className="sob-promise"><BadgeCheck size={16} aria-hidden="true" /><span>저장하면 <b>정산 대금은 이 통장으로</b> 보내 드리고, <b>세금계산서는 적어 주신 이메일로</b> 홈택스에서 받으세요.</span></p>
       <div className="sob-actions">
@@ -310,47 +163,68 @@ function snooze(supplierId: string) {
   }
 }
 
-/** 공급사 센터에 들어오자마자: 입점 정보 창 */
-export function SupplierOnboardingGate({ supplierId, view, blocking, contractNext = false, onSaved, onLater, onSignOut }: {
+/** 가입 링크에서 정보를 적은 공급사의 첫 단계 이름(단계 표시 · 계약서 서명 창도 같이) */
+export const ONBOARDING_CONFIRM_STEP = "입점 정보 확인";
+
+/** 공급사 센터에 들어오자마자: 입점 정보 창(가입 링크로 정보를 낸 공급사는 '입점 정보 확인') */
+export function SupplierOnboardingGate({ supplierId, view, blocking, contractNext = false, confirm = false, onSaved, onLater, onSignOut }: {
   supplierId: string;
   view: SupplierOnboardingView;
   blocking: boolean;
   /** 저장한 뒤 공급 계약서 서명 단계가 이어지면(2026-12-29) — 단계 표시 · '저장하고 다음 단계로' */
   contractNext?: boolean;
+  /** 가입 링크에서 이미 적은 정보를 첫 로그인에 확인(2026-12-29) — 칸이 채워진 채로 · '정보가 맞아요' · 닫을 수 없음 */
+  confirm?: boolean;
   onSaved: (next: SupplierOnboardingView) => void;
   onLater: () => void;
   onSignOut: () => void;
 }) {
   const titleId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => { document.body.style.overflow = previous; };
   }, []);
+  // 확인 창은 칸이 모두 차 있어 첫 칸 대신 제목에 포커스(휴대폰 자판이 바로 올라오지 않게)
+  useEffect(() => {
+    if (confirm) headingRef.current?.focus({ preventScroll: true });
+  }, [confirm]);
   const missing = view.missing.map((key) => SUPPLIER_ONBOARDING_MISSING_LABELS[key]);
+  const kicker = confirm
+    ? "가입을 마쳤어요 · 마지막 확인"
+    : view.required ? "두고푸드 입점을 축하드려요 · 처음 한 번만" : "입점 정보를 채워 주세요";
+  const submitLabel = confirm
+    ? contractNext ? "정보가 맞아요 · 계약서 서명하기" : "정보가 맞아요 · 시작하기"
+    : contractNext ? "저장하고 다음 단계로" : blocking ? "저장하고 시작하기" : "저장하기";
+  const savedText = confirm
+    ? contractNext ? "정보를 확인했어요. 이제 공급 계약서에 서명해 주세요." : "정보를 확인했어요. 이제 공급사 센터를 둘러볼게요."
+    : contractNext ? "입점 정보를 저장했어요. 이제 공급 계약서에 서명해 주세요." : "입점 정보를 저장했어요. 이제 공급사 센터를 둘러볼게요.";
   return (
     <div className="sup-payout-overlay sob-overlay" role="presentation">
-      <section className="sup-payout-modal sob-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <section className={`sup-payout-modal sob-modal${confirm ? " is-confirm" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <header className="sob-head">
           <span className="sob-head-icon" aria-hidden="true"><ShieldCheck size={22} /></span>
           <div>
-            <span className="sob-kicker">{view.required ? "두고푸드 입점을 축하드려요 · 처음 한 번만" : "입점 정보를 채워 주세요"}</span>
-            <h2 id={titleId}>입점 정보 등록</h2>
-            <p>{view.supplierName}의 사업자 정보·연락처·정산 계좌와 <b>사업자등록증 · 통장 사본</b> 사진을 한 번에 받아요. 등록한 뒤에도 <b>내 정보</b>에서 언제든 바꿀 수 있어요.</p>
+            <span className="sob-kicker">{kicker}</span>
+            <h2 id={titleId} ref={headingRef} tabIndex={confirm ? -1 : undefined}>{confirm ? ONBOARDING_CONFIRM_STEP : "입점 정보 등록"}</h2>
+            {confirm
+              ? <p>가입할 때 적어 주신 정보예요. <b>맞는지 확인</b>하고 {contractNext ? "계약서 서명으로 넘어가 주세요" : "시작해 주세요"}. 바뀐 칸이 있으면 여기서 고친 뒤 눌러 주세요.</p>
+              : <p>{view.supplierName}의 사업자 정보·연락처·정산 계좌와 <b>사업자등록증 · 통장 사본</b> 사진을 한 번에 받아요. 등록한 뒤에도 <b>내 정보</b>에서 언제든 바꿀 수 있어요.</p>}
             {missing.length > 0 && <p className="sob-missing">아직 없는 칸: {missing.join(" · ")}</p>}
           </div>
         </header>
-        {contractNext && <ContractSteps current="info" />}
+        {contractNext && <ContractSteps current="info" infoLabel={confirm ? ONBOARDING_CONFIRM_STEP : undefined} />}
         <OnboardingForm
           view={view}
-          submitLabel={contractNext ? "저장하고 다음 단계로" : blocking ? "저장하고 시작하기" : "저장하기"}
-          autoFocus
+          submitLabel={submitLabel}
+          autoFocus={!confirm}
           onSaved={(next) => {
-            toast.success(contractNext ? "입점 정보를 저장했어요. 이제 공급 계약서에 서명해 주세요." : "입점 정보를 저장했어요. 이제 공급사 센터를 둘러볼게요.");
+            toast.success(savedText);
             onSaved(next);
           }}
         />
-        {blocking
+        {blocking || confirm
           ? <button type="button" className="sup-payout-signout" onClick={onSignOut}><LogOut size={14} aria-hidden="true" /> 지금은 로그아웃</button>
           : <button type="button" className="sup-payout-signout" onClick={() => { snooze(supplierId); onLater(); }}>나중에 할게요(내일 다시 알려 드려요)</button>}
       </section>

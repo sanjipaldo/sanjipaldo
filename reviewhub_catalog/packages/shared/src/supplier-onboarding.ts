@@ -4,7 +4,12 @@
 //    세금계산서 받을 이메일 · 사업장 주소 · 업태 · 종목 · 휴대폰 번호 · 회사 홈페이지(없으면 비움) · 정산 계좌(은행·계좌번호·예금주) · 통장 사본(사진)
 //    서류는 JPG·PNG만, 5MB보다 작게(PDF는 받지 않음 — 사진이나 화면 캡처로)
 // ③ 처음 들어오면 메뉴마다 사용법 둘러보기(다시 보기 가능)
+// ④ 2026-12-29 관리자 요청 "입점하고 싶은 업체에 URL — 아이디·비밀번호 + 정산 계좌·은행·세금계산서 이메일 + 사업자등록증·통장 사본을
+//    다 넣어야 입점 · MD가 '공급사 계약서 전달'을 누르면 메일 · 가입 뒤 로그인하면 적은 정보가 자동으로 채워지고 계약서에 서명해야 최종 승인":
+//    가입 링크 화면에서 ②의 정보·서류를 모두 받고(`SupplierJoinView`·`SupplierJoinInput`), 첫 로그인에 '맞는지 확인'(prefilledAt → confirmedAt)
+//    → 공급 계약서 서명 → 튜토리얼
 // 화면(공급사 센터·관리자)과 서버가 같은 검사 규칙을 씁니다.
+import type { SupplyContractTerms } from "./supply-contract";
 
 export const SUPPLIER_JOIN_LINK_DAYS = 14;
 /** 직접 만드는 비밀번호: 8자 이상 + 영문·숫자 섞기(관리자가 만들어 주는 계정보다 엄격하게) */
@@ -160,13 +165,22 @@ export type SupplierOnboardingView = {
   docs: Partial<Record<SupplierDocKind, SupplierDocView>>;
   /** 아직 없는 칸(비어 있으면 입점 정보가 다 모임) */
   missing: SupplierOnboardingMissing[];
-  /** true = 입점 축하 메일로 아이디를 만든 공급사 → 다 낼 때까지 닫을 수 없는 창. false = 예전부터 쓰던 공급사 → '나중에 하기' 가능 */
+  /** true = 가입 링크(입점 축하 메일 · 2026-12-29부터 '공급사 계약서 전달' 메일)로 아이디를 만든 공급사 → 다 낼 때까지 닫을 수 없는 창. false = 예전부터 쓰던 공급사 → '나중에 하기' 가능 */
   required: boolean;
   submittedAt: string | null;
   updatedAt: string | null;
-  /** 사용법 둘러보기를 끝낸(또는 건너뛴) 때 */
+  /** 튜토리얼(사용법 둘러보기)을 끝낸(또는 건너뛴) 때 */
   tourDoneAt: string | null;
+  /** 2026-12-29: 가입 화면에서 입점 정보·서류를 모두 받은 때(첫 로그인에 '맞는지 확인' 창) */
+  prefilledAt: string | null;
+  /** 첫 로그인에 가입 때 적은 정보를 확인(저장)한 때 — prefilledAt이 있고 이것이 없으면 확인 창부터 */
+  confirmedAt: string | null;
 };
+
+/** 가입 때 받은 정보를 첫 로그인에 확인해야 하는지 */
+export function onboardingNeedsConfirm(view: Pick<SupplierOnboardingView, "prefilledAt" | "confirmedAt"> | null | undefined) {
+  return Boolean(view?.prefilledAt && !view.confirmedAt);
+}
 
 /** 빠진 칸 목록(서버 · 화면 같은 규칙) */
 export function onboardingMissing(input: {
@@ -186,14 +200,14 @@ export function onboardingMissing(input: {
   return missing;
 }
 
-// ── 입점 축하 메일(아이디 만들기 링크) 상태 ────────────────────────────
+// ── 공급사 계약서 전달 메일(가입 링크) 상태 — 2026-12-29 전 이름 '입점 축하 메일' ────────
 export type SupplierInviteStatus = "none" | "sent" | "failed" | "expired" | "used";
 export const SUPPLIER_INVITE_STATUS_LABELS: Record<SupplierInviteStatus, string> = {
   none: "보내지 않음",
-  sent: "보냄 · 아이디 만들기 기다리는 중",
+  sent: "계약서 전달함 · 가입 기다리는 중",
   failed: "메일 보내지 못함",
   expired: "링크 기간 지남",
-  used: "공급사가 아이디를 만들었어요"
+  used: "공급사가 가입했어요"
 };
 export type SupplierInviteView = {
   status: SupplierInviteStatus;
@@ -206,11 +220,36 @@ export type SupplierInviteView = {
   sendCount: number;
 };
 
-/** 아이디·비밀번호 만들기 화면이 받는 상태 */
+/** 가입 화면에 미리 채우는 값(입점 신청·공급사 관리에 이미 있는 것만 · 계좌는 넣지 않음) */
+export type SupplierJoinPrefill = { info: SupplierOnboardingInfo; businessNumber: string };
+
+/** 공급사 가입 화면(아이디·비밀번호 + 입점 정보·서류, 2026-12-29)이 받는 상태 */
 export type SupplierJoinView =
-  | { status: "ok"; supplierName: string; expiresAt: string; emailHint: string | null; suggestion: string }
+  | {
+      status: "ok";
+      supplierName: string;
+      expiresAt: string;
+      emailHint: string | null;
+      suggestion: string;
+      /** 이 링크로 이미 올린 서류(화면을 새로 열어도 다시 올리지 않게) */
+      docs: Partial<Record<SupplierDocKind, SupplierDocView>>;
+      prefill: SupplierJoinPrefill;
+      /** 서명할 공급 계약서의 거래 조건(가입 화면 · 미리 보기) — 서버가 못 읽으면 null(조건 칸만 빼고 가입은 그대로) */
+      terms: SupplyContractTerms | null;
+    }
   | { status: "used"; supplierName: string; username: string | null }
   | { status: "expired" | "replaced" | "invalid" | "disabled" | "stopped" };
+
+/** POST /api/supplier-join 본문(2026-12-29부터 입점 정보·정산 계좌까지 — 서류는 먼저 /documents/:kind로) */
+export type SupplierJoinInput = Partial<Record<SupplierInfoField, string>> & {
+  token: string;
+  username: string;
+  password: string;
+  businessNumber?: string;
+  bankName?: string;
+  accountNumber?: string;
+  accountHolder?: string;
+};
 
 /** "doogofood@gmail.com" → "do••••••@gmail.com"(화면에 보여 줄 때) */
 export function maskEmail(email: string | null | undefined) {
