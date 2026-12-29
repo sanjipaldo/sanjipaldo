@@ -32,6 +32,8 @@ import { StorageError, storagePut } from "../services/s3_storage";
 import { saveSupplierPayoutProfile, supplierPayoutProfile } from "../services/supplier-profile";
 import { getSupplierOnboarding, markSupplierTourDone, readSupplierDocument, saveSupplierOnboarding, supplierDocumentHeaders, uploadSupplierDocument } from "../services/supplier-onboarding";
 import { livePopups } from "../services/site-popups";
+import { getSupplierContract, signSupplierContract, supplierContractSummary } from "../services/supply-contract";
+import { SUPPLY_SIGNATURE_MAX_CHARS } from "@repo/shared/supply-contract";
 
 declare module "hono" {
   interface ContextVariableMap {
@@ -40,6 +42,11 @@ declare module "hono" {
 }
 
 export const supplierRouter = new Hono();
+
+// 서명한 사람의 접속 주소(Vercel이 앞에 붙이는 x-forwarded-for 첫 값)
+function clientIp(c: Context) {
+  return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip")?.trim() || null;
+}
 
 function errorResponse(c: Context, error: unknown) {
   if (error instanceof DatabaseError) {
@@ -85,15 +92,21 @@ supplierRouter.get("/me", supplierAuth, async (c) => {
   // payout = 사업자등록번호 · 정산 계좌 · 빠진 칸(2026-11-27): 빠진 칸이 있으면 화면이 닫을 수 없는 입력 팝업을 띄웁니다.
   try {
     // onboarding = 입점 정보(2026-12-17): 빠진 칸이 있으면 입점 정보 창(축하 메일로 아이디를 만든 공급사는 닫을 수 없음) · 사용법 둘러보기 끝낸 때
-    const [settlement, payout, onboarding] = await Promise.all([
-      supplierSettlementSettings(context),
+    // contract = 공급 계약서 서명 상태(2026-12-29): mustSign이면 입점 정보 창의 '공급 계약서 서명' 단계를 마쳐야 최종 입점(닫을 수 없음)
+    const settlementTask = supplierSettlementSettings(context);
+    const [settlement, payout, onboarding, contract] = await Promise.all([
+      settlementTask,
       supplierPayoutProfile(context),
       getSupplierOnboarding(context).catch((error) => {
         console.warn("[supplier] onboarding read failed", error instanceof Error ? error.message : String(error));
         return null;
+      }),
+      settlementTask.then((value) => supplierContractSummary(context, value)).catch((error) => {
+        console.warn("[supplier] contract read failed", error instanceof Error ? error.message : String(error));
+        return null;
       })
     ]);
-    return c.json(apiSuccess({ ...supplierProfile(context), settlement, payout, onboarding }));
+    return c.json(apiSuccess({ ...supplierProfile(context), settlement, payout, onboarding, contract }));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -176,6 +189,38 @@ supplierRouter.get("/onboarding/documents/:kind", supplierAuth, async (c) => {
 supplierRouter.post("/onboarding/tour", supplierAuth, async (c) => {
   try {
     return c.json(apiSuccess(await markSupplierTourDone(c.var.supplierContext)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 두고푸드 물품 공급 계약서(2026-12-29): 지금 거래 조건으로 채운 계약서 · 내용 확인값 · 서명 상태 · 마지막 서명
+supplierRouter.get("/contract", supplierAuth, async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(apiSuccess(await getSupplierContract(c.var.supplierContext)));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 서명: 직접 그린 서명(PNG) 또는 이름 입력 + 동의 문구 '이 공급사 계약서에 동의하였습니다'. 본 계약서의 확인값이 지금과 다르면 409.
+// 서명 기록에는 접속 주소·브라우저 정보를 함께 남깁니다(계약서 제3조③에 적힌 대로 — 서버 로그에는 남기지 않음).
+const ContractSignSchema = z.object({
+  version: z.string().max(40),
+  contentHash: z.string().max(128),
+  signerName: z.string().max(200),
+  signerTitle: z.string().max(200).nullable().optional(),
+  signatureType: z.enum(["draw", "typed"]),
+  signatureImage: z.string().max(SUPPLY_SIGNATURE_MAX_CHARS * 2).nullable().optional(),
+  agreePhrase: z.string().max(200)
+});
+supplierRouter.post("/contract/sign", supplierAuth, async (c) => {
+  const parsed = ContractSignSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(apiFailure("INVALID_INPUT", "계약서 서명 내용을 확인해 주세요."), 400);
+  try {
+    const meta = { ip: clientIp(c), userAgent: c.req.header("user-agent")?.trim() || null };
+    return c.json(apiSuccess(await signSupplierContract(c.var.supplierContext, parsed.data, meta)));
   } catch (error) {
     return errorResponse(c, error);
   }

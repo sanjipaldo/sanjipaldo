@@ -16,6 +16,7 @@ import {
 } from "@repo/shared/supplier-onboarding";
 import { apiFetch } from "@/lib/api";
 import { AdminSheetModal } from "./admin-sheet-modal";
+import { SupplierContractAdminSection } from "./supplier-contract-admin";
 import "./supplier-onboarding-admin.css";
 
 type AdminOnboarding = { supplierId: string; onboarding: SupplierOnboardingView; invite: SupplierInviteView; username: string | null; joinEnabled: boolean };
@@ -178,6 +179,8 @@ export function SupplierOnboardingAdminModal({ supplier, onClose, onChanged }: {
               </div>
             ))}
           </section>
+          {/* 공급 계약서(2026-12-29) — 서명한 계약서 보기·인쇄 · 서명 요청 */}
+          <SupplierContractAdminSection supplierId={supplier.id} supplierName={supplier.name} />
         </div>
       )}
     </AdminSheetModal>

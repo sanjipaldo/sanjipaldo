@@ -4,6 +4,7 @@
 // - SupplierOnboardingGate: 공급사 센터에 들어왔는데 빠진 칸이 있으면 뜨는 창. 입점 축하 메일로 아이디를 만든 공급사(required)와
 //   사업자등록번호·정산 계좌가 없는 공급사는 닫을 수 없고(로그아웃만), 예전부터 쓰던 공급사는 '나중에 할게요'(하루 뒤 다시)
 // - SupplierOnboardingCard: 내 정보의 '입점 정보' 칸(보기 → 수정)
+// - 2026-12-29 공급 계약서: 서명이 남은 공급사는 창 위에 ① 입점 정보 등록 → ② 공급 계약서 서명 단계가 보이고, 저장하면 계약서 서명 창으로(SupplierCenter.tsx)
 // 저장하면 정산 대금은 이 통장으로, 세금계산서는 이 이메일로 — 두고푸드 관리자 화면에 '공급사가 변경' 알림이 남습니다.
 import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { BadgeCheck, Building2, Camera, FileImage, Landmark, LogOut, Pencil, Phone, ShieldCheck, Upload } from "lucide-react";
@@ -25,6 +26,7 @@ import {
   type SupplierOnboardingView
 } from "@repo/shared/supplier-onboarding";
 import { supplierDocumentImage, supplierPut, uploadSupplierDocument } from "./supplier-api";
+import { ContractSteps } from "./supplier-contract-steps";
 import "./supplier-onboarding.css";
 
 type TextKey = SupplierInfoField | "businessNumber" | "bankName" | "accountNumber" | "accountHolder";
@@ -309,10 +311,12 @@ function snooze(supplierId: string) {
 }
 
 /** 공급사 센터에 들어오자마자: 입점 정보 창 */
-export function SupplierOnboardingGate({ supplierId, view, blocking, onSaved, onLater, onSignOut }: {
+export function SupplierOnboardingGate({ supplierId, view, blocking, contractNext = false, onSaved, onLater, onSignOut }: {
   supplierId: string;
   view: SupplierOnboardingView;
   blocking: boolean;
+  /** 저장한 뒤 공급 계약서 서명 단계가 이어지면(2026-12-29) — 단계 표시 · '저장하고 다음 단계로' */
+  contractNext?: boolean;
   onSaved: (next: SupplierOnboardingView) => void;
   onLater: () => void;
   onSignOut: () => void;
@@ -336,12 +340,13 @@ export function SupplierOnboardingGate({ supplierId, view, blocking, onSaved, on
             {missing.length > 0 && <p className="sob-missing">아직 없는 칸: {missing.join(" · ")}</p>}
           </div>
         </header>
+        {contractNext && <ContractSteps current="info" />}
         <OnboardingForm
           view={view}
-          submitLabel={blocking ? "저장하고 시작하기" : "저장하기"}
+          submitLabel={contractNext ? "저장하고 다음 단계로" : blocking ? "저장하고 시작하기" : "저장하기"}
           autoFocus
           onSaved={(next) => {
-            toast.success("입점 정보를 저장했어요. 이제 공급사 센터를 둘러볼게요.");
+            toast.success(contractNext ? "입점 정보를 저장했어요. 이제 공급 계약서에 서명해 주세요." : "입점 정보를 저장했어요. 이제 공급사 센터를 둘러볼게요.");
             onSaved(next);
           }}
         />

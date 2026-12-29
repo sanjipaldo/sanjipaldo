@@ -92,6 +92,7 @@ import { AdminAccountError, changeOwnAdminPassword, createAdminAccount, deleteAd
 import { loadSettlementDirectory, saveSupplierSettlementSettings } from "../services/supplier-settlement";
 import { registerPartnerSupplier } from "../services/partner-supplier";
 import { getSupplierOnboardingAdmin, readSupplierDocument, sendSupplierInvite, supplierDocumentHeaders, supplierInviteStates, supplierOnboardingSummaries } from "../services/supplier-onboarding";
+import { getSupplierContractAdmin, requestSupplierContractSignature, supplierContractStates } from "../services/supply-contract";
 import { SHIPPING_RATE_TYPES, SHIPPING_UNIT_LABELS, validateRateTiers } from "../services/shipping-rates";
 import { getBaljuoraHomeSummary } from "../services/baljuora-sync";
 import { StorageError, storagePut } from "../services/s3_storage";
@@ -846,13 +847,19 @@ catalogRouter.get("/admin/suppliers", adminRoute, async (c) => {
   const settlements = Object.fromEntries([...directory.byId.entries()].map(([id, item]) => [id, { type: item.type, commissionRate: item.commissionRate, cycle: item.cycle, weekStart: item.weekStart ?? "mon", explicit: item.explicit, updatedAt: item.updatedAt, updatedBy: item.updatedBy }]));
   // 입점 정보·축하 메일 상태(2026-12-17): 공급사 줄 배지('입점 정보 냄' · '서류 N/2' · '아이디 만들기 기다림')
   const supplierIds = (base.suppliers as Array<{ id: string }>).map((item) => item.id);
-  const [onboardingRows, inviteRows] = await Promise.all([
+  // 공급 계약서(2026-12-29): 서명한 적이 있는 공급사의 지금 상태 · 마지막 서명 때(배지 '계약서 서명' · '다시 서명 필요')
+  const [onboardingRows, inviteRows, contractRows] = await Promise.all([
     supplierOnboardingSummaries(supplierIds).catch(() => new Map()),
-    supplierInviteStates(supplierIds).catch(() => new Map())
+    supplierInviteStates(supplierIds).catch(() => new Map()),
+    supplierContractStates(supplierIds, directory.byId).catch((error) => {
+      console.warn("[supply-contract] list states failed", error instanceof Error ? error.message : String(error));
+      return new Map();
+    })
   ]);
   const onboarding = Object.fromEntries([...onboardingRows.entries()]);
   const invites = Object.fromEntries([...inviteRows.entries()].filter(([, invite]) => invite.status !== "none" && invite.status !== "used"));
-  return c.json(apiSuccess({ ...base, ...extras, settlements, onboarding, invites }));
+  const contracts = Object.fromEntries([...contractRows.entries()]);
+  return c.json(apiSuccess({ ...base, ...extras, settlements, onboarding, invites, contracts }));
 });
 
 // 공급사 관리 > '삭제된 공급사' 탭(2026-12-25 관리자 요청 — 공급사 목록 칸 대신 탭으로): 영구 삭제한 공급사 이름·지운 때·지운 사람·지운 기록 수(읽기만)
@@ -880,6 +887,26 @@ catalogRouter.get("/admin/suppliers/:id/documents/:kind", adminRoute, async (c) 
   try {
     const file = await readSupplierDocument(c.req.param("id"), c.req.param("kind"), "admin");
     return c.body(file.bytes, 200, supplierDocumentHeaders(file));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 공급 계약서(2026-12-29): 지금 계약서(거래 조건·당사자·확인값) · 서명 기록(서명 그림·동의 문구·접속 주소·브라우저 · 확인값 검사) · 서명 요청 상태
+catalogRouter.get("/admin/suppliers/:id/contract", adminRoute, async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(apiSuccess(await getSupplierContractAdmin(c.req.param("id"))));
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+// 서명 요청: 다음 로그인 때 공급사 화면에 서명 창(닫을 수 없음)을 띄움 — 지금 조건으로 이미 서명했으면 409
+catalogRouter.post("/admin/suppliers/:id/contract/request", adminRoute, async (c) => {
+  try {
+    const user = c.var.currentUser;
+    return c.json(apiSuccess(await requestSupplierContractSignature(c.req.param("id"), user.username || user.email || null)));
   } catch (error) {
     return errorResponse(c, error);
   }

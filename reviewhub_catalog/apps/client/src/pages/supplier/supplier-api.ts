@@ -1,5 +1,6 @@
 // 공급사 센터 화면 공용: 서버 응답 모양 · API 호출 도우미 · 숫자/날짜 표시
 import type { SupplierDocKind, SupplierDocView, SupplierOnboardingView } from "@repo/shared/supplier-onboarding";
+import type { SupplyContractSummary } from "@repo/shared/supply-contract";
 import { apiFetch } from "@/lib/api";
 import { supplyStatus, type SupplyStatus } from "@/lib/supply-status";
 import {
@@ -45,6 +46,8 @@ export type SupplierProfile = {
   payout?: SupplierPayout;
   // 입점 정보(2026-12-17): 사업자등록증·통장 사본·대표자·업태·종목·주소·고객센터·휴대폰·세금계산서 이메일·홈페이지 + 사용법 둘러보기. 예전 서버·읽기 실패면 없음.
   onboarding?: SupplierOnboardingView | null;
+  // 공급 계약서(2026-12-29): 서명 상태 · 서명해야 하는지(mustSign이면 입점 정보 다음에 닫을 수 없는 서명 창). 예전 서버·047 전·읽기 실패면 없음.
+  contract?: SupplyContractSummary | null;
 };
 
 export type SupplierProduct = {

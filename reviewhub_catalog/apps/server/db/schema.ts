@@ -1114,3 +1114,33 @@ export const keywordSearchLogs = sqliteTable(
     index("idx_keyword_search_logs_created").on(table.createdAt)
   ]
 );
+
+// 두고푸드 물품 공급 계약서 전자서명(migration 047, 2026-12-29). 서명 한 번 = 1행 — 지우거나 고치지 않고 쌓기만 합니다.
+export const supplierContractSignatures = sqliteTable(
+  "supplier_contract_signatures",
+  {
+    id: text("id").primaryKey(),
+    supplierId: text("supplierId").notNull(),
+    supplierName: text("supplierName").notNull(),
+    accountId: text("accountId"),
+    accountUsername: text("accountUsername"),
+    version: text("version").notNull(),
+    contentHash: text("contentHash").notNull(),
+    termsJson: text("termsJson").notNull(),
+    rowsJson: text("rowsJson").notNull(),
+    partiesJson: text("partiesJson").notNull(),
+    signerName: text("signerName").notNull(),
+    signerTitle: text("signerTitle"),
+    signatureType: text("signatureType").notNull(),
+    signatureImage: text("signatureImage"),
+    signatureText: text("signatureText"),
+    agreePhrase: text("agreePhrase").notNull(),
+    ip: text("ip"),
+    userAgent: text("userAgent"),
+    signedAt: text("signedAt").notNull(),
+    createdAt: text("createdAt").notNull()
+  },
+  (table) => [index("idx_supplier_contract_signatures_supplier").on(table.supplierId, table.signedAt)]
+);
+
+export type SupplierContractSignatureRow = typeof supplierContractSignatures.$inferSelect;

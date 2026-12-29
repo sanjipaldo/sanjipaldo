@@ -7,9 +7,11 @@
 // - 2026-12-17 입점 정보(supplier-onboarding.tsx): 사업자등록증·통장 사본 사진 + 대표자·업태·종목·주소·고객센터·휴대폰·세금계산서 이메일·홈페이지까지
 //   한 창에서. 입점 축하 메일로 아이디를 만든 공급사는 다 낼 때까지 닫을 수 없고, 예전부터 쓰던 공급사는 '나중에 할게요'(하루 뒤 다시).
 //   다 내면(또는 이미 다 있으면) 사용법 둘러보기(supplier-tour.tsx)가 한 번 뜨고, 대시보드 '꼭 알아 두세요'에서 즐겨찾기·다시 보기.
+// - 2026-12-29 공급 계약서(supplier-contract-sign.tsx): 서버 /me의 contract.mustSign이면 입점 정보 다음에 닫을 수 없는 계약서 서명 창
+//   (마우스·손가락 서명 또는 이름 입력 + 동의 문구 직접 입력). 서명해야 둘러보기·팝업이 이어짐. 계약서 글이 무거워 창을 열 때만 불러옴.
 // - 왼쪽 아래 "공급사 사용방법"·"공개 단가표 보기"로 공개 화면에 가면 그 화면 맨 위에 "공급사 화면으로 돌아가기"가 생깁니다(supplier-return.tsx).
 // 공급사에게 보이는 화면이라 주문 프로그램 이름(도매몰 시스템)은 쓰지 않습니다.
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   BookOpen,
@@ -57,9 +59,14 @@ import { SupplierSalesStatus } from "./SupplierSalesStatus";
 import { SupplierHome, settlementOf } from "./supplier-dashboard";
 import { SupplierPayoutCard, SupplierPayoutGate } from "./supplier-payout";
 import { SupplierOnboardingCard, SupplierOnboardingGate, onboardingSnoozed } from "./supplier-onboarding";
+import { ContractLoadingDialog, SupplierContractCard } from "./supplier-contract-card";
 import { SupplierStartCard, SupplierTour, tourDoneHere } from "./supplier-tour";
 import type { SupplierOnboardingView } from "@repo/shared/supplier-onboarding";
+import type { SupplyContractView } from "@repo/shared/supply-contract";
 import "./supplier-center.css";
+
+// 공급 계약서 서명 창(2026-12-29) — 서명할 공급사에게만 필요해 그때 불러옴(계약서 글이 큼)
+const SupplyContractGate = lazy(() => import("./supplier-contract-sign").then((module) => ({ default: module.SupplyContractGate })));
 
 export const SUPPLIER_SECTIONS = ["home", "products", "requests", "salesStatus", "sales", "account"] as const;
 export type SupplierSection = (typeof SUPPLIER_SECTIONS)[number];
@@ -143,8 +150,17 @@ function SupplierAccessGate({ section }: { section: SupplierSection }) {
       profile={state.profile}
       onPayoutSaved={(payout) => setState((current) => current.status === "ok" ? { status: "ok", profile: withPayout(current.profile, payout) } : current)}
       onOnboardingSaved={(view) => setState((current) => current.status === "ok" ? { status: "ok", profile: withOnboarding(current.profile, view) } : current)}
+      onContractSaved={(view) => setState((current) => current.status === "ok" ? { status: "ok", profile: withContract(current.profile, view) } : current)}
     />
   );
+}
+
+/** 서명한(또는 서명할 필요가 없다고 확인한) 공급 계약서 상태를 화면 정보에 반영 */
+function withContract(profile: SupplierProfile, view: SupplyContractView): SupplierProfile {
+  return {
+    ...profile,
+    contract: { ready: view.ready, status: view.status, mustSign: view.mustSign, version: view.version, signedAt: view.signature?.signedAt ?? null, requestedAt: view.requestedAt }
+  };
 }
 
 /** 저장한 입점 정보를 화면 정보에 반영(사업자등록번호 · 정산 계좌 · 대표자 · 주소도 같이) */
@@ -166,11 +182,12 @@ function withPayout(profile: SupplierProfile, payout: SupplierPayout): SupplierP
 }
 
 // ── 화면 틀(마스터 관리자와 같은 모양) ──────────────────────────────────
-function SupplierShell({ section, profile, onPayoutSaved, onOnboardingSaved }: {
+function SupplierShell({ section, profile, onPayoutSaved, onOnboardingSaved, onContractSaved }: {
   section: SupplierSection;
   profile: SupplierProfile;
   onPayoutSaved: (payout: SupplierPayout) => void;
   onOnboardingSaved: (view: SupplierOnboardingView) => void;
+  onContractSaved: (view: SupplyContractView) => void;
 }) {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -183,16 +200,20 @@ function SupplierShell({ section, profile, onPayoutSaved, onOnboardingSaved }: {
   const [later, setLater] = useState(() => onboardingSnoozed(supplierId));
   const showOnboarding = Boolean(onboarding && onboardingMissing && (onboardingBlocking || !later));
   const showLegacyPayout = !onboarding && payoutMissing;
+  // 공급 계약서(2026-12-29): 서명해야 하면 입점 정보(·예전 필수 정보) 창 다음에 닫을 수 없는 서명 창
+  const contract = profile.contract ?? null;
+  const mustSign = Boolean(contract?.ready && contract.mustSign);
+  const showContract = mustSign && !showOnboarding && !showLegacyPayout;
   // 사용법 둘러보기: 창이 없고 아직 안 봤으면 한 번 저절로(대시보드에서 다시 보기)
   const [tourOpen, setTourOpen] = useState(false);
   const tourStarted = useRef(false);
   useEffect(() => {
-    if (tourStarted.current || !onboarding || showOnboarding || showLegacyPayout) return;
+    if (tourStarted.current || !onboarding || showOnboarding || showLegacyPayout || showContract) return;
     if (onboarding.tourDoneAt || tourDoneHere(supplierId)) return;
     tourStarted.current = true;
     const timer = window.setTimeout(() => setTourOpen(true), 500);
     return () => window.clearTimeout(timer);
-  }, [onboarding, showOnboarding, showLegacyPayout, supplierId]);
+  }, [onboarding, showOnboarding, showLegacyPayout, showContract, supplierId]);
   const [createOpen, setCreateOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
@@ -276,7 +297,7 @@ function SupplierShell({ section, profile, onPayoutSaved, onOnboardingSaved }: {
           {section === "requests" && <SupplierRequests reloadKey={reloadKey} onChanged={changed} />}
           {section === "salesStatus" && <SupplierSalesStatus />}
           {section === "sales" && <SupplierSales />}
-          {section === "account" && <SupplierAccount profile={profile} onPayoutSaved={onPayoutSaved} onOnboardingSaved={onOnboardingSaved} />}
+          {section === "account" && <SupplierAccount profile={profile} onPayoutSaved={onPayoutSaved} onOnboardingSaved={onOnboardingSaved} onContractSaved={onContractSaved} />}
         </div>
       </main>
       <AppTabBar
@@ -301,12 +322,19 @@ function SupplierShell({ section, profile, onPayoutSaved, onOnboardingSaved }: {
           supplierId={supplierId}
           view={onboarding}
           blocking={onboardingBlocking}
+          contractNext={mustSign}
           onSaved={onOnboardingSaved}
           onLater={() => setLater(true)}
           onSignOut={() => void signOut()}
         />
       )}
-      {tourOpen && !showOnboarding && (
+      {/* 공급 계약서 서명 창(2026-12-29) — 입점 정보 다음 단계, 서명하면 닫히고 둘러보기로 이어짐 */}
+      {showContract && (
+        <Suspense fallback={<ContractLoadingDialog />}>
+          <SupplyContractGate supplierName={profile.supplier.name} initialStatus={contract?.status} onDone={onContractSaved} onSignOut={() => void signOut()} />
+        </Suspense>
+      )}
+      {tourOpen && !showOnboarding && !showContract && (
         <SupplierTour
           supplierId={supplierId}
           onClose={(completed) => {
@@ -317,7 +345,7 @@ function SupplierShell({ section, profile, onPayoutSaved, onOnboardingSaved }: {
         />
       )}
       {/* 팝업(2026-12-14): 관리자 > 팝업 관리에서 '공급사 센터'를 고른 게시 중인 팝업 — 위 입력 팝업·사용법 둘러보기·상품 등록 요청 창이 열려 있는 동안은 기다림 */}
-      <SitePopupHost audience="supplier" paused={showLegacyPayout || showOnboarding || tourOpen || createOpen} />
+      <SitePopupHost audience="supplier" paused={showLegacyPayout || showOnboarding || showContract || tourOpen || createOpen} />
       {createOpen && (
         <CreateRequestModal
           onClose={() => setCreateOpen(false)}
@@ -334,7 +362,7 @@ function SupplierShell({ section, profile, onPayoutSaved, onOnboardingSaved }: {
 
 // ── 대시보드 ────────────────────────────────────────────────────────────
 // ── 내 정보 ─────────────────────────────────────────────────────────────
-function SupplierAccount({ profile, onPayoutSaved, onOnboardingSaved }: { profile: SupplierProfile; onPayoutSaved: (payout: SupplierPayout) => void; onOnboardingSaved: (view: SupplierOnboardingView) => void }) {
+function SupplierAccount({ profile, onPayoutSaved, onOnboardingSaved, onContractSaved }: { profile: SupplierProfile; onPayoutSaved: (payout: SupplierPayout) => void; onOnboardingSaved: (view: SupplierOnboardingView) => void; onContractSaved: (view: SupplyContractView) => void }) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -389,6 +417,8 @@ function SupplierAccount({ profile, onPayoutSaved, onOnboardingSaved }: { profil
         {profile.onboarding
           ? <SupplierOnboardingCard view={profile.onboarding} onSaved={onOnboardingSaved} />
           : profile.payout && <SupplierPayoutCard profile={profile} onSaved={onPayoutSaved} />}
+        {/* 공급 계약서(2026-12-29) — 서명한 계약서 보기·인쇄 · 서명 전이면 서명하기 */}
+        <SupplierContractCard profile={profile} onContractSaved={onContractSaved} />
         <section className="admin-card">
           <div className="card-heading"><Icon3D name="convenience-store" tone="page" size="sm" className="card-heading-3d" /><div><h2>공급사 정보</h2><p>정보가 바뀌었으면 두고푸드 담당자에게 알려 주세요.</p></div></div>
           <dl className="sup-info-list">{infoRows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || "-"}</dd></div>)}</dl>

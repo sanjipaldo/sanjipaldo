@@ -506,6 +506,23 @@ export async function supplierOnboardingSummaries(supplierIds: string[]) {
 }
 
 /**
+ * 공급 계약서(2026-12-29, services/supply-contract.ts)가 쓰는 공급사 당사자 칸과 입점 기록:
+ * 상호 · 대표자 · 사업자등록번호 · 사업장 주소(입점 정보 창과 같은 값) + 축하 메일로 만든 공급사인지(required) · 입점 정보를 처음 낸 때.
+ */
+export async function supplierContractBasics(supplierId: string) {
+  const [supplier, record] = await Promise.all([supplierRow(supplierId), readOnboarding(supplierId)]);
+  const info = infoFrom(record, supplier);
+  return {
+    name: supplier.name,
+    representative: info.representative,
+    businessNumber: supplier.businessNumber?.trim() || "",
+    address: info.address,
+    required: record.required === true,
+    submittedAt: record.submittedAt ?? null
+  };
+}
+
+/**
  * 공급사가 입점 정보 저장(첫 로그인 창 · 내 정보). 글자 칸 + 사업자등록번호 + 정산 계좌를 한 번에 받고, 서류 사진 두 장이 모두 있어야 합니다.
  * 바뀐 칸은 관리자 '공급사 정보 변경' 알림에 남깁니다(계좌는 끝 4자리만).
  */
