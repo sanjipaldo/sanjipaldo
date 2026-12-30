@@ -233,7 +233,7 @@ export type SellerAccess = {
   canUseKeyword: boolean;
   canReadEncyclopedia: boolean;
   canApplyPartner: boolean;
-  // 격주 추천 TOP 10(/pick) 잠금이 실제로 걸렸는지(응답을 사람마다 다르게 → 앞단 재사용 끔) · 볼 수 있는지(2026-12-26)
+  // 주간 추천 TOP 10(/pick) 잠금이 실제로 걸렸는지(응답을 사람마다 다르게 → 앞단 재사용 끔) · 볼 수 있는지(2026-12-26)
   picksGated: boolean;
   canSeePicks: boolean;
 };

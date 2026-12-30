@@ -1,7 +1,8 @@
-// 공개 '격주 추천 상품'(/pick, 2026-12-25 관리자 요청 "단톡방에 카톡으로 보내는 추천 — 농·축·수산물 3개 + 가공·건강식품 3개",
-// 같은 날 "2주 단위로, 매주 월요일에 보내게", 2026-12-26 "TOP 10으로 — 카테고리는 똑같이 두 묶음"). 서버 응답(/api/catalog/picks)을 흉내 내
-// 화면을 그립니다: 머리(회차 기간 = 월요일부터 2주 · 묶음 칩 'TOP N' → 누르면 그 묶음으로) · 묶음마다 카드(순위(1~3위 강조)·추천 이유·메모·
-// 가격·내리기 전 가격·품절) · 지난 추천(회차 기간) · 미리보기/다른 회차 안내 · 자동 추천(최근 2주) · 가격 잠금 · 불러오기 실패 → 다시 ·
+// 공개 '주간 추천 상품'(/pick, 2026-12-30 전 이름 '격주 추천 상품' — 2026-12-25 관리자 요청 "단톡방에 카톡으로 보내는 추천 — 농·축·수산물 3개 + 가공·건강식품 3개",
+// 같은 날 "2주 단위로, 매주 월요일에 보내게", 2026-12-26 "TOP 10으로 — 카테고리는 똑같이 두 묶음", 2026-12-30 "매주 월요일 오전(점심 전)에
+// 보내는 주 단위로"). 서버 응답(/api/catalog/picks)을 흉내 내
+// 화면을 그립니다: 머리(회차 기간 = 월요일부터 그 주 일요일까지 · 묶음 칩 'TOP N' → 누르면 그 묶음으로) · 묶음마다 카드(순위(1~3위 강조)·추천 이유·메모·
+// 가격·내리기 전 가격·품절) · 지난 추천(회차 기간) · 미리보기/다른 회차 안내 · 자동 추천(최근 7일) · 가격 잠금 · 불러오기 실패 → 다시 ·
 // 비어 있음 · 옵션 팝업 · 묶음마다 TOP 10 · 같은 날 두 번째 "여기서 슬라이드로 넘길 수 있게" → 묶음 슬라이드(보이는 카드 셈 · 좌우 화살표 ·
 // 아래 점 · 끝이면 흐리게 · 화면 읽기 안내) · 같은 날 세 번째 "화살표를 눌렀을 때만 넘어가게 · 농·축·수산물 / 가공식품 / 건강식품 세 묶음 ·
 // TOP 10은 회원만 · 건강식품은 국내 배송/해외 배송 정확하게" → 묶음 3개 · 배송 표시 · 회원이 아니면 가입 안내(서버 401) · 칸은 손가락으로 밀리지 않음(CSS).
@@ -60,7 +61,7 @@ const item = (productId: string, group: Item["group"], rank: number, extra: Part
 function view(extra: Record<string, unknown> = {}) {
   return {
     mode: "issue",
-    // 회차 = 2026-12-21(월) ~ 2027-01-03(일) · 오늘 12/25가 든 게시 회차
+    // 회차 = 2026-12-21(월) ~ 2026-12-27(일) · 오늘 12/25가 든 게시 회차
     issue: { id: "20261221", title: "연말 추천 상품", subtitle: "이번 회차 단톡방 추천이에요", publishedAt: "2026-12-21T01:00:00Z", updatedAt: "2026-12-25T01:00:00Z", published: true },
     requested: "20261221",
     fallback: false,
@@ -72,8 +73,8 @@ function view(extra: Record<string, unknown> = {}) {
         key: "fresh", label: "농·축·수산물", lead: "산지에서 바로 보내는 신선 상품",
         items: [
           item("apple5", "fresh", 1, {
-            note: "2주 동안 가장 많이 나갔어요",
-            reasons: [{ kind: "two_week_rank", label: "최근 2주 판매 1위" }, { kind: "price_down", label: "가격 인하" }],
+            note: "이번 주 가장 많이 나갔어요",
+            reasons: [{ kind: "week_rank", label: "최근 7일 판매 1위" }, { kind: "price_down", label: "가격 인하" }],
             previousPrice: 12000
           }),
           item("mackerel", "fresh", 2, { reasons: [{ kind: "week_rank", label: "최근 7일 판매 2위" }] }),
@@ -168,7 +169,7 @@ const sellerStatus = (patch: Partial<SellerStatusView> = {}): SellerStatusView =
   signupReady: true, kakaoReady: false, gate: { prices: true, keyword: true, encyclopedia: true, partner: true, picks: true }, member: null, staff: null,
   channelUrl: null, canSeePrices: false, canUseKeyword: false, canReadEncyclopedia: false, canApplyPartner: false, canSeePicks: false, ...patch
 });
-const membersOnly = () => json({ ok: false, error: { code: "SELLER_LOGIN_REQUIRED", message: "격주 추천 TOP 10은 회원만 볼 수 있어요. 로그인하거나 회원가입해 주세요." } }, 401);
+const membersOnly = () => json({ ok: false, error: { code: "SELLER_LOGIN_REQUIRED", message: "주간 추천 TOP 10은 회원만 볼 수 있어요. 로그인하거나 회원가입해 주세요." } }, 401);
 const sectionOf = (label: string) => {
   const heading = screen.getByRole("heading", { level: 2, name: new RegExp(`^${label}`) });
   const section = heading.closest("section");
@@ -189,24 +190,24 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("격주 추천 상품(/pick)", () => {
-  it("머리(격주 추천 TOP 10 · 회차 기간)·묶음 3개·카드(순위·추천 이유·메모·가격·품절)·지난 추천을 그리고, 탭 제목을 바꾼다", async () => {
+describe("주간 추천 상품(/pick)", () => {
+  it("머리(주간 추천 TOP 10 · 회차 기간)·묶음 3개·카드(순위·추천 이유·메모·가격·품절)·지난 추천을 그리고, 탭 제목을 바꾼다", async () => {
     const previousTitle = document.title;
     const calls = stubPicks(() => json({ ok: true, data: view() }));
     const { unmount } = renderAt("/pick");
 
     expect(await screen.findByRole("heading", { level: 1, name: "연말 추천 상품" })).toBeTruthy();
     expect(calls).toEqual(["/api/catalog/picks"]);
-    expect(document.title).toBe("격주 추천 상품 · 두고푸드");
-    // 머리 작은 글은 늘 '격주 추천 TOP 10'(2026-12-26 세 번째 요청) — 회차 기간은 오른쪽 '추천 기간' 칸
-    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 격주 추천 TOP 10");
+    expect(document.title).toBe("주간 추천 상품 · 두고푸드");
+    // 머리 작은 글은 늘 '주간 추천 TOP 10'(2026-12-26 세 번째 요청 · 2026-12-30 격주 → 주간) — 회차 기간은 오른쪽 '추천 기간' 칸
+    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 주간 추천 TOP 10");
     expect(screen.getByText("이번 회차 단톡방 추천이에요")).toBeTruthy();
     // 묶음 칩: 'TOP' + 그릴 수 있는 카드 수(내린 상품 빼고) · 누르면 그 묶음으로 가는 링크
     const chipList = screen.getByRole("list", { name: /^추천 상품 묶음/ });
     const chips = within(chipList).getAllByRole("listitem").map((node) => clean(node.textContent));
     expect(chips).toEqual(["농·축·수산물 TOP 2", "가공식품 TOP 2", "건강식품 TOP 2", "판매 기록 · 지금 공급가 기준"]);
     expect(within(chipList).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["#pk-group-fresh", "#pk-group-processed", "#pk-group-health"]);
-    expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("추천 기간12월 21일(월) ~ 1월 3일(일)");
+    expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("추천 기간12월 21일(월) ~ 12월 27일(일)");
     expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("12/25 20:29");
 
     const fresh = sectionOf("농·축·수산물");
@@ -222,8 +223,8 @@ describe("격주 추천 상품(/pick)", () => {
     const apple = cardOf(fresh, "부사 사과");
     expect(clean(apple.querySelector(".pk-rank")?.textContent)).toBe("01");
     expect(apple.querySelector(".pk-rank")?.className).toContain("is-top");
-    expect(within(apple).getAllByRole("listitem").map((node) => clean(node.textContent))).toEqual(["최근 2주 판매 1위", "가격 인하"]);
-    expect(clean(apple.querySelector(".pk-card-note")?.textContent)).toBe("2주 동안 가장 많이 나갔어요");
+    expect(within(apple).getAllByRole("listitem").map((node) => clean(node.textContent))).toEqual(["최근 7일 판매 1위", "가격 인하"]);
+    expect(clean(apple.querySelector(".pk-card-note")?.textContent)).toBe("이번 주 가장 많이 나갔어요");
     expect(clean(apple.querySelector(".pk-card-facts")?.textContent)).toBe("🥕 농산 · 경북 청송");
     expect(clean(apple.querySelector(".pk-card-options")?.textContent)).toMatch(/^옵션 2개/);
     expect(clean(apple.querySelector(".pk-card-count")?.textContent)).toBe("옵션 2");
@@ -258,15 +259,15 @@ describe("격주 추천 상품(/pick)", () => {
     expect(clean(ginseng.querySelector(".pk-card-status")?.textContent)).toBe("품절 · 주문 불가");
     expect(ginseng.querySelector(".pk-price-box")?.className).toContain("is-muted");
 
-    // 지난 추천: 회차 기간(월요일부터 2주) · 지금 회차는 표시만, 다른 회차는 그 주소로
+    // 지난 추천: 회차 기간(월요일부터 그 주 일요일까지 — 예전 2주 간격 회차도 한 주로) · 지금 회차는 표시만, 다른 회차는 그 주소로
     const past = screen.getByRole("navigation", { name: "지난 추천" });
     const links = within(past).getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual(["/pick?set=20261221", "/pick?set=20261207"]);
-    expect(links.map((link) => clean(link.querySelector("b")?.textContent))).toEqual(["12.21(월) ~ 1.3(일)", "12.7(월) ~ 12.20(일)"]);
+    expect(links.map((link) => clean(link.querySelector("b")?.textContent))).toEqual(["12.21(월) ~ 12.27(일)", "12.7(월) ~ 12.13(일)"]);
     expect(links[0].getAttribute("aria-current")).toBe("page");
     expect(links[1].getAttribute("aria-current")).toBeNull();
     expect(clean(document.querySelector(".pk-disclaimer")?.textContent)).toContain("12/25 20:29 기준");
-    expect(clean(document.querySelector(".pk-disclaimer")?.textContent)).toContain("최근 2주 · 최근 7일");
+    expect(clean(document.querySelector(".pk-disclaimer")?.textContent)).toContain("주문 기록(최근 7일)");
     expect(screen.queryByRole("note")).toBeNull();
 
     unmount();
@@ -285,16 +286,16 @@ describe("격주 추천 상품(/pick)", () => {
     stubPicks(() => json({ ok: true, data: view({ requested: "20261109", fallback: true }) }));
     renderAt("/pick?set=20261109");
     const note = await screen.findByRole("note");
-    expect(pickRoundPeriodText("20261109")).toBe("11.9(월) ~ 11.22(일)");
-    expect(clean(note.textContent)).toBe("11.9(월) ~ 11.22(일) 추천은 지금 볼 수 없어 최신 추천을 보여 드려요.");
+    expect(pickRoundPeriodText("20261109")).toBe("11.9(월) ~ 11.15(일)");
+    expect(clean(note.textContent)).toBe("11.9(월) ~ 11.15(일) 추천은 지금 볼 수 없어 최신 추천을 보여 드려요.");
   });
 
-  it("자동 추천(오늘이 든 게시 회차 없음)이어도 머리는 '격주 추천 TOP 10' · 추천 방식 '최근 2주 판매 순위'", async () => {
+  it("자동 추천(오늘이 든 게시 회차 없음)이어도 머리는 '주간 추천 TOP 10' · 추천 방식 '최근 7일 판매 순위'", async () => {
     stubPicks(() => json({ ok: true, data: view({ mode: "auto", issue: null, requested: null, issues: [], title: "지금 가장 잘 나가는 상품만 골랐어요" }) }));
     renderAt("/pick");
     expect(await screen.findByRole("heading", { level: 1, name: "지금 가장 잘 나가는 상품만 골랐어요" })).toBeTruthy();
-    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 격주 추천 TOP 10");
-    expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("추천 방식최근 2주 판매 순위");
+    expect(clean(document.querySelector(".pk-eyebrow")?.textContent)).toBe("두고푸드 PICK · 주간 추천 TOP 10");
+    expect(clean(document.querySelector(".pk-hero-facts")?.textContent)).toContain("추천 방식최근 7일 판매 순위");
     expect(screen.queryByRole("navigation", { name: "지난 추천" })).toBeNull();
   });
 
@@ -368,12 +369,12 @@ describe("격주 추천 상품(/pick)", () => {
       renderAt("/pick");
       const title = await screen.findByRole("heading", { level: 1, name: /두고푸드에서 가장 잘 팔리는\s*TOP 10은 회원만 볼 수 있어요/ });
       expect(calls).toEqual(["/api/catalog/picks"]);
-      expect(document.title).toBe("격주 추천 상품 · 두고푸드");
+      expect(document.title).toBe("주간 추천 상품 · 두고푸드");
       const lock = title.closest("section");
       if (!lock) throw new Error("가입 안내 칸이 없습니다");
       expect(lock.className).toContain("pk-lock");
       expect(document.querySelector("main")?.className).toContain("enc-lock-page");
-      expect(clean(lock.querySelector(".enc-lock-eyebrow")?.textContent)).toBe("두고푸드 PICK · 격주 추천 TOP 10 · 회원 전용");
+      expect(clean(lock.querySelector(".enc-lock-eyebrow")?.textContent)).toBe("두고푸드 PICK · 주간 추천 TOP 10 · 회원 전용");
       expect(Array.from(lock.querySelectorAll(".enc-lock-features b")).map((node) => clean(node.textContent))).toEqual(["농·축·수산물 TOP 10", "가공식품 TOP 10", "건강식품 TOP 10"]);
       // 상품·가격·불러오기 실패 안내는 하나도 없음
       expect(document.querySelectorAll("article.pk-card")).toHaveLength(0);
@@ -645,7 +646,7 @@ describe("메인 홈 TOP 10 배너(PickTopBanner)", () => {
     const banner = bannerOf();
     expect(banner.className).not.toContain("is-locked");
     expect(Array.from(banner.querySelectorAll(".ptb-groups li")).map((node) => clean(node.textContent))).toEqual(["농·축·수산물 TOP 10", "가공식품 TOP 10", "건강식품 TOP 10"]);
-    expect(clean(banner.querySelector(".ptb-eyebrow")?.textContent)).toBe("두고푸드 PICK · 격주 추천");
+    expect(clean(banner.querySelector(".ptb-eyebrow")?.textContent)).toBe("두고푸드 PICK · 주간 추천");
     expect(within(banner).queryByText("회원 전용")).toBeNull();
     expect(within(banner).getByRole("link", { name: "TOP 10 보러 가기" }).getAttribute("href")).toBe("/pick");
   });

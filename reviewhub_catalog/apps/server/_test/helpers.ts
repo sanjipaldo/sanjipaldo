@@ -55,7 +55,7 @@ export async function resetDatabase(): Promise<void> {
   await executeSql("DELETE FROM user");
 }
 
-// 셀러 회원 잠금(가격·키워드 분석·백과사전·입점 신청·격주 추천 TOP 10)을 끈 상태로 — 2026-12-20부터 회원 표가 있으면 아이디 가입이
+// 셀러 회원 잠금(가격·키워드 분석·백과사전·입점 신청·주간 추천 TOP 10)을 끈 상태로 — 2026-12-20부터 회원 표가 있으면 아이디 가입이
 // 늘 되므로 잠금이 기본으로 걸립니다. 잠금과 상관없는 기능(입점 신청·옵션 묶음 등) 테스트가 손님으로 부를 때 씁니다.
 export async function openSellerGates(): Promise<void> {
   await executeSql(

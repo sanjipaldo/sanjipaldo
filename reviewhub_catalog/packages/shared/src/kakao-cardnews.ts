@@ -1,7 +1,7 @@
 // 카톡 상품 안내 이미지(2026-12-28 관리자 요청 — 다른 회사가 오픈채팅 단톡방에 날마다 올리는 "상품 안내" 이미지(표지 + 품절·재입고 ·
-// 가격 인상·인하 목록)를 두고푸드 모양으로 · 격주마다 잘 팔리는 상품(TOP 10)도 함께 · MD가 관리자 공지·팝업 > '품절·가격 카톡'에서
+// 가격 인상·인하 목록)를 두고푸드 모양으로 · 격주마다(2026-12-30부터 매주 월요일) 잘 팔리는 상품(TOP 10)도 함께 · MD가 관리자 공지·팝업 > '품절·가격 카톡'에서
 // 이미지를 받아(ZIP) 압축을 풀고 카톡으로 바로 보내게 · 마스터 관리자가 모두 관리).
-// 서버(services/kakao-cardnews.ts)는 고른 날짜의 품절·재입고·신규·가격 인상·인하와 격주 TOP 10을 빠짐없이 주고, 화면(pages/admin/
+// 서버(services/kakao-cardnews.ts)는 고른 날짜의 품절·재입고·신규·가격 인상·인하와 주간 TOP 10을 빠짐없이 주고, 화면(pages/admin/
 // KakaoCardnews.tsx)이 설정(뺄 카테고리·상품 · TOP 10·신규 넣기 · 맨 아래 안내 글)을 적용해 이 파일의 규칙으로 쪽을 나눈 뒤 캔버스로 PNG를 그립니다.
 // 쪽 나누기·쪽 번호·파일 이름·칸 크기는 서버 테스트와 화면이 같은 값을 쓰도록 여기에 둡니다.
 import { isNoticeDayKey, kakaoNoticeDayText } from "./kakao-notices";
@@ -30,7 +30,7 @@ export const CARDNEWS_SECTION_LABELS: Record<CardnewsSection, string> = {
   newProducts: "신규 상품",
   up: "가격 인상",
   down: "가격 인하",
-  picks: "격주 인기 TOP 10"
+  picks: "주간 인기 TOP 10"
 };
 
 /** 품절·재입고·신규 한 줄 */
@@ -75,19 +75,19 @@ export type CardnewsPick = {
   optionCount: number;
   delivery: PickDelivery;
   status: CardnewsPickStatus;
-  /** 추천 까닭 글자(예: "최근 2주 판매 1위") */
+  /** 추천 까닭 글자(예: "최근 7일 판매 1위") */
   reasons: string[];
 };
 
 export type CardnewsPickGroup = { key: PickGroupKey; label: string; items: CardnewsPick[] };
 
 export type CardnewsPicks = {
-  /** issue = 관리자가 게시한 회차 · auto = 최근 2주 판매로 고른 자동 추천(공개 /pick과 같은 상품) */
+  /** issue = 관리자가 게시한 회차 · auto = 최근 7일 판매로 고른 자동 추천(공개 /pick과 같은 상품) */
   mode: "issue" | "auto";
   roundId: string | null;
-  /** "12.28(월) ~ 1.10(일)"(회차 기간) · 자동이면 판매를 센 2주 */
+  /** "12.28(월) ~ 1.3(일)"(회차 기간) · 자동이면 판매 순위를 센 최근 7일 */
   period: string;
-  /** 격주 TOP 10을 넣는 월요일의 기준(YYYYMMDD) — 이날부터 14일마다 */
+  /** TOP 10을 넣는 월요일의 기준(YYYYMMDD) — 이날부터 회차 길이(PICK_ROUND_DAYS, 2026-12-30부터 7일)마다 = 매주 월요일 */
   anchor: string;
   groups: CardnewsPickGroup[];
 };
@@ -97,13 +97,13 @@ export type CardnewsCategory = { id: string; name: string };
 export type CardnewsPicksMode = "round" | "always" | "off";
 export const CARDNEWS_PICKS_MODES: readonly CardnewsPicksMode[] = ["round", "always", "off"];
 export const CARDNEWS_PICKS_MODE_LABELS: Record<CardnewsPicksMode, string> = {
-  round: "격주 월요일(회차 시작일)에만",
+  round: "매주 월요일(회차 시작일)에만",
   always: "날마다",
   off: "넣지 않음"
 };
 
 export type CardnewsSettings = {
-  /** 격주 TOP 10 쪽을 언제 넣는지(화면에서 이번 한 번만 켜고 끌 수 있음) */
+  /** 주간 TOP 10 쪽을 언제 넣는지(화면에서 이번 한 번만 켜고 끌 수 있음) */
   picksMode: CardnewsPicksMode;
   /** 그날 새로 등록한 상품 칸을 넣는지 */
   includeNew: boolean;
@@ -144,7 +144,7 @@ export type KakaoCardnewsView = {
   newProducts: CardnewsItem[];
   up: CardnewsPriceRow[];
   down: CardnewsPriceRow[];
-  /** 격주 TOP 10(불러오지 못했으면 null) */
+  /** 주간 TOP 10(불러오지 못했으면 null) */
   picks: CardnewsPicks | null;
   /** 뺄 카테고리 고르기(사용 중인 카테고리 + 이날 목록에 나온 카테고리) */
   categories: CardnewsCategory[];
@@ -199,7 +199,7 @@ export function sameCardnewsSettings(first: CardnewsSettings, second: CardnewsSe
     && sameList(a.excludeProductIds, b.excludeProductIds);
 }
 
-// ── 격주 TOP 10 넣는 날 ─────────────────────────────────────────────
+// ── 주간 TOP 10 넣는 날(2026-12-30 전에는 격주) ─────────────────────────
 /** "2026-12-28" → "20261228" */
 export function cardnewsDayId(day: string) {
   return isNoticeDayKey(day) ? day.replace(/-/g, "") : "";
@@ -209,12 +209,12 @@ function dayOfId(id: string) {
   return `${id.slice(0, 4)}-${id.slice(4, 6)}-${id.slice(6, 8)}`;
 }
 
-/** 격주 TOP 10을 처음 넣기 시작한 월요일(2026-12-28) — 게시한 추천 회차가 하나도 없을 때 이날부터 14일마다 */
+/** TOP 10을 처음 넣기 시작한 월요일(2026-12-28) — 게시한 추천 회차가 하나도 없을 때 이날부터 7일마다(매주 월요일) */
 export const CARDNEWS_PICKS_EPOCH = "20261228";
 
 /**
- * 격주 TOP 10을 넣는 월요일의 기준: 오늘이 든 게시 회차(시작 월요일) → 오늘 전에 시작한 가장 늦은 게시 회차 → 가장 이른 앞날 게시 회차 →
- * 2026-12-28. 관리자 추천 상품 화면의 '다음 보내는 날'(회차 시작 + 14일)과 같은 월요일이 됩니다.
+ * TOP 10을 넣는 월요일의 기준: 오늘이 든 게시 회차(시작 월요일) → 오늘 전에 시작한 가장 늦은 게시 회차 → 가장 이른 앞날 게시 회차 →
+ * 2026-12-28. 관리자 추천 상품 화면의 '다음 보내는 날'(회차 시작 + 7일)과 같은 월요일이 됩니다(주간 회차라 모든 월요일).
  */
 export function cardnewsPicksAnchor(issues: ReadonlyArray<Pick<PickIssue, "id" | "published">>, today: string) {
   const mondays = issues.filter((issue) => issue.published && isPickIssueId(issue.id) && pickWeekdayOf(issue.id) === 1);
@@ -226,7 +226,7 @@ export function cardnewsPicksAnchor(issues: ReadonlyArray<Pick<PickIssue, "id" |
   return future?.id ?? CARDNEWS_PICKS_EPOCH;
 }
 
-/** 격주 TOP 10을 넣는 날인지 — 기준 월요일(anchor)부터 14일마다 돌아오는 월요일 */
+/** TOP 10을 넣는 날인지 — 기준 월요일(anchor)부터 회차 길이(7일)마다 돌아오는 월요일 = 매주 월요일 */
 export function isCardnewsPicksDay(day: string, anchor: string) {
   const id = cardnewsDayId(day);
   if (!id || !isPickIssueId(anchor) || pickWeekdayOf(id) !== 1) return false;
@@ -234,7 +234,7 @@ export function isCardnewsPicksDay(day: string, anchor: string) {
   return Number.isFinite(gap) && ((gap % PICK_ROUND_DAYS) + PICK_ROUND_DAYS) % PICK_ROUND_DAYS === 0;
 }
 
-/** 그날 또는 그 뒤 첫 격주 TOP 10 날(YYYY-MM-DD, 날짜가 틀리면 "") */
+/** 그날 또는 그 뒤 첫 TOP 10 날(다음 월요일, YYYY-MM-DD, 날짜가 틀리면 "") */
 export function nextCardnewsPicksDay(day: string, anchor: string) {
   const id = cardnewsDayId(day);
   if (!id || !isPickIssueId(anchor)) return "";

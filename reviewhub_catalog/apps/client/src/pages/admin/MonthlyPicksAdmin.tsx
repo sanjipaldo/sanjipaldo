@@ -1,8 +1,9 @@
 // 관리자 > 공지·팝업 > 추천 상품(2026-12-25 관리자 요청 "두고푸드 DB센터에 추천 상품 서브메뉴 + 관리자 페이지에서 수정 —
 // 오픈채팅 단톡방에 카톡으로 보냄. 농·축·수산물 3개, 가공식품 또는 건강식품 3개", 같은 날 "격주 단위로 — 2주마다 월요일에 보내기",
-// 2026-12-26 "TOP 10으로 — 카테고리는 똑같이 두 묶음" → 묶음마다 10칸).
-// - 회차 = 월요일부터 다음 주 일요일까지 2주(번호 = 시작 월요일 YYYYMMDD, 링크 /pick?set=YYYYMMDD)
-// - 격주 일정: 지금 추천 메뉴(오늘이 든 게시 회차, 없으면 자동 추천) · 다음 보내는 월요일(D-day · 그 회차가 있는지)
+// 2026-12-26 "TOP 10으로 — 카테고리는 똑같이 두 묶음" → 묶음마다 10칸, 2026-12-30 "매주 월요일 오전(점심 전)에 보내는 주 단위로" → 주간 회차).
+// - 회차 = 월요일부터 그 주 일요일까지 일주일(번호 = 시작 월요일 YYYYMMDD, 링크 /pick?set=YYYYMMDD)
+// - 주간 일정: 지금 추천 메뉴(오늘이 든 게시 회차, 없으면 자동 추천) · 다음 보내는 월요일 오전(D-day · 그 회차가 있는지)
+//   — 카톡 오픈채팅은 보내는 API가 없어 관리자가 월요일 오전(점심 전)에 카톡 글을 복사해 보냅니다.
 // - 카톡 단톡방에 보내기: 고른 회차(처음에는 오늘 시작한 회차 → 다음 보내는 회차 → 지금 회차 → 가장 최근 회차, 없으면 자동 추천)의
 //   카톡 글·링크 복사 · 페이지 열기 · 게시 전이면 게시하기. 카톡 글에는 묶음마다 3개만 넣고 그 밑 줄 '… 4~10위는 아래 링크에서
 //   더보기'(2026-12-28 관리자 요청 — 공용 규칙 pickShareText · PICK_SHARE_SHOW), 넘치는 묶음이 있으면 칩으로 알림.
@@ -67,7 +68,8 @@ type ProductInfo = {
   generalPrice: number;
   optionCount: number;
   previousPrice: number | null;
-  twoWeekOrders: number;
+  // 최근 7일 주문 수(후보 줄 '최근 7일 N건' — 주간 회차부터 판매 순위 기준)
+  weekOrders: number;
   reasons: PickReason[];
 };
 
@@ -102,7 +104,7 @@ function infoOfCandidate(item: PickCandidate): ProductInfo {
     generalPrice: item.generalPrice,
     optionCount: item.optionCount,
     previousPrice: item.previousPrice,
-    twoWeekOrders: item.twoWeekOrders,
+    weekOrders: item.weekOrders,
     reasons: item.reasons
   };
 }
@@ -119,7 +121,7 @@ function infoOfBrief(item: PickProductBrief): ProductInfo {
     generalPrice: item.generalPrice,
     optionCount: item.optionCount,
     previousPrice: null,
-    twoWeekOrders: 0,
+    weekOrders: 0,
     reasons: []
   };
 }
@@ -380,7 +382,7 @@ export function MonthlyPicksAdmin() {
           <Icon3D name="trophy" tone="page" size="sm" className="card-heading-3d" />
           <div>
             <h2>추천 회차</h2>
-            <p>회차는 월요일에 시작해 다음 주 일요일까지 2주예요. 공개 메뉴 '격주 추천 상품'에는 오늘이 든 게시 회차가 보이고, 없으면 자동 추천이 보여요. 카톡으로 보낸 링크(/pick?set=날짜)는 늘 그 회차를 보여 줘요.</p>
+            <p>회차는 월요일에 시작해 그 주 일요일까지 일주일이에요. 공개 메뉴 '주간 추천 상품'에는 오늘이 든 게시 회차가 보이고, 없으면 자동 추천이 보여요. 카톡으로 보낸 링크(/pick?set=날짜)는 늘 그 회차를 보여 줘요.</p>
           </div>
         </div>
         <RoundSchedule
@@ -439,7 +441,7 @@ export function MonthlyPicksAdmin() {
   );
 }
 
-/** 격주 일정: 지금 추천 메뉴에 보이는 것 · 다음에 카톡을 보낼 월요일(D-day · 그 회차가 있는지) */
+/** 주간 일정: 지금 추천 메뉴에 보이는 것 · 다음에 카톡을 보낼 월요일 오전(점심 전 · D-day · 그 회차가 있는지) */
 function RoundSchedule({ issues, today, liveId, onNew, onShare }: {
   issues: PickIssue[];
   today: string;
@@ -451,21 +453,21 @@ function RoundSchedule({ issues, today, liveId, onNew, onShare }: {
   const nextIssue = issues.find((issue) => issue.id === next) ?? null;
   const days = pickDaysBetween(today, next);
   return (
-    <div className="mpa-schedule" role="group" aria-label="격주 일정">
+    <div className="mpa-schedule" role="group" aria-label="주간 일정">
       <div className="mpa-schedule-cell">
         <span className="mpa-schedule-label">지금 추천 메뉴</span>
         <strong>{liveId ? `${pickRoundPeriodText(liveId)} 회차` : "자동 추천"}</strong>
         <small>
           {liveId
             ? liveId === today
-              ? "오늘 시작했어요 · 오늘 카톡으로 보내 주세요"
+              ? "오늘 시작했어요 · 오늘 점심 전에 카톡으로 보내 주세요"
               : `${pickDayText(pickRoundEnd(liveId), "long")}까지 보여요`
-            : `최근 2주 판매 순위로 고른 묶음마다 TOP ${PICK_PER_GROUP} · 게시한 회차가 시작하면 그 회차로 바뀌어요`}
+            : `최근 7일 판매 순위로 고른 묶음마다 TOP ${PICK_PER_GROUP} · 게시한 회차가 시작하면 그 회차로 바뀌어요`}
         </small>
       </div>
       <div className="mpa-schedule-cell is-next">
         <span className="mpa-schedule-label">다음 보내는 날 <b className={`mpa-dday${days <= 0 ? " is-today" : ""}`}>{ddayText(days)}</b></span>
-        <strong>{pickDayText(next, "long")}</strong>
+        <strong>{pickDayText(next, "long")} 오전 <em className="mpa-schedule-time">점심 전</em></strong>
         <small>
           {nextIssue
             ? nextIssue.published
@@ -489,7 +491,7 @@ function PageHeading({ onNew, disabled = false }: { onNew: () => void; disabled?
       <div>
         <span>PICK</span>
         <h1>추천 상품</h1>
-        <p>2주에 한 번, 월요일에 오픈채팅 단톡방에 보낼 '격주 추천 상품'이에요. 농·축·수산물 · 가공식품 · 건강식품에서 TOP {PICK_PER_GROUP}씩 골라 회차를 만들고 카톡 글을 복사해 보내면 돼요. 회차는 월요일부터 다음 주 일요일까지 추천 메뉴에 보이고, 가격은 링크를 연 때의 공급가로 보여요.</p>
+        <p>매주 월요일 오전(점심 전)에 오픈채팅 단톡방에 보낼 '주간 추천 상품'이에요. 농·축·수산물 · 가공식품 · 건강식품에서 TOP {PICK_PER_GROUP}씩 골라 회차를 만들고 카톡 글을 복사해 보내면 돼요. 회차는 월요일부터 그 주 일요일까지 추천 메뉴에 보이고, 가격은 링크를 연 때의 공급가로 보여요.</p>
       </div>
       <button type="button" className="primary-action spa-new" onClick={onNew} disabled={disabled}><Plus size={16} aria-hidden="true" /> 새 회차</button>
     </div>
@@ -540,8 +542,8 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
               {ended && <span className="spa-chip">기간 끝남</span>}
               {clipped && <span className="spa-chip">카톡 글에는 묶음마다 {PICK_SHARE_SHOW}개까지 · 나머지는 링크에서</span>}
             </div>
-            <strong>{target ? `${pickRoundPeriodText(target.id)} 회차` : "자동 추천 · 최근 2주 판매 순위"}</strong>
-            <span>{target ? target.title : `회차를 만들지 않아도 최근 2주 판매 순위로 고른 묶음마다 TOP ${PICK_PER_GROUP}을 보여 줘요.`}</span>
+            <strong>{target ? `${pickRoundPeriodText(target.id)} 회차` : "자동 추천 · 최근 7일 판매 순위"}</strong>
+            <span>{target ? target.title : `회차를 만들지 않아도 최근 7일 판매 순위로 고른 묶음마다 TOP ${PICK_PER_GROUP}을 보여 줘요.`}</span>
           </div>
           {upcoming && target && (
             <p className="mpa-share-when">{pickDayText(target.id, "long")}부터 추천 메뉴에 보여요. 링크로는 지금도 볼 수 있어요.</p>
@@ -580,7 +582,7 @@ function ShareCard({ refObject, view, known, target, liveId, busy, onPublish }: 
             <pre className="mpa-bubble" aria-label="카톡에 붙여 넣을 글">{text}</pre>
             <div className="mpa-linkcard" aria-hidden="true">
               {/* 링크 미리보기 그림이 바뀔 때마다 ?v= 를 올림(브라우저가 예전 그림을 기억해 두지 않게 — scripts/pick-share-page.mjs 와 같은 번호) */}
-              <img src="/og-pick.jpg?v=4" alt="" loading="lazy" decoding="async" />
+              <img src="/og-pick.jpg?v=5" alt="" loading="lazy" decoding="async" />
               <span>doogofood.site</span>
             </div>
           </div>
@@ -789,7 +791,7 @@ function PickEditor({ initial, view, issues, onClose, onSaved }: {
     <AdminSheetModal
       kicker="PICK"
       title={draft.originalId ? `${pickRoundPeriodText(draft.originalId)} 회차 고치기` : "새 추천 회차"}
-      description={`농·축·수산물 · 가공식품 · 건강식품에서 ${PICK_PER_GROUP}가지씩(TOP ${PICK_PER_GROUP}) 골라요 — 덜 골라도 저장돼요. 회차는 고른 월요일부터 2주 동안 추천 메뉴에 보이고, 가격·품절은 링크를 연 때의 공개 단가표 값으로 보여요.`}
+      description={`농·축·수산물 · 가공식품 · 건강식품에서 ${PICK_PER_GROUP}가지씩(TOP ${PICK_PER_GROUP}) 골라요 — 덜 골라도 저장돼요. 회차는 고른 월요일부터 그 주 일요일까지 일주일 동안 추천 메뉴에 보이고, 가격·품절은 링크를 연 때의 공개 단가표 값으로 보여요.`}
       onClose={close}
       wide
       className="spa-editor mpa-editor"
@@ -803,7 +805,7 @@ function PickEditor({ initial, view, issues, onClose, onSaved }: {
       <div className="mpa-form">
         <div className="mpa-form-top">
           <label className="spa-field mpa-round-field">
-            <span>회차(월요일부터 2주) <b>*</b></span>
+            <span>회차(월요일부터 일주일) <b>*</b></span>
             <select value={roundId} onChange={(event) => update({ roundId: event.target.value })}>
               {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
             </select>
@@ -952,7 +954,7 @@ function GroupPanel({ group, view, known, items, isChosen, onAdd, onFill, onMove
       <div className="mpa-cands">
         <div className="mpa-cands-head">
           <strong>자동 후보</strong>
-          <span>점수 = 최근 2주 주문 + 최근 7일 주문 × 2 + 가격 인하·제철 · {shortDay(view.sales.twoWeekFrom)}~{shortDay(view.sales.to)} 판매 기준</span>
+          <span>점수 = 최근 7일 주문 × 3 + 그 앞 7일 주문 + 가격 인하·제철 · 판매 순위 {shortDay(view.sales.weekFrom)}~{shortDay(view.sales.to)} 기준</span>
         </div>
         {candidates.length === 0 ? <p className="mpa-muted">판매중인 상품이 없어요. 상품 찾기로 골라 주세요.</p> : (
           <ul className="mpa-cand-list">
@@ -996,7 +998,7 @@ function CandidateRow({ info, chosen, full, showGroup = false, onAdd }: { info: 
           <span>
             {info.previousPrice !== null && info.previousPrice > info.generalPrice && <s>{won(info.previousPrice)}</s>} {priceText(info)}
           </span>
-          {info.twoWeekOrders > 0 && <span>최근 2주 {info.twoWeekOrders.toLocaleString("ko-KR")}건</span>}
+          {info.weekOrders > 0 && <span>최근 7일 {info.weekOrders.toLocaleString("ko-KR")}건</span>}
           {info.status !== "on_sale" && <span className="mpa-status-chip">{statusLabel(info.status)}</span>}
         </span>
         {info.reasons.length > 0 && (

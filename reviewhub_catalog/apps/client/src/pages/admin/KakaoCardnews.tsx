@@ -1,7 +1,7 @@
 // 카톡 상품 안내 이미지(2026-12-28 관리자 요청 — 다른 회사가 오픈채팅 단톡방에 올리는 "상품 안내" 이미지(표지 + 품절·재입고 ·
-// 가격 인상·인하 목록)를 두고푸드 모양으로 · 격주마다 잘 팔리는 상품(TOP 10)도 함께 · MD가 '품절·가격 카톡'에서 이미지를 받아(ZIP)
+// 가격 인상·인하 목록)를 두고푸드 모양으로 · 격주마다(2026-12-30부터 매주 월요일) 잘 팔리는 상품(TOP 10)도 함께 · MD가 '품절·가격 카톡'에서 이미지를 받아(ZIP)
 // 압축을 풀고 카톡으로 바로 보내게 · 마스터 관리자가 모두 관리): 관리자 공지·팝업 > '품절·가격 카톡'(KakaoNoticesAdmin.tsx)의 ③ 칸.
-// - 고른 날짜의 품절·재입고·신규·가격 인상·인하 + 격주 TOP 10을 서버(GET /api/catalog/admin/kakao-cardnews?day=)에서 받아
+// - 고른 날짜의 품절·재입고·신규·가격 인상·인하 + 주간 TOP 10을 서버(GET /api/catalog/admin/kakao-cardnews?day=)에서 받아
 //   설정(뺄 카테고리·상품 · 신규 넣기 · TOP 10 · 맨 아래 안내 글)을 적용하고(공용 규칙 packages/shared/src/kakao-cardnews.ts)
 //   캔버스로 PNG를 그려(kakao-cardnews-render.ts) 미리보기 · ZIP 받기(lib/zip-store.ts) · 한 장 저장 · 휴대폰 공유(Web Share)를 합니다.
 // - 설정은 모든 관리자가 같이 씁니다(PUT /api/catalog/admin/kakao-cardnews/settings — 다른 관리자가 먼저 바꿨으면 409).
@@ -44,7 +44,7 @@ const CONFLICT_MESSAGE = "다른 관리자가 먼저 설정을 바꿨어요. 새
 /** 설정을 고친 뒤 이만큼 멈추면 다시 그림(글자를 칠 때마다 그리지 않게) */
 const RENDER_DELAY_MS = 450;
 
-const PICKS_MODE_SHORT: Record<CardnewsPicksMode, string> = { round: "격주 월요일", always: "날마다", off: "넣지 않음" };
+const PICKS_MODE_SHORT: Record<CardnewsPicksMode, string> = { round: "매주 월요일", always: "날마다", off: "넣지 않음" };
 
 type RenderState =
   | { status: "idle" }
@@ -126,11 +126,11 @@ function settingsSummary(settings: CardnewsSettings) {
 /** TOP 10 스위치 밑 글 */
 function picksHint(view: KakaoCardnewsView, mode: CardnewsPicksMode, isDefault: boolean) {
   const picks = view.picks;
-  if (!picks || picks.groups.every((group) => group.items.length === 0)) return "격주 TOP 10 상품을 불러오지 못했어요.";
+  if (!picks || picks.groups.every((group) => group.items.length === 0)) return "주간 TOP 10 상품을 불러오지 못했어요.";
   const period = cardnewsPicksPeriodText(picks);
   if (mode === "off") return `설정이 '넣지 않음'이에요 · 이번만 켤 수 있어요 (${period})`;
   if (mode === "always") return `설정이 '날마다'예요 · ${period}`;
-  if (isDefault) return `이날은 격주 TOP 10을 보내는 날이에요 · ${period}`;
+  if (isDefault) return `이날은 주간 TOP 10을 보내는 날이에요 · ${period}`;
   const next = nextCardnewsPicksDay(view.day, picks.anchor);
   return next ? `다음 TOP 10 날은 ${cardnewsDayText(next)}이에요 · 이번만 켤 수 있어요` : "이번만 켤 수 있어요";
 }
@@ -392,10 +392,10 @@ export function KakaoCardnews({ day, today, reloadKey }: {
               checked={includePicks}
               disabled={!picksReady}
               onChange={(event) => setPicksChoice({ key: choiceKey, on: event.target.checked })}
-              aria-label="이번 이미지에 격주 인기 TOP 10 넣기"
+              aria-label="이번 이미지에 주간 인기 TOP 10 넣기"
             />
             <span aria-hidden="true" />
-            격주 인기 TOP 10 넣기
+            주간 인기 TOP 10 넣기
           </label>
           <small>{picksHint(view, draft.picksMode, picksDefault)}</small>
         </div>
@@ -488,11 +488,11 @@ export function KakaoCardnews({ day, today, reloadKey }: {
             <p className="kcn-settings-lead">모든 관리자가 같이 쓰는 설정이에요. 고치면 위 미리보기에 바로 보이고, 저장하지 않으면 이번 이미지에만 적용돼요.</p>
             <div className="spa-two">
               <label className="spa-field kcn-field">
-                <span>격주 인기 TOP 10</span>
+                <span>주간 인기 TOP 10</span>
                 <select value={draft.picksMode} onChange={(event) => patchDraft({ picksMode: event.target.value as CardnewsPicksMode })}>
                   {CARDNEWS_PICKS_MODES.map((mode) => <option key={mode} value={mode}>{CARDNEWS_PICKS_MODE_LABELS[mode]}</option>)}
                 </select>
-                <small>격주 월요일은 '추천 상품' 회차가 시작하는 날이에요(공개 /pick과 같은 TOP 10).</small>
+                <small>매주 월요일은 '추천 상품' 회차가 시작하는 날이에요(공개 /pick과 같은 TOP 10).</small>
               </label>
               <div className="spa-field kcn-field">
                 <span>신규 상품 칸</span>
@@ -606,7 +606,7 @@ function CardHeading() {
       <Icon3D name="clapper-board" tone="page" size="sm" className="card-heading-3d" />
       <div>
         <h2><span className="kna-step-no" aria-hidden="true">3</span> 상품 안내 이미지</h2>
-        <p>품절·재입고·신규·가격 인상·인하를 두고푸드 이미지로 만들어요. ZIP으로 받아 압축을 풀고 단톡방에 사진으로 보내요. 격주 월요일에는 인기 TOP 10도 함께 들어가요.</p>
+        <p>품절·재입고·신규·가격 인상·인하를 두고푸드 이미지로 만들어요. ZIP으로 받아 압축을 풀고 단톡방에 사진으로 보내요. 매주 월요일에는 인기 TOP 10도 함께 들어가요.</p>
       </div>
     </div>
   );

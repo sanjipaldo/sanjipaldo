@@ -1,8 +1,8 @@
 // 관리자 > 공지·팝업 > 품절·가격 카톡 > ③ 상품 안내 이미지(2026-12-28 관리자 요청 — 다른 회사처럼 그날 품절·재입고·신규·가격 인상·인하를
-// 이미지 여러 장으로, 격주마다 인기 TOP 10도 · MD가 ZIP으로 받아 압축을 풀고 카톡으로 바로 · 마스터 관리자가 설정 관리):
+// 이미지 여러 장으로, 매주 월요일 인기 TOP 10도(2026-12-30 전에는 격주) · MD가 ZIP으로 받아 압축을 풀고 카톡으로 바로 · 마스터 관리자가 설정 관리):
 // 불러오기 · 칩 · 미리보기(번호·이름표) · 크게 보기(앞·다음 장) · 한 장 저장 · ZIP 받기(번호 순서 파일 이름 · ZIP 이름) ·
 // 설정(뺄 상품·카테고리 · 신규 칸 · 맨 아래 안내 글 — 저장 전에도 미리보기에 바로 · 되돌리기 · 저장 PUT · 409면 새 설정) ·
-// 격주 TOP 10(기준 월요일만 켜짐 · 이번만 켜고 끄기) · 휴대폰에서만 '카톡으로 공유' · 불러오기 실패 · 바뀐 상품 없는 날 · 그리기 오류.
+// 주간 TOP 10(월요일만 켜짐 · 이번만 켜고 끄기) · 휴대폰에서만 '카톡으로 공유' · 불러오기 실패 · 바뀐 상품 없는 날 · 그리기 오류.
 // 캔버스 그리기(kakao-cardnews-render.ts)는 happy-dom에 캔버스가 없어 가짜로 바꾸고(따로 kakao-cardnews-render.test.ts), ZIP 만들기도
 // 가짜로 바꿔 넘긴 파일만 봅니다(ZIP 모양은 zip-store.test.ts).
 import React from "react";
@@ -80,10 +80,10 @@ function priceRow(productId: string, categoryId: string, name: string, direction
 }
 
 function pick(rank: number, productId: string, categoryId: string, name: string): CardnewsPick {
-  return { rank, productId, categoryId, name, imageUrl: null, price: 20000, optionCount: 1, delivery: "domestic", status: "on_sale", reasons: [`최근 2주 판매 ${rank}위`] };
+  return { rank, productId, categoryId, name, imageUrl: null, price: 20000, optionCount: 1, delivery: "domestic", status: "on_sale", reasons: [`최근 7일 판매 ${rank}위`] };
 }
 
-/** 2026-12-28(월, 격주 TOP 10 기준 월요일): 품절 2 · 재입고 1 · 신규 1 · 인상 1 · 인하 1 · TOP 10 농·축·수산물 2 + 가공식품 1 → 6장 */
+/** 2026-12-28(월, 주간 TOP 10 넣는 월요일): 품절 2 · 재입고 1 · 신규 1 · 인상 1 · 인하 1 · TOP 10 농·축·수산물 2 + 가공식품 1 → 6장 */
 function view(overrides: Partial<KakaoCardnewsView> = {}): KakaoCardnewsView {
   return {
     today: "2026-12-28",
@@ -97,7 +97,7 @@ function view(overrides: Partial<KakaoCardnewsView> = {}): KakaoCardnewsView {
     picks: {
       mode: "auto",
       roundId: null,
-      period: "12.14(월) ~ 12.27(일)",
+      period: "12.22(화) ~ 12.28(월)",
       anchor: "20261228",
       groups: [
         { key: "fresh", label: "농·축·수산물", items: [pick(1, "p1", "c1", "제주 감귤 10kg"), pick(2, "p7", "c1", "성주 참외 2kg")] },
@@ -345,7 +345,7 @@ describe("③ 상품 안내 이미지 — 설정", () => {
       expect(lastJob().content.newProducts).toEqual([]);
       expect(lastJob().content.footerNote).toBe("※ 리뷰 택배 서비스 제외");
     }, { timeout: 4000 });
-    expect(screen.getByText("TOP 10 격주 월요일 · 신규 상품 뺌 · 뺀 카테고리 1 · 맨 아래 안내 글")).toBeTruthy();
+    expect(screen.getByText("TOP 10 매주 월요일 · 신규 상품 뺌 · 뺀 카테고리 1 · 맨 아래 안내 글")).toBeTruthy();
   });
 
   it("저장이 409(다른 관리자가 먼저 바꿈)면 알림 하나 + 새 설정을 불러와 그 설정으로 보여 줌", async () => {
@@ -380,13 +380,13 @@ describe("③ 상품 안내 이미지 — 설정", () => {
     expect(api.calls.filter((call) => call.method === "GET")).toHaveLength(2);
   });
 
-  it("격주 TOP 10: 기준 월요일엔 켜짐 · 이번만 끄면 TOP 10 쪽이 빠짐(설정은 그대로) · 다른 날은 꺼짐 + 다음 TOP 10 날 · 이번만 켜기", async () => {
+  it("주간 TOP 10: 월요일엔 켜짐 · 이번만 끄면 TOP 10 쪽이 빠짐(설정은 그대로) · 다른 날은 꺼짐 + 다음 TOP 10 날 · 이번만 켜기", async () => {
     stubServer((day) => view({ day }));
     const { rerender } = render(<KakaoCardnews day="2026-12-28" today="2026-12-28" reloadKey={0} />);
     await waitReady(6);
-    const toggle = () => screen.getByRole("switch", { name: "이번 이미지에 격주 인기 TOP 10 넣기" }) as HTMLInputElement;
+    const toggle = () => screen.getByRole("switch", { name: "이번 이미지에 주간 인기 TOP 10 넣기" }) as HTMLInputElement;
     expect(toggle().checked).toBe(true);
-    expect(screen.getByText("이날은 격주 TOP 10을 보내는 날이에요 · 최근 2주 판매 기준")).toBeTruthy();
+    expect(screen.getByText("이날은 주간 TOP 10을 보내는 날이에요 · 최근 7일 판매 기준")).toBeTruthy();
 
     fireEvent.click(toggle());
     await waitReady(4);
@@ -448,9 +448,9 @@ describe("③ 상품 안내 이미지 — 불러오기 실패 · 빈 날 · 그�
     expect(within(chips()).getByText("바뀐 상품 없음")).toBeTruthy();
     expect(screen.getByRole("note").textContent).toContain("이 날 바뀐 상품이 없어 표지 한 장만 만들어져요.");
     expect(screen.getByText(/이미지에는 가격이 그대로 들어가니 회원 단톡방에만 보내 주세요/)).toBeTruthy();
-    const toggle = screen.getByRole("switch", { name: "이번 이미지에 격주 인기 TOP 10 넣기" }) as HTMLInputElement;
+    const toggle = screen.getByRole("switch", { name: "이번 이미지에 주간 인기 TOP 10 넣기" }) as HTMLInputElement;
     expect(toggle.disabled).toBe(true);
-    expect(screen.getByText("격주 TOP 10 상품을 불러오지 못했어요.")).toBeTruthy();
+    expect(screen.getByText("주간 TOP 10 상품을 불러오지 못했어요.")).toBeTruthy();
 
     fireEvent.click(within(alert).getByRole("button", { name: /다시 그리기/ }));
     await waitReady(1);

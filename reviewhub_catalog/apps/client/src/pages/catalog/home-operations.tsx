@@ -5,10 +5,11 @@
 //    → 쉬는 날(토·일·공휴일, 서버 services/catalog-operations.ts)이면 상담도 쉬고, 주문은 도매몰에서 받아 다음 운영일 발주 마감 전 주문과
 //      함께 처리된다는 것(공지사항 자주 묻는 질문 "주말 주문은 다음 영업일 마감 전 주문과 함께 순차 처리")과 다음 운영일,
 //      운영일이면 상담·발주·출고를 하고 다음 쉬는 날을 미리 알립니다. 상담 시간처럼 정해 두지 않은 것은 적지 않습니다.
-// ③ 격주 추천 TOP 10 배너(2026-12-26 세 번째 요청 "메인 화면 빨간 부분(오늘 두고푸드 운영 ↔ 이번 달 상품 현황 사이)에
+// ③ 주간 추천 TOP 10 배너(2026-12-26 세 번째 요청 "메인 화면 빨간 부분(오늘 두고푸드 운영 ↔ 이번 달 상품 현황 사이)에
 //    '두고푸드에서 가장 잘 팔리는 TOP 10' — 회원 가입을 하는 사람에게만 보여 주는 형태로 홍보") → /pick 으로 가는 배너.
 //    회원이 아니면(서버 /me canSeePicks false) '회원 전용'과 '로그인·회원가입하고 보기'. 휴대폰은 두 카드 사이, PC·태블릿은
 //    위 카드 줄 바로 아래 한 줄 전체(home-operations.css — 세 카드가 한 줄이라 그 사이에 넣을 자리가 없어서).
+//    2026-12-30부터 '격주' → '주간'(매주 월요일 새로 고름).
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, CloudSun, ExternalLink, Lock, ThermometerSun } from "lucide-react";
@@ -255,7 +256,7 @@ export function TodayOperationCard({ operations }: { operations: OperationsOverv
   );
 }
 
-// ─── ③ 격주 추천 TOP 10 배너 ───────────────────────────────
+// ─── ③ 주간 추천 TOP 10 배너 ───────────────────────────────
 
 /** 메인 홈 '두고푸드에서 가장 잘 팔리는 TOP 10' 배너 — 배너 어디를 눌러도 /pick(버튼 링크가 배너 전체를 덮음 .ptb-cta::after) */
 export function PickTopBanner() {
@@ -272,14 +273,14 @@ export function PickTopBanner() {
       </span>
       <div className="ptb-copy">
         <p className="ptb-eyebrow">
-          <span>두고푸드 PICK · 격주 추천</span>
+          <span>두고푸드 PICK · 주간 추천</span>
           {locked && <span className="ptb-lock"><Lock size={12} strokeWidth={2.6} aria-hidden="true" />회원 전용</span>}
         </p>
         <h2 id="ptb-title" className="ptb-title">두고푸드에서 가장 잘 팔리는 <em>TOP 10</em></h2>
         <ul className="ptb-groups" aria-label="추천 묶음">
           {PICK_GROUP_KEYS.map((key) => <li key={key}>{PICK_GROUPS[key].label} TOP 10</li>)}
         </ul>
-        <p className="ptb-note">{locked ? "2주마다 판매 기록으로 새로 골라요 · 회원만 볼 수 있어요" : "2주마다 판매 기록과 지금 공급가로 새로 골라요"}</p>
+        <p className="ptb-note">{locked ? "매주 월요일 판매 기록으로 새로 골라요 · 회원만 볼 수 있어요" : "매주 월요일 판매 기록과 지금 공급가로 새로 골라요"}</p>
       </div>
       <Link className="ptb-cta" to={pickPagePath()}>
         {cta}

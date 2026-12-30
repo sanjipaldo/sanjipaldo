@@ -953,19 +953,19 @@ describe("관리자 '셀러 회원'(/admin/members)", () => {
     await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ partner: false }));
   });
 
-  it("추천 상품(격주 TOP 10) 잠금 스위치(2026-12-26, 기본 켜짐) → 끄면 {picks:false}(묻지 않음) · 켤 때 확인 뒤 {picks:true}", async () => {
+  it("추천 상품(주간 TOP 10) 잠금 스위치(2026-12-26, 기본 켜짐) → 끄면 {picks:false}(묻지 않음) · 켤 때 확인 뒤 {picks:true}", async () => {
     const confirm = vi.fn<(message?: string) => boolean>(() => true);
     vi.stubGlobal("confirm", confirm);
     await renderAdmin();
     await screen.findByText("김셀러");
-    const picks = () => screen.getByRole("switch", { name: /추천 상품\(격주 TOP 10\)은 로그인한 회원만/ }) as HTMLInputElement;
+    const picks = () => screen.getByRole("switch", { name: /추천 상품\(주간 TOP 10\)은 로그인한 회원만/ }) as HTMLInputElement;
     expect(picks().checked).toBe(true);
     fireEvent.click(picks());
     await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ picks: false }));
     expect(confirm).not.toHaveBeenCalled();
     await waitFor(() => expect(picks().checked).toBe(false));
     fireEvent.click(picks());
-    expect(confirm.mock.calls.at(-1)?.[0]).toContain("추천 상품(격주 TOP 10)을 로그인한 회원에게만");
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain("추천 상품(주간 TOP 10)을 로그인한 회원에게만");
     await waitFor(() => expect(calls.filter((call) => call.url.includes("/admin/settings")).at(-1)?.body).toEqual({ picks: true }));
     await waitFor(() => expect(picks().checked).toBe(true));
   });

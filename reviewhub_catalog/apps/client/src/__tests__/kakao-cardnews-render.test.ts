@@ -104,15 +104,15 @@ describe("바뀐 상품 수", () => {
 });
 
 describe("TOP 10", () => {
-  it("기간 글자: 자동 추천은 '최근 2주 판매 기준' · 게시한 회차는 회차 기간", () => {
-    expect(cardnewsPicksPeriodText({ mode: "auto", period: "12.14 ~ 12.27" })).toBe("최근 2주 판매 기준");
-    expect(cardnewsPicksPeriodText({ mode: "issue", period: "12.28(월) ~ 1.10(일)" })).toBe("12.28(월) ~ 1.10(일)");
+  it("기간 글자: 자동 추천은 '최근 7일 판매 기준' · 게시한 회차는 회차 기간(한 주)", () => {
+    expect(cardnewsPicksPeriodText({ mode: "auto", period: "12.22(화) ~ 12.28(월)" })).toBe("최근 7일 판매 기준");
+    expect(cardnewsPicksPeriodText({ mode: "issue", period: "12.28(월) ~ 1.3(일)" })).toBe("12.28(월) ~ 1.3(일)");
   });
 
   it("칩: 건강식품은 국내 배송도 · 다른 묶음은 해외 배송일 때만 · 추천 까닭은 2개까지", () => {
-    const reasons = ["최근 2주 판매 1위", "가격 인하", "12월 제철"];
+    const reasons = ["최근 7일 판매 1위", "가격 인하", "12월 제철"];
     const health = cardnewsPickChips("health", { delivery: "domestic", reasons });
-    expect(health.map((chip) => chip.text)).toEqual(["국내 배송", "최근 2주 판매 1위", "가격 인하"]);
+    expect(health.map((chip) => chip.text)).toEqual(["국내 배송", "최근 7일 판매 1위", "가격 인하"]);
     expect(health[0]).toMatchObject({ color: "#138a5b", bg: "#e4f5ec" });
 
     const freshDomestic = cardnewsPickChips("fresh", { delivery: "domestic", reasons: ["최근 7일 판매 3위"] });

@@ -1,4 +1,4 @@
-// 격주 추천 상품(/pick) 카카오톡 링크 미리보기 페이지(2026-12-25).
+// 주간 추천 상품(/pick — 2026-12-30 전 이름 '격주 추천 상품') 카카오톡 링크 미리보기 페이지(2026-12-25).
 // 빌드 때 index.html → pick.html(머리글만 바꿈, scripts/pick-share-page.mjs) · vercel.json /pick → /pick.html · og 그림 1200×630.
 // 2026-12-27 품절 안내(/sold-out → sold-out.html) · 가격 변동 안내(/notices → notices.html)도 같은 방법(맨 아래 묶음).
 import { readFileSync } from "node:fs";
@@ -42,7 +42,7 @@ function jpegSize(bytes: Buffer) {
   throw new Error("JPEG 크기 칸을 찾지 못함");
 }
 
-describe("격주 추천 상품 카카오톡 미리보기(pick.html)", () => {
+describe("주간 추천 상품 카카오톡 미리보기(pick.html)", () => {
   const page = pickSharePage(indexHtml);
 
   it("index.html의 머리글을 모두 찾아 바꾼다(빠진 것 없음)", () => {
@@ -58,7 +58,7 @@ describe("격주 추천 상품 카카오톡 미리보기(pick.html)", () => {
     expect(metaContent(page.html, "property", "og:description")).toBe(PICK_SHARE.description);
     // 그림 주소 끝 ?v= 숫자는 그림을 바꿀 때 올림(카카오톡이 예전 그림을 기억하지 않게)
     expect(PICK_SHARE.image).toMatch(/^https:\/\/doogofood\.site\/og-pick\.jpg\?v=\d+$/);
-    expect(PICK_SHARE.title).toBe("두고푸드 PICK · 격주 추천 상품");
+    expect(PICK_SHARE.title).toBe("두고푸드 PICK · 주간 추천 상품");
     expect(metaContent(page.html, "property", "og:image")).toBe(PICK_SHARE.image);
     expect(metaContent(page.html, "property", "og:image:secure_url")).toBe(PICK_SHARE.image);
     expect(metaContent(page.html, "property", "og:image:width")).toBe("1200");
@@ -81,7 +81,11 @@ describe("격주 추천 상품 카카오톡 미리보기(pick.html)", () => {
     }
     expect(PICK_SHARE.description).not.toContain("가공·건강식품");
     expect(PICK_SHARE.description).not.toContain("회원");
-    expect(PICK_SHARE.image).toBe("https://doogofood.site/og-pick.jpg?v=4");
+    // 주간 회차(2026-12-30) — 매주 월요일 · 그림도 '주간 추천 TOP 10'으로 바꿔 숫자를 올림
+    expect(PICK_SHARE.description).toContain("매주 월요일");
+    expect(PICK_SHARE.description).not.toContain("2주");
+    expect(PICK_SHARE.imageAlt).toContain("주간 추천 TOP 10");
+    expect(PICK_SHARE.image).toBe("https://doogofood.site/og-pick.jpg?v=5");
   });
 
   it("og:url은 뺀다 — 카톡 미리보기를 누르면 단톡방 링크의 회차(?set=)를 그대로 연다", () => {

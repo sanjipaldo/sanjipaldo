@@ -1,5 +1,5 @@
 // 카톡 상품 안내 이미지 그리기(2026-12-28 관리자 요청 — 다른 회사가 오픈채팅 단톡방에 올리는 "상품 안내" 이미지를 두고푸드 모양으로).
-// 공용 규칙(packages/shared/src/kakao-cardnews.ts)이 나눈 쪽(표지 · 품절·재입고·신규 · 가격 인상·인하 · 격주 TOP 10)을
+// 공용 규칙(packages/shared/src/kakao-cardnews.ts)이 나눈 쪽(표지 · 품절·재입고·신규 · 가격 인상·인하 · 주간 TOP 10 — 2026-12-30 전에는 격주)을
 // 1080×1440 PNG로 그립니다. 글꼴은 Pretendard(OFL-1.1, public/assets/fonts/pretendard), 로고는 public/assets/brand.
 // ▲▼는 글꼴에 없어 선으로 그립니다. 다른 곳의 상품 사진은 관리자 API(/catalog/admin/kakao-cardnews/image)로 받아 그립니다
 // (다른 곳 사진을 캔버스에 바로 그리면 브라우저가 PNG 저장을 막음).
@@ -144,9 +144,9 @@ export function cardnewsUniqueCount(content: Pick<CardnewsContent, ListSection>)
   return keys.size;
 }
 
-/** TOP 10 쪽 오른쪽 위 글자: 게시한 회차는 기간, 자동 추천은 "최근 2주 판매 기준" */
+/** TOP 10 쪽 오른쪽 위 글자: 게시한 회차는 기간, 자동 추천은 "최근 7일 판매 기준"(2026-12-30 주간 회차부터 — 그 전 '최근 2주') */
 export function cardnewsPicksPeriodText(picks: Pick<CardnewsPicks, "mode" | "period">) {
-  return picks.mode === "auto" ? "최근 2주 판매 기준" : picks.period;
+  return picks.mode === "auto" ? "최근 7일 판매 기준" : picks.period;
 }
 
 /** TOP 10 줄의 칩: 건강식품은 국내·해외 배송을 늘, 다른 묶음은 해외 배송일 때만 + 추천 까닭 2개 */
@@ -879,7 +879,7 @@ function drawPicksBanner(ctx: Ctx, picks: CardnewsPicks, range: { first: number;
   const icon = 80;
   drawTrophy(ctx, assets.trophy, X0 + 28, y + (h - icon) / 2, icon);
   const tx = X0 + 28 + icon + 22;
-  drawText(ctx, "격주 인기 TOP 10", tx, y + h / 2 - 20, { weight: 800, size: 36, color: LIME });
+  drawText(ctx, "주간 인기 TOP 10", tx, y + h / 2 - 20, { weight: 800, size: 36, color: LIME });
   const pageText = `${pageRangeText(range)}에서 확인`;
   setFont(ctx, 700, 24);
   const pw = Math.ceil(measure(ctx, pageText)) + 20 + 34;
@@ -902,7 +902,7 @@ function drawCover(ctx: Ctx, job: CardnewsRenderJob, assets: Assets) {
   fillRound(ctx, X0 - 6, top + 52, titleW + 12, 24, 8, "rgba(159, 232, 112, 0.78)");
   drawText(ctx, titleFit.text, X0, top + 46, { weight: 800, size: titleFit.size, color: INK });
   const picksIncluded = Boolean(content.picks && plan.sections.picks);
-  drawText(ctx, picksIncluded ? "바뀐 상품과 격주 인기 TOP 10을 한눈에 확인하세요" : "바뀐 상품을 한눈에 확인하세요", X0, top + 116, { weight: 500, size: 28, color: MUTED });
+  drawText(ctx, picksIncluded ? "바뀐 상품과 주간 인기 TOP 10을 한눈에 확인하세요" : "바뀐 상품을 한눈에 확인하세요", X0, top + 116, { weight: 500, size: 28, color: MUTED });
 
   const cards = cardnewsCoverCards(content, plan);
   const areaTop = top + 168;
@@ -1097,13 +1097,13 @@ function drawPricePage(ctx: Ctx, page: Extract<CardnewsPlannedPage, { kind: "pri
   drawRowsBox(ctx, y, rows.length, L.priceRow, (rowY, row) => drawPriceRow(ctx, page.section, rows[row], page.from + row + 1, rowY, L.priceRow, cols));
 }
 
-// ── 격주 TOP 10 쪽 ──────────────────────────────────────────────────
+// ── 주간 TOP 10 쪽 ──────────────────────────────────────────────────
 function drawPicksBar(ctx: Ctx, y: number, label: string, period: string, assets: Assets) {
   fillRound(ctx, X0, y, X1 - X0, L.bar, 18, BRAND_DEEP);
   const cy = y + L.bar / 2;
   drawTrophy(ctx, assets.trophy, X0 + 20, cy - 27, 54);
   let x = X0 + 20 + 54 + 14;
-  x += drawText(ctx, "격주 인기 TOP 10", x, cy, { weight: 800, size: 32, color: LIME });
+  x += drawText(ctx, "주간 인기 TOP 10", x, cy, { weight: 800, size: 32, color: LIME });
   x += drawText(ctx, "  ·  ", x, cy, { weight: 500, size: 28, color: "rgba(255, 255, 255, 0.55)" });
   const periodW = drawText(ctx, period, X1 - 28, cy, { weight: 500, size: 22, color: "rgba(255, 255, 255, 0.8)", align: "right" });
   const fit = fitFont(ctx, label, 700, 30, 22, X1 - 28 - periodW - 20 - x);

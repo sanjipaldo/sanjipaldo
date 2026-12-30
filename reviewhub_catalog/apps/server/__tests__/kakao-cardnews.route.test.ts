@@ -1,4 +1,4 @@
-// 카톡 상품 안내 이미지(2026-12-28 관리자 요청 — 다른 회사처럼 표지 + 품절·재입고·가격 인상·인하·신규 쪽 + 격주 인기 TOP 10을
+// 카톡 상품 안내 이미지(2026-12-28 관리자 요청 — 다른 회사처럼 표지 + 품절·재입고·가격 인상·인하·신규 쪽 + 주간 인기 TOP 10(2026-12-30 전에는 격주)을
 // 두고푸드 이미지로 만들어 ZIP으로 받아 단톡방에 보내기, 관리자 공지·팝업 > '품절·가격 카톡' 아래):
 // 서버 자료(고른 날짜의 품절 — 품절 카톡 글과 같은 규칙(숨긴 상품도 · 지운 상품 빼고) · 재입고 — 지금 공개·판매 중만 · 신규 — 신규상품 화면에서
 // 숨기지 않은 판매 중 상품 · 가격 인상·인하 — 공개 상품만, 수강생 단가 0원은 일반공급가로 셈, 0원이 낀 칸·그날 등록한 상품은 뺌 · TOP 10) ·
@@ -258,7 +258,7 @@ describe("카톡 상품 안내 이미지 — 서버 자료", () => {
     }
   });
 
-  it("격주 TOP 10: 공개 /pick과 같은 자동 추천 · 숨긴 상품 없음 · TOP 10 넣는 날 기준 월요일", async () => {
+  it("주간 TOP 10: 공개 /pick과 같은 자동 추천 · 숨긴 상품 없음 · TOP 10 넣는 날 기준 월요일", async () => {
     await addCategories();
     await addProduct({ id: "p-pick", name: "제철 사과 10kg", image: "https://img.example/p-pick.jpg" });
     await addProduct({ id: "p-pick-hidden", name: "숨긴 사진 사과", visible: false, image: "https://img.example/p-pick-hidden.jpg" });
@@ -267,7 +267,7 @@ describe("카톡 상품 안내 이미지 — 서버 자료", () => {
     const picks = view.picks!;
     expect(picks.mode).toBe("auto");
     expect(picks.roundId).toBeNull();
-    // 게시한 회차가 없으면 2026-12-28부터 14일마다
+    // 게시한 회차가 없으면 2026-12-28부터 매주 월요일(7일마다)
     expect(picks.anchor).toBe("20261228");
     expect(picks.groups.map((group) => [group.key, group.label])).toEqual([
       ["fresh", PICK_GROUPS.fresh.label],
@@ -623,7 +623,7 @@ describe("카톡 상품 안내 이미지 — 공용 규칙", () => {
     expect(cleanCardnewsFooter(3)).toBe("");
   });
 
-  it("TOP 10 넣는 날: 게시 회차(오늘이 든 → 지난 → 앞날) 또는 2026-12-28부터 14일마다 월요일", () => {
+  it("TOP 10 넣는 날: 게시 회차(오늘이 든 → 지난 → 앞날) 또는 2026-12-28부터 매주 월요일(2026-12-30 전에는 14일마다)", () => {
     expect(cardnewsPicksAnchor([], "20261228")).toBe("20261228");
     const issues = [
       { id: "20270111", published: true },
@@ -635,12 +635,17 @@ describe("카톡 상품 안내 이미지 — 공용 규칙", () => {
     expect(cardnewsPicksAnchor(issues, "20261230")).toBe("20270111");
 
     expect(isCardnewsPicksDay("2026-12-28", "20261228")).toBe(true);
-    expect(isCardnewsPicksDay("2027-01-04", "20261228")).toBe(false);
+    // 매주 월요일 — 바로 다음 주 월요일도 TOP 10 넣는 날
+    expect(isCardnewsPicksDay("2027-01-04", "20261228")).toBe(true);
     expect(isCardnewsPicksDay("2027-01-11", "20261228")).toBe(true);
+    expect(isCardnewsPicksDay("2026-12-21", "20261228")).toBe(true);
     expect(isCardnewsPicksDay("2026-12-14", "20261228")).toBe(true);
+    // 월요일이 아닌 날은 아님
     expect(isCardnewsPicksDay("2026-12-29", "20261228")).toBe(false);
+    expect(isCardnewsPicksDay("2027-01-03", "20261228")).toBe(false);
     expect(isCardnewsPicksDay("어제", "20261228")).toBe(false);
-    expect(nextCardnewsPicksDay("2026-12-29", "20261228")).toBe("2027-01-11");
+    expect(nextCardnewsPicksDay("2026-12-29", "20261228")).toBe("2027-01-04");
+    expect(nextCardnewsPicksDay("2027-01-03", "20261228")).toBe("2027-01-04");
     expect(nextCardnewsPicksDay("2026-12-28", "20261228")).toBe("2026-12-28");
     expect(nextCardnewsPicksDay("어제", "20261228")).toBe("");
 

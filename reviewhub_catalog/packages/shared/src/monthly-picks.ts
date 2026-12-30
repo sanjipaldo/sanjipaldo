@@ -1,12 +1,14 @@
-// 격주 추천 상품(2026-12-25 관리자 요청 — "JBTM PICK처럼 두고푸드 DB센터에도 추천 상품. 오픈채팅 단톡방에 카톡으로 링크를
+// 주간 추천 상품(처음 이름 '이번 달 추천 상품' → '격주 추천 상품' → 2026-12-30부터 '주간 추천 상품'. 2026-12-25 관리자 요청 — "JBTM PICK처럼 두고푸드 DB센터에도 추천 상품. 오픈채팅 단톡방에 카톡으로 링크를
 // 보내면, 누르면 지금 가장 좋은 가격으로 가장 잘 팔리는 상품을 농·축·수산물 3개 + 가공·건강식품 3개로 보여 주게" → 같은 날
 // 두 번째 요청 "격주 단위로 — 2주 단위로 메시지를 (매주) 월요일에 보내게" → 2026-12-26 "여기서 TOP 10을 — 카테고리는 똑같이
 // 농축수산물 / 건강식품(가공식품) 2개로": 묶음마다 TOP 10, 01~10위 → 같은 날 세 번째 "농축수산물 / 가공식품 / 건강식품 세 가지로 나누고,
-// TOP 10은 회원 가입한 사람만 · 건강식품은 국내/해외 배송을 정확하게": 묶음 3개(fresh · processed · health) · 카드마다 배송(delivery)).
-// - 회차(issue) = 2주에 한 번 월요일에 카톡으로 보내는 추천 하나. 회차 번호 = 시작 월요일 날짜(YYYYMMDD), 주소 /pick?set=YYYYMMDD.
-//   회차는 그 월요일부터 다음 주 일요일까지 14일(PICK_ROUND_DAYS) 동안 추천 메뉴에 보입니다.
-// - 회차에는 상품 id·메모만 저장하고 가격·품절·사진·추천 까닭(최근 2주 판매 순위 등)은 열 때마다 지금 값으로 보여 줍니다.
-// - /pick(메뉴)은 오늘이 들어 있는 게시 회차(activePickRound), 없으면 최근 2주 판매로 고른 자동 추천을 보여 줍니다.
+// TOP 10은 회원 가입한 사람만 · 건강식품은 국내/해외 배송을 정확하게": 묶음 3개(fresh · processed · health) · 카드마다 배송(delivery))
+// → 2026-12-30 "2주마다 말고 매주 월요일 오전(점심 전)에 보내는 주 단위로": 회차 7일(PICK_ROUND_DAYS) · 이름 '주간 추천' · 자동 추천은 최근 7일 판매 순위.
+// - 회차(issue) = 매주 월요일 오전(점심 전)에 카톡으로 보내는 추천 하나. 회차 번호 = 시작 월요일 날짜(YYYYMMDD), 주소 /pick?set=YYYYMMDD.
+//   회차는 그 월요일부터 그 주 일요일까지 7일(PICK_ROUND_DAYS) 동안 추천 메뉴에 보입니다. 예전(격주) 회차도 저장된 그대로 이 규칙으로
+//   보여 줍니다(회차에는 기간을 저장하지 않음 — 시작 월요일만).
+// - 회차에는 상품 id·메모만 저장하고 가격·품절·사진·추천 까닭(최근 7일 판매 순위 등)은 열 때마다 지금 값으로 보여 줍니다.
+// - /pick(메뉴)은 오늘이 들어 있는 게시 회차(activePickRound), 없으면 최근 7일 판매로 고른 자동 추천을 보여 줍니다.
 import { plainCategoryName, type SupplyStatus } from "./supply-status";
 
 export type PickGroupKey = "fresh" | "processed" | "health";
@@ -36,11 +38,13 @@ export const PICK_DEFAULT_TITLE = "지금 가장 잘 나가는 상품만 골랐�
 // 기본 소개 글에는 개수를 넣지 않습니다(2026-12-26 TOP 10 — 덜 고른 회차·숨김 상품이 빠진 회차·예전 3개 회차도 어긋나지 않게,
 // 묶음마다 몇 개인지는 바로 아래 칩 "농·축·수산물 TOP 10"이 실제 수로 보여 줌). 비워 두고 저장하면 이 글이 회차에 저장됩니다.
 // 2026-12-26 세 번째 요청 "TOP 10만 격주로 우리가 추천해 준다는 형태로" → '2주마다 … 골라 드리는 추천'(머리 칸 작은 글 '격주 추천 TOP 10'과 함께).
-export const PICK_DEFAULT_SUBTITLE = "두고푸드가 2주마다 판매 기록과 지금 공급가로 골라 드리는 추천이에요. 농·축·수산물 · 가공식품 · 건강식품 인기 순위를 확인해 보세요.";
-// 예전 기본 소개 글(비워 두고 저장한 회차에 그대로 들어 있음) — 보여 줄 때 지금 기본 글로 바꿉니다(묶음 이름이 바뀌어서)
+// 2026-12-30 주간 회차 → '매주 월요일 … 골라 드리는 추천'(머리 칸 작은 글 '주간 추천 TOP 10').
+export const PICK_DEFAULT_SUBTITLE = "두고푸드가 매주 월요일 판매 기록과 지금 공급가로 골라 드리는 추천이에요. 농·축·수산물 · 가공식품 · 건강식품 인기 순위를 확인해 보세요.";
+// 예전 기본 소개 글(비워 두고 저장한 회차에 그대로 들어 있음) — 보여 줄 때 지금 기본 글로 바꿉니다(묶음 이름·보내는 주기가 바뀌어서)
 export const PICK_PREVIOUS_DEFAULT_SUBTITLES: readonly string[] = [
   "두고푸드 판매 기록과 지금 공급가로 고른 추천이에요. 농·축·수산물 3가지, 가공·건강식품 3가지를 확인해 보세요.",
-  "두고푸드 판매 기록과 지금 공급가로 고른 추천이에요. 농·축·수산물과 가공·건강식품 인기 순위를 확인해 보세요."
+  "두고푸드 판매 기록과 지금 공급가로 고른 추천이에요. 농·축·수산물과 가공·건강식품 인기 순위를 확인해 보세요.",
+  "두고푸드가 2주마다 판매 기록과 지금 공급가로 골라 드리는 추천이에요. 농·축·수산물 · 가공식품 · 건강식품 인기 순위를 확인해 보세요."
 ];
 
 /** 회차 소개 글 — 비었거나 예전 기본 글이면 지금 기본 글 */
@@ -112,8 +116,8 @@ export function pickIssueDateText(id: string) {
   return `${id.slice(0, 4)}년 ${Number(id.slice(4, 6))}월 ${Number(id.slice(6, 8))}일`;
 }
 
-// ── 격주 회차(월요일 시작 2주) ───────────────────────────────────────
-export const PICK_ROUND_DAYS = 14;
+// ── 주간 회차(월요일 ~ 그 주 일요일, 2026-12-30부터 — 그 전에는 격주 14일) ──────────
+export const PICK_ROUND_DAYS = 7;
 export const PICK_MONDAY_MESSAGE = "회차는 월요일에 시작해요. 월요일 날짜를 골라 주세요(예: 2026-12-28).";
 const DAY_MS = 86_400_000;
 const WEEKDAY_NAMES = ["일", "월", "화", "수", "목", "금", "토"];
@@ -127,7 +131,7 @@ function idOfTime(time: number) {
   return `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, "0")}${String(date.getUTCDate()).padStart(2, "0")}`;
 }
 
-/** 20261228 + 14 → 20270111(잘못된 번호면 "") */
+/** 20261228 + 7 → 20270104(잘못된 번호면 "") */
 export function pickIdAddDays(id: string, days: number) {
   return isPickIssueId(id) ? idOfTime(idTime(id) + days * DAY_MS) : "";
 }
@@ -158,12 +162,12 @@ export function pickDaysBetween(from: string, to: string) {
   return isPickIssueId(from) && isPickIssueId(to) ? Math.round((idTime(to) - idTime(from)) / DAY_MS) : Number.NaN;
 }
 
-/** 두 회차 기간(각 2주)이 겹치는지 */
+/** 두 회차 기간(각 7일)이 겹치는지 — 월요일 회차끼리는 겹치지 않고, 예전 월요일이 아닌 회차만 겹칠 수 있음 */
 export function pickRoundsOverlap(a: string, b: string) {
   return isPickIssueId(a) && isPickIssueId(b) && a <= pickIdAddDays(b, PICK_ROUND_DAYS - 1) && b <= pickIdAddDays(a, PICK_ROUND_DAYS - 1);
 }
 
-/** 회차 마지막 날(시작 월요일 + 13일 = 다음 주 일요일) */
+/** 회차 마지막 날(시작 월요일 + 6일 = 그 주 일요일) */
 export function pickRoundEnd(id: string) {
   return pickIdAddDays(id, PICK_ROUND_DAYS - 1);
 }
@@ -177,13 +181,13 @@ export function pickDayText(id: string, style: "short" | "long" = "short") {
   return style === "long" ? `${month}월 ${day}일(${weekday})` : `${month}.${day}(${weekday})`;
 }
 
-/** 회차 기간: short "12.28(월) ~ 1.10(일)" · long "12월 28일(월) ~ 1월 10일(일)" */
+/** 회차 기간: short "12.28(월) ~ 1.3(일)" · long "12월 28일(월) ~ 1월 3일(일)" */
 export function pickRoundPeriodText(id: string, style: "short" | "long" = "short") {
   if (!isPickIssueId(id)) return "";
   return `${pickDayText(id, style)} ~ ${pickDayText(pickRoundEnd(id), style)}`;
 }
 
-/** 오늘이 그 회차 기간(시작 월요일 ~ 다음 주 일요일) 안인지 */
+/** 오늘이 그 회차 기간(시작 월요일 ~ 그 주 일요일) 안인지 */
 export function isPickRoundActive(id: string, today: string) {
   return isPickIssueId(id) && isPickIssueId(today) && id <= today && today <= pickRoundEnd(id);
 }
@@ -198,13 +202,16 @@ export function activePickRound<T extends Pick<PickIssue, "id" | "published">>(i
   return best;
 }
 
-/** 다음에 보낼 월요일 = 지금 회차 시작 + 14일(지금 회차가 없으면 오늘 또는 다음 월요일) */
+/**
+ * 다음에 보낼 월요일(매주 월요일) = 지금 회차 시작 다음 날부터 첫 월요일 — 월요일 회차면 시작 + 7일(다음 주 월요일), 예전('이번 달'
+ * 때)에 만든 월요일이 아닌 회차면 그 기간 안의 다음 월요일(월요일을 건너뛰지 않음). 지금 회차가 없으면 오늘(월요일) 또는 다음 월요일.
+ */
 export function nextPickRoundStart<T extends Pick<PickIssue, "id" | "published">>(issues: T[], today: string) {
   const active = activePickRound(issues, today);
-  return pickMondayOnOrAfter(active ? pickIdAddDays(active.id, PICK_ROUND_DAYS) : today);
+  return pickMondayOnOrAfter(active ? pickIdAddDays(active.id, 1) : today);
 }
 
-/** 새 회차 기본 날짜 = 다음에 보낼 월요일부터 2주씩, 아직 회차가 없는 첫 월요일 */
+/** 새 회차 기본 날짜 = 다음에 보낼 월요일부터 한 주씩, 아직 회차가 없는 첫 월요일 */
 export function newPickRoundId<T extends Pick<PickIssue, "id" | "published">>(issues: T[], today: string) {
   const taken = new Set(issues.map((issue) => issue.id));
   let id = nextPickRoundStart(issues, today);
@@ -235,7 +242,7 @@ export type PickIssueCheck = { ok: true; value: PickIssueValue } | { ok: false; 
 
 /**
  * 관리자가 보낸 회차 정리·검사(같은 상품 두 번 · 묶음마다 PICK_PER_GROUP(10)개 넘음 · 상품 없음 · 월요일이 아닌 날은 거절).
- * 날짜를 안 주면 이번 주 월요일. keepId = 고치는 회차의 지금 번호 — 격주 전에 만든 월요일이 아닌 회차도 날짜를 바꾸지 않으면 그대로 둡니다.
+ * 날짜를 안 주면 이번 주 월요일. keepId = 고치는 회차의 지금 번호 — 월요일 회차 전에 만든 월요일이 아닌 회차도 날짜를 바꾸지 않으면 그대로 둡니다.
  */
 export function normalizePickIssueInput(input: unknown, today: string = pickIssueIdOf(), options: { keepId?: string | null } = {}): PickIssueCheck {
   if (!input || typeof input !== "object") return { ok: false, message: "추천 내용을 확인해 주세요." };
@@ -276,13 +283,13 @@ export function normalizePickIssueInput(input: unknown, today: string = pickIssu
 }
 
 // ── 추천 까닭(열 때마다 지금 판매로) ──────────────────────────────────
-export type PickReasonKind = "two_week_rank" | "week_rank" | "price_down" | "in_season";
+// 2026-12-30 주간 회차부터 판매 순위는 최근 7일 하나(예전 '최근 2주 판매 N위' two_week_rank는 없앰)
+export type PickReasonKind = "week_rank" | "price_down" | "in_season";
 export type PickReason = { kind: PickReasonKind; label: string };
 // 순위 표시는 묶음 안 10위까지만
 export const PICK_RANK_LABEL_LIMIT = 10;
 
 export function pickReasonLabel(kind: PickReasonKind, value = 0) {
-  if (kind === "two_week_rank") return `최근 2주 판매 ${value}위`;
   if (kind === "week_rank") return `최근 7일 판매 ${value}위`;
   if (kind === "price_down") return "가격 인하";
   return `${value}월 제철`;
@@ -335,11 +342,10 @@ export type PickCandidate = {
   generalPrice: number;
   studentPrice: number;
   status: SupplyStatus;
-  // 최근 2주(오늘 포함 14일) · 최근 7일 판매
-  twoWeekOrders: number;
-  twoWeekQuantity: number;
+  // 최근 7일(오늘 포함) 판매 · 최근 2주(오늘 포함 14일 — 그 전 7일 판매를 점수에 조금 넣으려고) 판매, 순위는 최근 7일 주문 수로
+  // (2026-12-30 주간 회차부터 — 그 전에는 최근 2주 순위 twoWeekRank가 먼저였음)
   weekOrders: number;
-  twoWeekRank: number | null;
+  twoWeekOrders: number;
   weekRank: number | null;
   previousPrice: number | null;
   inSeason: boolean;
@@ -366,6 +372,7 @@ export type PickAdminView = {
   auto: Record<PickGroupKey, string[]>;
   today: string;
   generatedAt: string;
+  // 판매를 센 기간: 최근 7일 weekFrom ~ to(순위·까닭) · 그 앞 7일까지 twoWeekFrom ~ to(점수에 조금)
   sales: { twoWeekFrom: string; weekFrom: string; to: string };
   // 공개 /pick이 회원 전용인지(2026-12-26 세 번째 요청 — 관리자 > 셀러 회원 잠금 '추천 상품', 관리자 API만 채움)
   membersOnly?: boolean;
@@ -382,7 +389,7 @@ export function pickShareMoreLine(total: number, shown = PICK_SHARE_SHOW) {
 }
 
 /**
- * 카톡 단톡방에 붙여 넣을 글(상품 이름 + 링크). period = 회차 기간("12.28(월) ~ 1.10(일)") 또는 오늘("12.25(금)"), names는 묶음 순서대로.
+ * 카톡 단톡방에 붙여 넣을 글(상품 이름 + 링크). period = 회차 기간("12.28(월) ~ 1.3(일)") 또는 오늘("12.25(금)"), names는 묶음 순서대로.
  * 묶음 머리는 "■ 농·축·수산물 TOP 10"(고른 수 그대로 — 예전 3개 회차는 TOP 3). 상품 이름은 묶음마다 3개까지(PICK_SHARE_SHOW)만 넣고
  * 그 밑 줄 "… 4~10위는 아래 링크에서 더보기"로 링크를 누르게 함(2026-12-28 관리자 요청 — 글이 너무 길지 않게, 전체 TOP 10은 /pick에서).
  * 회원 전용(membersOnly)이면 끝 줄이 "▶ 회원 로그인하고 가격·옵션·배송 확인"(2026-12-26 세 번째 요청 — 가입 유도).

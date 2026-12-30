@@ -1,6 +1,6 @@
 /* 메인 홈 위 카드(2026-12-19 네 번째 요청) — 부품: home-operations.tsx
    ① 날씨 카드: 날짜·시간 크게 + 3D 날씨 그림(.wx-*) ② '오늘 두고푸드 운영'(.today-op-*)
-   ③ 격주 추천 TOP 10 배너(.pick-top-banner · .ptb-*, 2026-12-26 세 번째 요청).
+   ③ 주간 추천 TOP 10 배너(.pick-top-banner · .ptb-*, 2026-12-26 세 번째 요청 · 2026-12-30 격주 → 주간).
    카드 틀(.operations-card · 칸 나누기 .operations-overview)과 지역 고르기(.weather-region-list)는 catalog.css · wise-theme.css 그대로.
    3D 그림에는 그림자·필터·움직임을 넣지 않습니다(휴대폰 그리기 속도). */
 
@@ -117,7 +117,7 @@
   .wx-now-copy strong { font-size: 25px; }
 }
 
-/* ─── ③ 격주 추천 TOP 10 배너(2026-12-26 세 번째 요청) — 부품 home-operations.tsx PickTopBanner ───
+/* ─── ③ 주간 추천 TOP 10 배너(2026-12-26 세 번째 요청) — 부품 home-operations.tsx PickTopBanner ───
    짙은 초록 띠 + 3D 트로피 · 묶음 칩 3개 · 연두 버튼(버튼 링크가 배너 전체를 덮어 어디를 눌러도 /pick).
    휴대폰은 글 흐름 그대로 '오늘 두고푸드 운영'과 '이번 달 상품 현황' 사이, PC·태블릿(721px~)은 세 카드가 한 줄이라 카드 줄 아래 한 줄 전체(order). */
 .pick-top-banner {
@@ -204,7 +204,7 @@ html[data-theme="dark"] .today-op-icon { background: rgba(255, 255, 255, .1); }
 html[data-theme="dark"] .today-op.is-closed .today-op-chip { color: #e4dcff; background: #3d3370; }
 html[data-theme="dark"] .today-op.is-open .today-op-chip { color: #c6f6a3; background: #24452a; }
 html[data-theme="dark"] .today-op-talk { color: rgba(0, 0, 0, .85); background: #fee500; }
-/* 격주 추천 TOP 10 배너 — 다크 모드에서도 짙은 초록 띠 + 연두 버튼 그대로(자동 다크 규칙이 버튼을 어둡게 바꾸지 않게) */
+/* 주간 추천 TOP 10 배너 — 다크 모드에서도 짙은 초록 띠 + 연두 버튼 그대로(자동 다크 규칙이 버튼을 어둡게 바꾸지 않게) */
 html[data-theme="dark"] .pick-top-banner { border-color: rgba(159, 232, 112, .3); color: #ffffff; background: radial-gradient(circle at 92% 0%, rgba(159, 232, 112, .2) 0%, rgba(159, 232, 112, 0) 46%), linear-gradient(118deg, #10240a 0%, #173508 55%, #21500d 100%); box-shadow: 0 16px 34px rgba(0, 0, 0, .45); }
 html[data-theme="dark"] .ptb-art { background: radial-gradient(circle, rgba(159, 232, 112, .26) 0%, rgba(159, 232, 112, .06) 58%, rgba(159, 232, 112, 0) 72%); }
 html[data-theme="dark"] .ptb-art-lock { border-color: #173508; background: #fff6d8; }

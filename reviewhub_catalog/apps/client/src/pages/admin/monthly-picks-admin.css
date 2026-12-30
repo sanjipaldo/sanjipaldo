@@ -1,5 +1,5 @@
-/* 관리자 > 공지·팝업 > 추천 상품(2026-12-25, MonthlyPicksAdmin.tsx · 같은 날 격주 회차). 목록·편집 창 틀은 팝업 관리(site-popups-admin.css)와 같은 .spa-* 를 쓰고,
-   여기에는 추천 상품만의 칸(카톡 보내기 칸 · 격주 일정 · 회차 날짜 칸 · 묶음 10칸(2026-12-26 TOP 10, 빈 칸은 한 줄) · 자동 후보)만 둡니다.
+/* 관리자 > 공지·팝업 > 추천 상품(2026-12-25, MonthlyPicksAdmin.tsx · 같은 날 격주 회차 → 2026-12-30 주간 회차). 목록·편집 창 틀은 팝업 관리(site-popups-admin.css)와 같은 .spa-* 를 쓰고,
+   여기에는 추천 상품만의 칸(카톡 보내기 칸 · 주간 일정 · 회차 날짜 칸 · 묶음 10칸(2026-12-26 TOP 10, 빈 칸은 한 줄) · 자동 후보)만 둡니다.
    컨테이너 쿼리 없이 화면 폭(@media)으로만 바꿉니다. */
 
 /* 카톡 단톡방에 보내기 */
@@ -24,13 +24,14 @@
 .mpa-linkcard img { display: block; width: 100%; aspect-ratio: 1200 / 630; object-fit: cover; }
 .mpa-linkcard span { padding: 7px 10px; color: #6b6d69; font-size: 11.5px; font-weight: 700; }
 
-/* 격주 일정(지금 추천 메뉴 · 다음 보내는 날) */
+/* 주간 일정(지금 추천 메뉴 · 다음 보내는 날 — 월요일 오전 '점심 전' 칩) */
 .mpa-schedule { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: -2px 0 14px; }
 .mpa-schedule-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 12px 14px; border: 1px solid var(--w-line, #e5e7e1); border-radius: 14px; background: var(--w-soft-2, #f7f8f5); }
 .mpa-schedule-cell.is-next { border-color: #b9dfa3; background: #f3fbed; }
 .mpa-schedule-label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--w-mute, #6b6d69); font-size: 12px; font-weight: 800; letter-spacing: .02em; }
 .mpa-schedule-cell > strong { color: var(--w-ink, #0e0f0c); font-size: 17px; font-weight: 900; letter-spacing: -.02em; line-height: 1.35; overflow-wrap: anywhere; }
 .mpa-schedule-cell > small { color: var(--w-body, #454745); font-size: 12.5px; line-height: 1.5; }
+.mpa-schedule-time { display: inline-flex; align-items: center; min-height: 20px; margin-left: 2px; padding: 0 8px; border-radius: 999px; color: #163300; background: #d8f3c3; font-size: 11.5px; font-style: normal; font-weight: 900; letter-spacing: 0; vertical-align: 2px; white-space: nowrap; }
 .mpa-dday { display: inline-flex; align-items: center; min-height: 20px; padding: 0 8px; border-radius: 999px; color: #fff; background: #2f6b12; font-size: 11.5px; font-weight: 900; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .mpa-dday.is-today { color: #163300; background: #9fe870; }
 .mpa-schedule-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
@@ -134,7 +135,6 @@
 .mpa-group-chip { display: inline-flex; align-items: center; min-height: 20px; padding: 0 7px; border-radius: 999px; color: #163300; background: #e2f6d5; font-size: 11px; font-weight: 800; }
 .mpa-reasons { display: flex; flex-wrap: wrap; gap: 4px; }
 .mpa-reason { display: inline-flex; align-items: center; min-height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 800; }
-.mpa-reason.is-two_week_rank { color: #7a4f00; background: #fff1cc; }
 .mpa-reason.is-week_rank { color: #a93a0b; background: #ffe7dc; }
 .mpa-reason.is-price_down { color: #0b5cad; background: #e3effd; }
 .mpa-reason.is-in_season { color: #2f6b12; background: #e4f5d8; }

@@ -267,7 +267,7 @@ export type SellerGateSettings = {
   encyclopedia: boolean;
   // 입점 신청을 회원가입 뒤에만
   partner: boolean;
-  // 격주 추천 TOP 10(/pick)을 로그인한 회원에게만(2026-12-26 관리자 요청 "TOP 10은 회원 가입한 사람만 — 가입 유도").
+  // 주간 추천 TOP 10(/pick)을 로그인한 회원에게만(2026-12-26 관리자 요청 "TOP 10은 회원 가입한 사람만 — 가입 유도").
   // 이 칸이 없는 예전 저장 값(v 2)은 기본값(켬)으로 봅니다.
   picks: boolean;
 };
@@ -320,7 +320,7 @@ export type SellerStatusView = {
   // 두고푸드 카카오톡 채널 친구 추가 주소(있을 때만)
   channelUrl: string | null;
   // 이 화면 사람이 가격을 볼 수 있는지 · 키워드 분석을 쓸 수 있는지 · 백과사전을 볼 수 있는지 · 입점 신청을 할 수 있는지 ·
-  // 격주 추천 TOP 10을 볼 수 있는지(예전 서버 응답에는 없음 — 화면은 없으면 볼 수 있는 것으로)
+  // 주간 추천 TOP 10을 볼 수 있는지(예전 서버 응답에는 없음 — 화면은 없으면 볼 수 있는 것으로)
   canSeePrices: boolean;
   canUseKeyword: boolean;
   canReadEncyclopedia: boolean;

@@ -1,13 +1,15 @@
-// 격주 추천 상품(2026-12-25 관리자 요청 — 오픈채팅 단톡방에 보내는 '두고푸드 PICK' 링크, 같은 날 두 번째 요청으로 2주에 한 번
-// 월요일에 보내는 회차(월요일 ~ 다음 주 일요일), 공용 규칙은 packages/shared/src/monthly-picks.ts). 2026-12-26부터 묶음마다 TOP 10
+// 주간 추천 상품(2026-12-25 관리자 요청 — 오픈채팅 단톡방에 보내는 '두고푸드 PICK' 링크, 같은 날 두 번째 요청으로 2주에 한 번
+// 월요일에 보내는 격주 회차 → 2026-12-30 "매주 월요일 오전(점심 전)에 보내는 주 단위로": 회차 = 월요일 ~ 그 주 일요일 7일, 공용 규칙은
+// packages/shared/src/monthly-picks.ts). 2026-12-26부터 묶음마다 TOP 10
 // (PICK_PER_GROUP). 같은 날 세 번째 요청으로 묶음 3개(농·축·수산물 / 가공식품 / 건강식품) — 예전 회차의 '가공·건강식품' 상품은
 // 지금 카테고리로 다시 나눠 보여 주고(getPublicPicks), 카드마다 국내 배송 / 해외 배송(delivery — 상품·카테고리 배송 유형)을 붙입니다.
 // - 저장: baljuora_sync_store "monthly_picks" = { issues: PickIssue[] } — 새 표·마이그레이션 없이 씁니다(팝업과 같은 방식:
 //   읽은 때(updatedAt)가 그대로일 때만 쓰고, 아니면 다시 읽어 다시 적용).
 // - 상품 정보는 공개 단가표가 만들어 둔 응답(publicCatalogBody, 단가표 버전마다 한 번 만듦)을 그대로 씁니다 — 노출·삭제·가격·
 //   품절·옵션 묶음이 공개 단가표와 늘 같고, 숨긴 상품·원가는 들어오지 않습니다.
-// - 판매: 주문 동기화로 가져온 발주오라 판매 줄(잘 팔리는 순 자동 진열과 같은 셈 loadProductSalesStats) — 최근 2주(오늘 포함 14일),
-//   최근 7일. 가격 인하: 최근 30일 일반공급가 변경 이력. 같은 서버에서 10분 기억합니다.
+// - 판매: 주문 동기화로 가져온 판매 줄(잘 팔리는 순 자동 진열과 같은 셈 loadProductSalesStats) — 최근 7일(오늘 포함, 판매 순위·
+//   추천 까닭 '최근 7일 판매 N위'), 최근 2주(오늘 포함 14일 — 그 앞 7일 판매를 점수에 조금 넣어 한 주 주문이 적어도 순위가 덜 흔들리게).
+//   가격 인하: 최근 30일 일반공급가 변경 이력. 같은 서버에서 10분 기억합니다.
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { DatabaseError, getDb } from "../_core/db";
 import { baljuoraSyncStore, categories as categoriesTable, priceHistories, products as productsTable } from "../db/schema";
@@ -56,6 +58,8 @@ const WRITE_TRIES = 4;
 const STATS_MS = 10 * 60_000;
 const ISSUE_CACHE_MS = 20_000;
 const PRICE_DROP_DAYS = 30;
+// 점수에 넣는 판매 기간: 최근 7일(회차 하나 PICK_ROUND_DAYS) + 그 앞 7일까지 = 14일(2026-12-30 주간 회차 — 순위·까닭은 최근 7일)
+const SCORE_SALES_DAYS = 14;
 const CANDIDATE_LIMIT = 40;
 const SEARCH_LIMIT = 40;
 // 자동 추천은 한 카테고리에서 묶음 수의 절반까지(TOP 10이면 5개 — 예: 농산만 10개가 되지 않게) — 모자라면 채움.
@@ -138,9 +142,9 @@ async function loadPriceBefore(today: string) {
 async function loadPickStats(now: number): Promise<PickStats> {
   const today = seoulDateKey(new Date(now));
   if (statsCache && statsCache.key === today && now - statsCache.at < STATS_MS) return statsCache.promise;
-  // 회차 하나(2주)와 같은 길이로 셉니다 — 달이 바뀐 첫날에도 판매 순위가 비지 않게
-  const twoWeekFrom = autoOrderPeriod(PICK_ROUND_DAYS, today).from;
-  const weekFrom = autoOrderPeriod(7, today).from;
+  // 판매 순위는 회차 하나(7일)와 같은 길이 · 점수에는 그 앞 7일까지(14일) — 달력 달이 아니라 오늘부터 거꾸로 세어 달이 바뀐 첫날에도 비지 않게
+  const weekFrom = autoOrderPeriod(PICK_ROUND_DAYS, today).from;
+  const twoWeekFrom = autoOrderPeriod(SCORE_SALES_DAYS, today).from;
   const promise = Promise.all([
     loadProductSalesStats(twoWeekFrom, today),
     loadProductSalesStats(weekFrom, today),
@@ -169,12 +173,12 @@ type PickCard = {
   // 가장 잘 팔린 판매중 옵션(자동 추천·후보의 상품 id) · 화면 가격 기준(판매중 옵션 중 가장 낮은 일반공급가)
   rep: CatalogProduct;
   basis: CatalogProduct;
-  twoWeekOrders: number;
-  twoWeekQuantity: number;
+  // 최근 7일 주문·수량(순위) · 최근 2주 주문(점수에 그 앞 7일을 조금)
   weekOrders: number;
+  weekQuantity: number;
+  twoWeekOrders: number;
   previousPrice: number | null;
   inSeason: boolean;
-  twoWeekRank: number | null;
   weekRank: number | null;
   score: number;
 };
@@ -222,6 +226,7 @@ function buildContext(parts: CatalogParts, stats: PickStats, month: number): Pic
     const status: SupplyStatus = statuses.includes("on_sale") ? "on_sale" : statuses.includes("season_ended") ? "season_ended" : "sold_out";
     const onSale = options.filter((option, at) => statuses[at] === "on_sale" && option.generalPrice > 0);
     const pool = onSale.length > 0 ? onSale : options;
+    // 최근 2주 + 최근 7일 × 2 = 최근 7일 × 3 + 그 앞 7일(점수와 같은 무게)
     const weight = (option: CatalogProduct) => (twoWeekOf(option)?.orders ?? 0) + 2 * (weekOf(option)?.orders ?? 0);
     const rep = pool.reduce((best, option) => {
       const diff = weight(option) - weight(best);
@@ -253,28 +258,26 @@ function buildContext(parts: CatalogParts, stats: PickStats, month: number): Pic
       onSale,
       rep,
       basis,
-      twoWeekOrders: options.reduce((sum, option) => sum + (twoWeekOf(option)?.orders ?? 0), 0),
-      twoWeekQuantity: options.reduce((sum, option) => sum + (twoWeekOf(option)?.quantity ?? 0), 0),
       weekOrders: options.reduce((sum, option) => sum + (weekOf(option)?.orders ?? 0), 0),
+      weekQuantity: options.reduce((sum, option) => sum + (weekOf(option)?.quantity ?? 0), 0),
+      twoWeekOrders: options.reduce((sum, option) => sum + (twoWeekOf(option)?.orders ?? 0), 0),
       previousPrice,
       inSeason,
-      twoWeekRank: null,
       weekRank: null,
       score: 0
     };
+    // 점수 = 최근 7일 주문 × 3 + 그 앞 7일 주문(= 최근 2주 + 최근 7일 × 2) + 가격 인하 3 + 제철 1
     card.score = card.twoWeekOrders + 2 * card.weekOrders + (previousPrice ? 3 : 0) + (inSeason ? 1 : 0);
     cards.push(card);
     byKey.set(key, card);
     for (const option of options) if (!byProduct.has(option.id)) byProduct.set(option.id, card);
     byProduct.set(product.id, card);
   });
-  // 순위: 같은 묶음(농·축·수산물 / 가공식품 / 건강식품) 판매중 카드끼리
+  // 순위: 같은 묶음(농·축·수산물 / 가공식품 / 건강식품) 판매중 카드끼리 최근 7일 주문 수(같으면 수량 → 최근 2주 주문 → 진열 순서)
   for (const groupKey of PICK_GROUP_KEYS) {
     const pool = cards.filter((card) => card.pickGroup === groupKey && card.onSale.length > 0);
-    const byTwoWeeks = pool.filter((card) => card.twoWeekOrders > 0)
-      .sort((a, b) => b.twoWeekOrders - a.twoWeekOrders || b.twoWeekQuantity - a.twoWeekQuantity || a.index - b.index);
-    byTwoWeeks.forEach((card, at) => { card.twoWeekRank = at + 1; });
-    const byWeek = pool.filter((card) => card.weekOrders > 0).sort((a, b) => b.weekOrders - a.weekOrders || a.index - b.index);
+    const byWeek = pool.filter((card) => card.weekOrders > 0)
+      .sort((a, b) => b.weekOrders - a.weekOrders || b.weekQuantity - a.weekQuantity || b.twoWeekOrders - a.twoWeekOrders || a.index - b.index);
     byWeek.forEach((card, at) => { card.weekRank = at + 1; });
   }
   return { parts, stats, month, cards, byProduct };
@@ -282,7 +285,6 @@ function buildContext(parts: CatalogParts, stats: PickStats, month: number): Pic
 
 function reasonsOf(card: PickCard, month: number): PickReason[] {
   const reasons: PickReason[] = [];
-  if (card.twoWeekRank && card.twoWeekRank <= PICK_RANK_LABEL_LIMIT) reasons.push({ kind: "two_week_rank", label: pickReasonLabel("two_week_rank", card.twoWeekRank) });
   if (card.weekRank && card.weekRank <= PICK_RANK_LABEL_LIMIT) reasons.push({ kind: "week_rank", label: pickReasonLabel("week_rank", card.weekRank) });
   if (card.previousPrice) reasons.push({ kind: "price_down", label: pickReasonLabel("price_down") });
   if (card.inSeason) reasons.push({ kind: "in_season", label: pickReasonLabel("in_season", month) });
@@ -290,7 +292,7 @@ function reasonsOf(card: PickCard, month: number): PickReason[] {
 }
 
 function byScore(a: PickCard, b: PickCard) {
-  return b.score - a.score || b.twoWeekOrders - a.twoWeekOrders || a.index - b.index;
+  return b.score - a.score || b.weekOrders - a.weekOrders || b.twoWeekOrders - a.twoWeekOrders || a.index - b.index;
 }
 
 function rankedPool(context: PickContext, groupKey: PickGroupKey) {
@@ -298,7 +300,7 @@ function rankedPool(context: PickContext, groupKey: PickGroupKey) {
 }
 
 /**
- * 자동 추천 TOP 10: 점수(최근 2주 주문 + 최근 7일 주문 × 2 + 가격 인하·제철) 순, 사진 있고 추천 까닭이 있는 상품 · 한 카테고리 절반(5개)까지 →
+ * 자동 추천 TOP 10: 점수(최근 7일 주문 × 3 + 그 앞 7일 주문 + 가격 인하·제철) 순, 사진 있고 추천 까닭이 있는 상품 · 한 카테고리 절반(5개)까지 →
  * 모자라면 사진 있는 상품으로 채움(카테고리 상관없이 점수 순) → 그래도 모자라면 아무 상품.
  * 고른 뒤 다시 점수 순으로 줄 세워 01~10위가 점수 순서와 같게 합니다.
  * (2026-12-26 미리보기: 카테고리 몫 때문에 판매 순위 10위 밖 상품이 까닭 칩 없이 8~10위에 들어가던 것 — 이제 그 자리는 까닭이 있는 상품이 채움)
@@ -338,10 +340,8 @@ function candidateOf(card: PickCard, month: number): PickCandidate | null {
     generalPrice: card.basis.generalPrice,
     studentPrice: studentPrice(card.basis),
     status: card.status,
-    twoWeekOrders: card.twoWeekOrders,
-    twoWeekQuantity: card.twoWeekQuantity,
     weekOrders: card.weekOrders,
-    twoWeekRank: card.twoWeekRank,
+    twoWeekOrders: card.twoWeekOrders,
     weekRank: card.weekRank,
     previousPrice: card.previousPrice,
     inSeason: card.inSeason,
@@ -506,7 +506,7 @@ function assemble(context: PickContext, picks: Array<{ card: PickCard; productId
 
 type ChosenPick = { card: PickCard; productId: string; group: PickGroupKey; note: string };
 
-/** 회차 상품(공개 단가표에 없는 상품 뺌 · 지금 카테고리 묶음 · 묶음마다 TOP 10) → 보여 줄 상품이 없으면 최근 2주 판매로 고른 자동 추천 */
+/** 회차 상품(공개 단가표에 없는 상품 뺌 · 지금 카테고리 묶음 · 묶음마다 TOP 10) → 보여 줄 상품이 없으면 최근 7일 판매로 고른 자동 추천 */
 function picksOf(issue: PickIssue | null, context: PickContext): { mode: "issue" | "auto"; picks: ChosenPick[] } {
   const picks: ChosenPick[] = [];
   if (issue) {
@@ -529,7 +529,7 @@ function picksOf(issue: PickIssue | null, context: PickContext): { mode: "issue"
 
 /**
  * 공개 화면 응답. set이 있으면 그 회차(게시한 것만, preview면 게시 전도 — 카톡으로 보낸 주소는 기간이 지나도 늘 그 회차) → 없으면
- * 오늘이 든 게시 회차(시작 월요일 ~ 다음 주 일요일, 앞날 회차는 그 월요일부터) → 그것도 없으면 최근 2주 판매로 고른 자동 추천.
+ * 오늘이 든 게시 회차(시작 월요일 ~ 그 주 일요일, 앞날 회차는 그 월요일부터) → 그것도 없으면 최근 7일 판매로 고른 자동 추천.
  * 주소의 회차를 못 찾았을 때도 메뉴와 같은 것을 보여 줍니다. 회차 상품 중 공개 단가표에 없는 상품(숨김·삭제)은 뺍니다.
  */
 export async function getPublicPicks(options: { set?: string | null; preview?: boolean; now?: number } = {}): Promise<PublicPicks> {
@@ -567,9 +567,9 @@ export async function getPublicPicks(options: { set?: string | null; preview?: b
 }
 
 /**
- * 카톡 상품 안내 이미지(2026-12-28, 관리자 공지·팝업 > '품절·가격 카톡')의 격주 TOP 10 — 공개 /pick 메뉴와 같은 상품(오늘이 든 게시 회차 →
+ * 카톡 상품 안내 이미지(2026-12-28, 관리자 공지·팝업 > '품절·가격 카톡')의 주간 TOP 10 — 공개 /pick 메뉴와 같은 상품(오늘이 든 게시 회차 →
  * 없으면 자동 추천). 가격은 공개 단가표의 수강생 단가(없으면 일반공급가 · 옵션이 여럿이면 판매중 옵션 중 가장 낮은 값부터), 원가는 넣지 않습니다.
- * anchor = TOP 10을 넣는 격주 월요일의 기준(cardnewsPicksAnchor).
+ * anchor = TOP 10을 넣는 월요일의 기준(cardnewsPicksAnchor — 2026-12-30부터 매주 월요일). 자동 추천 기간은 판매 순위를 센 최근 7일.
  */
 export async function getPickBriefs(now = Date.now()): Promise<CardnewsPicks> {
   const today = pickIssueIdOf(new Date(now));
@@ -597,7 +597,7 @@ export async function getPickBriefs(now = Date.now()): Promise<CardnewsPicks> {
   return {
     mode,
     roundId: shown?.id ?? null,
-    period: shown ? pickRoundPeriodText(shown.id) : `${pickDayText(idOf(context.stats.twoWeekFrom))} ~ ${pickDayText(idOf(context.stats.today))}`,
+    period: shown ? pickRoundPeriodText(shown.id) : `${pickDayText(idOf(context.stats.weekFrom))} ~ ${pickDayText(idOf(context.stats.today))}`,
     anchor: cardnewsPicksAnchor(issues, today),
     groups
   };
@@ -710,7 +710,7 @@ export async function searchPickCandidates(query: string, now = Date.now()): Pro
   return found.slice(0, SEARCH_LIMIT).map((card) => candidateOf(card, context.month)).filter((item): item is PickCandidate => item !== null);
 }
 
-// keepId: 고치는 회차의 지금 번호(격주 전에 만든 월요일이 아닌 회차도 날짜를 그대로 두면 저장됨)
+// keepId: 고치는 회차의 지금 번호(월요일 회차 전에 만든 월요일이 아닌 회차도 날짜를 그대로 두면 저장됨)
 function checkInput(input: unknown, now: number, keepId: string | null = null) {
   const checked = normalizePickIssueInput(input, pickIssueIdOf(new Date(now)), { keepId });
   if (!checked.ok) invalid(checked.message);

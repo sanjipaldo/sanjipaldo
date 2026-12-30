@@ -1,13 +1,14 @@
-// 공개 '격주 추천 상품'(/pick, 2026-12-25 관리자 요청 "오픈 채팅 단톡방에 카톡으로 보내는 추천 — 누르면 지금 두고푸드에서 가장 잘
+// 공개 '주간 추천 상품'(/pick, 2026-12-30 전 이름 '격주 추천 상품' — 2026-12-25 관리자 요청 "오픈 채팅 단톡방에 카톡으로 보내는 추천 — 누르면 지금 두고푸드에서 가장 잘
 // 팔리는 상품을, 농·축·수산물 3개 + 가공·건강식품 3개로", 같은 날 두 번째 요청 "2주 단위로, 매주 월요일에 보내게", 2026-12-26 "TOP 10으로 —
 // 카테고리는 똑같이 두 묶음" → 묶음마다 TOP 10, 1~3위 번호 강조, 머리 칸 묶음 칩을 누르면 그 묶음으로, 같은 날 두 번째 "10개씩 보여 주고 여기서
 // 슬라이드로 넘길 수 있게 — 1위 2위 3위는 좋아" → 묶음마다 옆으로 넘기는 슬라이드 `PickSlider`(PC 3장 · 태블릿 2장 · 휴대폰 1장 + 다음 카드 살짝,
 // 아래 점), 같은 날 세 번째 "손가락으로 밀지 말고 왼쪽·오른쪽 화살표를 눌러 넘기게 · 농·축·수산물 / 가공식품 / 건강식품 세 묶음 · TOP 10은 회원만 ·
 // 건강식품은 국내 배송인지 해외 배송인지 정확하게" → 넘기기는 화살표만(PC·태블릿·휴대폰 모두, 손가락·트랙패드로는 넘어가지 않음) · 묶음 3개 ·
 // 회원이 아니면 서버가 상품을 주지 않고(401 SELLER_LOGIN_REQUIRED) 가입 안내 `PicksLocked` · 카드마다 배송 표시 `DeliveryBadge`(건강식품은 늘,
-// 다른 묶음은 해외 배송일 때만)). 위 메뉴 판매 도구 ▾ 맨 위 · 메인 홈 배너(PublicCatalog.tsx `PickTopBanner`).
+// 다른 묶음은 해외 배송일 때만)), 2026-12-30 "2주마다 말고 매주 월요일 오전(점심 전)에 보내는 주 단위로" → 회차는 월요일 ~ 그 주 일요일 ·
+// 이름 '주간 추천' · 자동 추천은 최근 7일 판매 순위. 위 메뉴 판매 도구 ▾ 맨 위 · 메인 홈 배너(PublicCatalog.tsx `PickTopBanner`).
 // 자료: 서버 /api/catalog/picks — 관리자가 게시한 회차(?set=YYYYMMDD = 시작 월요일, 관리자 미리보기 ?preview=1) → 없으면 오늘이 든 게시 회차
-// (월요일 ~ 다음 주 일요일) → 그것도 없으면 최근 2주 판매로 자동 추천. 카드 안 옵션 팝업·배송비 안내·가격 잠금은 공개 단가표와 같은 부품
+// (월요일 ~ 그 주 일요일) → 그것도 없으면 최근 7일 판매로 자동 추천. 카드 안 옵션 팝업·배송비 안내·가격 잠금은 공개 단가표와 같은 부품
 // (product-cards·catalog-format)을 씁니다.
 // 카카오톡 링크 미리보기(제목·그림)는 빌드 때 만드는 pick.html(vite.config.ts pickSharePage)이 맡습니다.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
@@ -46,10 +47,11 @@ type PicksView = PublicPicksView<Product, PublicProductGroup, Category, PublicSh
 type LoadState = { kind: "loading" } | { kind: "ready"; view: PicksView } | { kind: "locked" } | { kind: "error"; message: string };
 type ShippingInfo = { product: Product; policy?: PublicShippingPolicy };
 
-const PAGE_TITLE = "격주 추천 상품 · 두고푸드";
+const PAGE_TITLE = "주간 추천 상품 · 두고푸드";
 const SECTION_ART: Record<PickGroupKey, Public3DName> = { fresh: "leafy-green", processed: "honey-pot", health: "pill" };
 const DELIVERY_ICONS: Record<PickDelivery, LucideIcon> = { domestic: House, overseas: Plane };
-const REASON_ICONS: Record<PickReasonKind, LucideIcon> = { two_week_rank: Trophy, week_rank: Flame, price_down: TrendingDown, in_season: Leaf };
+// 판매 순위는 최근 7일 하나(2026-12-30 주간 회차부터 — 예전 '최근 2주 판매 N위' 트로피 칩은 없앰)
+const REASON_ICONS: Record<PickReasonKind, LucideIcon> = { week_rank: Flame, price_down: TrendingDown, in_season: Leaf };
 // 1~3위는 번호를 연두로(TOP 10 안에서 눈에 띄게, 2026-12-26)
 const TOP_RANK_HIGHLIGHT = 3;
 
@@ -301,13 +303,13 @@ function PicksContent({ view }: { view: PicksView }) {
 }
 
 function PickHero({ view, sections, stamp }: { view: PicksView; sections: PublicPickSection[]; stamp: string }) {
-  // 회차: 월요일 ~ 다음 주 일요일(2주) · 자동 추천: 최근 2주 판매 순위 — 기간은 오른쪽(휴대폰은 아래) '추천 기간' 칸에.
-  // 머리 작은 글은 늘 '격주 추천 TOP 10'(2026-12-26 세 번째 요청 "TOP 10만 격주로 우리가 추천해 준다는 형태로").
+  // 회차: 월요일 ~ 그 주 일요일(7일) · 자동 추천: 최근 7일 판매 순위 — 기간은 오른쪽(휴대폰은 아래) '추천 기간' 칸에.
+  // 머리 작은 글은 늘 '주간 추천 TOP 10'(2026-12-26 세 번째 요청 "TOP 10만 격주로 우리가 추천해 준다는 형태로" → 2026-12-30 매주).
   const issueId = view.issue?.id ?? null;
   return (
     <section className="pk-hero" aria-labelledby="pk-title">
       <div className="pk-hero-main">
-        <p className="pk-eyebrow"><Trophy size={14} aria-hidden="true" /> 두고푸드 PICK · 격주 추천 TOP 10</p>
+        <p className="pk-eyebrow"><Trophy size={14} aria-hidden="true" /> 두고푸드 PICK · 주간 추천 TOP 10</p>
         <h1 id="pk-title">{view.title}</h1>
         <p className="pk-sub">{view.subtitle}</p>
         {sections.length > 0 && (
@@ -333,7 +335,7 @@ function PickHero({ view, sections, stamp }: { view: PicksView; sections: Public
         <dl className="pk-hero-facts">
           <div>
             <dt>{issueId ? "추천 기간" : "추천 방식"}</dt>
-            <dd>{issueId ? pickRoundPeriodText(issueId, "long") : "최근 2주 판매 순위"}</dd>
+            <dd>{issueId ? pickRoundPeriodText(issueId, "long") : "최근 7일 판매 순위"}</dd>
           </div>
           {stamp && (
             <div>
@@ -661,7 +663,7 @@ function PickEnd({ view, stamp }: { view: PicksView; stamp: string }) {
       )}
       <p className="pk-disclaimer">
         가격·품절은 {stamp ? `${stamp} ` : ""}기준이에요. 가격은 바뀔 수 있으니 주문 전 두고푸드 도매몰에서 한 번 더 확인해 주세요.
-        판매 순위는 두고푸드 주문 기록(최근 2주 · 최근 7일)으로 같은 묶음(농·축·수산물 / 가공식품 / 건강식품) 안에서 셉니다.
+        판매 순위는 두고푸드 주문 기록(최근 7일)으로 같은 묶음(농·축·수산물 / 가공식품 / 건강식품) 안에서 셉니다.
       </p>
     </>
   );
@@ -693,12 +695,12 @@ function PicksLocked() {
         <Public3D name="trophy" size={108} className="enc-lock-main" />
         <span className="enc-lock-badge"><Public3D name="locked" size={40} /></span>
       </div>
-      <span className="enc-lock-eyebrow">두고푸드 PICK · 격주 추천 TOP 10 · 회원 전용</span>
+      <span className="enc-lock-eyebrow">두고푸드 PICK · 주간 추천 TOP 10 · 회원 전용</span>
       <h1 id="pk-lock-title">
         {pending ? <>가입 마무리만 하면<br />바로 볼 수 있어요</> : <>두고푸드에서 가장 잘 팔리는<br />TOP 10은 회원만 볼 수 있어요</>}
       </h1>
       <p className="enc-lock-lead">
-        2주마다 두고푸드 판매 기록과 지금 공급가로 골라 드리는 인기 상품 순위예요. <b>회원가입</b>하면 추천 TOP 10·공급가·키워드 분석까지 모두 열려요.
+        매주 월요일 두고푸드 판매 기록과 지금 공급가로 골라 드리는 인기 상품 순위예요. <b>회원가입</b>하면 추천 TOP 10·공급가·키워드 분석까지 모두 열려요.
       </p>
       <ul className="enc-lock-features">
         {PICK_GROUP_KEYS.map((key) => (

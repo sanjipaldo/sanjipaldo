@@ -11,7 +11,7 @@
 //   날짜 고르기·보내는 순서만 kakao-notices-admin.css(.kna-*).
 // - 숫자는 서버(services/kakao-notices.ts, API GET /api/catalog/admin/kakao-notices)가 공개 품절이슈 화면 · 가격변동 공지 엑셀과
 //   같은 규칙으로 셉니다. 카톡 글 글자는 공용 규칙(packages/shared/src/kakao-notices.ts)이 만듭니다.
-// - ③ 상품 안내 이미지(2026-12-28 관리자 요청 — 다른 회사처럼 그날 품절·재입고·신규·가격 인상·인하를 이미지 여러 장으로, 격주 월요일에는
+// - ③ 상품 안내 이미지(2026-12-28 관리자 요청 — 다른 회사처럼 그날 품절·재입고·신규·가격 인상·인하를 이미지 여러 장으로, 격주(2026-12-30부터 매주) 월요일에는
 //   인기 TOP 10도): 같은 날짜로 두고푸드 이미지를 만들어 ZIP으로 받고 압축을 풀어 단톡방에 사진으로 보냅니다(KakaoCardnews.tsx).
 //   '새로 고침'을 누르면 이 칸도 다시 불러옵니다(reloadKey).
 import { useCallback, useEffect, useState, type ReactNode } from "react";

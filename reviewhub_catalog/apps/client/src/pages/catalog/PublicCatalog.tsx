@@ -1521,7 +1521,7 @@ function OperationsBoard({
       {/* 날씨 · 날짜 · 시간(3D 날씨) · 오늘 두고푸드 운영 — home-operations.tsx(2026-12-19 네 번째 요청) */}
       <WeatherClockCard operations={operations} clock={clock} />
       <TodayOperationCard operations={operations} />
-      {/* 격주 추천 TOP 10 배너(2026-12-26 세 번째 요청 — 오늘 운영 ↔ 이번 달 상품 현황 사이, PC·태블릿은 카드 줄 아래 한 줄) */}
+      {/* 주간 추천 TOP 10 배너(2026-12-26 세 번째 요청 — 오늘 운영 ↔ 이번 달 상품 현황 사이, PC·태블릿은 카드 줄 아래 한 줄) */}
       <PickTopBanner />
       <article className="operations-card monthly-card">
         <div className="operations-card-heading"><CalendarRange size={18} /><div><span>이번 달 상품 현황</span><strong>{clock ? `${seoulMonth(clock)}월 실시간 집계` : "월간 현황 확인 중"}</strong></div></div>
