@@ -1,0 +1,632 @@
+<title>__TITLE__</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@500;700&display=swap">
+<style>
+/*__FONT_FACE__*/
+/* 레이아웃: 머리말 → [입체 카테고리 지도 | 관리 수치 블록] → 검색·보기·정렬 → [키캡 카드 그리드 | 상세 슬랩(휴대폰은 아래에서 올라오는 시트)] → 안내
+   개념: 광물빛 받침판 위의 물리 모형. 색은 카테고리에만 쓰고, 나머지는 잉크와 회색 슬랩으로 둔다. */
+@property --grow { syntax: "<number>"; initial-value: 1; inherits: true; }
+:root {
+  --ground: #e3e8ed; --ground-hi: #f4f7f9; --plate: #d3dae2; --plate-line: #c3ccd6;
+  --slab: #fafbfc; --slab-2: #eef2f5; --rim: #ffffff; --edge: #b7c1cc;
+  --ink: #141b29; --ink-2: #556072; --line: #cdd5de; --sh: 30 40 62;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+  --ok: #1d7a3a; --warn: #9c5a00; --muted: #69727f;
+  /* 글꼴: 제목·큰 글·라벨·자막 = G마켓 산스 Bold, 그 밖의 글 = G마켓 산스 Medium, G마켓 산스에 없는 기호는 본고딕(Noto Sans KR) */
+  --f-display: "Gmarket Sans", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --f-body: "Gmarket Sans", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --f-mono: var(--f-body);
+  --w-bold: 700; --w-medium: 500;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --ground: #0d121a; --ground-hi: #182130; --plate: #1a2331; --plate-line: #253145;
+  --slab: #1d2534; --slab-2: #161d29; --rim: #2b3548; --edge: #06090e;
+  --ink: #e8ecf3; --ink-2: #9ba5b7; --line: #2a3446; --sh: 0 0 0;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  --ok: #5cc47a; --warn: #e6a64c; --muted: #8b94a3;
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --ground: #0d121a; --ground-hi: #182130; --plate: #1a2331; --plate-line: #253145;
+  --slab: #1d2534; --slab-2: #161d29; --rim: #2b3548; --edge: #06090e;
+  --ink: #e8ecf3; --ink-2: #9ba5b7; --line: #2a3446; --sh: 0 0 0;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  --ok: #5cc47a; --warn: #e6a64c; --muted: #8b94a3;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: radial-gradient(1200px 600px at 20% -10%, var(--ground-hi), transparent 70%), var(--ground); background-color: var(--ground); color: var(--ink); font-family: var(--f-body); font-weight: var(--w-medium); font-size: 15px; word-break: keep-all; line-height: 1.55; }
+.wrap { max-width: 1320px; margin: 0 auto; padding-block: 26px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 26px; }
+
+/* 머리말 */
+.top { display: grid; gap: 6px; }
+.top-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.eyebrow { margin: 0; font-family: var(--f-display); font-weight: var(--w-bold); font-size: 11.5px; letter-spacing: .14em; color: var(--ink-2); }
+h1 { margin: 0; font-family: var(--f-display); font-weight: var(--w-bold); font-size: clamp(28px, 4.4vw, 46px); line-height: 1.12; letter-spacing: -.01em; text-wrap: balance; }
+.lead { margin: 0; color: var(--ink-2); max-width: 68ch; }
+.sync { font-family: var(--f-body); font-weight: var(--w-medium); display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ink-2); background: var(--slab); border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px 4px 9px; }
+.sync i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+.sync[data-s="ok"] i { background: var(--ok); }
+.sync[data-s="slow"] i, .sync[data-s="err"] i { background: var(--warn); }
+.changes { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--slab); }
+.changes b { font-weight: var(--w-bold); }
+.chg-add { color: var(--ok); } .chg-del { color: var(--s8); } .chg-upd { color: var(--warn); }
+
+/* 입체 지도 + 관리 블록 */
+.hero { display: grid; gap: 22px; align-items: stretch; }
+@media (min-width: 960px) { .hero { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); } }
+.stage-box { container-type: inline-size; min-width: 0; }
+.stage { --cell: min(128px, 18.5cqi); --rx: 57deg; --rz: -36deg; position: relative; height: calc(var(--cell) * 3.35 + 64px); border-radius: 22px; overflow: hidden; perspective: 1700px; perspective-origin: 50% 25%;
+  background: radial-gradient(ellipse 70% 60% at 50% 40%, var(--ground-hi), transparent 75%), linear-gradient(180deg, color-mix(in srgb, var(--ground) 70%, var(--slab)), var(--ground));
+  border: 1px solid var(--line); }
+.stage-cap { font-family: var(--f-display); font-weight: var(--w-bold); position: absolute; left: 16px; right: 16px; bottom: 10px; margin: 0; font-size: 12px; color: var(--ink-2); text-align: center; }
+.city { position: absolute; left: 50%; top: 58%; width: calc(var(--cell) * var(--cols, 4)); height: calc(var(--cell) * var(--rows, 2)); margin-left: calc(var(--cell) * var(--cols, 4) / -2); margin-top: calc(var(--cell) * var(--rows, 2) / -2);
+  transform-style: preserve-3d; transform: rotateX(var(--rx)) rotateZ(var(--rz)); transition: transform .5s cubic-bezier(.2,.7,.2,1); }
+.plate { position: absolute; inset: calc(var(--cell) * -0.14); border-radius: 18px; transform-style: preserve-3d;
+  background-color: var(--plate); background-image: linear-gradient(var(--plate-line) 1px, transparent 1px), linear-gradient(90deg, var(--plate-line) 1px, transparent 1px); background-size: calc(var(--cell) / 2) calc(var(--cell) / 2); background-position: calc(var(--cell) * 0.14) calc(var(--cell) * 0.14); }
+.plate-s, .plate-w { position: absolute; background: color-mix(in srgb, var(--plate) 70%, var(--edge)); }
+.plate-s { left: 18px; right: 18px; top: 100%; height: 12px; transform-origin: top; transform: rotateX(-90deg); }
+.plate-w { top: 18px; bottom: 18px; right: 100%; width: 12px; transform-origin: right; transform: rotateY(-90deg); background: color-mix(in srgb, var(--plate) 52%, var(--edge)); }
+.tw { --c: var(--c0); --w: calc(var(--cell) * 0.5); --h: calc(var(--cell) * 1.3 * var(--r) * var(--grow)); position: absolute; width: var(--w); height: var(--w); transform-style: preserve-3d; cursor: pointer; outline: none; }
+.tw::before { content: ""; position: absolute; inset: 6%; border-radius: 4px; background: rgb(var(--sh) / .30); filter: blur(7px); transform: translate(16%, 24%); }
+.f { position: absolute; }
+.f-top { inset: 0; transform: translateZ(var(--h)); background: linear-gradient(135deg, color-mix(in srgb, var(--c) 82%, #fff), var(--c)); border-radius: 2px; }
+.f-s { left: 0; top: 100%; width: 100%; height: var(--h); transform-origin: top; transform: rotateX(90deg); background: linear-gradient(180deg, color-mix(in srgb, var(--c) 58%, #0b1020), color-mix(in srgb, var(--c) 78%, #0b1020)); }
+.f-n { left: 0; bottom: 100%; width: 100%; height: var(--h); transform-origin: bottom; transform: rotateX(-90deg); background: color-mix(in srgb, var(--c) 88%, #0b1020); }
+.f-w { top: 0; right: 100%; width: var(--h); height: 100%; transform-origin: right; transform: rotateY(90deg); background: linear-gradient(270deg, color-mix(in srgb, var(--c) 44%, #0b1020), color-mix(in srgb, var(--c) 64%, #0b1020)); }
+.f-e { top: 0; left: 100%; width: var(--h); height: 100%; transform-origin: left; transform: rotateY(-90deg); background: color-mix(in srgb, var(--c) 70%, #0b1020); }
+.tw.dim { --c: color-mix(in srgb, var(--c0) 26%, var(--plate)); }
+.tw.on .f-top { box-shadow: 0 0 0 3px var(--ink); }
+.lab { position: absolute; left: 50%; top: 50%; width: max-content; transform-origin: 0 0; pointer-events: none;
+  transform: translateZ(calc(var(--h) + 6px)) rotateZ(calc(-1 * var(--rz))) rotateX(calc(-1 * var(--rx))) translate(-50%, -100%);
+  display: grid; justify-items: center; gap: 0; padding: 3px 9px 4px; border-radius: 10px; background: color-mix(in srgb, var(--slab) 92%, transparent); border: 1px solid var(--line); box-shadow: 0 3px 0 var(--edge); }
+.lab b { font-family: var(--f-display); font-weight: var(--w-bold); font-size: calc(var(--cell) * 0.2); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.lab span { font-family: var(--f-display); font-weight: var(--w-bold); font-size: max(10px, calc(var(--cell) * 0.105)); color: var(--ink-2); white-space: nowrap; }
+.tw.dim .lab { opacity: .55; }
+.tw:focus-visible .lab { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tip { position: absolute; z-index: 5; pointer-events: none; max-width: 240px; background: var(--slab); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font-size: 12.5px; box-shadow: 0 4px 0 var(--edge), 0 14px 24px -10px rgb(var(--sh) / .45); }
+.tip b { display: block; font-family: var(--f-display); font-weight: var(--w-bold); font-size: 13px; margin-bottom: 2px; }
+.tip ul { margin: 4px 0 0; padding-left: 1.1em; color: var(--ink-2); }
+@media (prefers-reduced-motion: no-preference) { .city { animation: grow .9s cubic-bezier(.2,.8,.2,1) both; } @keyframes grow { from { --grow: .25; } to { --grow: 1; } } }
+
+.kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; align-content: start; }
+.kpi { font: inherit; color: inherit; text-align: left; cursor: pointer; display: grid; gap: 2px; min-width: 0; padding: 14px 16px 13px; border-radius: 16px; background: linear-gradient(180deg, var(--slab), var(--slab-2)); border: 1px solid var(--rim);
+  box-shadow: 0 7px 0 var(--edge), 0 18px 22px -12px rgb(var(--sh) / .45); transition: transform .12s ease, box-shadow .12s ease; }
+.kpi:hover { transform: translateY(-2px); box-shadow: 0 9px 0 var(--edge), 0 22px 26px -12px rgb(var(--sh) / .45); }
+.kpi[aria-pressed="true"] { transform: translateY(5px); box-shadow: 0 2px 0 var(--edge), 0 0 0 2px var(--ink), 0 8px 12px -8px rgb(var(--sh) / .4); }
+.kpi-label { font-family: var(--f-display); font-weight: var(--w-bold); font-size: 12.5px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
+.kpi-num { font-family: var(--f-display); font-weight: var(--w-bold); font-size: clamp(28px, 3.4vw, 38px); line-height: 1.15; font-variant-numeric: tabular-nums; }
+.kpi-sub { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.side { display: grid; gap: 18px; align-content: start; min-width: 0; }
+.recent { font-weight: var(--w-medium); display: grid; gap: 8px; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); background: color-mix(in srgb, var(--slab) 55%, transparent); }
+.recent h3 { margin: 0; font-family: var(--f-display); font-size: 11.5px; font-weight: var(--w-bold); letter-spacing: .08em; color: var(--ink-2); }
+.recent-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.recent-list .key { max-width: 100%; }
+.recent-list .key span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mark { display: inline-grid; place-items: center; width: 16px; height: 16px; font-size: 11px; line-height: 1; }
+
+/* 찾기·관리 */
+.section-h { margin: 0; font-family: var(--f-display); font-weight: var(--w-bold); font-size: 21px; letter-spacing: -.005em; }
+.finder { display: grid; gap: 14px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; }
+.search { flex: 1 1 280px; min-width: 0; font: inherit; color: var(--ink); background: var(--slab-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 13px; box-shadow: inset 0 2px 5px rgb(var(--sh) / .16); }
+.search::placeholder { color: var(--ink-2); }
+.sort { font: inherit; font-size: 13.5px; color: var(--ink); background: var(--slab); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; box-shadow: 0 3px 0 var(--edge); }
+.seg { display: flex; flex-wrap: wrap; gap: 8px; }
+.key { font: inherit; font-size: 13px; color: var(--ink); background: var(--slab); border: 1px solid var(--rim); border-radius: 10px; padding: 5px 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  box-shadow: 0 3px 0 var(--edge), 0 6px 10px -6px rgb(var(--sh) / .4); transition: transform .1s ease, box-shadow .1s ease; }
+.key:hover { transform: translateY(-1px); box-shadow: 0 4px 0 var(--edge), 0 8px 12px -6px rgb(var(--sh) / .4); }
+.key[aria-pressed="true"] { background: var(--ink); color: var(--ground); border-color: var(--ink); transform: translateY(2px); box-shadow: 0 1px 0 var(--edge); }
+.key .n { font-family: var(--f-mono); font-size: 11.5px; opacity: .75; font-variant-numeric: tabular-nums; }
+.dot { width: 9px; height: 9px; border-radius: 3px; flex: none; display: inline-block; box-shadow: 0 2px 0 rgb(var(--sh) / .25); }
+.count { margin: 0; font-size: 13px; color: var(--ink-2); }
+
+.split { display: grid; gap: 22px; align-items: start; }
+@media (min-width: 960px) { .split { grid-template-columns: minmax(0, 1.35fr) minmax(360px, 1fr); } }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 214px), 1fr)); gap: 20px 14px; min-width: 0; padding-bottom: 8px; }
+.card { --cat: var(--s1); position: relative; min-width: 0; display: grid; gap: 4px; align-content: start; padding: 13px 14px 12px; border-radius: 15px; background: linear-gradient(180deg, var(--slab), var(--slab-2)); border: 1px solid var(--rim);
+  box-shadow: 0 6px 0 color-mix(in srgb, var(--cat) 62%, var(--edge)), 0 16px 20px -12px rgb(var(--sh) / .5);
+  transform: perspective(800px) rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg)) translateY(var(--ly, 0px)); transition: transform .18s ease, box-shadow .18s ease; }
+.card:hover { --ly: -3px; }
+.card.sel { --ly: 4px; box-shadow: 0 2px 0 color-mix(in srgb, var(--cat) 62%, var(--edge)), 0 0 0 2px var(--cat), 0 8px 12px -8px rgb(var(--sh) / .45); }
+.card.archived { background: var(--slab-2); }
+.card.archived .c-ko, .card.archived .c-sum { color: var(--ink-2); }
+.hit { position: absolute; inset: 0; z-index: 1; border: 0; background: none; border-radius: inherit; cursor: pointer; padding: 0; }
+.c-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+.c-cat { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.star { position: relative; z-index: 2; font: inherit; font-size: 17px; line-height: 1; width: 30px; height: 28px; margin: -4px -6px -2px 0; border: 0; border-radius: 8px; background: none; color: var(--ink-2); cursor: pointer; }
+.star[aria-pressed="true"] { color: var(--s4); }
+.star:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.c-ko { font-family: var(--f-display); font-weight: var(--w-bold); font-size: 15px; line-height: 1.35; }
+.c-name { font-family: var(--f-mono); font-size: 11.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.c-sum { font-size: 12.5px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+.c-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; margin-top: 6px; font-size: 11.5px; }
+.fmt { font-family: var(--f-mono); font-size: 10.5px; letter-spacing: .03em; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink-2); }
+.pill { display: inline-flex; align-items: center; gap: 4px; font-family: var(--f-display); font-size: 11.5px; font-weight: var(--w-bold); padding: 1px 8px 1px 6px; border-radius: 999px; border: 1px solid currentColor; }
+.pill[data-v="active"] { color: var(--ok); } .pill[data-v="check"] { color: var(--warn); } .pill[data-v="archive"] { color: var(--muted); }
+.uses-n { margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.memo-flag { color: var(--ink-2); }
+.empty { grid-column: 1 / -1; padding: 30px 18px; text-align: center; color: var(--ink-2); font-size: 13.5px; border: 1px dashed var(--line); border-radius: 16px; }
+
+/* 상세 슬랩 */
+.detail { --cat: var(--s1); min-width: 0; display: grid; gap: 14px; padding: 22px; border-radius: 22px; background: linear-gradient(180deg, var(--slab), var(--slab-2)); border: 1px solid var(--rim);
+  box-shadow: 0 10px 0 color-mix(in srgb, var(--cat) 58%, var(--edge)), 0 32px 40px -20px rgb(var(--sh) / .55); }
+.sheet-close { display: none; }
+.scrim { display: none; }
+@media (min-width: 960px) {
+  .detail { position: sticky; top: calc(16px + env(safe-area-inset-top, 0px)); max-height: calc(100vh - 44px); overflow: auto; }
+  @media (prefers-reduced-motion: no-preference) { .detail.flip { animation: flip .35s cubic-bezier(.2,.8,.2,1); } @keyframes flip { from { transform: perspective(1200px) rotateY(-9deg) translateZ(-24px); } to { transform: none; } } }
+}
+@media (max-width: 959px) {
+  .detail { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; max-height: 88dvh; overflow: auto; border-radius: 24px 24px 0 0; border-bottom: 0;
+    padding: 14px max(16px, env(safe-area-inset-right, 0px)) calc(28px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    box-shadow: 0 -6px 0 color-mix(in srgb, var(--cat) 58%, var(--edge)), 0 -24px 40px -10px rgb(var(--sh) / .45); transform: translateY(110%); visibility: hidden; transition: transform .32s cubic-bezier(.2,.8,.2,1), visibility 0s linear .32s; }
+  .detail.open { transform: none; visibility: visible; transition: transform .32s cubic-bezier(.2,.8,.2,1); }
+  .sheet-close { display: flex; justify-content: space-between; align-items: center; position: sticky; top: -14px; z-index: 3; margin: -14px 0 0; padding: 12px 0 8px; background: var(--slab); }
+  .sheet-close::before { content: ""; width: 44px; height: 5px; border-radius: 3px; background: var(--line); }
+  .scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgb(var(--sh) / .42); }
+  .scrim[hidden] { display: none; }
+  @media (prefers-reduced-motion: reduce) { .detail, .detail.open { transition: none; } }
+}
+.close-btn { font: inherit; font-size: 13px; color: var(--ink); background: var(--slab-2); border: 1px solid var(--line); border-radius: 10px; padding: 5px 12px; cursor: pointer; }
+.d-tags { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; color: var(--ink-2); }
+.d-ko { margin: 4px 0 0; font-family: var(--f-display); font-weight: var(--w-bold); font-size: clamp(22px, 2.6vw, 28px); line-height: 1.25; text-wrap: balance; }
+.d-name { margin: 3px 0 0; font-family: var(--f-mono); font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.d-sum { margin: 0; line-height: 1.7; }
+.manage { display: grid; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--slab-2); border: 1px solid var(--line); box-shadow: inset 0 2px 5px rgb(var(--sh) / .12); }
+.manage-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.manage .key[aria-pressed="true"].fav { background: var(--s4); color: #1d1500; border-color: var(--s4); }
+.st-key[data-v="active"][aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--slab); }
+.st-key[data-v="check"][aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: var(--slab); }
+.st-key[data-v="archive"][aria-pressed="true"] { background: var(--muted); border-color: var(--muted); color: var(--slab); }
+.uses { margin: 0; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.label { margin: 4px 0 0; font-family: var(--f-display); font-size: 11.5px; font-weight: var(--w-bold); color: var(--ink-2); letter-spacing: .08em; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0; font-size: 13.5px; }
+.facts dt { color: var(--ink-2); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.prompt { position: relative; border: 1px solid var(--line); border-radius: 12px; background: var(--ground); padding: 12px 14px; padding-right: 82px; box-shadow: inset 0 2px 6px rgb(var(--sh) / .14); min-width: 0; }
+.prompt-title { margin: 0 0 6px; font-family: var(--f-display); font-size: 12.5px; font-weight: var(--w-bold); }
+.pre { margin: 0; font-family: var(--f-mono); font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.copy { position: absolute; top: 10px; right: 10px; font: inherit; font-family: var(--f-display); font-size: 12.5px; font-weight: var(--w-bold); color: var(--ground); background: var(--ink); border: 0; border-radius: 9px; padding: 5px 12px; cursor: pointer; box-shadow: 0 3px 0 var(--edge); transition: transform .08s; }
+.copy:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--edge); }
+.tchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tchip { font-size: 13px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; background: var(--slab); }
+.rel { font: inherit; font-family: var(--f-mono); font-size: 12px; }
+.tips { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: 13.5px; }
+.memo { width: 100%; min-height: 84px; resize: vertical; font: inherit; font-size: 13.5px; color: var(--ink); background: var(--ground); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; box-shadow: inset 0 2px 6px rgb(var(--sh) / .14); }
+.hint { margin: 0; font-size: 12px; color: var(--ink-2); }
+.foot { font-family: var(--f-body); font-weight: var(--w-medium); font-size: 13px; color: var(--ink-2); border-top: 1px solid var(--line); padding-top: 16px; display: grid; gap: 6px; }
+.foot p { margin: 0; }
+.foot code { font-family: var(--f-mono); font-size: 12px; background: var(--slab); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+:is(.key, .kpi, .hit, .star, .copy, .search, .sort, .memo, .close-btn):focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+@media (max-width: 520px) { .kpis { gap: 16px 10px; } .kpi { padding: 12px 13px 11px; } .detail { padding: 18px; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="top-row">
+      <p class="eyebrow">CLAUDE SKILL DASHBOARD · 3D</p>
+      <span class="sync" id="sync" data-s="local"><i></i><span id="sync-t">이 브라우저에만 저장</span></span>
+    </div>
+    <h1 id="title">__TITLE__</h1>
+    <p class="lead" id="lead"></p>
+    <div class="changes" id="changes" hidden></div>
+  </header>
+
+  <section class="hero" aria-label="한눈에 보기">
+    <div class="stage-box">
+      <div class="stage" id="stage" role="group" aria-label="카테고리별 스킬 수 입체 지도. 타워를 누르면 그 카테고리만 보여요">
+        <div class="city" id="city"><div class="plate"><div class="plate-s"></div><div class="plate-w"></div></div></div>
+        <div class="tip" id="tip" hidden></div>
+        <p class="stage-cap">타워 높이는 카테고리별 스킬 수예요. 타워를 누르면 그 카테고리만 보여요.</p>
+      </div>
+    </div>
+    <div class="side">
+      <div class="kpis" id="kpis" aria-label="관리 현황"></div>
+      <div class="recent" aria-labelledby="recent-h"><h3 id="recent-h">최근 쓴 스킬</h3><div class="recent-list" id="recent"></div></div>
+    </div>
+  </section>
+
+  <section class="finder" aria-labelledby="find-h">
+    <h2 class="section-h" id="find-h">스킬 찾기·관리</h2>
+    <div class="controls">
+      <input class="search" id="q" type="search" placeholder="하고 싶은 일이나 스킬 이름으로 검색 (예: 회의록, 블로그, 강의안)" aria-label="스킬 검색">
+      <label for="sort" style="font-size:13px;color:var(--ink-2)">정렬</label>
+      <select class="sort" id="sort">
+        <option value="cat">카테고리순</option>
+        <option value="name">이름순</option>
+        <option value="uses">많이 복사한 순</option>
+        <option value="recent">최근 쓴 순</option>
+      </select>
+    </div>
+    <div class="seg" id="views" role="group" aria-label="관리 보기"></div>
+    <div class="seg" id="chips" role="group" aria-label="카테고리 필터"></div>
+    <p class="count" id="count"></p>
+    <div class="split">
+      <div class="grid" id="grid" aria-label="스킬 목록"></div>
+      <div class="scrim" id="scrim" hidden></div>
+      <article class="detail" id="detail" aria-live="polite" tabindex="-1"></article>
+    </div>
+  </section>
+
+  <footer class="foot" id="foot"></footer>
+</div>
+
+<script type="application/json" id="skill-data">__SKILL_DATA__</script>
+<script>
+(() => {
+  const DATA = JSON.parse(document.getElementById('skill-data').textContent);
+  const skills = DATA.skills || [];
+  const ORDER = ['문서·보고서', '콘텐츠·마케팅', '교육·강의', '책·출판', '기획·분석', '영상·디자인', '데이터·자동화', '기타'];
+  const cats = DATA.categories || [...new Set(skills.map((s) => s.category))];
+  const slot = (c) => { const i = ORDER.indexOf(c); return i >= 0 ? i + 1 : 8; };
+  const colorOf = (c) => `var(--s${slot(c)})`;
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const STATUS = { active: ['사용 중', '●'], check: ['점검 필요', '▲'], archive: ['보관', '■'] };
+  const VIEWS = [['all', '전체'], ['fav', '★ 즐겨찾기'], ['active', '● 사용 중'], ['check', '▲ 점검 필요'], ['archive', '■ 보관'], ['memo', '메모 있음']];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const narrow = () => !matchMedia('(min-width: 960px)').matches;
+  const today = () => new Date().toISOString().slice(0, 10);
+  const state = { q: '', cat: '', view: 'all', sort: 'cat', sel: skills.length ? skills[0].name : null };
+
+  /* ---------- 관리 데이터: 계정 저장소(가능하면) + 이 브라우저 ---------- */
+  const LKEY = 'skill-dashboard-3d:v1';
+  const blank = () => ({ fav: {}, status: {}, memo: {}, uses: {}, last: {} });
+  function clean(v) {
+    const o = blank();
+    if (!v || typeof v !== 'object') return o;
+    for (const [k, val] of Object.entries(v.fav || {})) if (val) o.fav[k] = true;
+    for (const [k, val] of Object.entries(v.status || {})) if (STATUS[val]) o.status[k] = val;
+    for (const [k, val] of Object.entries(v.memo || {})) if (typeof val === 'string' && val.trim()) o.memo[k] = val.slice(0, 4000);
+    for (const [k, val] of Object.entries(v.uses || {})) { const n = Math.floor(Number(val)); if (n > 0) o.uses[k] = n; }
+    for (const [k, val] of Object.entries(v.last || {})) if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) o.last[k] = val;
+    return o;
+  }
+  let store = blank();
+  try { store = clean(JSON.parse(localStorage.getItem(LKEY) || 'null')); } catch (e) {}
+  const saveLocal = () => { try { localStorage.setItem(LKEY, JSON.stringify(store)); } catch (e) {} };
+
+  const SYNC = { loading: '저장 위치 확인 중', ok: '내 계정에 저장 · 기기 간 동기화', local: '이 브라우저에만 저장', slow: '계정 저장소 연결 지연 · 이 브라우저에 저장 중', err: '계정 저장 실패 · 이 브라우저에는 저장됨' };
+  const setSync = (s) => { $('sync').dataset.s = s; $('sync-t').textContent = SYNC[s] || SYNC.local; };
+
+  let dbRef = null, dirty = false, writing = null, wTimer = null, retried = false;
+  function queueWrite() { if (!dbRef) return; dirty = true; clearTimeout(wTimer); wTimer = setTimeout(flush, 700); }
+  async function flush() {
+    if (!dbRef || !dirty) return;
+    if (writing) { try { await writing; } catch (e) {} }
+    dirty = false;
+    const body = JSON.parse(JSON.stringify({ ...store, v: 1, updated: new Date().toISOString() }));
+    writing = dbRef.set(body);
+    try { await writing; retried = false; setSync('ok'); }
+    catch (e) {
+      const code = e && e.code;
+      if (code === 'unavailable' && !retried) { retried = true; dirty = true; setTimeout(flush, 1200 + Math.random() * 1200); }
+      else if (code === 'invalid_argument' || code === 'not_granted' || code === 'revoked') { dbRef = null; setSync('local'); }
+      else setSync('err');
+    } finally { writing = null; }
+  }
+  function changed(opts) { saveLocal(); queueWrite(); render(opts); }
+
+  async function connect() {
+    const c = window.claude;
+    if (!c || typeof c.use !== 'function') { setSync('local'); return; }
+    setSync('loading');
+    let db = null, user = null;
+    try { [db, user] = await Promise.all([c.use('db'), c.use('user')]); } catch (e) {}
+    let uid = null;
+    try { uid = user ? await user.id() : null; } catch (e) {}
+    if (!db || !uid) { setSync('local'); return; }
+    let ref;
+    try { ref = db.doc('data/users/' + uid + '/skill-dashboard'); } catch (e) { setSync('local'); return; }
+    dbRef = ref;
+    const t = setTimeout(() => setSync('slow'), 10000);
+    ref.onSnapshot((snap) => {
+      if (!snap.metadata.fromCache) { clearTimeout(t); setSync('ok'); }
+      if (dirty || writing) return;
+      if (snap.exists) { store = clean(snap.data()); saveLocal(); render({ keepMemo: true }); }
+    }, () => { clearTimeout(t); dbRef = null; setSync('local'); });
+  }
+
+  /* ---------- 머리말 ---------- */
+  const date = DATA.generated_at || '';
+  $('lead').textContent = `claude.ai에 등록한 스킬 ${skills.length}개를 입체 지도로 훑고, 즐겨찾기·상태·메모로 관리하고, 고른 스킬의 프롬프트를 바로 복사해 쓰는 대시보드예요.${date ? ` 기준일 ${date}.` : ''}`;
+  const ch = DATA.changes || {};
+  if ((ch.added || []).length || (ch.removed || []).length || (ch.updated || []).length) {
+    const box = $('changes'); box.hidden = false;
+    box.append(el('span', null, `${ch.previous_date ? ch.previous_date + ' 대비 ' : '지난 대시보드 대비 '}변경 내역`));
+    const add = (cls, label, list) => { if (!list || !list.length) return; const s = el('span', cls); s.append(el('b', null, `${label} ${list.length}`), document.createTextNode(` · ${list.join(', ')}`)); box.append(s); };
+    add('chg-add', '추가', ch.added); add('chg-upd', '수정', ch.updated); add('chg-del', '삭제', ch.removed);
+  }
+
+  /* ---------- 입체 지도 ---------- */
+  const counts = cats.map((c) => [c, skills.filter((s) => s.category === c).length]);
+  const max = Math.max(1, ...counts.map((c) => c[1]));
+  const city = $('city'), stage = $('stage'), tip = $('tip');
+  const cols = Math.min(4, Math.max(1, counts.length)), rows = Math.max(1, Math.ceil(counts.length / cols));
+  city.style.setProperty('--cols', cols); city.style.setProperty('--rows', rows);
+  const towers = counts.map(([c, n], i) => {
+    const t = el('div', 'tw'); t.tabIndex = 0; t.setAttribute('role', 'button');
+    t.setAttribute('aria-label', `${c} ${n}개. 누르면 이 카테고리만 보기`);
+    t.style.setProperty('--c0', colorOf(c)); t.style.setProperty('--r', String(n / max));
+    t.style.left = `calc(var(--cell) * ${(i % cols) + 0.25})`; t.style.top = `calc(var(--cell) * ${Math.floor(i / cols) + 0.25})`;
+    ['f f-n', 'f f-e', 'f f-s', 'f f-w', 'f f-top'].forEach((k) => t.append(el('div', k)));
+    const lab = el('div', 'lab'); lab.append(el('b', null, String(n)), el('span', null, c)); t.append(lab);
+    const pick = () => { state.cat = state.cat === c ? '' : c; render(); };
+    t.addEventListener('click', pick);
+    t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    t.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') showTip(c, n, e); });
+    t.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') moveTip(e); });
+    t.addEventListener('pointerleave', () => { tip.hidden = true; });
+    city.append(t);
+    return [c, t];
+  });
+  function showTip(c, n, e) {
+    tip.replaceChildren();
+    tip.append(el('b', null, `${c} · ${n}개`));
+    const ul = el('ul');
+    skills.filter((s) => s.category === c).slice(0, 4).forEach((s) => ul.append(el('li', null, s.ko_name || s.name)));
+    if (n > 4) ul.append(el('li', null, `외 ${n - 4}개`));
+    tip.append(ul); tip.hidden = false; moveTip(e);
+  }
+  function moveTip(e) {
+    const r = stage.getBoundingClientRect();
+    let x = e.clientX - r.left + 14, y = e.clientY - r.top + 14;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    if (x + w > r.width - 8) x = e.clientX - r.left - w - 14;
+    if (y + h > r.height - 8) y = e.clientY - r.top - h - 14;
+    tip.style.left = Math.max(8, x) + 'px'; tip.style.top = Math.max(8, y) + 'px';
+  }
+  if (!reduce) {
+    let raf = 0;
+    stage.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const r = stage.getBoundingClientRect();
+        const dx = (e.clientX - r.left) / r.width - 0.5, dy = (e.clientY - r.top) / r.height - 0.5;
+        stage.style.setProperty('--rz', `${(-36 + dx * 14).toFixed(2)}deg`);
+        stage.style.setProperty('--rx', `${(57 - dy * 8).toFixed(2)}deg`);
+      });
+    });
+    stage.addEventListener('pointerleave', () => { stage.style.removeProperty('--rz'); stage.style.removeProperty('--rx'); });
+  }
+
+  /* ---------- 관리 수치 ---------- */
+  const tally = () => {
+    const live = new Set(skills.map((s) => s.name));
+    const n = (o, v) => Object.entries(o).filter(([k, x]) => live.has(k) && (v ? x === v : x)).length;
+    return { fav: n(store.fav), active: n(store.status, 'active'), check: n(store.status, 'check'), archive: n(store.status, 'archive'),
+      copies: Object.entries(store.uses).filter(([k]) => live.has(k)).reduce((a, [, x]) => a + x, 0) };
+  };
+  function drawKpis() {
+    const t = tally(), box = $('kpis'); box.replaceChildren();
+    const prompts = skills.reduce((n, s) => n + 1 + (s.situations || []).length, 0);
+    const kpi = (view, mark, label, num, sub) => {
+      const b = el('button', 'kpi'); b.type = 'button'; b.setAttribute('aria-pressed', String(state.view === view && view !== 'all'));
+      const l = el('span', 'kpi-label'); if (mark) l.append(el('span', 'mark', mark)); l.append(document.createTextNode(label));
+      b.append(l, el('span', 'kpi-num', num), el('span', 'kpi-sub', sub));
+      b.addEventListener('click', () => { state.view = state.view === view ? 'all' : view; render(); $('find-h').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); });
+      box.append(b);
+    };
+    kpi('all', '', '등록 스킬', String(skills.length), `카테고리 ${cats.length}개 · 복사용 프롬프트 ${prompts}개`);
+    kpi('fav', '★', '즐겨찾기', String(t.fav), t.fav ? '눌러서 즐겨찾기만 보기' : '카드의 ☆를 눌러 추가해요');
+    kpi('active', '●', '사용 중', String(t.active), `프롬프트 복사 ${t.copies}회`);
+    kpi('check', '▲', '점검 필요', String(t.check), `보관 ${t.archive}개`);
+    const rb = $('recent'); rb.replaceChildren();
+    const recent = skills.filter((s) => store.last[s.name]).sort((a, b) => store.last[b.name].localeCompare(store.last[a.name]) || (store.uses[b.name] || 0) - (store.uses[a.name] || 0)).slice(0, 6);
+    if (!recent.length) rb.append(el('p', 'hint', '프롬프트를 복사하면 최근 쓴 스킬이 여기에 쌓여요. 누르면 바로 열려요.'));
+    recent.forEach((s) => { const b = el('button', 'key'); b.type = 'button'; const d = el('span', 'dot'); d.style.background = colorOf(s.category);
+      b.append(d, el('span', 't', s.ko_name || s.name), el('span', 'n', String(store.uses[s.name] || 0))); b.title = `${s.name} · 마지막 ${store.last[s.name]}`;
+      b.addEventListener('click', () => { state.q = ''; state.cat = ''; state.view = 'all'; $('q').value = ''; select(s.name, true); }); rb.append(b); });
+  }
+
+  /* ---------- 필터·정렬 ---------- */
+  $('q').addEventListener('input', (e) => { state.q = e.target.value.trim().toLowerCase(); render(); });
+  $('sort').addEventListener('change', (e) => { state.sort = e.target.value; render(); });
+  const hay = (s) => [s.name, s.ko_name, s.summary, s.category, s.inputs, s.outputs, (s.triggers || []).join(' '), s.prompt, store.memo[s.name] || ''].join(' ').toLowerCase();
+  function inView(s) {
+    switch (state.view) {
+      case 'fav': return !!store.fav[s.name];
+      case 'active': case 'check': case 'archive': return store.status[s.name] === state.view;
+      case 'memo': return !!store.memo[s.name];
+      default: return true;
+    }
+  }
+  function visible() {
+    const list = skills.filter((s) => (!state.cat || s.category === state.cat) && inView(s) && (!state.q || hay(s).includes(state.q)));
+    const ko = (s) => s.ko_name || s.name;
+    if (state.sort === 'name') list.sort((a, b) => ko(a).localeCompare(ko(b), 'ko'));
+    else if (state.sort === 'uses') list.sort((a, b) => (store.uses[b.name] || 0) - (store.uses[a.name] || 0) || ko(a).localeCompare(ko(b), 'ko'));
+    else if (state.sort === 'recent') list.sort((a, b) => (store.last[b.name] || '').localeCompare(store.last[a.name] || '') || ko(a).localeCompare(ko(b), 'ko'));
+    return list;
+  }
+  function drawViews() {
+    const box = $('views'); box.replaceChildren(); const t = tally();
+    const num = { all: skills.length, fav: t.fav, active: t.active, check: t.check, archive: t.archive, memo: Object.keys(store.memo).filter((k) => skills.some((s) => s.name === k)).length };
+    VIEWS.forEach(([v, label]) => {
+      const b = el('button', 'key'); b.type = 'button'; b.setAttribute('aria-pressed', String(state.view === v));
+      b.append(document.createTextNode(label), el('span', 'n', String(num[v])));
+      b.addEventListener('click', () => { state.view = v; render(); });
+      box.append(b);
+    });
+  }
+  function drawChips() {
+    const box = $('chips'); box.replaceChildren();
+    const mk = (label, value, n) => {
+      const b = el('button', 'key'); b.type = 'button'; b.setAttribute('aria-pressed', String(state.cat === value));
+      if (value) { const d = el('span', 'dot'); d.style.background = colorOf(value); b.append(d); }
+      b.append(document.createTextNode(label), el('span', 'n', String(n)));
+      b.addEventListener('click', () => { state.cat = state.cat === value ? '' : value; render(); });
+      box.append(b);
+    };
+    mk('모든 카테고리', '', skills.length); counts.forEach(([c, n]) => mk(c, c, n));
+  }
+
+  /* ---------- 카드 ---------- */
+  function statusPill(v) { const p = el('span', 'pill'); p.dataset.v = v; p.append(el('span', null, STATUS[v][1]), document.createTextNode(STATUS[v][0])); return p; }
+  function toggleFav(name) { if (store.fav[name]) delete store.fav[name]; else store.fav[name] = true; changed({ keepMemo: true }); }
+  function drawGrid(list) {
+    const box = $('grid'); box.replaceChildren();
+    if (!list.length) {
+      const msg = state.view !== 'all' && !state.q && !state.cat ? '아직 이 보기에 넣은 스킬이 없어요. 스킬을 고른 뒤 상세 패널에서 즐겨찾기나 상태를 정해 보세요.' : '조건에 맞는 스킬이 없어요. 검색어를 줄이거나 카테고리·보기 선택을 풀어 보세요.';
+      box.append(el('div', 'empty', msg)); return;
+    }
+    list.forEach((s) => {
+      const st = store.status[s.name];
+      const c = el('article', 'card' + (s.name === state.sel ? ' sel' : '') + (st === 'archive' ? ' archived' : ''));
+      c.style.setProperty('--cat', colorOf(s.category));
+      const hit = el('button', 'hit'); hit.type = 'button'; hit.setAttribute('aria-label', `${s.ko_name || s.name} 상세 보기`);
+      hit.setAttribute('aria-current', String(s.name === state.sel));
+      hit.addEventListener('click', () => select(s.name, true));
+      const top = el('div', 'c-top');
+      const cat = el('span', 'c-cat'); const d = el('span', 'dot'); d.style.background = colorOf(s.category); cat.append(d, document.createTextNode(s.category || ''));
+      const star = el('button', 'star', store.fav[s.name] ? '★' : '☆'); star.type = 'button';
+      star.setAttribute('aria-pressed', String(!!store.fav[s.name])); star.setAttribute('aria-label', `${s.ko_name || s.name} 즐겨찾기`);
+      star.addEventListener('click', () => toggleFav(s.name));
+      top.append(cat, star);
+      const foot = el('div', 'c-foot');
+      if (st) foot.append(statusPill(st));
+      (s.formats || []).slice(0, 2).forEach((f) => foot.append(el('span', 'fmt', f)));
+      if (store.memo[s.name]) foot.append(el('span', 'memo-flag', '메모'));
+      if (store.uses[s.name]) foot.append(el('span', 'uses-n', `복사 ${store.uses[s.name]}`));
+      c.append(hit, top, el('span', 'c-ko', s.ko_name || s.name), el('span', 'c-name', s.name), el('span', 'c-sum', s.summary || ''), foot);
+      if (!reduce) {
+        c.addEventListener('pointermove', (e) => {
+          if (e.pointerType !== 'mouse') return;
+          const r = c.getBoundingClientRect();
+          c.style.setProperty('--ty', `${(((e.clientX - r.left) / r.width) - 0.5) * 9}deg`);
+          c.style.setProperty('--tx', `${(0.5 - ((e.clientY - r.top) / r.height)) * 9}deg`);
+        });
+        c.addEventListener('pointerleave', () => { c.style.removeProperty('--tx'); c.style.removeProperty('--ty'); });
+      }
+      box.append(c);
+    });
+  }
+
+  /* ---------- 상세 ---------- */
+  async function copy(text, btn, pre, name) {
+    const label = btn.textContent; let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; btn.textContent = '복사됨'; }
+    catch (e) { const r = document.createRange(); r.selectNodeContents(pre); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); btn.textContent = 'Ctrl+C'; }
+    setTimeout(() => { btn.textContent = label; }, 1500);
+    if (ok && name) {
+      store.uses[name] = (store.uses[name] || 0) + 1; store.last[name] = today();
+      saveLocal(); queueWrite(); drawKpis(); drawViews(); drawGrid(visible()); usesLine(name);
+    }
+  }
+  function promptBox(title, text, name) {
+    const box = el('div', 'prompt');
+    if (title) box.append(el('p', 'prompt-title', title));
+    const pre = el('pre', 'pre', text);
+    const btn = el('button', 'copy', '복사'); btn.type = 'button';
+    btn.addEventListener('click', () => copy(text, btn, pre, name));
+    box.append(pre, btn);
+    return box;
+  }
+  function usesLine(name) {
+    const p = $('d-uses'); if (!p) return;
+    const n = store.uses[name] || 0;
+    p.textContent = n ? `프롬프트 복사 ${n}회 · 마지막 ${store.last[name] || '-'}` : '아직 이 대시보드에서 복사한 적이 없어요.';
+  }
+  let memoTimer = null;
+  function drawDetail(list, opts) {
+    const box = $('detail');
+    const s = skills.find((x) => x.name === state.sel) || list[0];
+    const memoEl = $('memo');
+    if (opts && opts.keepMemo && memoEl && document.activeElement === memoEl && s && memoEl.dataset.name === s.name) {
+      // 메모를 쓰는 중에는 패널을 다시 그리지 않고 관리 버튼만 맞춘다
+      box.querySelectorAll('[data-fav]').forEach((b) => { const on = !!store.fav[s.name]; b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '★ 즐겨찾기됨' : '☆ 즐겨찾기'; });
+      box.querySelectorAll('.st-key').forEach((b) => b.setAttribute('aria-pressed', String(store.status[s.name] === b.dataset.v)));
+      usesLine(s.name); return;
+    }
+    box.replaceChildren();
+    const bar = el('div', 'sheet-close'); const cb = el('button', 'close-btn', '닫기'); cb.type = 'button'; cb.addEventListener('click', closeSheet); bar.append(cb); box.append(bar);
+    if (!s) { box.append(el('div', 'empty', '스킬을 고르면 사용법과 관리 메뉴가 여기에 나와요.')); return; }
+    box.style.setProperty('--cat', colorOf(s.category));
+    const tags = el('p', 'd-tags'); const d = el('span', 'dot'); d.style.background = colorOf(s.category);
+    tags.append(d, document.createTextNode(s.category || ''));
+    if ((s.formats || []).length) tags.append(document.createTextNode(` · ${s.formats.join(', ')}`));
+    const head = el('div'); head.append(tags, el('h3', 'd-ko', s.ko_name || s.name), el('p', 'd-name', s.name));
+    box.append(head);
+
+    const m = el('div', 'manage');
+    const r1 = el('div', 'manage-row');
+    const fav = el('button', 'key fav', store.fav[s.name] ? '★ 즐겨찾기됨' : '☆ 즐겨찾기'); fav.type = 'button'; fav.dataset.fav = '1';
+    fav.setAttribute('aria-pressed', String(!!store.fav[s.name]));
+    fav.addEventListener('click', () => toggleFav(s.name));
+    r1.append(fav);
+    const r2 = el('div', 'manage-row'); r2.setAttribute('role', 'group'); r2.setAttribute('aria-label', '상태');
+    Object.entries(STATUS).forEach(([v, [label, mark]]) => {
+      const b = el('button', 'key st-key', `${mark} ${label}`); b.type = 'button'; b.dataset.v = v;
+      b.setAttribute('aria-pressed', String(store.status[s.name] === v));
+      b.addEventListener('click', () => { if (store.status[s.name] === v) delete store.status[s.name]; else store.status[s.name] = v; changed({ keepMemo: true }); });
+      r2.append(b);
+    });
+    const uses = el('p', 'uses'); uses.id = 'd-uses';
+    m.append(r1, r2, uses); box.append(m);
+    box.append(el('p', 'd-sum', s.summary || ''));
+    box.append(el('p', 'label', '기본 프롬프트'), promptBox('', s.prompt || '', s.name));
+    if ((s.triggers || []).length) {
+      box.append(el('p', 'label', '이렇게 말하면 자동으로 불러와요'));
+      const t = el('div', 'tchips'); s.triggers.forEach((x) => t.append(el('span', 'tchip', x))); box.append(t);
+    }
+    const facts = el('dl', 'facts');
+    [['입력 자료', s.inputs], ['산출물', s.outputs], ['부속 파일', s.files != null ? `${s.files}개` : '']].forEach(([k, v]) => { if (v) facts.append(el('dt', null, k), el('dd', null, v)); });
+    if (facts.childNodes.length) box.append(facts);
+    if ((s.situations || []).length) { box.append(el('p', 'label', '상황별 프롬프트')); s.situations.forEach((x) => box.append(promptBox(x.title, x.prompt, s.name))); }
+    if ((s.tips || []).length) { box.append(el('p', 'label', '사용 팁')); const ul = el('ul', 'tips'); s.tips.forEach((x) => ul.append(el('li', null, x))); box.append(ul); }
+    const names = new Set(skills.map((x) => x.name));
+    const rel = (s.related || []).filter((x) => names.has(x) && x !== s.name);
+    if (rel.length) {
+      box.append(el('p', 'label', '함께 쓰면 좋은 스킬'));
+      const r = el('div', 'tchips');
+      rel.forEach((x) => { const t = skills.find((k) => k.name === x); const b = el('button', 'key rel', t && t.ko_name ? `${t.ko_name}` : x); b.type = 'button'; b.title = x;
+        b.addEventListener('click', () => { state.q = ''; state.cat = ''; state.view = 'all'; $('q').value = ''; select(x, false); box.scrollTop = 0; }); r.append(b); });
+      box.append(r);
+    }
+    box.append(el('p', 'label', '내 메모'));
+    const memo = el('textarea', 'memo'); memo.id = 'memo'; memo.dataset.name = s.name; memo.value = store.memo[s.name] || '';
+    memo.placeholder = '이 스킬을 쓸 때 기억할 점, 자주 바꾸는 입력값 등을 적어 두세요.'; memo.setAttribute('aria-label', '내 메모');
+    memo.addEventListener('input', () => {
+      const v = memo.value; if (v.trim()) store.memo[s.name] = v.slice(0, 4000); else delete store.memo[s.name];
+      saveLocal(); clearTimeout(memoTimer); memoTimer = setTimeout(() => { queueWrite(); }, 500);
+    });
+    memo.addEventListener('blur', () => { drawGrid(visible()); drawViews(); });
+    box.append(memo, el('p', 'hint', '즐겨찾기·상태·메모·복사 횟수는 나에게만 보여요.'));
+    usesLine(s.name);
+    if (!narrow() && !reduce) { box.classList.remove('flip'); void box.offsetWidth; box.classList.add('flip'); }
+  }
+
+  /* ---------- 휴대폰 시트 ---------- */
+  let lastFocus = null;
+  function openSheet() { if (!narrow()) return; lastFocus = document.activeElement; $('detail').classList.add('open'); $('scrim').hidden = false; $('detail').scrollTop = 0; $('detail').focus({ preventScroll: true }); }
+  function closeSheet() { $('detail').classList.remove('open'); $('scrim').hidden = true; if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true }); }
+  $('scrim').addEventListener('click', closeSheet);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('detail').classList.contains('open')) closeSheet(); });
+  function select(name, fromCard) { state.sel = name; render(); if (fromCard) openSheet(); else if (narrow()) openSheet(); }
+
+  /* ---------- 그리기 ---------- */
+  function render(opts) {
+    const list = visible();
+    if (!list.some((s) => s.name === state.sel) && list.length && !narrow()) state.sel = list[0].name;
+    towers.forEach(([c, t]) => { t.classList.toggle('dim', !!state.cat && state.cat !== c); t.classList.toggle('on', state.cat === c); });
+    drawKpis(); drawViews(); drawChips(); drawGrid(list); drawDetail(list, opts);
+    const filtered = state.q || state.cat || state.view !== 'all';
+    $('count').textContent = filtered ? `${list.length}개가 조건에 맞아요.` : `전체 ${skills.length}개 스킬. 카드를 누르면 프롬프트와 관리 메뉴가 열려요.`;
+  }
+
+  /* ---------- 바닥글 ---------- */
+  const foot = $('foot');
+  const p1 = el('p'); p1.append(document.createTextNode('스킬을 추가하거나 지운 뒤에는 이 파일을 첨부하고 Claude에게 '), el('code', null, '스킬 대시보드 갱신해줘'), document.createTextNode('라고 하세요. 바뀐 스킬만 다시 정리해요. 같은 링크(아티팩트)나 같은 브라우저로 열면 즐겨찾기·상태·메모가 그대로 이어져요.'));
+  const p2 = el('p', null, '스킬을 켜고 끄거나 지우는 일은 claude.ai 설정의 기능(Skills) 메뉴에서 해요. 여기서 정하는 즐겨찾기·상태·메모는 사용 관리를 위한 표시예요.');
+  const p3 = el('p', null, `만든 도구: skill-dashboard-maker${DATA.maker_version ? ' ' + DATA.maker_version : ''} · 3D 디자인 · 스킬 출처: ${DATA.source || 'Claude 등록 스킬'}`);
+  foot.append(p1, p2, p3);
+
+  render();
+  connect();
+})();
+</script>
