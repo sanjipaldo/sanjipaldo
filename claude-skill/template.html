@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>클로드 스킬</title>
+<meta name="description" content="내 Claude 스킬을 블록 도시로 한눈에 보고, 하고 싶은 일로 찾아 프롬프트를 바로 복사하는 대시보드">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#111111">
+<meta property="og:title" content="클로드 스킬">
+<meta property="og:description" content="블록 하나가 스킬 하나. 찾고, 복사하고, 관리하세요.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="__ORIGIN__/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/site.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#find">스킬 찾기로 바로 가기</a>
+
+<header class="hero">
+  <div class="hero-in">
+    <div class="intro">
+      <h1>클로드 스킬</h1>
+      <p class="lead" id="lead"></p>
+      <div class="changes" id="changes" hidden></div>
+      <section class="quick" aria-labelledby="quick-h">
+        <h2 id="quick-h">바로 찾기</h2>
+        <div class="quick-list" id="quick"></div>
+      </section>
+      <section class="recent" aria-labelledby="recent-h">
+        <h2 id="recent-h">최근 쓴 스킬</h2>
+        <div class="recent-list" id="recent"></div>
+      </section>
+    </div>
+    <div class="stage-box">
+      <div class="stage" id="stage" role="group" aria-label="카테고리별 스킬 수를 쌓은 블록 도시. 타워를 누르면 그 카테고리만 보여요">
+        <div class="city" id="city"><div class="plate"><i class="plate-t"></i><i class="plate-s"></i><i class="plate-w"></i></div></div>
+        <div class="tip" id="tip" hidden></div>
+      </div>
+    </div>
+    <div class="kpis" id="kpis" role="group" aria-label="관리 현황"></div>
+  </div>
+</header>
+
+<main class="finder" id="find" aria-labelledby="find-h">
+  <div class="find-head">
+    <h2 id="find-h">어떤 일을 할까요?</h2>
+    <p class="count" id="count" role="status"></p>
+  </div>
+  <div class="controls">
+    <input class="search" id="q" name="q" type="search" autocomplete="off" placeholder="하고 싶은 일로 검색 (예: 엑셀, 브리핑, 위젯)" aria-label="스킬 검색">
+    <label class="sort-l">정렬
+      <select class="sort" id="sort" name="sort">
+        <option value="cat">카테고리순</option>
+        <option value="name">이름순</option>
+        <option value="uses">많이 복사한 순</option>
+        <option value="recent">최근 쓴 순</option>
+      </select>
+    </label>
+  </div>
+  <div class="tabs" id="views" role="group" aria-label="관리 보기"></div>
+  <div class="chips" id="chips" role="group" aria-label="카테고리"></div>
+  <div class="split">
+    <div class="grid" id="grid" role="group" aria-label="스킬 목록"></div>
+    <div class="scrim" id="scrim" hidden></div>
+    <article class="detail" id="detail" tabindex="-1" aria-label="스킬 상세"></article>
+  </div>
+</main>
+
+<section class="routine" aria-labelledby="routine-h">
+  <div class="in">
+    <h2 id="routine-h">스킬을 매일 쓰는 다섯 단계</h2>
+    <ol id="routine"></ol>
+  </div>
+</section>
+
+<footer class="foot">
+  <div class="in">
+    <div class="foot-t" id="foot"></div>
+    <div class="backup">
+      <h2>내 기록 옮기기</h2>
+      <p>즐겨찾기, 상태, 메모는 지금 쓰는 브라우저에만 저장돼요. 다른 기기에서 이어 쓰려면 파일로 내보낸 뒤 그 기기에서 불러오세요.</p>
+      <div class="backup-b">
+        <button type="button" id="export">기록 내보내기</button>
+        <button type="button" id="import">기록 불러오기</button>
+        <input type="file" id="import-f" accept="application/json,.json" hidden aria-label="기록 파일">
+      </div>
+      <p class="msg" id="backup-msg" role="status"></p>
+    </div>
+  </div>
+</footer>
+
+<script type="application/json" id="skill-data">__SKILL_DATA__</script>
+<script src="app.js"></script>
+</body>
+</html>
