@@ -9,11 +9,11 @@ export async function POST(request) {
     if (!b || typeof b.token !== 'string' || b.token.length > 100 || typeof b.password !== 'string' || b.password.length > 200) return json({ error: 'bad' }, 400);
     const pw = b.password.trim();
     if ([...pw].length < 8) return json({ error: 'short' }, 400);
-    const now = Math.floor(Date.now() / 1000);
+    const version = Date.now(), now = Math.floor(version / 1000);
     const [used] = await sql(["DELETE FROM settings WHERE k='setup' AND v LIKE ? AND CAST(substr(v,66) AS INTEGER) > CAST(? AS INTEGER)", `${sha(b.token)}:%`, now]);
     if (!used.changed) return json({ error: 'link' }, 403);
     await sql(["INSERT INTO settings(k,v) VALUES('password',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", await hashPassword(pw)],
-      ["INSERT INTO settings(k,v) VALUES('version',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", now], ['DELETE FROM tries']);
-    return json({ ok: true }, 200, { 'Set-Cookie': await makeCookie(now) });
+      ["INSERT INTO settings(k,v) VALUES('version',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", version], ['DELETE FROM tries']);
+    return json({ ok: true }, 200, { 'Set-Cookie': await makeCookie(version) });
   } catch (e) { return fail(e); }
 }

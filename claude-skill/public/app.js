@@ -390,5 +390,22 @@
     } catch (x) { msg('클로드 스킬에서 내보낸 기록 파일이 아니에요. 다른 파일을 골라 주세요.'); }
   });
 
-  render(); loadUsage();
+  /* ---------- 기록 열쇠 ---------- */
+  const keyB = $('key-make'), keySay = (x) => { $('key-msg').textContent = x; };
+  let key = '', sure = false;
+  const ask = async (method) => {
+    const r = await fetch('/api/key', method === 'POST' ? { method, headers: { 'Content-Type': 'application/json' }, body: '{}' } : {});
+    if (r.status === 401) { location.replace('/login'); throw new Error(); } if (!r.ok) throw new Error(); return r.json();
+  };
+  keyB.addEventListener('click', async () => {
+    if (key) { try { await navigator.clipboard.writeText(key); keySay('복사했어요. 이제 Claude가 띄운 입력 칸에 붙여 넣으세요.'); } catch (e) { $('key-v').select(); keySay('칸을 길게 눌러 복사해 주세요.'); } return; }
+    keyB.disabled = true;
+    try {
+      if (!sure && (await ask('GET')).exists) { sure = true; keyB.textContent = '그래도 새로 만들기'; keySay('이미 만든 열쇠가 있어요. 새로 만들면 전에 연결한 작업방은 끊겨요.'); }
+      else { key = (await ask('POST')).key; $('key-v').value = key; $('key-v').hidden = false; keyB.textContent = '열쇠 복사'; keySay('이 열쇠는 지금만 보여요. 화면을 닫기 전에 복사해 주세요.'); }
+    } catch (e) { keySay('지금은 만들지 못했어요. 잠시 뒤 다시 눌러 주세요.'); }
+    keyB.disabled = false;
+  });
+
+  render(); loadUsage().then(() => { if (location.hash === '#key') $('key').scrollIntoView(); });
 })();

@@ -1,8 +1,5 @@
 import { fail, json, readBody, sql } from '../lib/db.js';
-import { clearCookie, readSession } from '../lib/session.js';
-
-const signedIn = async (request) => { const v = await readSession(request); if (!v) return false; const [r] = await sql(["SELECT v FROM settings WHERE k='version'"]); return r.length > 0 && r[0].v === v; };
-const locked = () => json({ error: 'login' }, 401, { 'Set-Cookie': clearCookie });
+import { locked, signedIn } from '../lib/gate.js';
 
 export async function GET(request) {
   try {

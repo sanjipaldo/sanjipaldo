@@ -17,7 +17,7 @@
     $('go').disabled = true; say('확인하고 있어요.');
     try {
       const r = await fetch(setup ? '/api/setup' : '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(setup ? { token, password } : { password }) });
-      if (r.ok) { location.replace('/'); return; }
+      if (r.ok) { location.replace(setup ? '/' : `/${location.hash}`); return; }
       const d = await r.json().catch(() => ({})); say(ERR[d.error] || '지금은 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요.'); if (!setup) $('pw').select();
     } catch (x) { say('인터넷 연결을 확인하고 다시 눌러 주세요.'); }
     $('go').disabled = false;

@@ -1,7 +1,7 @@
 import { readSession } from './lib/session.js';
 
 // 로그인 화면과 링크 미리보기에 필요한 파일만 열어 두고, 나머지는 모두 비밀번호를 거친다
-const OPEN = /^\/(?:login(?:\.html|\.js|\.css)?|setup|api\/(?:login|setup)|fonts\/[\w.-]+|icon\.svg|apple-touch-icon\.png|og\.png|favicon\.ico)$/;
+const OPEN = /^\/(?:login(?:\.html|\.js|\.css)?|setup|api\/(?:login|setup|record)|fonts\/[\w.-]+|icon\.svg|apple-touch-icon\.png|og\.png|favicon\.ico)$/;
 
 export default async function middleware(request) {
   const url = new URL(request.url);

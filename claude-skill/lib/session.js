@@ -20,7 +20,7 @@ export const clearCookie = 'cs=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age
 // 맞으면 비밀번호 버전(문자열), 아니면 null
 export async function readSession(request) {
   const raw = (request.headers.get('cookie') || '').split(/;\s*/).find((c) => c.startsWith('cs='));
-  const m = raw && /^(\d{10})\.(\d{1,12})\.([\w-]{43})$/.exec(raw.slice(3));
+  const m = raw && /^(\d{10})\.(\d{1,14})\.([\w-]{43})$/.exec(raw.slice(3));
   if (!m || Number(m[1]) < Date.now() / 1000) return null;
   return same(await sign(`${m[1]}.${m[2]}`), m[3]) ? m[2] : null;
 }
