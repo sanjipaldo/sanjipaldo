@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>클로드 스킬</title>
-<meta name="description" content="내 Claude 스킬을 블록 도시로 한눈에 보고, 하고 싶은 일로 찾아 프롬프트를 바로 복사하는 대시보드">
+<meta name="description" content="내 Claude 스킬을 홈 화면 아이콘처럼 모아 두고, 눌러서 프롬프트를 바로 복사하는 대시보드">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#111111">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)">
 <meta property="og:title" content="클로드 스킬">
-<meta property="og:description" content="블록 하나가 스킬 하나. 찾고, 복사하고, 관리하세요.">
+<meta property="og:description" content="아이콘을 누르면 바로 쓸 프롬프트가 나와요.">
 <meta property="og:type" content="website">
-<meta property="og:image" content="__ORIGIN__/og.png">
+<meta property="og:image" content="__ORIGIN__/og.png?v=2">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -18,56 +19,56 @@
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-<a class="skip" href="#find">스킬 찾기로 바로 가기</a>
+<body class="home">
+<a class="skip" href="#find">스킬 목록으로 바로 가기</a>
 
-<header class="hero">
-  <div class="hero-in">
-    <div class="intro">
-      <h1>클로드 스킬</h1>
-      <p class="lead" id="lead"></p>
-      <div class="changes" id="changes" hidden></div>
-      <section class="quick" aria-labelledby="quick-h">
-        <h2 id="quick-h">바로 찾기</h2>
-        <div class="quick-list" id="quick"></div>
-      </section>
-      <section class="recent" aria-labelledby="recent-h">
-        <h2 id="recent-h">최근 쓴 스킬</h2>
-        <div class="recent-list" id="recent"></div>
-      </section>
-    </div>
-    <div class="stage-box">
-      <div class="stage" id="stage" role="group" aria-label="카테고리별 스킬 수를 쌓은 블록 도시. 타워를 누르면 그 카테고리만 보여요">
-        <div class="city" id="city"><div class="plate"><i class="plate-t"></i><i class="plate-s"></i><i class="plate-w"></i></div></div>
-        <div class="tip" id="tip" hidden></div>
-      </div>
-    </div>
-    <div class="kpis" id="kpis" role="group" aria-label="관리 현황"></div>
+<header class="bar">
+  <div class="in">
+    <a class="brand" id="home" href="./" aria-label="클로드 스킬 첫 화면으로"><img src="icon.svg" width="34" height="34" alt="">클로드 스킬</a>
+    <input class="search" id="q" name="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="스킬 검색 (예: 엑셀)" aria-label="스킬 검색">
   </div>
 </header>
 
-<main class="finder" id="find" aria-labelledby="find-h">
-  <div class="find-head">
-    <h2 id="find-h">어떤 일을 할까요?</h2>
-    <p class="count" id="count" role="status"></p>
+<section class="front" id="front" aria-labelledby="front-h">
+  <div class="in hello">
+    <div>
+      <h1 id="front-h">어떤 일을 맡길까요?</h1>
+      <p class="lead" id="lead"></p>
+      <div class="changes" id="changes" hidden></div>
+    </div>
+    <section class="recent" id="recent-box" aria-labelledby="recent-h" hidden>
+      <h2 id="recent-h">최근 쓴 스킬</h2>
+      <div class="recent-list" id="recent"></div>
+    </section>
   </div>
-  <div class="controls">
-    <input class="search" id="q" name="q" type="search" autocomplete="off" placeholder="하고 싶은 일로 검색 (예: 엑셀, 브리핑, 위젯)" aria-label="스킬 검색">
-    <label class="sort-l">정렬
-      <select class="sort" id="sort" name="sort">
-        <option value="cat">카테고리순</option>
-        <option value="name">이름순</option>
-        <option value="uses">많이 복사한 순</option>
-        <option value="recent">최근 쓴 순</option>
-      </select>
-    </label>
+  <div class="shelves" id="shelves"></div>
+</section>
+
+<main id="find" aria-labelledby="find-h">
+  <div class="banner" id="banner">
+    <div class="in">
+      <div><h2 id="find-h">전체 스킬</h2><p class="count" id="count" role="status"></p></div>
+      <img id="banner-i" width="112" height="112" alt="" hidden>
+    </div>
   </div>
-  <div class="tabs" id="views" role="group" aria-label="관리 보기"></div>
-  <div class="chips" id="chips" role="group" aria-label="카테고리"></div>
-  <div class="split">
-    <div class="grid" id="grid" role="group" aria-label="스킬 목록"></div>
-    <div class="scrim" id="scrim" hidden></div>
-    <article class="detail" id="detail" tabindex="-1" aria-label="스킬 상세"></article>
+  <div class="in finder">
+    <div class="tabs" id="views" role="group" aria-label="관리 보기"></div>
+    <div class="row">
+      <div class="chips" id="chips" role="group" aria-label="카테고리"></div>
+      <label class="sort-l">정렬
+        <select class="sort" id="sort" name="sort">
+          <option value="cat">카테고리순</option>
+          <option value="name">이름순</option>
+          <option value="uses">많이 복사한 순</option>
+          <option value="recent">최근 쓴 순</option>
+        </select>
+      </label>
+    </div>
+    <div class="split">
+      <div class="grid" id="grid" role="group" aria-label="스킬 목록"></div>
+      <div class="scrim" id="scrim" hidden></div>
+      <article class="detail" id="detail" tabindex="-1" aria-label="스킬 상세"></article>
+    </div>
   </div>
 </main>
 

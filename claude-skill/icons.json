@@ -1,0 +1,13 @@
+{
+ "skills": {
+  "pdf": "1f4d5", "docs": "1f4dd", "google-workspace": "1f5c2", "docx": "1f4d8", "pptx": "1f4ca",
+  "skill-creator": "1f6e0", "deep-research": "1f50e",
+  "iphone-widget-builder": "1f4f1", "android-widget-builder": "1f4f2", "web-design-guidelines": "2705", "artifact-emulator": "1f5bc",
+  "computer-use": "1f5a5", "chrome-browser": "1f310", "import-memory": "1f9e0", "agent-browser": "1f916",
+  "startup-hook-skill": "1f680", "morning": "1f305", "built-in-browser": "1f9ed", "xlsx": "1f4d7"
+ },
+ "categories": {
+  "문서·보고서": "1f4cb", "콘텐츠·마케팅": "1f4e3", "교육·강의": "1f393", "책·출판": "1f4da",
+  "기획·분석": "1f4a1", "영상·디자인": "1f3a8", "데이터·자동화": "2699", "기타": "1f4e6"
+ }
+}
