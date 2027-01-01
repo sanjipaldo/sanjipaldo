@@ -1,4 +1,5 @@
 import { fail, json, readBody, sql } from '../lib/db.js';
+import { isSkill } from '../lib/commands.js';
 import { locked, signedIn } from '../lib/gate.js';
 
 export async function GET(request) {
@@ -8,7 +9,7 @@ export async function GET(request) {
     const all = new Map(projects.map((p) => [p.room, { ...p, auto: p.auto !== '0', seen: false, uses: [] }]));
     const of = (id) => { if (!all.has(id)) all.set(id, { room: id, name: null, kind: null, url: null, auto: true, seen: false, uses: [] }); return all.get(id); };
     rooms.forEach((r) => Object.assign(of(r.id), { seen: true, repo: r.repo, first: r.first, last: r.last }));
-    uses.forEach(({ room, ...u }) => of(room).uses.push(u));
+    uses.filter(isSkill).forEach(({ room, ...u }) => of(room).uses.push(u));
     return json({ projects: [...all.values()] });
   } catch (e) { return fail(e); }
 }

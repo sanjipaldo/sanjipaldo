@@ -131,7 +131,7 @@
     if (!on.length) out.push(el('p', 'w-note', '아직 기록이 없어요. 작업방에서 스킬을 쓰면 여기에 쌓여요.'));
     if (off.length) {
       const d = el('details', 'w-off'), ul = el('ul'); d.append(el('summary', null, `기록이 없는 작업방 ${off.length}곳`));
-      off.forEach((p) => { const li = el('li', null, p.name); li.append(el('span', null, !p.auto ? '자동 기록이 연결되지 않은 작업방이에요' : p.seen ? '확인해 보니 쓴 스킬이 없었어요' : '다음에 작업방을 열면 지난 기록까지 올라와요')); ul.append(li); });
+      off.forEach((p) => { const li = el('li', null, p.name); li.append(el('span', null, !p.auto ? '자동 기록이 연결되지 않은 작업방이에요' : p.seen ? '확인해 보니 쓴 스킬이 없었어요' : '아직 기록이 없어요. 예전 작업방은 기록기를 한 번 설치해야 할 수 있어요')); ul.append(li); });
       d.append(ul); out.push(d);
     }
     box.replaceChildren(...out);
@@ -285,7 +285,7 @@
       if (store.uses[s.name]) foot.append(el('span', 'use', `복사 ${store.uses[s.name]}`));
       c.append(hit, top, el('h3', 'c-ko', ko(s)), el('p', 'c-name', s.name), el('p', 'c-sum', s.summary || ''), foot);
       return c;
-    }) : [el('p', 'empty', state.view === 'used' && !state.q && !state.cat ? '이 목록의 스킬 가운데 프로젝트에 쓴 기록이 아직 없어요. 작업방을 열면 기록이 올라와요.' : state.view !== 'all' && !state.q && !state.cat ? '아직 여기에 넣은 스킬이 없어요. 스킬을 고른 뒤 즐겨찾기나 상태를 정해 보세요.' : '맞는 스킬이 없어요. 검색어를 줄이거나 카테고리 선택을 풀어 보세요.')]));
+    }) : [el('p', 'empty', state.view === 'used' && !state.q && !state.cat ? '이 목록의 스킬 가운데 프로젝트에 쓴 기록이 아직 없어요. 기록기가 설치된 작업방에서 스킬을 쓰면 여기에 나와요.' : state.view !== 'all' && !state.q && !state.cat ? '아직 여기에 넣은 스킬이 없어요. 스킬을 고른 뒤 즐겨찾기나 상태를 정해 보세요.' : '맞는 스킬이 없어요. 검색어를 줄이거나 카테고리 선택을 풀어 보세요.')]));
     if (back) { const c = [...$('grid').children].find((x) => x.dataset.name === back[1]), n = c && c.querySelector(`.${back[0]}`); if (n) n.focus({ preventScroll: true }); }
   }
 
