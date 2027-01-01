@@ -70,6 +70,8 @@
     '21st-design-sync': ['디자인 테마 공유', '프로젝트의 색과 디자인을 테마로 정리해 21st.dev에 공개해요.'],
     '21st-video': ['홍보 영상 제작기', '프로젝트를 소개하는 출시 영상이나 시연 영상을 만들고 고쳐요.'],
     'hairline-create': ['움직이는 선 그림 제작기', '마우스나 손가락에 반응하는 입체 선 그림을 새로 그려요.'],
+    'craft-anything': ['프로그램 구조 분석 도구', '다른 프로그램이 어떻게 움직이는지 살펴보고, 배운 것으로 직접 만들 때 써요.'],
+    'artifact-capabilities': ['공유 페이지 기능 안내서', 'Claude가 만드는 페이지에 저장이나 파일 올리기 같은 기능을 넣을 때 보는 안내서예요.'],
     'hairline-adopt': ['로고를 선 그림으로', '가진 아이콘이나 로고를 움직이는 입체 선 그림으로 다시 만들어요.']
   };
   const HOW = { skill: 'Claude가 스킬을 불러옴', slash: '명령으로 직접 부름', script: '스킬에 든 프로그램을 실행', cli: '브라우저를 자동으로 조작' };
@@ -132,8 +134,8 @@
     row.replaceChildren(f); n.focus();
   }
   function drawWork() {
-    const box = $('work-list'), on = projects.filter((p) => p.groups.length), off = projects.filter((p) => !p.groups.length), used = on.filter((p) => p.total);
-    $('work-count').textContent = `프로젝트 ${projects.length}곳 중 ${used.length}곳에서 사용`;
+    const box = $('work-list'), on = projects.filter((p) => p.groups.length), quiet = projects.filter((p) => p.seen && !p.groups.length), wait = projects.filter((p) => !p.seen), used = on.filter((p) => p.total);
+    $('work-count').textContent = `프로젝트 ${projects.length}곳 중 ${used.length}곳에서 사용, ${projects.length - wait.length}곳 연결됨`;
     const rows = on.map((p) => {
       const row = el('article', 'w-row'), head = el('div', 'w-name'), chipsBox = el('div', 'chips'), about = el('p', 'w-about'), u = siteOf(p);
       about.hidden = true; about.setAttribute('role', 'status');
@@ -142,7 +144,7 @@
         about.hidden = !open; about.replaceChildren(...(open ? [el('b', null, `${title(name)} (${name})`), document.createTextNode(EXTRA[name][1])] : []));
       };
       const meta = el('p', 'w-note'); if (p.kind) meta.append(document.createTextNode(p.kind)); if (u) { if (p.kind) meta.append(document.createTextNode(', ')); meta.append(link(u)); }
-      head.append(el('h3', null, p.name), meta, btn('w-edit', p.named ? '이름 고치기' : '이름 정하기', () => nameForm(p, row)));
+      head.append(el('h3', null, p.name), meta, el('p', p.seen ? 'w-link on' : 'w-link', p.seen ? '연결됨' : '아직 연결 전'), btn('w-edit', p.named ? '이름 고치기' : '이름 정하기', () => nameForm(p, row)));
       p.groups.forEach((g) => {
         const s = byName.get(g.name), c = s ? btn('chip', null, () => { jump(g.name); toFinder(); }) : EXTRA[g.name] ? btn('chip', null, () => explain(g.name, c)) : el('span', 'chip still');
         if (!s && EXTRA[g.name]) c.setAttribute('aria-expanded', 'false');
@@ -157,12 +159,14 @@
     });
     const out = [...rows];
     if (!on.length) out.push(el('p', 'w-note', '아직 기록이 없어요. 작업방에서 스킬을 쓰면 여기에 쌓여요.'));
-    if (off.length) {
-      const d = el('details', 'w-off'), ul = el('ul'); d.append(el('summary', null, `기록이 없는 작업방 ${off.length}곳`));
-      off.forEach((p) => { const li = el('li', null, p.name); li.append(el('span', null, !p.auto ? '자동 기록이 연결되지 않은 작업방이에요' : p.seen ? '확인해 보니 쓴 스킬이 없었어요' : '아직 기록이 없어요. 예전 작업방은 기록기를 한 번 설치해야 할 수 있어요')); ul.append(li); });
-      if (off.some((p) => p.auto && !p.seen)) d.append(installGuide());
+    const fold = (name, list, say, guide) => {
+      if (!list.length) return;
+      const d = el('details', 'w-off'), ul = el('ul'); d.append(el('summary', null, `${name} ${list.length}곳`)); if (guide) d.append(installGuide());
+      list.forEach((p) => { const li = el('li', null, p.name); li.append(el('span', p.seen ? 'w-link on' : 'w-link', say(p))); ul.append(li); });
       d.append(ul); out.push(d);
-    }
+    };
+    fold('연결됐지만 쓴 스킬이 없는 작업방', quiet, (p) => (day(p.first) ? `연결됨, ${day(p.first)}부터 쓴 스킬 없음` : '연결됨, 아직 쓴 스킬 없음'));
+    fold('아직 연결되지 않은 작업방', wait, (p) => (p.auto ? '설치 글을 한 번 보내면 연결돼요' : '자동 기록이 연결되지 않은 작업방이에요'), wait.some((p) => p.auto));
     box.replaceChildren(...out);
   }
   // 예전 작업방에 한 번 보내면 그 방의 Claude가 기록기를 설치한다
