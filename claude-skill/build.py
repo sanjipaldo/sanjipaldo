@@ -22,8 +22,6 @@ if len(sys.argv) > 1:
     data_file.write_text(json.dumps(json.loads(m.group(1)), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 data = json.loads(data_file.read_text(encoding="utf-8"))
-# 스킬별 아이콘: icons.json 에 없는 새 스킬은 카테고리 아이콘을 쓴다 (파일은 public/icons/코드.webp)
-data["icons"] = json.loads((ROOT / "icons.json").read_text(encoding="utf-8"))
 blob = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
 page = (ROOT / "template.html").read_text(encoding="utf-8").replace("__ORIGIN__", ORIGIN).replace("__SKILL_DATA__", blob)
 (OUT / "index.html").write_text(page, encoding="utf-8")

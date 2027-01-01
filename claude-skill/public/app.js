@@ -4,10 +4,7 @@
   const byName = new Map(skills.map((s) => [s.name, s]));
   const ORDER = ['문서·보고서', '콘텐츠·마케팅', '교육·강의', '책·출판', '기획·분석', '영상·디자인', '데이터·자동화'];
   const cats = DATA.categories || [...new Set(skills.map((s) => s.category))];
-  const tone = (c) => `k${ORDER.includes(c) ? ORDER.indexOf(c) + 1 : 8}`;
-  const ICON = DATA.icons || { skills: {}, categories: {} };
-  const catIcon = (c) => ICON.categories[c] || ICON.categories['기타'];
-  const skillIcon = (s) => ICON.skills[s.name] || catIcon(s.category);
+  const colorOf = (c) => `var(--s${ORDER.includes(c) ? ORDER.indexOf(c) + 1 : 8})`;
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (cls, text, on) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', on); return b; };
@@ -16,15 +13,19 @@
   const VIEWS = [['all', '전체'], ['fav', '★ 즐겨찾기'], ['active', '● 사용 중'], ['check', '▲ 점검 필요'], ['archive', '■ 보관'], ['memo', '메모 있음']];
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const narrow = () => !matchMedia('(min-width: 1000px)').matches;
-  const isHome = () => !state.q && !state.cat && state.view === 'all';
-  // 휴대폰이거나 첫 화면이면 상세를 겹쳐 띄우고, 컴퓨터 목록 화면에서는 오른쪽에 나란히 둔다
-  const overlay = () => narrow() || isHome();
   const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
   const ko = (s) => s.ko_name || s.name;
   const state = { q: '', cat: '', view: 'all', sort: 'cat', sel: skills.length ? skills[0].name : null, picked: false };
 
-  function pic(code, size) {
-    const i = el('img'); i.src = `icons/${code}.webp`; i.width = size; i.height = size; i.alt = ''; i.decoding = 'sync'; return i;
+  function cube(color, size) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 40 42'); s.setAttribute('width', size); s.setAttribute('height', size * 1.05); s.setAttribute('class', 'cube'); s.setAttribute('aria-hidden', 'true');
+    s.style.setProperty('--c', color);
+    [['ct', '20,1 39,11 20,21 1,11'], ['cl', '1,11 20,21 20,41 1,31'], ['cr', '39,11 20,21 20,41 39,31']].forEach(([k, p]) => {
+      const g = document.createElementNS(NS, 'polygon'); g.setAttribute('points', p); g.setAttribute('class', k); s.append(g);
+    });
+    return s;
   }
 
   /* ---------- 내 기록: 이 브라우저에 저장 ---------- */
@@ -48,7 +49,7 @@
 
   /* ---------- 머리말 ---------- */
   const lead = $('lead');
-  lead.append(document.createTextNode('아이콘을 누르면 바로 쓸 프롬프트가 나와요. 스킬 '), el('b', null, `${skills.length}개`), document.createTextNode('가 준비돼 있어요.'));
+  lead.append(document.createTextNode('지금 쓸 수 있는 스킬 '), el('b', null, `${skills.length}개`), document.createTextNode('. 블록 하나가 스킬 하나예요. 타워를 눌러 고르고, 프롬프트를 복사해 바로 쓰세요.'));
   const ch = DATA.changes || {};
   if (['added', 'updated', 'removed'].some((k) => (ch[k] || []).length)) {
     const box = $('changes'); box.hidden = false;
@@ -59,66 +60,91 @@
     });
   }
 
-  /* ---------- 첫 화면 선반: 카테고리 색면에 스킬 아이콘 ---------- */
+  /* ---------- 블록 도시 ---------- */
   const counts = cats.map((c) => [c, skills.filter((s) => s.category === c)]).filter((x) => x[1].length);
-  // 줄마다 스킬 수가 비슷하게 나눠 아이콘 간격을 맞춘다
-  const shelfRows = Array.from({ length: Math.max(1, Math.ceil(counts.length / 3)) }, () => []);
-  const load = (r) => r.reduce((n, x) => n + x[1].length, 0);
-  [...counts].sort((a, b) => b[1].length - a[1].length).forEach((x) => shelfRows.reduce((m, r) => (load(r) < load(m) ? r : m)).push(x));
-  const apps = new Map();
-  shelfRows.filter((r) => r.length).forEach((r) => {
-    const row = el('div', 'shelf-row');
-    r.forEach(([c, list]) => {
-      const sh = el('section', `shelf ${tone(c)}`); sh.style.setProperty('--n', list.length); sh.style.setProperty('--o', cats.indexOf(c)); sh.setAttribute('aria-label', c);
-      const h = btn('shelf-h', c, () => setFilter({ cat: c })); h.append(el('em', null, String(list.length))); h.setAttribute('aria-label', `${c} ${list.length}개 모아 보기`);
-      const g = el('div', 'apps');
-      list.forEach((s) => {
-        const b = btn('app', null, () => select(s.name)), ic = el('span', 'ic'); ic.append(pic(skillIcon(s), 62)); b.append(ic, el('span', null, ko(s))); b.title = s.summary || '';
-        apps.set(s.name, ic); g.append(b);
-      });
-      sh.append(h, g); row.append(sh);
+  const max = Math.max(1, ...counts.map((c) => c[1].length));
+  const stage = $('stage'), city = $('city'), tip = $('tip');
+  const cols = counts.length <= 1 ? 1 : counts.length <= 4 ? 2 : counts.length <= 6 ? 3 : 4, rows = Math.max(1, Math.ceil(counts.length / cols));
+  // 타워가 높아지면 층을 낮춰 화면 안에 담는다
+  const squash = Math.min(1, 8 / max);
+  Object.entries({ '--cols': cols, '--rows': rows, '--span': (cols + rows) / 2, '--top': max * squash, '--fh': `calc(var(--cell) * ${(0.24 * squash).toFixed(4)})`, '--pitch': `calc(var(--cell) * ${(0.262 * squash).toFixed(4)})` }).forEach(([k, v]) => stage.style.setProperty(k, v));
+  stage.style.setProperty('--cell', `min(150px, ${(50 / Math.max(2, (cols + rows) / 2)).toFixed(2)}cqi)`);
+  // 뒤쪽 칸에 높은 타워를 놓아 서로 가리지 않게 한다
+  const cells = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push([c, r, c * 0.74 - r * 0.67]);
+  cells.sort((a, b) => b[2] - a[2]);
+  const place = new Map([...counts].sort((a, b) => b[1].length - a[1].length).map((x, i) => [x[0], cells[i]]));
+  const towers = counts.map(([c, list], k) => {
+    const [x, y] = place.get(c);
+    const t = el('div', 'tw'); t.tabIndex = 0; t.setAttribute('role', 'button'); t.setAttribute('aria-label', `${c} ${list.length}개. 누르면 이 카테고리만 보기`);
+    t.style.setProperty('--c0', colorOf(c)); t.style.setProperty('--n', list.length);
+    t.style.left = `calc(var(--cell) * ${x + 0.17})`; t.style.top = `calc(var(--cell) * ${y + 0.17})`;
+    const floors = list.map((s, i) => {
+      const f = el('div', 'fl'); f.dataset.name = s.name;
+      f.style.setProperty('--i', i); f.style.setProperty('--k', k); f.style.setProperty('--tw', `${[0, -2.4, 1.6, -1, 2.6, -1.8, .8, -2][i % 8]}deg`);
+      f.append(el('i', 'w'), el('i', 's'), el('i', 't')); t.append(f); return f;
     });
-    $('shelves').append(row);
+    const lab = el('div', 'lab'); lab.append(document.createTextNode(c), el('b', null, String(list.length))); t.append(lab);
+    const pick = () => { state.cat = state.cat === c ? '' : c; render(); };
+    t.addEventListener('click', pick);
+    t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    t.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      const f = e.target.closest('.fl'), s = f && byName.get(f.dataset.name);
+      tip.replaceChildren(el('b', null, s ? ko(s) : c), el('p', null, s ? `${c} ${list.length}개 가운데 하나. 누르면 ${state.cat === c ? '전체로 돌아가요' : '이 카테고리만 보여요'}` : `${list.length}개`));
+      tip.hidden = false;
+      const r = stage.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+      let px = e.clientX - r.left + 18, py = e.clientY - r.top + 18;
+      if (px + w > r.width) px = e.clientX - r.left - w - 14;
+      if (py + h > r.height) py = e.clientY - r.top - h - 14;
+      tip.style.left = `${Math.max(0, px)}px`; tip.style.top = `${Math.max(0, py)}px`;
+    });
+    t.addEventListener('pointerleave', () => { tip.hidden = true; });
+    city.append(t);
+    return { c, t, floors };
   });
+  if (!reduce) {
+    let raf = 0;
+    stage.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const r = stage.getBoundingClientRect();
+        stage.style.setProperty('--rz', `${(-42 + ((e.clientX - r.left) / r.width - .5) * 14).toFixed(2)}deg`);
+        stage.style.setProperty('--rx', `${(60 - ((e.clientY - r.top) / r.height - .5) * 7).toFixed(2)}deg`);
+      });
+    });
+    stage.addEventListener('pointerleave', () => { cancelAnimationFrame(raf); stage.style.removeProperty('--rz'); stage.style.removeProperty('--rx'); });
+  }
 
-  /* ---------- 화면 이동: 첫 화면 <-> 목록 <-> 상세 (휴대폰 뒤로 가기도 같이 움직인다) ---------- */
-  let here = { lv: 0, d: 0 }, skip = false;
-  history.replaceState(here, '');
-  const enter = (lv) => { if (here.lv < lv) { here = { lv, d: here.d + 1 }; history.pushState(here, ''); } };
-  const leave = (n) => { if (n > 0) { skip = true; history.go(-n); } };
-  const clear = () => { Object.assign(state, { q: '', cat: '', view: 'all' }); $('q').value = ''; };
-  function setFilter(next) {
-    const was = isHome(); Object.assign(state, next); const now = isHome();
-    if (was && !now) { enter(1); state.picked = false; }
-    if (!was && now && here.lv === 1) { here = { lv: 0, d: here.d - 1 }; leave(1); }
-    render(); if (was !== now) scrollTo(0, 0);
-  }
-  function goHome() {
-    hideSheet(); clear(); state.picked = false; const d = here.d; here = { lv: 0, d: 0 }; leave(d); render(); scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
-  }
-  $('home').addEventListener('click', (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); });
-  addEventListener('popstate', (e) => {
-    const s = e.state || { lv: 0, d: 0 };
-    if (skip) { skip = false; here = s; return; }
-    hideSheet(); here = s;
-    if (s.lv === 0 && !isHome()) { clear(); render(); scrollTo(0, 0); }
-    if (s.lv > 0 && isHome()) { here = { lv: 0, d: s.d }; history.replaceState(here, ''); }
-    if (s.lv === 2) { here = { lv: isHome() ? 0 : 1, d: s.d }; history.replaceState(here, ''); }
+  /* ---------- 관리 수치 · 최근 쓴 스킬 ---------- */
+  const toFinder = () => $('find').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  const showView = (v) => { Object.assign(state, { view: v, q: '', cat: '' }); $('q').value = ''; render(); toFinder(); };
+  // 제목을 누르면 검색과 필터를 모두 풀고 맨 위 첫 화면으로 돌아간다
+  $('home').addEventListener('click', (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault(); closeSheet(); Object.assign(state, { q: '', cat: '', view: 'all', picked: false }); $('q').value = ''; render(); scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
   });
-
-  /* ---------- 최근 쓴 스킬 ---------- */
+  const jump = (name) => { Object.assign(state, { q: '', cat: '', view: 'all' }); $('q').value = ''; select(name); if (!narrow()) $('detail').scrollTop = 0; };
   const count = (o, v) => skills.filter((s) => (v ? o[s.name] === v : o[s.name])).length;
   const tally = () => ({ all: skills.length, fav: count(store.fav), active: count(store.status, 'active'), check: count(store.status, 'check'), archive: count(store.status, 'archive'), memo: count(store.memo), copies: skills.reduce((n, s) => n + (store.uses[s.name] || 0), 0) });
-  const prompts = skills.reduce((n, s) => n + 1 + (s.situations || []).length, 0);
-  function drawFront() {
-    apps.forEach((ic, name) => ic.classList.toggle('fav', !!store.fav[name]));
+  function drawKpis(t) {
+    const prompts = skills.reduce((n, s) => n + 1 + (s.situations || []).length, 0);
+    $('kpis').replaceChildren(...[
+      ['all', '등록 스킬', `복사할 프롬프트 ${prompts}개`], ['fav', '즐겨찾기', t.fav ? '눌러서 모아 보기' : '카드의 별을 눌러 추가'],
+      ['active', '사용 중', `프롬프트 복사 ${t.copies}회`], ['check', '점검 필요', `보관 ${t.archive}개`],
+    ].map(([v, label, sub]) => {
+      const b = press(btn('kpi', null, () => { state.view = state.view === v ? 'all' : v; render(); toFinder(); }), v !== 'all' && state.view === v);
+      b.append(el('span', 'kpi-n', String(t[v])), el('span', 'kpi-l', label), el('span', 'kpi-s', sub)); return b;
+    }));
     const recent = skills.filter((s) => store.last[s.name]).sort((a, b) => store.last[b.name].localeCompare(store.last[a.name]) || (store.uses[b.name] || 0) - (store.uses[a.name] || 0)).slice(0, 6);
-    $('recent-box').hidden = !recent.length;
-    $('recent').replaceChildren(...recent.map((s) => { const b = btn('rc', null, () => select(s.name)); b.append(pic(skillIcon(s), 30), el('span', null, ko(s)), el('em', null, String(store.uses[s.name] || 0))); b.title = `마지막 ${store.last[s.name]}`; return b; }));
+    $('recent').replaceChildren(...(recent.length ? recent.map((s) => {
+      const b = btn('rc', null, () => { jump(s.name); toFinder(); }); b.append(cube(colorOf(s.category), 18), el('span', null, ko(s)), el('em', null, String(store.uses[s.name] || 0))); b.title = `마지막 ${store.last[s.name]}`; return b;
+    }) : [el('p', null, '프롬프트를 복사하면 여기에 쌓여요.')]));
   }
 
   /* ---------- 찾기 ---------- */
-  $('q').addEventListener('input', (e) => setFilter({ q: e.target.value.trim().toLowerCase() }));
+  $('q').addEventListener('input', (e) => { state.q = e.target.value.trim().toLowerCase(); render(); });
   $('sort').addEventListener('change', (e) => { state.sort = e.target.value; render(); });
   const hay = (s) => [s.name, s.ko_name, s.summary, s.category, s.inputs, s.outputs, (s.triggers || []).join(' '), s.prompt, store.memo[s.name]].join(' ').toLowerCase();
   const inView = (s) => state.view === 'all' || (state.view === 'fav' ? store.fav[s.name] : state.view === 'memo' ? store.memo[s.name] : store.status[s.name] === state.view);
@@ -131,10 +157,15 @@
     return list;
   }
   // 버튼은 한 번만 만들고 값만 바꾼다(키보드 초점이 풀리지 않게)
-  const tabs = VIEWS.map(([v, label]) => { const b = btn('tab', null, () => setFilter({ view: v })), n = el('em'); b.append(n, el('span', null, label)); $('views').append(b); return [v, b, n]; });
-  const chips = [['', '모두', skills.length], ...counts.map(([c, l]) => [c, c, l.length])].map(([v, label, n]) => {
-    const b = btn(`chip ${v ? tone(v) : 'all'}`, null, () => setFilter({ cat: state.cat === v ? '' : v }));
-    if (v) b.append(pic(catIcon(v), 24)); b.append(document.createTextNode(label), el('em', null, String(n))); $('chips').append(b); return [v, b];
+  const tabs = VIEWS.map(([v, label]) => { const b = btn('tab', label, () => { state.view = v; render(); }), n = el('em'); b.append(n); $('views').append(b); return [v, b, n]; });
+  const chips = [['', '모든 카테고리', skills.length], ...counts.map(([c, l]) => [c, c, l.length])].map(([v, label, n]) => {
+    const b = btn('chip', null, () => { state.cat = state.cat === v ? '' : v; render(); });
+    if (v) b.append(cube(colorOf(v), 18)); b.append(document.createTextNode(label), el('em', null, String(n))); $('chips').append(b); return [v, b];
+  });
+
+  // 첫 화면의 바로 찾기: 지금 스킬에 걸리는 낱말만 보여 준다
+  ['PDF', '엑셀', '워드', '발표 자료', '위젯', '조사', '브리핑', '브라우저', '회의록', '블로그'].filter((w) => skills.some((s) => hay(s).includes(w.toLowerCase()))).slice(0, 7).forEach((w) => {
+    $('quick').append(btn('qk', w, () => { Object.assign(state, { q: w.toLowerCase(), cat: '', view: 'all' }); $('q').value = w; render(); toFinder(); }));
   });
 
   /* ---------- 카드 ---------- */
@@ -142,15 +173,16 @@
   function drawGrid(list) {
     const active = document.activeElement, back = active && $('grid').contains(active) ? [active.className, active.closest('.card').dataset.name] : null;
     $('grid').replaceChildren(...(list.length ? list.map((s) => {
-      const st = store.status[s.name], c = el('article', `card${s.name === state.sel && (state.picked || !overlay()) ? ' sel' : ''}${st === 'archive' ? ' archived' : ''}`); c.dataset.name = s.name;
+      const st = store.status[s.name], c = el('article', `card${s.name === state.sel && (state.picked || !narrow()) ? ' sel' : ''}${st === 'archive' ? ' archived' : ''}`); c.dataset.name = s.name;
       const hit = btn('hit', null, () => select(s.name)); hit.setAttribute('aria-label', `${ko(s)} 자세히 보기`); hit.setAttribute('aria-current', String(s.name === state.sel));
       const star = press(btn('star', store.fav[s.name] ? '★' : '☆', () => toggleFav(s.name)), store.fav[s.name]); star.setAttribute('aria-label', `${ko(s)} 즐겨찾기`);
+      const top = el('div', 'c-top'); top.append(cube(colorOf(s.category), 36), star);
       const foot = el('div', 'c-foot');
       if (st) foot.append(el('span', 'st', `${STATUS[st][1]} ${STATUS[st][0]}`));
       if (store.memo[s.name]) foot.append(el('span', 'st', '메모'));
       foot.append(el('span', null, (s.formats || []).slice(0, 2).join(', ') || s.category));
       if (store.uses[s.name]) foot.append(el('span', 'use', `복사 ${store.uses[s.name]}`));
-      c.append(hit, pic(skillIcon(s), 52), star, el('h3', 'c-ko', ko(s)), el('p', 'c-name', s.name), el('p', 'c-sum', s.summary || ''), foot);
+      c.append(hit, top, el('h3', 'c-ko', ko(s)), el('p', 'c-name', s.name), el('p', 'c-sum', s.summary || ''), foot);
       return c;
     }) : [el('p', 'empty', state.view !== 'all' && !state.q && !state.cat ? '아직 여기에 넣은 스킬이 없어요. 스킬을 고른 뒤 즐겨찾기나 상태를 정해 보세요.' : '맞는 스킬이 없어요. 검색어를 줄이거나 카테고리 선택을 풀어 보세요.')]));
     if (back) { const c = [...$('grid').children].find((x) => x.dataset.name === back[1]), n = c && c.querySelector(`.${back[0]}`); if (n) n.focus({ preventScroll: true }); }
@@ -164,7 +196,7 @@
     setTimeout(() => { b.textContent = '프롬프트 복사'; b.classList.remove('ok'); }, 1600);
     if (!ok) return;
     store.uses[name] = (store.uses[name] || 0) + 1; store.last[name] = today(); save();
-    drawFront(); drawCount(visible(), tally()); drawGrid(visible()); syncDetail(byName.get(name));
+    drawKpis(tally()); drawGrid(visible()); syncDetail(byName.get(name));
   }
   function promptBox(title, text, name) {
     const box = el('div', 'prompt'), pre = el('pre');
@@ -176,7 +208,7 @@
   const blk = (title, ...nodes) => { const b = el('section', 'blk'); b.append(el('h4', null, title), ...nodes); return b; };
   function syncDetail(s) {
     const box = $('detail'); if (!s || box.dataset.name !== s.name) return;
-    const on = !!store.fav[s.name], f = box.querySelector('.fav-b'); press(f, on); f.textContent = on ? '★ 즐겨찾기됨' : '☆ 즐겨찾기';
+    const on = !!store.fav[s.name], f = box.querySelector('.fav'); press(f, on); f.textContent = on ? '★ 즐겨찾기됨' : '☆ 즐겨찾기';
     box.querySelectorAll('.seg button').forEach((b) => press(b, store.status[s.name] === b.dataset.v));
     const n = store.uses[s.name]; box.querySelector('.uses').textContent = n ? `프롬프트 복사 ${n}회, 마지막 ${store.last[s.name] || '-'}` : '아직 복사한 적이 없어요.';
     const m = $('memo'); if (document.activeElement !== m) m.value = store.memo[s.name] || '';
@@ -185,13 +217,13 @@
     const box = $('detail');
     if (!s) { box.dataset.name = ''; box.replaceChildren(el('p', 'empty', '스킬을 고르면 프롬프트와 관리 메뉴가 여기에 나와요.')); return; }
     if (box.dataset.name === s.name) { syncDetail(s); return; }
-    box.dataset.name = s.name; box.classList.remove(...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `k${n}`)); box.classList.add(tone(s.category)); box.scrollTop = 0;
-    const head = el('header', 'd-head'), ht = el('div'), ic = el('span', 'ic'); ic.append(pic(skillIcon(s), 56));
+    box.dataset.name = s.name; box.style.setProperty('--c', colorOf(s.category)); box.scrollTop = 0;
+    const head = el('header', 'd-head'), ht = el('div');
     ht.append(el('p', null, [s.category, (s.formats || []).join(', ')].filter(Boolean).join(', ')), el('h3', null, ko(s)), el('p', null, s.name));
-    head.append(ic, ht, btn('d-close', '닫기', closeSheet));
+    head.append(ht, btn('d-close', '닫기', closeSheet));
     const seg = el('div', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', '상태');
     Object.entries(STATUS).forEach(([v, [label, mark]]) => { const b = btn(null, `${mark} ${label}`, () => { if (store.status[s.name] === v) delete store.status[s.name]; else store.status[s.name] = v; save(); render({ keepMemo: true }); }); b.dataset.v = v; seg.append(b); });
-    const manage = el('div', 'manage'); manage.append(btn('fav-b', '', () => toggleFav(s.name)), seg, el('p', 'uses'));
+    const manage = el('div', 'manage'); manage.append(btn('fav', '', () => toggleFav(s.name)), seg, el('p', 'uses'));
     const out = [head, el('p', 'd-sum', s.summary || ''), promptBox('', s.prompt || '', s.name), manage];
     if ((s.triggers || []).length) { const w = el('div', 'words'); s.triggers.forEach((x) => w.append(el('span', null, x))); out.push(blk('이렇게 말해도 불러와요', w)); }
     if ((s.situations || []).length) out.push(blk('상황별 프롬프트', ...s.situations.map((x) => promptBox(x.title, x.prompt, s.name))));
@@ -199,7 +231,7 @@
     if (facts.childNodes.length) out.push(blk('무엇을 넣고 무엇을 받나요', facts));
     if ((s.tips || []).length) { const ul = el('ul', 'tips'); s.tips.forEach((x) => ul.append(el('li', null, x))); out.push(blk('사용 팁', ul)); }
     const rel = (s.related || []).filter((x) => byName.has(x) && x !== s.name);
-    if (rel.length) { const r = el('div', 'rel'); rel.forEach((x) => { const t = byName.get(x), b = btn('chip', null, () => { select(x); $('detail').focus({ preventScroll: true }); }); b.append(pic(skillIcon(t), 24), document.createTextNode(ko(t))); r.append(b); }); out.push(blk('함께 쓰면 좋은 스킬', r)); }
+    if (rel.length) { const r = el('div', 'chips'); rel.forEach((x) => { const t = byName.get(x), b = btn('chip', null, () => { jump(x); $('detail').focus({ preventScroll: true }); }); b.append(cube(colorOf(t.category), 18), document.createTextNode(ko(t))); r.append(b); }); out.push(blk('함께 쓰면 좋은 스킬', r)); }
     const memo = el('textarea', 'memo'); memo.id = 'memo'; memo.name = 'memo'; memo.placeholder = '잘 된 요청 방법이나 자주 바꾸는 값을 적어 두세요.'; memo.setAttribute('aria-label', '내 메모'); memo.maxLength = 4000;
     const hint = el('p', 'hint', '적는 즉시 이 브라우저에만 저장돼요. 메모 내용도 검색돼요.');
     memo.addEventListener('input', () => { if (memo.value.trim()) store.memo[s.name] = memo.value; else delete store.memo[s.name]; save(); if (!canSave) hint.textContent = '이 브라우저가 저장을 막고 있어요. 창을 닫으면 메모가 사라져요.'; });
@@ -208,45 +240,33 @@
     box.replaceChildren(...out); syncDetail(s);
   }
 
-  /* ---------- 겹쳐 뜨는 상세 ---------- */
+  /* ---------- 휴대폰 시트 ---------- */
   let lastFocus = null;
-  const isOpen = () => $('detail').classList.contains('open');
-  function openSheet() {
-    if (!overlay() || isOpen()) return;
-    lastFocus = document.activeElement; enter(2);
-    $('detail').classList.add('open'); $('detail').setAttribute('role', 'dialog'); $('detail').setAttribute('aria-modal', 'true'); $('scrim').hidden = false; document.documentElement.style.overflow = 'hidden'; $('detail').focus({ preventScroll: true });
+  function openSheet() { if (!narrow() || $('detail').classList.contains('open')) return; lastFocus = state.sel; $('detail').classList.add('open'); $('scrim').hidden = false; document.documentElement.style.overflow = 'hidden'; $('detail').focus({ preventScroll: true }); }
+  function closeSheet() {
+    if (!$('detail').classList.contains('open')) return;
+    $('detail').classList.remove('open'); $('scrim').hidden = true; document.documentElement.style.overflow = '';
+    const c = [...$('grid').children].find((x) => x.dataset.name === lastFocus); if (c) c.querySelector('.hit').focus({ preventScroll: true });
   }
-  function hideSheet() {
-    if (!isOpen()) return;
-    $('detail').classList.remove('open'); $('detail').removeAttribute('role'); $('detail').removeAttribute('aria-modal'); $('scrim').hidden = true; document.documentElement.style.overflow = '';
-    const c = lastFocus && lastFocus.isConnected ? lastFocus : [...$('grid').children].filter((x) => x.dataset.name === state.sel).map((x) => x.querySelector('.hit'))[0]; if (c) c.focus({ preventScroll: true });
-  }
-  const closeSheet = () => { if (!isOpen()) return; if (here.lv === 2) history.back(); else hideSheet(); };
   $('scrim').addEventListener('click', closeSheet);
   addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
-  matchMedia('(min-width: 1000px)').addEventListener('change', () => { if (!overlay()) closeSheet(); });
-  function select(name) { state.sel = name; state.picked = true; render({ keepMemo: true }); openSheet(); }
+  matchMedia('(min-width: 1000px)').addEventListener('change', closeSheet);
+  function select(name) { state.sel = name; state.picked = true; render(); openSheet(); }
 
   /* ---------- 그리기 ---------- */
   function drawTabs(t) { tabs.forEach(([v, b, n]) => { press(b, state.view === v); n.textContent = t[v]; }); }
-  function drawCount(list, t) { $('count').textContent = isHome() ? `복사할 프롬프트 ${prompts}개, 지금까지 ${t.copies}번 복사했어요` : `${list.length}개를 찾았어요`; }
-  function drawBanner() {
-    const b = $('banner'), v = state.view !== 'all' ? VIEWS.find((x) => x[0] === state.view)[1].replace(/^\S (?=\S)/, '') : '';
-    b.className = `banner${state.cat ? ` ${tone(state.cat)}` : ''}`;
-    $('find-h').textContent = isHome() ? '전체 스킬' : [state.q && `‘${$('q').value.trim()}’ 검색`, state.cat, v].filter(Boolean).join(', ');
-    $('banner-i').hidden = !state.cat; if (state.cat) $('banner-i').src = `icons/${catIcon(state.cat)}.webp`;
-  }
   function render(opts) {
-    const list = visible(), t = tally(), home = isHome();
-    document.body.className = home ? 'home' : 'list';
-    if (list.length && !(opts && opts.keepMemo) && !overlay() && !list.some((s) => s.name === state.sel)) state.sel = list[0].name;
-    drawFront(); drawBanner(); drawCount(list, t); drawTabs(t); chips.forEach(([v, b]) => press(b, state.cat === v)); drawGrid(list); drawDetail(byName.get(state.sel));
+    const list = visible(), t = tally();
+    if (list.length && !(opts && opts.keepMemo) && !narrow() && !list.some((s) => s.name === state.sel)) state.sel = list[0].name;
+    towers.forEach((w) => { w.t.classList.toggle('dim', !!state.cat && state.cat !== w.c); w.t.setAttribute('aria-pressed', String(state.cat === w.c)); w.floors.forEach((f) => f.classList.toggle('pick', state.picked && f.dataset.name === state.sel)); });
+    drawKpis(t); drawTabs(t); chips.forEach(([v, b]) => press(b, state.cat === v)); drawGrid(list); drawDetail(byName.get(state.sel));
+    $('count').textContent = state.q || state.cat || state.view !== 'all' ? `${list.length}개를 찾았어요` : `전체 ${skills.length}개`;
   }
 
   /* ---------- 하루 순서 · 바닥글 ---------- */
   [['오늘 쓸 스킬 고르기', '아침에 즐겨찾기만 모아 보고 골라요.', '즐겨찾기 보기', 'fav'], ['복사해서 쓰기', '프롬프트를 Claude에 붙여 넣고 노란 [대괄호] 칸만 내 내용으로 바꿔요.'], ['잘 된 방법 적기', '결과가 좋았던 요청은 내 메모에 남겨요.', '메모 있는 스킬', 'memo'],
     ['아쉬우면 표시하기', '결과가 아쉬웠던 스킬은 점검 필요로 바꿔요.'], ['일주일에 한 번 정리', '점검 필요만 모아 고치거나 보관해요.', '점검 필요 보기', 'check']].forEach(([a, b, label, v]) => {
-    const li = el('li'); li.append(el('b', null, a), el('p', null, b)); if (label) li.append(btn(null, label, () => { clear(); setFilter({ view: v }); scrollTo(0, 0); })); $('routine').append(li);
+    const li = el('li'); li.append(el('b', null, a), el('p', null, b)); if (label) li.append(btn(null, label, () => showView(v))); $('routine').append(li);
   });
   const p = el('p'); p.append(document.createTextNode('스킬을 추가하거나 지웠다면 Claude에게 '), el('code', null, '클로드 스킬 사이트 갱신해줘'), document.createTextNode('라고 하세요. 바뀐 스킬만 다시 정리해요.'));
   $('foot').append(el('h2', null, '스킬이 바뀌었을 때'), p, el('p', null, '스킬을 실제로 켜고 끄거나 지우는 일은 claude.ai 설정의 기능 메뉴에서 해요. 여기 표시는 관리용이에요.'),
