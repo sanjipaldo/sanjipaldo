@@ -397,8 +397,12 @@
     const r = await fetch('/api/key', method === 'POST' ? { method, headers: { 'Content-Type': 'application/json' }, body: '{}' } : {});
     if (r.status === 401) { location.replace('/login'); throw new Error(); } if (!r.ok) throw new Error(); return r.json();
   };
+  $('key-v').addEventListener('click', (e) => e.target.select());
   keyB.addEventListener('click', async () => {
-    if (key) { try { await navigator.clipboard.writeText(key); keySay('복사했어요. 이제 Claude가 띄운 입력 칸에 붙여 넣으세요.'); } catch (e) { $('key-v').select(); keySay('칸을 길게 눌러 복사해 주세요.'); } return; }
+    if (key) {
+      let ok = true; try { await navigator.clipboard.writeText(key); } catch (e) { $('key-v').select(); try { ok = document.execCommand('copy'); } catch (x) { ok = false; } }
+      keySay(ok ? '복사했어요. 이제 Claude가 띄운 입력 칸에 붙여 넣으세요.' : '칸을 길게 눌러 복사해 주세요.'); return;
+    }
     keyB.disabled = true;
     try {
       if (!sure && (await ask('GET')).exists) { sure = true; keyB.textContent = '그래도 새로 만들기'; keySay('이미 만든 열쇠가 있어요. 새로 만들면 전에 연결한 작업방은 끊겨요.'); }
