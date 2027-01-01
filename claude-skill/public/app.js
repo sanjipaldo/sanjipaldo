@@ -132,9 +132,25 @@
     if (off.length) {
       const d = el('details', 'w-off'), ul = el('ul'); d.append(el('summary', null, `기록이 없는 작업방 ${off.length}곳`));
       off.forEach((p) => { const li = el('li', null, p.name); li.append(el('span', null, !p.auto ? '자동 기록이 연결되지 않은 작업방이에요' : p.seen ? '확인해 보니 쓴 스킬이 없었어요' : '아직 기록이 없어요. 예전 작업방은 기록기를 한 번 설치해야 할 수 있어요')); ul.append(li); });
+      if (off.some((p) => p.auto && !p.seen)) d.append(installGuide());
       d.append(ul); out.push(d);
     }
     box.replaceChildren(...out);
+  }
+  // 예전 작업방에 한 번 보내면 그 방의 Claude가 기록기를 설치한다
+  const INSTALL = '스킬 사용 기록기를 이 방에 한 번 설치해 줘. get_environment로 이 환경에 저장된 설치 스크립트를 읽고, 그 안의 스킬 기록기 부분만 그대로 실행해. 기록기 부분이 없으면 아무것도 바꾸지 말고 없다고만 알려 줘. ~/.claude/skill-usage.py를 만들고 ~/.claude/settings.json에 등록하는 것까지 허락할게. 그다음 python3 -I ~/.claude/skill-usage.py 를 한 번 실행하고, 성공했는지만 한 줄로 알려 줘. 다른 작업은 하지 마.';
+  function installGuide() {
+    const g = el('div', 'w-guide'), t = el('p', 'w-guide-t', INSTALL), b = el('button', 'w-btn', '설치 글 복사'), m = el('p', 'w-guide-m'); b.type = 'button'; m.setAttribute('role', 'status');
+    b.addEventListener('click', async () => {
+      let ok = true;
+      try { await navigator.clipboard.writeText(INSTALL); } catch (e) {
+        const r = document.createRange(), s = getSelection(); r.selectNodeContents(t); s.removeAllRanges(); s.addRange(r);
+        try { ok = document.execCommand('copy'); } catch (x) { ok = false; }
+      }
+      b.textContent = ok ? '복사됨' : '설치 글 복사'; m.textContent = ok ? '이제 예전 작업방을 열어 붙여 넣고 보내세요.' : '아래 글을 길게 눌러 복사해 주세요.';
+      if (ok) setTimeout(() => { b.textContent = '설치 글 복사'; }, 2000);
+    });
+    g.append(el('p', 'w-note', '예전 작업방에서 일을 시키기 전에 이 글을 한 번만 보내세요. 그 방의 지난 기록까지 올라와요.'), b, m, t); return g;
   }
   function drawWhere(box, name) {
     if (!projects) { box.replaceChildren(el('p', 'w-note', '기록을 불러오고 있어요.')); return; }
