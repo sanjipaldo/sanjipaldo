@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>클로드 스킬</title>
+<meta name="description" content="내 Claude 스킬을 블록 도시로 한눈에 보는 대시보드">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#111111">
+<meta property="og:title" content="클로드 스킬">
+<meta property="og:description" content="블록 하나가 스킬 하나. 찾고, 복사하고, 관리하세요.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://claude-skill-nine.vercel.app/og.png?v=3">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="stylesheet" href="/login.css">
+</head>
+<body>
+<main>
+  <img src="/icon.svg" alt="" width="72" height="72">
+  <h1>클로드 스킬</h1>
+  <p id="lead">비밀번호를 한 번 넣으면 이 기기에서는 여섯 달 동안 묻지 않아요.</p>
+  <form id="form">
+    <input type="text" name="username" value="claude-skill" autocomplete="username" hidden>
+    <label for="pw" id="pw-l">비밀번호</label>
+    <input id="pw" name="password" type="password" autocomplete="current-password" required maxlength="200">
+    <div id="again" hidden>
+      <label for="pw2">한 번 더</label>
+      <input id="pw2" type="password" autocomplete="new-password" maxlength="200">
+    </div>
+    <label class="show"><input type="checkbox" id="show"> 비밀번호 보기</label>
+    <button id="go" type="submit">들어가기</button>
+    <p id="msg" role="alert"></p>
+  </form>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>

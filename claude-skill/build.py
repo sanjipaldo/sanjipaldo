@@ -26,8 +26,10 @@ blob = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", 
 page = (ROOT / "template.html").read_text(encoding="utf-8").replace("__ORIGIN__", ORIGIN).replace("__SKILL_DATA__", blob)
 (OUT / "index.html").write_text(page, encoding="utf-8")
 
-# 화면에 나오는 글자만 담아 글꼴을 가볍게 한다
-chars = "".join(sorted(set(page + (OUT / "app.js").read_text(encoding="utf-8")) | {chr(c) for c in range(32, 127)}))
+# 화면에 나오는 글자와 자주 쓰는 한글 2350자(사용 기록에 어떤 글이 올지 모르므로)만 담아 글꼴을 가볍게 한다
+common = {bytes([a, b]).decode("euc-kr") for a in range(0xB0, 0xC9) for b in range(0xA1, 0xFF)}
+text = page + "".join((OUT / n).read_text(encoding="utf-8") for n in ("app.js", "login.html", "login.js"))
+chars = "".join(sorted(set(text) | common | {chr(c) for c in range(32, 127)}))
 with tempfile.NamedTemporaryFile("w", suffix=".txt", encoding="utf-8") as f:
     f.write(chars); f.flush()
     subprocess.run([sys.executable, "-m", "fontTools.subset", str(OUT / "fonts/pretendard-full.woff2"), f"--text-file={f.name}",

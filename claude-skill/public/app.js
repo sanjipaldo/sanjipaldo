@@ -10,7 +10,7 @@
   const btn = (cls, text, on) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', on); return b; };
   const press = (b, on) => { b.setAttribute('aria-pressed', String(!!on)); return b; };
   const STATUS = { active: ['사용 중', '●'], check: ['점검 필요', '▲'], archive: ['보관', '■'] };
-  const VIEWS = [['all', '전체'], ['fav', '★ 즐겨찾기'], ['active', '● 사용 중'], ['check', '▲ 점검 필요'], ['archive', '■ 보관'], ['memo', '메모 있음']];
+  const VIEWS = [['all', '전체'], ['used', '프로젝트에 씀'], ['fav', '★ 즐겨찾기'], ['active', '● 사용 중'], ['check', '▲ 점검 필요'], ['archive', '■ 보관'], ['memo', '메모 있음']];
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const narrow = () => !matchMedia('(min-width: 1000px)').matches;
   const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
@@ -46,6 +46,105 @@
   const save = () => { try { localStorage.setItem(LKEY, JSON.stringify(store)); canSave = true; } catch (e) { canSave = false; } };
   // 다른 탭에서 바꾼 내용을 바로 반영한다
   addEventListener('storage', (e) => { if (e.key === LKEY) { try { store = clean(JSON.parse(e.newValue || 'null')); render({ keepMemo: true }); } catch (x) {} } });
+
+  /* ---------- 프로젝트 사용 기록: 서버에서 읽는다 ---------- */
+  const ALIAS = { 'session-start-hook': 'startup-hook-skill' };
+  const EXTRA = { dataviz: '차트 설계 도구', 'skill-dashboard-maker': '스킬 대시보드 제작기' };
+  const HOW = { skill: 'Claude가 스킬을 불러옴', slash: '명령으로 직접 부름', script: '스킬에 든 프로그램을 실행', cli: '브라우저를 자동으로 조작' };
+  const title = (name) => (byName.has(name) ? ko(byName.get(name)) : EXTRA[name] || name);
+  const day = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? `${+d.slice(0, 4)}년 ${+d.slice(5, 7)}월 ${+d.slice(8)}일` : '');
+  let projects = null;
+  const usedIn = new Map();
+  // 가린 부분은 읽기 쉬운 말로 바꾼다
+  function request(r) {
+    const s = (r || '').replace(/\[\w*$/, '').replace(/(\[hidden\]\s*)+/g, '(가림) ').replace(/\[link\]/g, '(링크)').replace(/\[mail\]/g, '(메일 주소)').replace(/\[number\]/g, '(번호)').trim();
+    return !s ? '' : s === '(가림)' ? '비밀번호 같은 말이 들어 있어 요청 내용은 가렸어요.' : (r.length >= 110 ? `${s}…` : s);
+  }
+  function readUsage(list) {
+    usedIn.clear();
+    projects = list.map((p) => {
+      const map = new Map();
+      p.uses.forEach((u) => {
+        const name = ALIAS[u.skill] || u.skill; if (!map.has(name)) map.set(name, { name, uses: [], installed: null });
+        if (u.how === 'install') map.get(name).installed = u.day || ''; else map.get(name).uses.push(u);
+      });
+      const skillsUsed = [...map.values()].sort((a, b) => b.uses.length - a.uses.length || title(a.name).localeCompare(title(b.name), 'ko'));
+      const total = skillsUsed.reduce((n, g) => n + g.uses.length, 0), last = p.uses.filter((u) => u.how !== 'install').reduce((d, u) => (u.day > d ? u.day : d), '');
+      return { ...p, name: p.name || '이름 없는 작업방', named: !!p.name, groups: skillsUsed, total, last };
+    }).sort((a, b) => b.last.localeCompare(a.last) || b.total - a.total || b.groups.length - a.groups.length || a.name.localeCompare(b.name, 'ko'));
+    projects.forEach((p) => p.groups.forEach((g) => { if (!usedIn.has(g.name)) usedIn.set(g.name, []); usedIn.get(g.name).push({ p, g }); }));
+  }
+  const places = (name) => { const l = usedIn.get(name) || []; return { used: l.filter((x) => x.g.uses.length), set: l.filter((x) => !x.g.uses.length) }; };
+  async function loadUsage() {
+    try {
+      const r = await fetch('/api/usage', { headers: { Accept: 'application/json' } });
+      if (r.status === 401) { location.replace('/login'); return; }
+      if (!r.ok) throw new Error();
+      readUsage((await r.json()).projects); render({ keepMemo: true }); drawWork();
+    } catch (e) {
+      const b = btn('w-btn', '다시 불러오기', () => { $('work-list').replaceChildren(el('p', 'w-note', '기록을 불러오고 있어요.')); loadUsage(); });
+      $('work-list').replaceChildren(el('p', 'w-note', '사용 기록을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.'), b);
+    }
+  }
+  const siteOf = (p) => { try { const u = new URL(p.url); return /^https?:$/.test(u.protocol) ? u : null; } catch (e) { return null; } };
+  function link(u) { const a = el('a', null, u.hostname.replace(/^www\./, '')); a.href = u.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
+  function uses(list, withSkill) {
+    const ol = el('ul', 'w-uses');
+    list.forEach((u) => { const li = el('li'), q = request(u.req); li.append(el('b', null, [day(u.day), withSkill ? title(ALIAS[u.skill] || u.skill) : '', HOW[u.how] || ''].filter(Boolean).join(', '))); if (q) li.append(el('q', null, q)); ol.append(li); });
+    return ol;
+  }
+  // 이름과 주소 고치기
+  function nameForm(p, row) {
+    const f = el('form', 'w-form'), n = el('input'), u = el('input'), say = el('p', 'w-note');
+    n.value = p.named ? p.name : ''; n.maxLength = 60; n.required = true; n.name = 'name'; u.value = p.url || ''; u.type = 'url'; u.name = 'url'; u.placeholder = 'https://'; say.setAttribute('role', 'status');
+    const field = (label, input) => { const l = el('label', null, label); l.append(input); return l; };
+    const ok = el('button', 'w-btn', '저장'); ok.type = 'submit';
+    f.append(field('프로젝트 이름', n), field('사이트 주소(없으면 비워 두세요)', u), ok, btn('w-btn plain', '취소', () => { drawWork(); }), say);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); ok.disabled = true; say.textContent = '저장하고 있어요.';
+      try {
+        const r = await fetch('/api/usage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room: p.room, name: n.value, url: u.value }) });
+        if (r.status === 401) { location.replace('/login'); return; } if (!r.ok) throw new Error(); await loadUsage();
+      } catch (x) { ok.disabled = false; say.textContent = '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.'; }
+    });
+    row.replaceChildren(f); n.focus();
+  }
+  function drawWork() {
+    const box = $('work-list'), on = projects.filter((p) => p.groups.length), off = projects.filter((p) => !p.groups.length), used = on.filter((p) => p.total);
+    $('work-count').textContent = `프로젝트 ${projects.length}곳 중 ${used.length}곳에서 사용`;
+    const rows = on.map((p) => {
+      const row = el('article', 'w-row'), head = el('div', 'w-name'), chipsBox = el('div', 'chips'), u = siteOf(p);
+      const meta = el('p', 'w-note'); if (p.kind) meta.append(document.createTextNode(p.kind)); if (u) { if (p.kind) meta.append(document.createTextNode(', ')); meta.append(link(u)); }
+      head.append(el('h3', null, p.name), meta, btn('w-edit', p.named ? '이름 고치기' : '이름 정하기', () => nameForm(p, row)));
+      p.groups.forEach((g) => {
+        const s = byName.get(g.name), c = s ? btn('chip', null, () => { jump(g.name); toFinder(); }) : el('span', 'chip still');
+        if (!g.uses.length) c.classList.add('set');
+        c.append(cube(s ? colorOf(s.category) : 'var(--s8)', 18), document.createTextNode(title(g.name)), el('em', null, g.uses.length ? `${g.uses.length}번` : '설치만')); chipsBox.append(c);
+      });
+      const body = el('div', 'w-body'); body.append(chipsBox);
+      const real = p.uses.filter((x) => x.how !== 'install');
+      if (real.length) { const d = el('details'); d.append(el('summary', null, '어떻게 썼는지 보기'), uses(real, true)); body.append(d); }
+      else body.append(el('p', 'w-note', '프로젝트에 설치된 것만 확인했어요. 실제로 쓴 기록은 아직 없어요.'));
+      row.append(head, body); return row;
+    });
+    const out = [...rows];
+    if (!on.length) out.push(el('p', 'w-note', '아직 기록이 없어요. 작업방에서 스킬을 쓰면 여기에 쌓여요.'));
+    if (off.length) {
+      const d = el('details', 'w-off'), ul = el('ul'); d.append(el('summary', null, `기록이 없는 작업방 ${off.length}곳`));
+      off.forEach((p) => { const li = el('li', null, p.name); li.append(el('span', null, !p.auto ? '자동 기록이 연결되지 않은 작업방이에요' : p.seen ? '확인해 보니 쓴 스킬이 없었어요' : '다음에 작업방을 열면 지난 기록까지 올라와요')); ul.append(li); });
+      d.append(ul); out.push(d);
+    }
+    box.replaceChildren(...out);
+  }
+  function drawWhere(box, name) {
+    if (!projects) { box.replaceChildren(el('p', 'w-note', '기록을 불러오고 있어요.')); return; }
+    const { used, set } = places(name), out = used.map(({ p, g }) => {
+      const d = el('div', 'w-at'), h = el('h5', null, p.name), u = siteOf(p), last = g.uses.reduce((m, x) => (x.day > m ? x.day : m), ''); if (u) h.append(link(u));
+      d.append(h, el('p', 'w-note', `${g.uses.length}번 사용, 마지막 ${day(last) || '날짜 모름'}`), uses(g.uses.slice(0, 3), false)); return d;
+    });
+    set.forEach(({ p, g }) => { const d = el('div', 'w-at'), h = el('h5', null, p.name), u = siteOf(p); if (u) h.append(link(u)); d.append(h, el('p', 'w-note', `${g.installed ? `${day(g.installed)}에 ` : ''}설치해 둠. 쓴 기록은 아직 없어요.`)); out.push(d); });
+    box.replaceChildren(...(out.length ? out : [el('p', 'w-note', '아직 프로젝트에 쓴 기록이 없어요.')]));
+  }
 
   /* ---------- 머리말 ---------- */
   const lead = $('lead');
@@ -127,7 +226,7 @@
   });
   const jump = (name) => { Object.assign(state, { q: '', cat: '', view: 'all' }); $('q').value = ''; select(name); if (!narrow()) $('detail').scrollTop = 0; };
   const count = (o, v) => skills.filter((s) => (v ? o[s.name] === v : o[s.name])).length;
-  const tally = () => ({ all: skills.length, fav: count(store.fav), active: count(store.status, 'active'), check: count(store.status, 'check'), archive: count(store.status, 'archive'), memo: count(store.memo), copies: skills.reduce((n, s) => n + (store.uses[s.name] || 0), 0) });
+  const tally = () => ({ all: skills.length, used: skills.filter((s) => places(s.name).used.length).length, fav: count(store.fav), active: count(store.status, 'active'), check: count(store.status, 'check'), archive: count(store.status, 'archive'), memo: count(store.memo), copies: skills.reduce((n, s) => n + (store.uses[s.name] || 0), 0) });
   function drawKpis(t) {
     const prompts = skills.reduce((n, s) => n + 1 + (s.situations || []).length, 0);
     $('kpis').replaceChildren(...[
@@ -147,7 +246,7 @@
   $('q').addEventListener('input', (e) => { state.q = e.target.value.trim().toLowerCase(); render(); });
   $('sort').addEventListener('change', (e) => { state.sort = e.target.value; render(); });
   const hay = (s) => [s.name, s.ko_name, s.summary, s.category, s.inputs, s.outputs, (s.triggers || []).join(' '), s.prompt, store.memo[s.name]].join(' ').toLowerCase();
-  const inView = (s) => state.view === 'all' || (state.view === 'fav' ? store.fav[s.name] : state.view === 'memo' ? store.memo[s.name] : store.status[s.name] === state.view);
+  const inView = (s) => state.view === 'all' || (state.view === 'fav' ? store.fav[s.name] : state.view === 'memo' ? store.memo[s.name] : state.view === 'used' ? places(s.name).used.length > 0 : store.status[s.name] === state.view);
   function visible() {
     const list = skills.filter((s) => (!state.cat || s.category === state.cat) && inView(s) && (!state.q || hay(s).includes(state.q)));
     const name = (a, b) => ko(a).localeCompare(ko(b), 'ko');
@@ -178,13 +277,15 @@
       const star = press(btn('star', store.fav[s.name] ? '★' : '☆', () => toggleFav(s.name)), store.fav[s.name]); star.setAttribute('aria-label', `${ko(s)} 즐겨찾기`);
       const top = el('div', 'c-top'); top.append(cube(colorOf(s.category), 36), star);
       const foot = el('div', 'c-foot');
+      const at = places(s.name);
+      if (at.used.length || at.set.length) foot.append(el('span', 'st', at.used.length ? `${at.used.length}곳에서 사용` : `${at.set.length}곳에 설치`));
       if (st) foot.append(el('span', 'st', `${STATUS[st][1]} ${STATUS[st][0]}`));
       if (store.memo[s.name]) foot.append(el('span', 'st', '메모'));
       foot.append(el('span', null, (s.formats || []).slice(0, 2).join(', ') || s.category));
       if (store.uses[s.name]) foot.append(el('span', 'use', `복사 ${store.uses[s.name]}`));
       c.append(hit, top, el('h3', 'c-ko', ko(s)), el('p', 'c-name', s.name), el('p', 'c-sum', s.summary || ''), foot);
       return c;
-    }) : [el('p', 'empty', state.view !== 'all' && !state.q && !state.cat ? '아직 여기에 넣은 스킬이 없어요. 스킬을 고른 뒤 즐겨찾기나 상태를 정해 보세요.' : '맞는 스킬이 없어요. 검색어를 줄이거나 카테고리 선택을 풀어 보세요.')]));
+    }) : [el('p', 'empty', state.view === 'used' && !state.q && !state.cat ? '이 목록의 스킬 가운데 프로젝트에 쓴 기록이 아직 없어요. 작업방을 열면 기록이 올라와요.' : state.view !== 'all' && !state.q && !state.cat ? '아직 여기에 넣은 스킬이 없어요. 스킬을 고른 뒤 즐겨찾기나 상태를 정해 보세요.' : '맞는 스킬이 없어요. 검색어를 줄이거나 카테고리 선택을 풀어 보세요.')]));
     if (back) { const c = [...$('grid').children].find((x) => x.dataset.name === back[1]), n = c && c.querySelector(`.${back[0]}`); if (n) n.focus({ preventScroll: true }); }
   }
 
@@ -211,6 +312,7 @@
     const on = !!store.fav[s.name], f = box.querySelector('.fav'); press(f, on); f.textContent = on ? '★ 즐겨찾기됨' : '☆ 즐겨찾기';
     box.querySelectorAll('.seg button').forEach((b) => press(b, store.status[s.name] === b.dataset.v));
     const n = store.uses[s.name]; box.querySelector('.uses').textContent = n ? `프롬프트 복사 ${n}회, 마지막 ${store.last[s.name] || '-'}` : '아직 복사한 적이 없어요.';
+    drawWhere(box.querySelector('.where'), s.name);
     const m = $('memo'); if (document.activeElement !== m) m.value = store.memo[s.name] || '';
   }
   function drawDetail(s) {
@@ -224,7 +326,7 @@
     const seg = el('div', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', '상태');
     Object.entries(STATUS).forEach(([v, [label, mark]]) => { const b = btn(null, `${mark} ${label}`, () => { if (store.status[s.name] === v) delete store.status[s.name]; else store.status[s.name] = v; save(); render({ keepMemo: true }); }); b.dataset.v = v; seg.append(b); });
     const manage = el('div', 'manage'); manage.append(btn('fav', '', () => toggleFav(s.name)), seg, el('p', 'uses'));
-    const out = [head, el('p', 'd-sum', s.summary || ''), promptBox('', s.prompt || '', s.name), manage];
+    const out = [head, el('p', 'd-sum', s.summary || ''), promptBox('', s.prompt || '', s.name), manage, blk('사용한 프로젝트', el('div', 'where'))];
     if ((s.triggers || []).length) { const w = el('div', 'words'); s.triggers.forEach((x) => w.append(el('span', null, x))); out.push(blk('이렇게 말해도 불러와요', w)); }
     if ((s.situations || []).length) out.push(blk('상황별 프롬프트', ...s.situations.map((x) => promptBox(x.title, x.prompt, s.name))));
     const facts = el('dl', 'facts'); [['입력 자료', s.inputs], ['산출물', s.outputs], ['부속 파일', s.files != null ? `${s.files}개` : '']].forEach(([k, v]) => { if (v) facts.append(el('dt', null, k), el('dd', null, v)); });
@@ -272,6 +374,8 @@
   $('foot').append(el('h2', null, '스킬이 바뀌었을 때'), p, el('p', null, '스킬을 실제로 켜고 끄거나 지우는 일은 claude.ai 설정의 기능 메뉴에서 해요. 여기 표시는 관리용이에요.'),
     el('p', null, `기준일 ${DATA.generated_at || '-'}. skill-dashboard-maker ${DATA.maker_version || ''}로 정리한 데이터예요.`));
 
+  $('foot').append(btn('out', '이 기기에서 로그아웃', async () => { try { await fetch('/api/login', { method: 'DELETE' }); } catch (e) {} location.replace('/login'); }));
+
   const msg = (t) => { $('backup-msg').textContent = t; };
   $('export').addEventListener('click', () => {
     const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'claude-skill', saved: today(), ...store }, null, 2)], { type: 'application/json' }));
@@ -286,5 +390,5 @@
     } catch (x) { msg('클로드 스킬에서 내보낸 기록 파일이 아니에요. 다른 파일을 골라 주세요.'); }
   });
 
-  render();
+  render(); loadUsage();
 })();
