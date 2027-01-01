@@ -49,9 +49,31 @@
 
   /* ---------- 프로젝트 사용 기록: 서버에서 읽는다 ---------- */
   const ALIAS = { 'session-start-hook': 'startup-hook-skill' };
-  const EXTRA = { dataviz: '차트 설계 도구', 'skill-dashboard-maker': '스킬 대시보드 제작기' };
+  // 이 목록에 없는 스킬의 한글 이름과 쉬운 설명. 프로젝트에 따로 설치했거나 Claude Code에 든 스킬이다
+  const EXTRA = {
+    __proto__: null,
+    dataviz: ['차트 설계 도구', '숫자를 읽기 쉬운 차트와 대시보드로 만들어요. 알맞은 모양과 색을 골라 줘요.'],
+    'skill-dashboard-maker': ['스킬 대시보드 제작기', '설치된 스킬을 읽어 한눈에 보는 화면을 만들어요. 이 사이트도 여기서 시작했어요.'],
+    'claude-api': ['Claude 연결 안내서', '만드는 프로그램에 Claude를 연결하거나 모델과 요금을 확인할 때 보는 안내서예요.'],
+    astryx: ['화면 부품 모음', '버튼, 표, 메뉴처럼 미리 만들어 둔 부품과 틀을 골라 앱 화면을 만들고 꾸며요.'],
+    hallmark: ['웹 디자인 완성 도구', '웹사이트와 새 화면을 AI가 만든 티가 나지 않게 디자인해요. 색, 글꼴, 움직임의 기준을 지켜요.'],
+    'motionsites-web-builder': ['움직이는 웹사이트 제작기', '이미 완성된 디자인과 영상을 본보기로 삼아 영화 같은 첫 화면과 웹사이트를 만들어요.'],
+    'nano-banana-parallax': ['입체 스크롤 사이트 제작기', '화면을 내리면 그림이 겹겹이 따로 움직이는 입체적인 이야기 사이트를 만들어요.'],
+    'gemini-frontend-design': ['웹사이트 디자인 도구', '주제에 맞는 분위기를 정해 글꼴, 색, 그림, 움직임까지 갖춘 웹사이트를 디자인해요.'],
+    '21st-ui-build': ['화면 제작 도구', '지금 프로젝트의 디자인에 맞춰 화면을 새로 만들거나 크게 바꿔요.'],
+    '21st-ui-review': ['화면 디자인 검수', '만든 화면에서 디자인이 어긋난 곳, 쓰기 불편한 곳, 화면 크기에 따라 깨지는 곳을 찾아요.'],
+    '21st-ui-explore': ['화면 시안 비교', '서로 다른 디자인 방향을 여러 개 만들어 비교해요.'],
+    '21st-ui-reference': ['화면 참고 사례 찾기', '다른 서비스는 비슷한 화면을 어떻게 만들었는지 먼저 찾아봐요.'],
+    '21st-ai': ['화면 시안 제작기', '말로 설명하면 화면 시안을 여러 개 그려 주고, 고른 시안을 고쳐 가져와요.'],
+    '21st-cli-use': ['화면 부품 찾기', '21st.dev에서 필요한 화면 부품이나 테마를 찾아 프로젝트에 가져와요.'],
+    '21st-registry': ['화면 부품 올리기', '직접 만든 화면 부품이나 테마를 21st.dev에 올리고 관리해요.'],
+    '21st-design-sync': ['디자인 테마 공유', '프로젝트의 색과 디자인을 테마로 정리해 21st.dev에 공개해요.'],
+    '21st-video': ['홍보 영상 제작기', '프로젝트를 소개하는 출시 영상이나 시연 영상을 만들고 고쳐요.'],
+    'hairline-create': ['움직이는 선 그림 제작기', '마우스나 손가락에 반응하는 입체 선 그림을 새로 그려요.'],
+    'hairline-adopt': ['로고를 선 그림으로', '가진 아이콘이나 로고를 움직이는 입체 선 그림으로 다시 만들어요.']
+  };
   const HOW = { skill: 'Claude가 스킬을 불러옴', slash: '명령으로 직접 부름', script: '스킬에 든 프로그램을 실행', cli: '브라우저를 자동으로 조작' };
-  const title = (name) => (byName.has(name) ? ko(byName.get(name)) : EXTRA[name] || name);
+  const title = (name) => (byName.has(name) ? ko(byName.get(name)) : EXTRA[name] ? EXTRA[name][0] : name);
   const day = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? `${+d.slice(0, 4)}년 ${+d.slice(5, 7)}월 ${+d.slice(8)}일` : '');
   let projects = null;
   const usedIn = new Map();
@@ -113,15 +135,21 @@
     const box = $('work-list'), on = projects.filter((p) => p.groups.length), off = projects.filter((p) => !p.groups.length), used = on.filter((p) => p.total);
     $('work-count').textContent = `프로젝트 ${projects.length}곳 중 ${used.length}곳에서 사용`;
     const rows = on.map((p) => {
-      const row = el('article', 'w-row'), head = el('div', 'w-name'), chipsBox = el('div', 'chips'), u = siteOf(p);
+      const row = el('article', 'w-row'), head = el('div', 'w-name'), chipsBox = el('div', 'chips'), about = el('p', 'w-about'), u = siteOf(p);
+      about.hidden = true; about.setAttribute('role', 'status');
+      const explain = (name, c) => {
+        const open = c.getAttribute('aria-expanded') !== 'true'; chipsBox.querySelectorAll('[aria-expanded]').forEach((x) => x.setAttribute('aria-expanded', String(x === c && open)));
+        about.hidden = !open; about.replaceChildren(...(open ? [el('b', null, `${title(name)} (${name})`), document.createTextNode(EXTRA[name][1])] : []));
+      };
       const meta = el('p', 'w-note'); if (p.kind) meta.append(document.createTextNode(p.kind)); if (u) { if (p.kind) meta.append(document.createTextNode(', ')); meta.append(link(u)); }
       head.append(el('h3', null, p.name), meta, btn('w-edit', p.named ? '이름 고치기' : '이름 정하기', () => nameForm(p, row)));
       p.groups.forEach((g) => {
-        const s = byName.get(g.name), c = s ? btn('chip', null, () => { jump(g.name); toFinder(); }) : el('span', 'chip still');
+        const s = byName.get(g.name), c = s ? btn('chip', null, () => { jump(g.name); toFinder(); }) : EXTRA[g.name] ? btn('chip', null, () => explain(g.name, c)) : el('span', 'chip still');
+        if (!s && EXTRA[g.name]) c.setAttribute('aria-expanded', 'false');
         if (!g.uses.length) c.classList.add('set');
         c.append(cube(s ? colorOf(s.category) : 'var(--s8)', 18), document.createTextNode(title(g.name)), el('em', null, g.uses.length ? `${g.uses.length}번` : '설치만')); chipsBox.append(c);
       });
-      const body = el('div', 'w-body'); body.append(chipsBox);
+      const body = el('div', 'w-body'); body.append(chipsBox, about);
       const real = p.uses.filter((x) => x.how !== 'install');
       if (real.length) { const d = el('details'); d.append(el('summary', null, '어떻게 썼는지 보기'), uses(real, true)); body.append(d); }
       else body.append(el('p', 'w-note', '프로젝트에 설치된 것만 확인했어요. 실제로 쓴 기록은 아직 없어요.'));
